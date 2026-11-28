@@ -1,8 +1,8 @@
 // multi-scale-gates: live checks of the product on this Mac, with the fixture app.
 //
-//   multi-scale-gates [steps] [keys] [bridge] [crash] [demo]
+//   multi-scale-gates [steps] [keys] [bridge] [crash] [hang] [demo]
 //
-// Without arguments it runs all five. Every gate starts
+// Without arguments it runs all six. Every gate starts
 // its own agent in an isolated state folder, touches only the fixture app,
 // and puts the pointer back where it found it. The pointer is never sent
 // near a screen corner, because corners can have actions.
@@ -203,12 +203,27 @@ final class Harness {
     agent = nil
     // The keeper ends by itself a few seconds after it holds no display. The
     // state folder goes only after the keeper has: its socket lives there.
-    let keeper = "^" + NSRegularExpression.escapedPattern(for: binaries.appendingPathComponent("multi-scale-keeper").path)
-    if wait(upTo: 12, until: { !Self.isRunning(keeper) }) {
+    if wait(upTo: 12, until: { self.keeperHasEnded() }) {
       try? FileManager.default.removeItem(at: home)
     } else {
       print("        the keeper is still running; its state folder is kept at \(home.path)")
     }
+  }
+
+  /// Whether this gate's keeper has ended: nobody holds the lock in this
+  /// gate's state folder.
+  ///
+  /// A keeper is looked for by its lock, not by its command line: a keeper of
+  /// somebody else's from the same build folder (a developer's own
+  /// `make run`) holds another lock and must not count.
+  private func keeperHasEnded() -> Bool {
+    let descriptor = open(home.appendingPathComponent("keeper.lock").path, O_RDWR | O_CLOEXEC)
+    // No lock file: no keeper was ever started here.
+    guard descriptor >= 0 else { return true }
+    defer { close(descriptor) }
+    guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { return false }
+    flock(descriptor, LOCK_UN)
+    return true
   }
 
   /// Whether a process whose command line matches a pattern runs.
@@ -717,6 +732,68 @@ func gateCrash(_ harness: Harness) throws -> [String] {
   return ["kill -9 of the agent at 125%: window back at its exact frame after \(took) ms; restore-only ended by itself; no virtual display left"]
 }
 
+/// Three zoomed apps stop answering for half a minute.
+///
+/// An app that hangs is everyday life on a Mac, and every request to it costs
+/// the engine a second. The periodic check asks each zoomed app, so with
+/// three such apps one check takes longer than the time to the next one.
+/// Checks that queue up behind each other make everything else wait: a
+/// question from the command line here, a zoom key for a healthy app in real
+/// use. The gate asks a question half a minute into the hang and takes the
+/// time: a queue of checks makes it wait about fifteen seconds (measured
+/// without the limit of one check in waiting: 16.7 seconds after 30, and 32
+/// after 60). The agent must also still run, because a busy engine is not a
+/// hanging one, and afterwards every window must go back.
+func gateHang(_ harness: Harness) throws -> [String] {
+  let homes = [
+    CGRect(x: 200, y: 200, width: 700, height: 480), CGRect(x: 280, y: 260, width: 700, height: 480),
+    CGRect(x: 360, y: 320, width: 700, height: 480),
+  ]
+  var fixtures: [Fixture] = []
+  for (index, home) in homes.enumerated() { fixtures.append(try harness.startFixture("H\(index + 1)", frame: home)) }
+  try harness.startAgent()
+  for fixture in fixtures {
+    let reply = harness.cli(["zoom", "pid:\(fixture.pid)", "125"])
+    try expect(reply.code == 0, "zoom 125 of process \(fixture.pid) failed: \(reply.output)")
+  }
+  try expect(
+    wait(upTo: 2) { fixtures.allSatisfy { $0.frame().map { !isOnMainDisplay($0) } ?? false } }, "not every window moved to its level")
+
+  // From here on no request to the three apps is answered. Whatever happens,
+  // they run again before the gate ends: a stopped process cannot be ended.
+  for fixture in fixtures { kill(fixture.pid, SIGSTOP) }
+  defer { for fixture in fixtures { kill(fixture.pid, SIGCONT) } }
+  nap(30)
+  guard let agent = harness.agent, agent.isRunning else {
+    throw GateFailure(message: "the agent ended while the three apps did not answer")
+  }
+  let asked = Date()
+  let status = harness.cli(["status"])
+  let took = Date().timeIntervalSince(asked)
+  try expect(status.code == 0, "`status` failed during the hang: \(status.output)")
+  // One check in progress and one in waiting cost at most six seconds with
+  // three silent apps (measured: 4.4 s). A queue of checks costs about fifteen
+  // by now (measured without the limit: 16.7 s).
+  try expect(
+    took < 8, "30 seconds into the hang `status` took \(String(format: "%.1f", took)) s: the periodic checks queue up behind each other")
+
+  for fixture in fixtures { kill(fixture.pid, SIGCONT) }
+  nap(1.5)
+  for fixture in fixtures {
+    let reply = harness.cli(["zoom", "pid:\(fixture.pid)", "reset"])
+    try expect(reply.code == 0, "reset of process \(fixture.pid) failed: \(reply.output)")
+  }
+  for (fixture, home) in zip(fixtures, homes) {
+    try expect(
+      wait(upTo: 2) { fixture.frame() == home },
+      "after the reset a window is at \(String(describing: fixture.frame())), not at its real frame")
+  }
+  return [
+    "three zoomed apps did not answer for 30 seconds: the agent kept running and `status` answered in \(String(format: "%.1f", took)) s",
+    "once they ran again, all three windows went back to their exact frames",
+  ]
+}
+
 /// The first-run demo, in which the tool zooms a window of its own, and
 /// where the tool's own windows open while an app is zoomed.
 ///
@@ -826,6 +903,7 @@ let gates: [(name: String, title: String, run: (Harness) throws -> [String])] = 
   ("keys", "zoom keys through the event tap", gateKeys),
   ("bridge", "clicks and typing through the pointer bridge", gateBridge),
   ("crash", "recovery after the agent is killed", gateCrash),
+  ("hang", "zoomed apps that stop answering", gateHang),
   ("demo", "the first-run demo and the tool's own windows", gateDemo),
 ]
 let known = Set(gates.map(\.name))

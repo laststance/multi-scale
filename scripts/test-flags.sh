@@ -18,6 +18,13 @@ readonly frameworks="$developer/Library/Developer/Frameworks"
 readonly libraries="$developer/Library/Developer/usr/lib"
 readonly plugins="$developer/usr/lib/swift/host/plugins/testing"
 
+# The caller splits the flags at spaces, so a folder with a space in its name
+# cannot be passed on this way. The Command Line Tools live at a path without
+# one; for anything else `swift test` is left to say what is missing.
+if [[ "$developer" == *" "* ]]; then
+  exit 0
+fi
+
 # Xcode's developer folder holds a Platforms folder; the Command Line Tools' does not.
 if [[ -n "$developer" && ! -d "$developer/Platforms" && -d "$frameworks/Testing.framework" ]]; then
   echo "-Xswiftc -F -Xswiftc $frameworks -Xlinker -F -Xlinker $frameworks -Xlinker -rpath -Xlinker $frameworks -Xlinker -rpath -Xlinker $libraries -Xswiftc -plugin-path -Xswiftc $plugins"
