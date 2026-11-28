@@ -69,7 +69,12 @@ struct PermissionsContent: View {
       Spacer(minLength: 0)
       HStack {
         Spacer()
-        Text(Strings.Setup.footer(granted: model.grantedCount))
+        // Both are switched on, but Screen Recording takes effect only after a restart.
+        Text(
+          model.accessibility.isGranted && model.screenRecording == .restartNeeded
+            ? Strings.Setup.footerRestart : Strings.Setup.footer(granted: model.grantedCount)
+        )
+        .monospacedDigit()
           .font(.system(size: Tokens.TypeSize.body))
           .foregroundStyle(.secondary)
       }

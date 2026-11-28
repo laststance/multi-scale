@@ -109,6 +109,7 @@ public enum Strings {
       "Shows the zoomed window. Frames stay in memory on this Mac and are never saved."
     public static let indicatorNote = "While a window is zoomed, macOS shows its capture indicator in the menu bar."
     public static func footer(granted: Int) -> String { "\(granted) of 2 granted" }
+    public static let footerRestart = "2 of 2 granted. Restart to finish."
     public static let openSystemSettings = "Open System Settings"
     public static let waiting = "Waiting for macOS…"
     public static let granted = "Granted"
