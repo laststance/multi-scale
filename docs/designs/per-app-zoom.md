@@ -235,18 +235,22 @@ One job: confirm the app and its scale. Nothing lives only here.
 └───────────────────────────────────────────┘
 ```
 
-- **Content:** app icon at 32 pt; app name, 13 pt regular, secondary colour; percentage, 28 pt semibold, rounded, monospaced digits; five 6 pt step dots, the current one in the accent colour.
+- **Content:** app icon at 32 pt; app name, 13 pt regular, secondary colour; percentage, 28 pt semibold, rounded, monospaced digits; five 6 pt step dots, the current one in the accent colour and drawn at 8 pt, so that it also stands out with the Graphite accent.
 - **Position:** centred on the zoomed window, 24 pt below its top edge, kept inside the screen's usable area. Drawn on the real display at 1x, above the picture.
 - **Timing:** fades in over 120 ms, holds 1.2 s after the last keypress, fades out over 200 ms. A new keypress changes the number in place and restarts the hold. It ignores the pointer and never takes focus.
 - **Variants.** Each is one line of 11 pt text in place of the dots:
-  - First time the tool takes ⌘ + in an app, once per app: a second row "⌘ + now zooms Homebrew" with a button "Give it back". This variant holds 4 s and accepts a click on its button. The same switch is always in the popover.
-  - A fitted maximum: "148% · largest for this window".
+  - First time the tool takes ⌘ + in an app, once per app: a second row "⌘ + now zooms Homebrew" with a button "Give it back". This variant holds 4 s and accepts a click on its button. "Give it back" returns the key to the app and undoes the step that key press made; a zoom the app already had stays. The same switch is always in the popover.
+  - A fitted maximum: the percentage above, and the line "Largest for this window". The number is not repeated in the line.
   - Pressed again at the maximum: "Homebrew is at its largest zoom for this window".
+  - Not zoomed, and the window leaves no room for the first step: "Make Homebrew's window smaller to zoom it".
   - Native full screen: "Leave full screen to zoom Homebrew".
   - Not available (MS3001): "Zoom isn't available on this macOS version. Nothing was moved."
   - Capture ended (MS3002): "Zoom stopped: screen capture ended. Your windows are back."
   - Hint, once per app that zooms itself, when the user presses ⌘ + there and the tool stays out: "Safari zooms itself. ⌃ ⌘ + zooms the whole app." The key is not swallowed. The hint can be turned off in Settings.
-- **VoiceOver:** every HUD posts an announcement with the same words.
+- **VoiceOver:** every HUD posts an announcement with the words it shows: the app, the percentage, then the line. "Give it back" is read as "Give ⌘ + back to Homebrew".
+- **Which display:** the real display that shows most of the window. The tool's own displays are never chosen.
+- **A refusal** is shown for the app the command named, which is not always the app in front (the command line and the popover can name another app).
+- **After an automatic re-zoom** (a display came back) the HUD is the same pill, so "Show the zoom HUD" turns it off too.
 
 ### 3. Menu bar item and popover
 
@@ -268,6 +272,13 @@ One job: confirm the app and its scale. Nothing lives only here.
 └────────────────────────────────────────────┘
 ```
 
+- **One row per app.** When the app in front is zoomed, its row at the top carries "Reset" and the app is not listed again; the list below is then headed "Other zoomed apps", and it is left out when no other app is zoomed. "Nothing is zoomed" shows only when that is true of the app in front as well.
+- **A problem leads the popover:** "Accessibility is off. Zoom is paused." or "Screen Recording is off. Zoom is paused.", each with "Fix…", which opens the setup window and the pane of that permission in one click; or "A window is still away from its place." with "Restore". While a permission is missing every stepper is off and the empty state says "Zoom starts again once the permission is on." instead of naming a key.
+- **Full screen:** the row says so, its stepper is off, and there is no owner switch: the keys do nothing there.
+- **"Reading Safari's menus"** shows only while they are being read; an open popover follows the result.
+- **VoiceOver** reads each action with its target: "Take ⌘ + for Safari", "Give ⌘ + back to Safari", "Fix Screen Recording", "Reset Homebrew".
+- **The menu bar item's tooltip** when nothing is zoomed: "multi-scale, no apps zoomed".
+
 - **Hierarchy:** first the frontmost app, because the usual question is "what will ⌘ + do here"; second the zoomed apps; third recovery and exits. "Launch at login" is in Settings only.
 - **Frontmost row, second line:** "⌘ + zooms Homebrew." or "Safari keeps ⌘ +. ⌃ ⌘ + zooms it." or "Homebrew is in full screen. Leave full screen to zoom." Under it, a text button flips who owns the key: "Take ⌘ + here" or "Give ⌘ + back". Every hint shows the shortcut that really works in that app.
 - **Stepper:** three segments, 28 pt high. Minus is disabled at 100%. Plus is disabled at the app's largest zoom, with a tooltip that says why.
@@ -281,7 +292,8 @@ One job: confirm the app and its scale. Nothing lives only here.
 - **Row 1, Accessibility:** "Moves the window and passes your pointer to it."
 - **Row 2, Screen Recording:** "Shows the zoomed window. Frames stay in memory on this Mac and are never saved."
 - **Note,** 11 pt secondary: "While a window is zoomed, macOS shows its capture indicator in the menu bar."
-- **Footer:** "1 of 2 granted".
+- **Footer:** "1 of 2 granted"; "2 of 2 granted. Restart to finish." while Screen Recording waits for the restart.
+- **One next step:** the button of the first permission that is still missing is the window's default button. The other is plain.
 - **Row states:**
 
 | State | What the row shows |
@@ -290,24 +302,27 @@ One job: confirm the app and its scale. Nothing lives only here.
 | Waiting, after the click | A spinner and "Waiting for macOS…"; the tool checks every second |
 | Granted | A green check and "Granted" |
 | Screen Recording granted, restart needed | Primary button "Restart multi-scale"; the tool relaunches and reopens this window in the same place |
-| Still waiting after 20 s | A second line: "Already enabled in System Settings? Reset it for this build:" with the command to copy (MS1003) |
+| Still waiting after 20 s | The row's text becomes "Already enabled in System Settings? Reset it for this build:" with the command and "Copy" (MS1003). The spinner stays, with a small "Open System Settings" beside it |
 
 - **Demo.** When both are granted, the content crossfades over 250 ms to:
   - "Press ⌘ +" with keycaps, 34 pt bold.
   - "This window is an app like any other. Press Command-plus and everything in it gets larger. Command-minus brings it back."
   - A sample list of three rows: Installed, Upgrades, Services.
   - After the first zoom, the instruction becomes "That's it." and two lines appear: "Works in any app. Apps with their own ⌘ + keep it. Use ⌃ ⌘ + there." and "Zoomed text is slightly soft, like the display's Larger Text setting." One button, "Done", closes the window and resets its zoom.
-  - If the zoom fails here, the window shows the error line with its code and "Run `multi-scale doctor`".
+  - If the zoom fails here, the heading becomes "Zoom failed here", and the window shows the error code with "Run `multi-scale doctor` to see why.", a "Copy" button for that command, and "Done".
+  - The sample rows carry no chevron: they lead nowhere.
+  - If a permission is withdrawn while the demo shows, the window goes back to its rows: "Press ⌘ +" is never on screen while it cannot work.
+  - The crossfade moves nothing, so it also runs with Reduce Motion.
   - The demo can be reopened from Settings.
 
 ### 5. Settings
 
 One window, a grouped form.
 
-- **General:** Launch at login. Show the zoom HUD. Show a hint in apps that zoom themselves. A button, "Show the demo".
-- **Shortcuts,** read-only in the first version: Zoom in ⌘ + and ⌃ ⌘ +. Zoom out ⌘ − and ⌃ ⌘ −. Reset ⌘ 0 and ⌃ ⌘ 0. Restore all windows ⌃ ⌥ ⌘ 0. One line states the rule for when ⌘ belongs to the app, and one that the two reset shortcuts are taken only while something is zoomed.
-- **Apps:** a table of apps with a remembered zoom or a key override: icon, name, zoom, "⌘ + belongs to" (Automatic, multi-scale, The app), Remove. When empty: "No apps yet. Zoom an app and it appears here."
-- **About:** the version, "No telemetry", and links to the repository and to "Report a problem", which includes the `doctor` output.
+- **General:** Launch at login. Show the zoom HUD. Show a hint in apps that zoom themselves. Keep the pointer's speed inside zoomed windows. A button, "Show the demo". In a development build "Launch at login" is off and says "Available once multi-scale is installed as an app.": only an installed app can be a login item.
+- **Shortcuts,** read-only in the first version: Zoom in ⌘ + and ⌃ ⌘ +. Zoom out ⌘ − and ⌃ ⌘ −. Reset ⌘ 0 and ⌃ ⌘ 0. Restore all windows ⌃ ⌥ ⌘ 0. Three lines state the rules: when ⌘ belongs to the app; that ⌘ 0 and ⌃ ⌘ 0 are taken only while the app in front is zoomed; that ⌃ ⌥ ⌘ 0 is taken only while something is zoomed.
+- **Apps:** a table of apps with a remembered zoom, a key override, or a zoom that is on now: icon, name, zoom, "⌘ + belongs to" (Automatic, multi-scale, The app), Remove. An app the tool only showed a hint for is not listed. When empty: "No apps yet. Zoom an app and it appears here."
+- **About:** the version, "No telemetry", and links to the repository and to "Report a problem". "Report a problem" copies the `doctor --json` report to the clipboard and opens the page for a new issue; a line under the links says so before the click. Nothing is sent on the user's behalf.
 
 ### 6. The picture and the cursor
 
@@ -319,8 +334,8 @@ One window, a grouped form.
 ### 7. Notices
 
 - **After an unclean exit:** a HUD-style notice at the top centre of the main display for 4 s: "multi-scale quit unexpectedly. Your windows are back." No notification permission is requested.
-- **Partial restore (MS5001):** stays until dismissed: "2 of 3 windows restored. Homebrew: 'Untitled' was not found." with a button "Try again".
-- **Screen Recording taken away or asked for again while zoomed:** windows are restored first. The popover then leads with "Screen Recording is off. Zoom is paused." and a button "Fix…", and the menu bar glyph shows its warning badge.
+- **Partial restore (MS5001):** stays until dismissed: "2 of 3 windows restored. Homebrew: 'Untitled' was not found." with a prominent button "Try again". Every failure that leaves a window away shows this notice, whatever its own code is: a refused zoom whose rollback failed, and a lost capture. No surface says "Your windows are back" while one is away. A passing notice never replaces this one.
+- **Screen Recording taken away or asked for again while zoomed:** the windows of every level are restored first, in one restore, and the user is told once. The popover then leads with "Screen Recording is off. Zoom is paused." and a button "Fix…", and the menu bar glyph shows its warning badge.
 
 ### When a window cannot shrink enough
 
@@ -3164,7 +3179,7 @@ Written during the build on 2026-11-29. It says where the build had to depart fr
 
 ### What exists
 
-- `MultiScaleCore`: the engine, the fit rule, the journal and the restore planner, the shortcut policy, the pointer bridge logic, the keeper and control protocols, the command line, the error contract. 137 unit tests.
+- `MultiScaleCore`: the engine, the fit rule, the journal and the restore planner, the shortcut policy, the pointer bridge logic, the keeper and control protocols, the command line, the error contract. 141 unit tests.
 - `multi-scale-keeper`: holds the virtual displays, watches the agent's heartbeat, starts restore-only mode.
 - `multi-scale`: the agent (engine queue, control socket, presenter, event tap, HUD, menu bar item, setup and Settings windows), restore-only mode, the command line client, the gallery.
 - `multi-scale-fixture` and `multi-scale-gates`: the live gates `steps`, `keys`, `bridge` and `crash`.
@@ -3212,6 +3227,21 @@ The first two are over budget. They are stated in the README and in `docs/gates.
 - G4 (feel) needs the owner. G5 for an installed bundle under its own grants is issue #11.
 - Idle CPU and idle frames while a zoomed window is still were not measured.
 - Launch at login can only be switched on in an installed app.
+
+### Changed by the design review of the built interface
+
+The review on 2026-11-29 looked at the built surfaces (the gallery's pictures in every appearance, and the recordings from the virtual machine), with two outside voices. The interface sections above were edited to say what the code now does. The decisions an agent made alone, for the owner to confirm:
+
+| Decision | What was chosen | Why |
+|---|---|---|
+| "Give it back" | Returns the key and undoes the step that key press made; an earlier zoom stays | The user pressed ⌘ + for the app's own command, not for this zoom; resetting to 100% would also throw away a zoom they had chosen before |
+| A zoomed app in front | One row, with "Reset" in it; the list below holds the other apps | The same app appeared twice with two steppers |
+| "Report a problem" | Copies the doctor report and opens the issue page; the window says so | A link with the report in it would send the report before the user has seen it, under a line that says "No telemetry" |
+| The fitted-maximum line | "Largest for this window", without the number | The number stands 28 points high right above it |
+| The crossfade to the demo | Runs with Reduce Motion | A fade moves nothing; without it the content jumped |
+| A failure's restore report | Stays in the process: it is not part of the encoded failure | It holds window titles, which must never reach a terminal or a log |
+
+Left for later, each with its issue: see `docs/gates.md` and the issues linked from the pull request.
 
 ### Switches for development
 
