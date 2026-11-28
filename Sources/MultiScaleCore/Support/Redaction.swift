@@ -14,9 +14,27 @@ public enum Redaction {
   /// - Parameter text: Any text that may contain an absolute path.
   /// - Returns: The text with every occurrence of the home folder shortened.
   public static func homeAsTilde(_ text: String) -> String {
-    let home = homeDirectory
+    shorten(text, home: homeDirectory)
+  }
+
+  /// Replaces one home folder with `~`. The rule of ``homeAsTilde(_:)``,
+  /// without the shared setting, so that a test can name its own home.
+  static func shorten(_ text: String, home: String) -> String {
     // A home of "/" or "" would rewrite every path, so it is left alone.
     guard home.count > 1 else { return text }
-    return text.replacingOccurrences(of: home, with: "~")
+    // Only the home folder itself and paths inside it: "/Users/bob" must not
+    // turn "/Users/bobby" into "~by", nor "/private/Users/bob" into "/private~".
+    var result = ""
+    var rest = text[...]
+    while let range = rest.range(of: home) {
+      let before = rest[..<range.lowerBound].last
+      let after = rest[range.upperBound...].first
+      let startsAPath = before.map { !$0.isLetter && !$0.isNumber && $0 != "/" && $0 != "." && $0 != "_" && $0 != "-" } ?? true
+      let endsTheFolder = after.map { $0 == "/" || !($0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-") } ?? true
+      result += rest[..<range.lowerBound]
+      result += startsAPath && endsTheFolder ? "~" : home
+      rest = rest[range.upperBound...]
+    }
+    return result + rest
   }
 }

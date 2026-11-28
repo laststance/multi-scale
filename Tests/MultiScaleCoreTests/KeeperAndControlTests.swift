@@ -249,6 +249,67 @@ struct CommandLineTests {
     #expect(failure.fix == "use one of 100, 110, 125, 150, 175, or `in`, `out` or `reset`")
   }
 
+  @Test("--json without a command is refused instead of starting the menu bar agent")
+  func aFlagWithoutItsCommandIsRefused() {
+    // Arrange
+    let arguments = ["--json"]
+
+    // Act
+    let result = CLI.parse(arguments)
+
+    // Assert
+    guard case .failure(let error) = result else {
+      Issue.record("expected a usage error")
+      return
+    }
+    #expect(
+      error.terminalLines() == [
+        "multi-scale: --json does not go with starting the agent (MS2000)",
+        "  fix: use --json with: doctor, quit, restore, status, zoom",
+        "  docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2000",
+      ])
+  }
+
+  @Test("A flag given to a command it does not belong to is refused")
+  func aMisplacedFlagIsRefused() {
+    // Arrange
+    let arguments = ["status", "--foreground"]
+
+    // Act
+    let result = CLI.parse(arguments)
+
+    // Assert
+    guard case .failure(let error) = result else {
+      Issue.record("expected a usage error")
+      return
+    }
+    #expect(error.terminalLines().first == "multi-scale: --foreground does not go with `status` (MS2000)")
+  }
+
+  @Test("A percentage with a minus sign is a word, so it is judged as a zoom step and not as an option")
+  func aNumberWithASignIsAWord() {
+    // Arrange
+    let arguments = ["zoom", "Finder", "-50"]
+
+    // Act
+    let command = try? CLI.parse(arguments).get()
+
+    // Assert
+    #expect(command == .zoom(app: "Finder", action: "-50", json: false))
+  }
+
+  @Test("Only the home folder and paths inside it are shortened; a folder that merely begins like it is left alone")
+  func theHomeFolderIsShortenedAtPathBoundariesOnly() {
+    // Arrange
+    let text = "log: /Users/bob/Library/Logs/agent.log, not /Users/bobby/notes.txt, not /private/Users/bob/x, and /Users/bob itself"
+
+    // Act
+    let shortened = Redaction.shorten(text, home: "/Users/bob")
+
+    // Assert
+    #expect(shortened == "log: ~/Library/Logs/agent.log, not /Users/bobby/notes.txt, not /private/Users/bob/x, and ~ itself")
+  }
+
   @Test("An unknown command and an unknown option are usage errors")
   func unknownWordsAreRefused() {
     // Arrange
@@ -610,6 +671,29 @@ struct FilesAndSocketsTests {
     // Assert
     #expect(encoded.contains("Salary") == false)
     #expect(decoded.restore == RestoreReport(restored: 2, missing: [RestoreReport.Missing(appName: "Numbers", bundleID: "com.apple.iWork.Numbers", title: "")]))
+  }
+
+  @Test("The keeper refuses a display whose numbers would stop it: negative, not a number, or far too large")
+  func theKeeperChecksNumbersBeforeItUsesThem() {
+    // Arrange
+    let negative = KeeperRequest.resizeDisplay(id: 7, width: -1, height: 900, refreshRate: 60, originX: 0, originY: 0)
+    let notANumber = KeeperRequest.placeDisplays([DisplayOrigin(id: 7, x: .nan, y: 0)])
+    let tooLarge = KeeperRequest.createDisplay(
+      DisplaySpec(width: 1382, height: 897, refreshRate: 60, originX: 1728, originY: 1117, serial: 1, name: "multi-scale", maxWidth: 5_000_000_000))
+    let usable = KeeperRequest.createDisplay(
+      DisplaySpec(width: 1382, height: 897, refreshRate: 120, originX: 1728, originY: 1117, serial: 1, name: "multi-scale", maxWidth: 3456, maxHeight: 2234))
+
+    // Act
+    let problems = [negative, notANumber, tooLarge, usable].map { KeeperPolicy.problem(with: $0) }
+
+    // Assert
+    #expect(
+      problems == [
+        "a display cannot be -1x900 points",
+        "a display cannot be placed at one of the given origins",
+        "a display of 1382x897 points (at most 5000000000x897) cannot be made",
+        nil,
+      ])
   }
 
   @Test("Only one process can hold the lock; it is free again when the holder lets go")

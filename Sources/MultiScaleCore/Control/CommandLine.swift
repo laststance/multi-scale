@@ -88,8 +88,9 @@ public enum CLI {
     var flags: Set<String> = []
     var words: [String] = []
     for argument in arguments {
-      // "-" alone and negative numbers are not flags; nothing here takes either.
-      if argument.hasPrefix("-") && argument.count > 1 {
+      // "-" alone and a number with a sign ("-50") are words, not flags.
+      let isNumber = argument.count > 1 && argument.dropFirst().allSatisfy(\.isNumber)
+      if argument.hasPrefix("-") && argument.count > 1 && !isNumber {
         flags.insert(argument)
       } else {
         words.append(argument)
@@ -103,6 +104,19 @@ public enum CLI {
     let wantsHelp = flags.contains("--help") || flags.contains("-h")
 
     if flags.contains("--version") { return .success(.version) }
+    // Each flag belongs to some commands. A flag given to another one is a
+    // mistake, and with no command at all it must not start the agent:
+    // `multi-scale --json` from a script would otherwise open a menu bar tool.
+    let command = words.first ?? "agent"
+    let allowed: [String: Set<String>] = [
+      "--json": ["status", "zoom", "restore", "doctor", "quit"],
+      "--foreground": ["agent"], "--verbose": ["agent"], "--after-crash": ["restore-only"],
+    ]
+    if !wantsHelp, let misplaced = flags.sorted().first(where: { allowed[$0].map { !$0.contains(command) } ?? false }) {
+      let owners = (allowed[misplaced] ?? []).sorted().joined(separator: ", ")
+      let given = words.isEmpty ? "starting the agent" : "`\(command)`"
+      return .failure(UsageError("\(misplaced) does not go with \(given)", fix: "use \(misplaced) with: \(owners)"))
+    }
     guard let name = words.first else {
       if wantsHelp { return .success(.help(nil)) }
       return .success(.agent(foreground: flags.contains("--foreground"), verbose: flags.contains("--verbose")))
