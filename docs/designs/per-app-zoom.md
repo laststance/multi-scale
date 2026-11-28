@@ -22,7 +22,7 @@ The trick: scale belongs to the display, and a display does not have to be physi
 
 ## Constraints
 
-- **Audience: Mac developers.** Installed with Homebrew.
+- **Audience: Mac developers.** The first version is built from source with one command. Homebrew is the target channel once signed releases exist.
 - **Permission grants only:** Accessibility and Screen Recording. No disabling of System Integrity Protection, no code injection, no re-signing of other apps.
 - **No Mac App Store.** The design uses Apple private API.
 - **Tested on:** macOS 27.2.1, Apple silicon, 16-inch built-in display at the default "looks like 1728x1117" mode. The private `CGVirtualDisplay` classes are present on this version (checked with a live probe).
@@ -105,7 +105,7 @@ The test runs on pointer movement and on every mouse-down, in both directions. O
 4. **Presenter.** A ScreenCaptureKit stream of the virtual display, excluding wallpaper and desktop windows, drawn into a borderless, non-activating overlay on the real display that follows the stacking and desktop rules above.
 5. **PointerBridge.** An event tap. When the entry test under Stacking passes, the tool moves the real pointer to the matching point on the virtual display and draws the cursor in the overlay using the current system cursor image. Pointer movement is scaled by 1/z so the cursor's speed on screen does not change. The pointer returns to the real display when it leaves the zoomed windows, when it presses against an edge of the virtual display, or when the entry test finds a real window on top at the cursor's on-screen position. The bridge does not release while a mouse button is down.
 6. **ShortcutRouter.** Implements premise 6. Keys are matched by the character the keyboard produces under the current input source, so the rule holds on US and JIS layouts: zoom in is Command with "+" or "=" (Shift allowed), zoom out is Command with "-", reset is Command with "0". The always-available set adds Control to each. An app owns the zoom keys when its menus have an item for Command with "+", "=" or "-"; the tool then leaves all three keys to that app. Cmd-0 is taken only when the tool is taking Cmd +/− in that app, the app has no Cmd-0 menu item, and the app is currently zoomed. The per-app override and the HUD action cover the three keys together. A taken key is swallowed.
-7. **Interface.** A HUD with the app icon, name, percentage and steps; a menu bar popover that lists zoomed apps with a stepper and reset; a first-run permission card; settings. Approved mockup (agent-selected, variant A): `docs/designs/assets/per-app-zoom-mockup-a.jpg` in the repository. The comparison board with all three variants is `~/.gstack/projects/multi-scale/designs/mockup-20261128/design-board.html`. Two changes from the mockup: the HUD is smaller and transient, and it carries the "give Cmd-plus back" action.
+7. **Interface.** A HUD with the app icon, name, percentage and steps; a menu bar popover that lists zoomed apps with a stepper and reset; a first-run permission card; settings. Approved mockup (agent-selected, variant A): `docs/designs/assets/per-app-zoom-mockup-a.jpg` in the repository. The comparison board with all three variants is `~/.gstack/projects/multi-scale/designs/mockup-20261128/design-board.html`. Two changes from the mockup: the HUD is smaller and transient, and it carries the "give Cmd-plus back" action. The first-run flow (the permission card becomes a demo window) and the command-line interface are specified under Developer Experience.
 8. **Recovery.** A journal of original frames, written before any window moves. Each entry names a window by its process ID and window number, with its title and both frames as fallbacks, so a different process can find the window again. Windows are restored on quit, on a termination signal, and on a panic shortcut.
    - **Real display changes.** When a real display is added or removed, or changes mode or arrangement, the tool resets every level on every display, waits for the configuration to settle, and then applies each app's remembered zoom again. Changes caused by the tool's own virtual displays are recognized by display ID and ignored. A real change that arrives during a zoom operation is handled after that operation finishes.
    - **Guardian.** A small child process that needs no permissions of its own. If the tool dies without restoring (a crash or a kill), the guardian starts the tool again in a restore-only mode, through Launch Services when the tool is an app bundle, so the new instance is authorized as the tool itself. That instance restores every window from the journal and exits. The target is two seconds from the kill to restored windows, checked by gate G5. If the guardian is gone too, the next launch restores from the journal.
@@ -165,6 +165,7 @@ For the first version, in the example app on the test machine:
 5. Menu bar popover, permission card, settings.
 6. A fixture app that logs the events it receives, and the automated interaction script for gate G3, with latency measurement.
 7. Packaging from source, README, CI.
+8. The developer experience tasks T1 to T10 under Implementation Tasks (DX review).
 
 Later, in this order: zoom out into a live interactive miniature; scale that follows the display; Approach C for adopting apps.
 
@@ -178,6 +179,334 @@ Tomorrow morning, zoom the example app to 125% and use it for ten minutes. Write
 - Before asking for a tool you had already tried the system's own answer. Text Size was set to XL on your Mac, and you came here because it reached only Apple's apps.
 - Offered a live miniature and scale that follows context, you picked "どのウィンドウにも倍率ノブ". You kept the scope on the one thing that annoys you.
 - When you went to bed you wrote "完成させてください" and laid out the whole pipeline, from three plan reviews to the final review pass. You asked for a finished thing, not a prototype.
+
+## Developer Experience
+
+Added by /plan-devex-review on 2026-11-28, in DX EXPANSION mode. Every decision in this section was taken by the agent from the recommended option, on the owner's instruction, and is pending the owner's confirmation. Times are estimates until `/devex-review` measures them.
+
+### Developer persona
+
+```
+TARGET DEVELOPER PERSONA
+========================
+Who:       A Mac developer who installs small utilities from GitHub
+           (window managers, display tools). At home in Terminal.
+Context:   Hits a native app with small text, or sees a clip of a
+           native app zoomed like a browser tab, and wants it today.
+Tolerance: About 5 minutes and two permission prompts.
+           No tolerance for a window that goes missing.
+Expects:   One install command, a plain reason for each permission,
+           and a way to undo everything.
+```
+
+A second reader is always considered: an AI coding agent that installs or drives the tool for a developer, reads errors literally and cannot ask.
+
+### Developer perspective
+
+Written before any README exists, so it follows the plan's declared journey. Bracketed notes mark what is predicted or unknown.
+
+> I open the repo because someone posted a clip of Finder zoomed like a browser tab. The README says build from source: clone, one command. I have Xcode, so I paste it. A card appears with two permissions. Accessibility I have granted to five tools already. Screen Recording makes me stop: why does a zoom tool record my screen? The card says it is how the zoomed window is shown. I decide to trust it for now. [Predicted hesitation.] macOS wants the app restarted before the second permission counts. [Known macOS behavior; whether the tool restarts itself was unspecified.] I click into Terminal and press Cmd-plus. Terminal's own font grows. Nothing from the tool. Did it work? [Predicted confusion: Terminal owns Cmd-plus, so the tool stays silent.] I try System Settings. The content swells in place and a small HUD says 125%. That is the moment. I push to 175% and the HUD refuses: the app will not get that small. Fine. Then I wonder what happens to my window if this thing crashes while it lives on an invisible display. The README has to tell me before I ask. [Recovery messaging was unspecified.]
+
+### Competitive benchmark
+
+The clock: the persona starts at the top of the README and stops when the first native window is zoomed with a keypress. Peers were compared by documented steps, because none of the sources gives a time.
+
+| Tool | Start to first useful result | Evidence | DX choice | Source |
+|---|---|---|---|---|
+| Rectangle | `brew install --cask rectangle`, launch, grant Accessibility, use a shortcut: 4 steps | reported steps, no time | Guided authorization window | github.com/rxhanson/Rectangle |
+| AltTab | `brew install --cask alt-tab`, launch, grant Accessibility, press Option-Tab: 4 steps | reported steps, no time | Screen Recording is optional; switching works without it | alt-tab.app/faq |
+| AeroSpace | `brew install --cask nikitabobko/tap/aerospace`, launch, grant Accessibility, use a default shortcut: about 4 steps | reported steps, no time | Built-in default config, nothing to edit first | nikitabobko.github.io/AeroSpace/guide |
+| yabai | `brew install`, start the service, grant Accessibility, restart: about 4 steps | reported steps, no time | Advanced setup is a separate path | github.com/asmvik/yabai |
+| This tool, as planned before the review | clone, an unspecified build command, an unspecified run command, two permissions, first zoom: 6 or more steps | estimated 8 to 10 minutes, unmeasured | Source build; both permissions required | this document |
+| This tool, after the review | clone, `make install`, two permissions with one restart, press Cmd-plus in the demo window: 5 steps | estimated 3 to 4 minutes, unmeasured | One golden path; guaranteed first success | this document |
+
+Limits of the comparison: every peer ships a signed cask and needs one permission. This tool needs two, and Screen Recording takes effect only after a restart. Peers cannot be beaten on step count until signed releases exist.
+
+**Target (agent-decided): Competitive, 2 to 5 minutes, for the source build.** Champion (under 2 minutes) needs the signed cask and is blocked on the owner's signing credentials.
+
+### Magical moment
+
+The moment: the first Cmd-plus makes a native window's content swell in place.
+
+**Vehicle (agent-decided): the permission card becomes the first demo.** When both permissions are granted, the card turns into a small native window with real text and controls and one instruction: "Press Cmd-plus". That window is the tool's own, so it has no key conflict and a known minimum size, and the first press always works. A second line then teaches the rule: "Now try any app. Apps with their own Cmd-plus keep it; use Ctrl-Cmd-plus there."
+
+Requirements: the demo window is zoomed through the same path as any other app (no special case); the card offers a "Restart multi-scale" button when Screen Recording has just been granted; the demo can be reopened from the menu bar popover.
+
+Not chosen: a README clip alone. The persona's first press often lands in Terminal, Safari or Xcode, which own Cmd-plus, and silence at minute four reads as "it doesn't work".
+
+### Getting started (the golden path)
+
+One path at the top of the README. Contributors get `make run` further down.
+
+```
+git clone https://github.com/laststance/multi-scale && cd multi-scale
+make install
+```
+
+Expected output:
+
+```
+==> Checking tools: Xcode 27.2, Swift 6.4 ... ok
+==> Building multi-scale (release) ... done in 74s
+==> Installed ~/Applications/multi-scale.app
+==> Command-line tool: ~/.local/bin/multi-scale
+==> Opening multi-scale. Grant the two permissions in the window that appears.
+```
+
+| Step | Budget |
+|---|---|
+| Clone | 10 s |
+| `make install` (release build, bundle, ad-hoc sign, open) | 90 s |
+| Two permissions and one restart | 60 to 90 s |
+| Cmd-plus in the demo window | 10 s |
+
+`make install` checks its tools first and fails with the fix on the last line, for example:
+
+```
+make install: Swift 6.0 or later is required, found 5.10 (MS0001)
+  fix: install Xcode 16 or later, run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`
+```
+
+A source build is ad-hoc signed, and macOS ties a permission grant to the build. After `git pull && make install` the grants must be given again. The card detects that state (granted in System Settings, refused for this build) and shows the exact fix, error MS1003.
+
+### Command-line interface (expansion, agent-accepted)
+
+The app's own executable takes subcommands, so developers and agents can script it and the gates can drive it.
+
+```
+multi-scale                        start the menu bar agent (what opening the app does)
+multi-scale status [--json]        is the agent running, permissions, zoomed apps and steps
+multi-scale zoom <app> <in|out|reset|PERCENT> [--json]
+                                   <app> is "frontmost", a bundle id, or an app name
+multi-scale restore [--json]       put every window back from the journal; works without the agent
+multi-scale doctor [--json]        permissions, private API, displays, versions, and the fix for each failure
+multi-scale quit                   restore windows and stop the agent
+multi-scale --help | <command> --help | --version
+```
+
+Rules:
+
+- Never prompts. Every command finishes without a terminal.
+- Text for people on a terminal, `--json` for machines, same fields in both.
+- Idempotent: `zoom <app> 125` twice leaves the same state; `restore` is safe to repeat.
+- Exit codes: 0 done, 1 unexpected failure, 2 usage, 3 a precondition is not met (permission, macOS version), 4 the agent is not running, 5 the target app refused.
+
+### Error contract
+
+Every failure, in the HUD, on stderr and in `--json`, carries: what failed with the real values, a stable code, the fix on the last line, what was left changed, and for unexpected failures the path of a log. Codes are defined once in the source, and `docs/errors.md` has an anchor for each. A test fails the build when a code lacks a fix line or an anchor.
+
+| Code | Failure | Fix the reader is given | Left changed |
+|---|---|---|---|
+| MS0001 | Build tool too old | Install Xcode 16 or later, select it, rerun | nothing |
+| MS1001 | Accessibility not granted | Open the Accessibility pane (the command is printed), enable multi-scale, rerun | nothing |
+| MS1002 | Screen Recording not granted | Open the Screen Recording pane, enable multi-scale, restart it | nothing |
+| MS1003 | Granted for an older build | `tccutil reset Accessibility io.laststance.multi-scale`, then grant again | nothing |
+| MS2001 | The app will not shrink enough for this step | Make the window larger, or use the largest step that fits (named in the message) | nothing; the window is back at its size |
+| MS2002 | The window is in native full screen | Leave full screen, then zoom | nothing |
+| MS2003 | No running app matches the name | The closest running app is named; or use `frontmost` | nothing |
+| MS2004 | Not a zoom step | The allowed steps are listed | nothing |
+| MS3001 | A virtual display could not be created on this macOS | Run `multi-scale doctor --json` and open an issue with its output (link printed) | nothing; no window was moved |
+| MS3002 | The capture stream failed | Check Screen Recording, then zoom again | windows restored |
+| MS4001 | The agent is not running | `open -a multi-scale`, then rerun | nothing |
+| MS5001 | Restore finished for some windows only | `multi-scale status` shows which; bring that app forward and run `multi-scale restore` again, up to three times | named in the message |
+| MS9001 | Unexpected failure | Log path printed; `multi-scale restore` is always safe | windows restored when possible |
+
+An example on stderr, exit 5:
+
+```
+multi-scale: zoom Homebrew (sh.brew.app) to 150% refused: the app will not shrink below 1100x700, and 150% needs 1152x723 (MS2001)
+  left changed: nothing; the window is back at 1728x1084
+  context: multi-scale 0.1.0, macOS 27.2.1, display 1728x1117
+  fix: make the window larger, or run `multi-scale zoom sh.brew.app 125`
+  docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2001
+```
+
+Error path matrix. "Before" is the plan as it stood; a blank item was never specified.
+
+```
+ERROR PATH MATRIX (agent-ready-v1)
+Path                                | Class       | what | fix  | recovery | code | context | trace | redaction | channel | Cap before
+Permission missing at first zoom    | precondition| fail | fail | fail     | fail | fail    | N/A   | pass      | fail    | CAP6:fix
+App will not shrink (minimum size)  | refused     | pass | fail | fail     | fail | fail    | N/A   | pass      | fail    | CAP6:fix
+Unknown app name on the CLI         | usage       | N/A before: the CLI did not exist                              | none
+Virtual display cannot be created   | unexpected  | fail | fail | fail     | fail | fail    | fail  | pass      | fail    | CAP6:trace
+```
+
+After this section every row passes each applicable item. No path signals a failure as success, gives an unsafe fix, or waits on a terminal, so there is no cap at 4.
+
+Debugging: `multi-scale doctor`; logs in `~/Library/Logs/multi-scale/`; `log stream --predicate 'subsystem == "io.laststance.multi-scale"'`; `--verbose` when run in the foreground.
+
+### The panic path
+
+A window on an invisible display is the one failure this persona will not forgive. Restore is reachable three ways, each named in the README's first troubleshooting entry, "If a window goes missing": the shortcut Ctrl-Option-Cmd-0, "Restore all windows" in the menu bar popover, and `multi-scale restore`, which works even when the agent is not running.
+
+### Developer journey map
+
+```
+STAGE          | DEVELOPER DOES                         | FRICTION FOUND                               | STATUS
+1. Discover    | Reads the top of the README            | No README outline; the capture cost unsaid   | fixed: clip, promise, quick start, "what you grant and why"
+2. Install     | Clones and builds                      | Commands and prerequisites unspecified       | fixed: `make install` golden path with a tool check
+3. Hello world | Grants two permissions, presses Cmd-+  | Restart for Screen Recording; first press    | fixed: restart button; the card becomes the demo
+               |                                        | lands in an app that owns the key            |
+4. Real usage  | Zooms daily apps                       | Refusals unexplained; key ownership unclear  | fixed: MS2001/MS2002 messages; popover names who owns Cmd-+
+5. Debug       | A window is missing; zoom is refused   | No recovery messaging, no status, no logs    | fixed: panic path, `doctor`, `status`, log path
+6. Upgrade     | `git pull && make install`             | Grants are lost for ad-hoc builds            | fixed: MS1003 detection, CHANGELOG, schema versions
+```
+
+### First-time developer confusion report
+
+```
+FIRST-TIME DEVELOPER REPORT
+============================
+Persona: Mac developer installing a utility from GitHub
+Attempting: first zoom, following the plan as it stood before this review
+
+T+0:00  Opens the README. Plan said only "one build command, one run command".   -> addressed: golden path
+T+0:40  Does not know which Xcode or Swift is needed. Builds anyway.             -> addressed: tool check, MS0001
+T+2:30  A card asks for Screen Recording. Wonders what is recorded and kept.     -> addressed: card and README say frames never leave the process and are never written to disk
+T+3:10  Grants it. Nothing changes until the app restarts.                       -> addressed: restart button
+T+4:00  Presses Cmd-plus in Terminal. Terminal zooms itself; the tool is silent. -> addressed: demo window, popover line
+T+5:30  Zooms System Settings. Works.
+T+6:00  175% does nothing visible in a small window.                             -> addressed: MS2001 in the HUD
+T+7:00  Asks: what if it crashes with my window on an invisible display?         -> addressed: panic path, guardian, README entry
+```
+
+### Documentation
+
+- `README.md`: a short clip, the one-sentence promise, the two-line quick start with expected output, "What you grant and why" (each permission, the capture indicator, no telemetry), how it works in five lines, limits, "If a window goes missing", uninstall.
+- `docs/how-it-works.md`, `docs/errors.md` (every code), `docs/troubleshooting.md`, `docs/gates.md` (each gate's measured result with the date and the command).
+- `CONTRIBUTING.md` and `CHANGELOG.md`.
+
+### Upgrade path
+
+Semantic versions from 0.1.0. `CHANGELOG.md` in the Keep a Changelog form. Upgrade is `git pull && make install`. The journal and the settings file each carry a schema number; a newer schema than the tool knows is never rewritten, and restore still runs from it. After a macOS update, `doctor` and the first zoom report MS3001 when the private API has changed, and no window is moved.
+
+### Developer environment
+
+`make build | test | run | install | uninstall | gates | lint | clean`. `swift test` needs no permissions: logic is tested against fakes. `make gates` runs the live gates against the bundled fixture app only and refuses with MS1001 or MS1002 when a permission is missing. GitHub Actions builds, lints and runs unit tests on every pull request.
+
+### Community
+
+`CONTRIBUTING.md` with the architecture map and the rule that live tests touch only the fixture app. A bug report template that asks for `multi-scale doctor --json`. The license is not chosen; see Unresolved Decisions.
+
+### Measuring it
+
+No telemetry, and the README says so. Time to first zoom is measured with a stopwatch from a fresh clone at each release and recorded in `docs/gates.md`. `/devex-review` runs after implementation and compares against the 2 to 5 minute target.
+
+### What already exists
+
+- Rectangle's authorization window (MIT) as the model for the permission card.
+- SpinWin (MIT) for capture into an overlay, and DeskPad's declarations of the private virtual display classes.
+- AltTab's permission polling is a useful reference to read; it is GPL-3.0, so no code is copied from it.
+- In this repository: `spikes/g1-virtual-display.m` and `spikes/g2-capture.m`, which become the first entries of `docs/gates.md`.
+
+### Not in scope
+
+- Signed and notarized releases with a Homebrew cask: needs the owner's signing credentials.
+- A Homebrew formula that builds from source: premature until the owner has used the first version.
+- A stable local signing identity so grants survive rebuilds: touches the keychain; documented as a known cost instead.
+- A URL scheme, Shortcuts actions, a Raycast extension.
+- A documentation site and a community channel.
+
+## DX Review Scorecard
+
+```
++====================================================================+
+|              DX PLAN REVIEW — SCORECARD                             |
++====================================================================+
+| Dimension            | Score  | Prior  | Trend  |
+|----------------------|--------|--------|--------|
+| Getting Started      |  7/10  |  3/10  |  +4 ↑  |
+| API/CLI/SDK          |  8/10  |  4/10  |  +4 ↑  |
+| Error Messages       |  8/10  |  2/10  |  +6 ↑  |
+| Documentation        |  7/10  |  3/10  |  +4 ↑  |
+| Upgrade Path         |  6/10  |  2/10  |  +4 ↑  |
+| Dev Environment      |  8/10  |  4/10  |  +4 ↑  |
+| Community            |  5/10  |  2/10  |  +3 ↑  |
+| DX Measurement       |  6/10  |  1/10  |  +5 ↑  |
++--------------------------------------------------------------------+
+| TTHW                 | 3-4 min est. | 8-10 min est. | ↓ (unmeasured) |
+| Competitive Rank     | Competitive (target; Champion needs a cask)  |
+| Magical Moment       | designed via the permission card's demo      |
+| Product Type         | CLI tool (developer-installed utility)       |
+| Mode                 | EXPANSION                                    |
+| Overall DX           |  7/10  |  3/10  |  +4 ↑  |
++====================================================================+
+| DX PRINCIPLE COVERAGE                                               |
+| Zero Friction      | gap: two permissions and a source build        |
+| Learn by Doing     | covered: the demo window                       |
+| Fight Uncertainty  | covered: error contract, doctor, panic path    |
+| Opinionated + Escape Hatches | covered: key takeover with overrides |
+| Code in Context    | covered: expected output in the quick start    |
+| Magical Moments    | covered                                        |
+| Agents Are Users   | covered: non-interactive CLI, --json, codes    |
++====================================================================+
+```
+
+"Prior" is the plan before this review, not an earlier review. Scores are for the plan. Community stays at 5 because no license is chosen and there is no channel. Getting Started stays at 7 because of the source build and the second permission.
+
+```
+DX IMPLEMENTATION CHECKLIST
+============================
+[ ] Time to first zoom under 5 minutes from a fresh clone
+[ ] Installation is one command (`make install`)
+[ ] First run produces a meaningful result (the card becomes the demo)
+[ ] Magical moment delivered via the permission card's demo window
+[ ] Every error meets the agent-ready contract and has a code and an anchor
+[ ] CLI names are guessable; every argument has a default where one makes sense
+[ ] README commands are copy-paste complete and show expected output
+[ ] "If a window goes missing" is the first troubleshooting entry
+[ ] Upgrade path documented; CHANGELOG maintained
+[ ] Works in CI without permissions (unit tests only)
+[ ] No telemetry, stated in the README
+[ ] Not applicable: TypeScript types, free tier, docs search
+[ ] Open: license, community channel
+```
+
+## Implementation Tasks (DX review)
+
+Synthesized from the review's findings. Each task comes from a finding above.
+
+- [ ] **T1 (P1, human: ~3h / CC: ~15min)** — build — `make install` golden path with a tool check and the expected output
+  - Surfaced by: Getting started — commands and prerequisites were unspecified
+  - Files: `Makefile`, `scripts/`
+  - Verify: fresh clone, `make install`, output matches the block above
+- [ ] **T2 (P1, human: ~1d / CC: ~30min)** — onboarding — permission card with deep links, a restart button, stale-grant detection, then the demo window
+  - Surfaced by: Magical moment; journey stages 3 and 6
+  - Files: `Sources/` (onboarding)
+  - Verify: with both permissions granted, Cmd-plus zooms the demo window
+- [ ] **T3 (P1, human: ~1d / CC: ~30min)** — CLI — `status`, `zoom`, `restore`, `doctor`, `quit` with `--json` and the exit codes above
+  - Surfaced by: Command-line interface (expansion)
+  - Files: `Sources/` (CLI, control channel)
+  - Verify: unit tests for parsing and output; `multi-scale doctor --json` parses
+- [ ] **T4 (P1, human: ~4h / CC: ~20min)** — errors — one table of codes used by the HUD, the CLI and `docs/errors.md`, with a test that every code has a fix line and an anchor
+  - Surfaced by: Error contract — every traced path lacked a fix
+  - Files: `Sources/` (errors), `docs/errors.md`, `Tests/`
+  - Verify: `swift test`
+- [ ] **T5 (P1, human: ~3h / CC: ~15min)** — recovery — the panic path three ways, and the README entry
+  - Surfaced by: The panic path
+  - Files: `Sources/`, `README.md`
+  - Verify: gate G5; `multi-scale restore` with the agent stopped
+- [ ] **T6 (P2, human: ~4h / CC: ~20min)** — docs — README with a clip, `docs/how-it-works.md`, `docs/troubleshooting.md`, `docs/gates.md`
+  - Surfaced by: Documentation
+  - Files: `README.md`, `docs/`
+  - Verify: every command in the README runs as written
+- [ ] **T7 (P2, human: ~1h / CC: ~5min)** — upgrade — `CHANGELOG.md`, version 0.1.0, schema numbers in the journal and settings
+  - Surfaced by: Upgrade path
+  - Files: `CHANGELOG.md`, `Sources/`
+  - Verify: unit test for a newer-schema journal
+- [ ] **T8 (P2, human: ~2h / CC: ~10min)** — community and CI — `CONTRIBUTING.md`, bug report template, GitHub Actions for build, lint and unit tests
+  - Surfaced by: Developer environment; Community
+  - Files: `CONTRIBUTING.md`, `.github/`
+  - Verify: the workflow is green on the pull request
+- [ ] **T9 (P2, human: ~1h / CC: ~5min)** — popover — a line naming who owns Cmd-plus in the frontmost app
+  - Surfaced by: Journey stage 4
+  - Files: `Sources/` (popover)
+  - Verify: with Safari frontmost the line says Safari keeps Cmd-plus
+- [ ] **T10 (P3, human: ~15min / CC: ~5min)** — measurement — stopwatch run from a fresh clone recorded in `docs/gates.md`
+  - Surfaced by: Measuring it
+  - Files: `docs/gates.md`
+  - Verify: the entry names the date, the machine and the time
 
 <!-- gstack:office-hours:concerns:start -->
 ## Reviewer Concerns
