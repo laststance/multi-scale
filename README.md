@@ -4,6 +4,12 @@ Press ⌘ + in a native Mac app and everything in its window gets larger and re-
 
 <!-- demo clip is added by the release process -->
 
+![A window at 125 percent: its text is larger and wraps earlier, and the HUD shows the app and its zoom](docs/assets/zoom-125.png)
+
+The window above is zoomed to 125%. Its frame on screen is the same as before; its content is larger and has re-wrapped. The menu bar item shows what ⌘ + does in the app in front, and every zoomed app:
+
+<img src="docs/assets/popover.png" alt="The menu bar popover: the app in front with a stepper, the zoomed apps, Restore all windows, Settings and Quit" width="368">
+
 multi-scale is a menu bar tool for macOS. It gives each native Mac app its own zoom, the way ⌘ +/− works in a browser or an Electron app. The zoom is remembered per app.
 
 ## Quick start
