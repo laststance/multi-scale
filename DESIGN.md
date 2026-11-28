@@ -54,16 +54,22 @@ Fixed sizes in points (`Tokens.Size`):
 | Token | Value | Use |
 |---|---|---|
 | `hud` | 230 × 56 | The HUD |
+| `hudMaxWidth` | 440 | The widest a one-line HUD grows |
+| `noticeMaxWidth` | 520 | The widest a notice gets; a notice with buttons is always this wide |
 | `popoverWidth` | 320 | The menu bar popover |
+| `popoverRow`, `popoverVisibleRows` | 36, 6 rows | One zoomed-app row in the popover, and how many show before the list scrolls |
+| `rowIcon`, `frontmostIcon` | 20, 32 | The icon of a row in the popover and the Settings table, and of the popover's frontmost row |
 | `setupWindow` | 520 × 340 | The setup window, not resizable |
 | `stepDot` | 6 | Each of the HUD's five step dots |
 | `stepDotCurrentScale` | 4/3 | The current step dot is drawn at 8 points: size as well as colour, for the Graphite accent |
 | `hudIcon` | 32 | The app icon in the HUD |
 | `stepperHeight` | 28 | The three-segment stepper |
+| `stepperSegment` | 24 | The width of the stepper's minus and plus segments |
 | `hudOffsetFromWindowTop` | 24 | The HUD sits this far below the zoomed window's top edge |
 | `refusalNudge` | 4 | How far the still moves when a zoom is refused |
 | `stepperValue` | 40 | The least width of the stepper's percentage, so the buttons do not move between 100% and 110% |
-| `permissionGlyph` | 22 | The symbol inside a permission row's 28-point icon |
+| `permissionIcon`, `permissionGlyph` | 28, 22 | A permission row's icon in the setup window, and the symbol inside it |
+| `keycap` | 44 | One keycap of the demo instruction |
 | `demoRow`, `demoRowGlyph` | 32, 16 | One row of the demo's sample list, and its symbol |
 | `noticeIcon` | 18 | The symbol that leads a notice |
 | `controlHeight` | 22 | The height of a regular system button, for the one button the tool draws itself |

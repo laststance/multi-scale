@@ -189,7 +189,7 @@ tccutil reset ScreenCapture io.laststance.multi-scale
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). `make` lists the targets. The interface's design tokens are in [DESIGN.md](DESIGN.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). `make` lists the targets. The interface's design tokens are in [DESIGN.md](DESIGN.md). Report a security problem privately, as [SECURITY.md](SECURITY.md) says.
 
 ## License
 

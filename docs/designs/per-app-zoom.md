@@ -3179,10 +3179,10 @@ Written during the build on 2026-11-29. It says where the build had to depart fr
 
 ### What exists
 
-- `MultiScaleCore`: the engine, the fit rule, the journal and the restore planner, the shortcut policy, the pointer bridge logic, the keeper and control protocols, the command line, the error contract. 141 unit tests.
+- `MultiScaleCore`: the engine, the fit rule, the journal and the restore planner, the shortcut policy, the pointer bridge logic, the keeper and control protocols, the command line, the error contract. 206 unit tests.
 - `multi-scale-keeper`: holds the virtual displays, watches the agent's heartbeat, starts restore-only mode.
 - `multi-scale`: the agent (engine queue, control socket, presenter, event tap, HUD, menu bar item, setup and Settings windows), restore-only mode, the command line client, the gallery.
-- `multi-scale-fixture` and `multi-scale-gates`: the live gates `steps`, `keys`, `bridge`, `crash` and `demo`.
+- `multi-scale-fixture` and `multi-scale-gates`: the live gates `steps`, `keys`, `bridge`, `crash`, `hang` and `demo`.
 
 ### Corrections found while building
 
@@ -3225,7 +3225,7 @@ The first two are over budget. They are stated in the README and in `docs/gates.
 - G3 ran with a reduced script: clicks and typing on two zoomed apps at two levels, and crossings between them. A context menu, a real window overlapping a zoomed one, and a desktop switch are not in the script.
 - A posted click does not always bring an app forward as a real click does, so the gates bring the fixture forward themselves before they send keys. Whether a real click on a picture brings the app forward is part of G4.
 - G4 (feel) needs the owner. G5 for an installed bundle under its own grants is issue #11.
-- Idle CPU and idle frames while a zoomed window is still were not measured.
+- Idle CPU and idle frames while a zoomed window is still were measured in the virtual machine only, not on the first test machine; up to two unexplained frames in five seconds remain ([issue #22](https://github.com/laststance/multi-scale/issues/22), `docs/gates.md`).
 - Launch at login can only be switched on in an installed app.
 
 ### Changed by the design review of the built interface
