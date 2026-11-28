@@ -217,7 +217,8 @@ struct DemoContent: View {
       message
       sampleList
       Spacer(minLength: 0)
-      if state == .after {
+      // After the zoom, and after a failed one, "Done" is the way out.
+      if state != .before {
         HStack {
           Spacer()
           Button(Strings.Setup.done, action: actions.done)
@@ -231,8 +232,9 @@ struct DemoContent: View {
 
   /// "Press ⌘ +" with keycaps, or "That's it." after the first zoom.
   @ViewBuilder private var instruction: some View {
-    if state == .after {
-      Text(Strings.Setup.demoDone)
+    if state != .before {
+      // A failed zoom must not keep telling the user to press the key again.
+      Text(state == .after ? Strings.Setup.demoDone : Strings.Setup.demoFailedHeading)
         .font(.system(size: Tokens.TypeSize.demoInstruction, weight: .bold))
         .frame(height: Tokens.Size.keycap)
         .accessibilityAddTraits(.isHeader)
@@ -272,6 +274,10 @@ struct DemoContent: View {
         Text(Self.markdown(Strings.Setup.demoFailed(code: code)))
           .font(.system(size: Tokens.TypeSize.body))
           .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: Tokens.Space.xs)
+        Button(Strings.Setup.copy) { actions.copyCommand(Strings.Setup.doctorCommand) }
+          .controlSize(.small)
+          .accessibilityLabel(Strings.Setup.copyDoctorLabel)
       }
     }
   }
@@ -291,10 +297,6 @@ struct DemoContent: View {
             .accessibilityHidden(true)
           Text(title).font(.system(size: Tokens.TypeSize.body))
           Spacer()
-          Image(systemName: "chevron.right")
-            .font(.system(size: Tokens.TypeSize.secondary, weight: .semibold))
-            .foregroundStyle(.tertiary)
-            .accessibilityHidden(true)
         }
         .padding(.horizontal, Tokens.Space.s)
         .frame(height: 32)

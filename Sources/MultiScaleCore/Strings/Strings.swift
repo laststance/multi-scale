@@ -137,7 +137,10 @@ public enum Strings {
       "Works in any app. Apps with their own \(Keys.zoomIn) keep it. Use \(Keys.alwaysZoomIn) there."
     public static let demoSoftness = "Zoomed text is slightly soft, like the display's Larger Text setting."
     public static let done = "Done"
-    public static func demoFailed(code: String) -> String { "Zoom failed here (\(code)). Run `multi-scale doctor`." }
+    public static let demoFailedHeading = "Zoom failed here"
+    public static func demoFailed(code: String) -> String { "Error \(code). Run `\(doctorCommand)` to see why." }
+    public static let doctorCommand = "multi-scale doctor"
+    public static let copyDoctorLabel = "Copy the doctor command"
   }
 
   // MARK: Settings
