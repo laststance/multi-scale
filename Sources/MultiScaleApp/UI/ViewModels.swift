@@ -101,7 +101,8 @@ struct FrontmostRow: Equatable {
   var icon: NSImage?
   var percent: Int
   /// The second line, from `Strings.Popover`, for example
-  /// "Safari keeps ⌘ +. ⌃ ⌘ + zooms it."
+  /// "Safari keeps ⌘ +. ⌃ ⌘ + zooms it.". Empty while a permission is
+  /// missing: no key zooms then, and the popover's first line says why.
   var detail: String
   /// "Take ⌘ + here" or "Give ⌘ + back", or `nil` when the key owner cannot
   /// be changed (for example in full screen).

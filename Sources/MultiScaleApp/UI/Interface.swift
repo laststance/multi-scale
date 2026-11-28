@@ -575,7 +575,10 @@ final class Interface {
       let atLargest = percent >= ZoomSteps.maximum || (zoom.map { $0.appliedPercent < $0.requestedStep } ?? false)
       if !takes { startKey = Strings.Keys.alwaysZoomIn }
       let detail: String
-      if fullScreen {
+      if paused {
+        // No key zooms now. The line that leads the popover says why.
+        detail = ""
+      } else if fullScreen {
         detail = Strings.Popover.appInFullScreen(app.name)
       } else if takes {
         detail = Strings.Popover.toolTakesKey(app.name)
@@ -584,8 +587,8 @@ final class Interface {
       }
       frontmost = FrontmostRow(
         target: AppRef(id: app.bundleID, pid: app.pid), name: app.name, icon: Self.icon(of: app.pid), percent: percent, detail: detail,
-        // In full screen the keys do nothing, so there is no owner to switch.
-        ownerActionTitle: fullScreen ? nil : (takes ? Strings.Popover.giveKeyBack : Strings.Popover.takeKeyHere),
+        // In full screen, and while zoom is paused, the keys do nothing, so there is no owner to switch.
+        ownerActionTitle: fullScreen || paused ? nil : (takes ? Strings.Popover.giveKeyBack : Strings.Popover.takeKeyHere),
         canZoomIn: !atLargest && !fullScreen && !paused, canZoomOut: percent > ZoomSteps.base && !paused,
         zoomInHelp: fullScreen ? Strings.HUD.fullScreen(app.name) : (atLargest ? Strings.Popover.largestTooltip(app.name) : nil),
         canReset: zoom != nil,

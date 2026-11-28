@@ -273,7 +273,7 @@ One job: confirm the app and its scale. Nothing lives only here.
 ```
 
 - **One row per app.** When the app in front is zoomed, its row at the top carries "Reset" and the app is not listed again; the list below is then headed "Other zoomed apps", and it is left out when no other app is zoomed. "Nothing is zoomed" shows only when that is true of the app in front as well.
-- **A problem leads the popover:** "Accessibility is off. Zoom is paused." or "Screen Recording is off. Zoom is paused.", each with "Fix…", which opens the setup window and the pane of that permission in one click; or "A window is still away from its place." with "Restore". While a permission is missing every stepper is off and the empty state says "Zoom starts again once the permission is on." instead of naming a key.
+- **A problem leads the popover:** "Accessibility is off. Zoom is paused." or "Screen Recording is off. Zoom is paused.", each with "Fix…", which opens the setup window and the pane of that permission in one click; or "A window is still away from its place." with "Restore". While a permission is missing every stepper is off, the row of the app in front shows its name and nothing about the keys, and the empty state says "Zoom starts again once the permission is on." instead of naming a key.
 - **Full screen:** the row says so, its stepper is off, and there is no owner switch: the keys do nothing there.
 - **"Reading Safari's menus"** shows only while they are being read; an open popover follows the result.
 - **VoiceOver** reads each action with its target: "Take ⌘ + for Safari", "Give ⌘ + back to Safari", "Fix Screen Recording", "Reset Homebrew".

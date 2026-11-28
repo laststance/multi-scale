@@ -54,7 +54,8 @@ struct PopoverView: View {
   /// The frontmost app: name, stepper, what the keys do, and the owner switch.
   @ViewBuilder private var frontmostSection: some View {
     if let row = model.frontmost {
-      HStack(alignment: .top, spacing: Tokens.Space.s) {
+      // With nothing under the name, the icon sits beside it, not above it.
+      HStack(alignment: row.detail.isEmpty && row.ownerActionTitle == nil ? .center : .top, spacing: Tokens.Space.s) {
         AppIcon(icon: row.icon, size: Tokens.Size.frontmostIcon)
         VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
           HStack(spacing: Tokens.Space.xs) {
@@ -71,10 +72,14 @@ struct PopoverView: View {
                 .accessibilityLabel(Strings.Popover.resetLabel(row.name))
             }
           }
-          Text(row.detail)
-            .font(.system(size: Tokens.TypeSize.secondary))
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+          // While zoom is paused there is nothing true to say about the keys:
+          // the line above the row says why.
+          if !row.detail.isEmpty {
+            Text(row.detail)
+              .font(.system(size: Tokens.TypeSize.secondary))
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
           if let title = row.ownerActionTitle {
             Button(title) { actions.toggleKeyOwner(row.target) }
               .buttonStyle(.link)

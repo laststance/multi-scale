@@ -260,6 +260,8 @@ enum GalleryShots {
     // While a permission is missing no stepper works.
     var pausedFront = finderFront
     pausedFront.canZoomIn = false
+    pausedFront.detail = ""
+    pausedFront.ownerActionTitle = nil
     let homebrewFront = FrontmostRow(
       target: homebrew, name: "Homebrew", icon: icon(homebrew.id), percent: 148, detail: Strings.Popover.toolTakesKey("Homebrew"),
       ownerActionTitle: Strings.Popover.giveKeyBack, canZoomIn: false, canZoomOut: true, zoomInHelp: Strings.Popover.largestTooltip("Homebrew"),
