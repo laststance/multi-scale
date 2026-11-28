@@ -132,6 +132,15 @@ final class AgentRuntime {
       // Displays that hold no window any more are of no use to anyone.
       if engine.currentJournal.outstanding.isEmpty { _ = try? keeper.request(.removeAllDisplays) }
     }
+    // The zoom is remembered across restarts of the tool as well as of the
+    // apps. An app that was running all along sends no launch event, so its
+    // remembered zoom is applied here, once what an earlier run left behind
+    // is dealt with. With a window still away, or a record that could not be
+    // read, nothing new is zoomed.
+    engineQueue.async { [self] in
+      guard engine.startupFailure == nil, engine.currentJournal.outstanding.isEmpty else { return }
+      report(engine.reapplyRemembered())
+    }
   }
 
   /// Restores every window and ends the process.
@@ -158,12 +167,14 @@ final class AgentRuntime {
     return true
   }
 
-  /// Says goodbye to the keeper and ends the process.
+  /// Says goodbye to the keeper and ends the process. Runs on the engine's queue.
   private func finishQuit(after outcome: RestoreReport, code: Int32) -> Never {
     Log.info("quitting; restored \(outcome.restored) of \(outcome.total) windows")
     // Only a complete restore is a clean end. Otherwise the keeper keeps the
-    // displays and starts restore-only mode, which tries again.
-    if outcome.isComplete {
+    // displays and starts restore-only mode, which tries again. The journal
+    // as it is now decides, not only the restore's report: the displays go
+    // with whatever is on them.
+    if outcome.isComplete, engine.currentJournal.outstanding.isEmpty {
       displays.removeAllSlots()
       _ = try? keeper.request(.goodbye)
     }

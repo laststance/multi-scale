@@ -196,10 +196,20 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     // which a still window should not cause.
     lock.lock()
     let unchanged = excluded == leftOut
-    leftOut = excluded
     lock.unlock()
     if unchanged { return }
-    stream.updateContentFilter(filter) { _ in }
+    stream.updateContentFilter(filter) { [weak self] error in
+      guard let self else { return }
+      // Only a list the capture took counts as given to it. After a refusal
+      // the old list is still in force, and the next round tries again.
+      if let error {
+        Log.error("the capture of the \(self.key.percent)% level did not take its new list of windows: \(error.localizedDescription)")
+        return
+      }
+      self.lock.lock()
+      self.leftOut = excluded
+      self.lock.unlock()
+    }
   }
 
   /// Stops the capture. The overlay stays until ``close()``.

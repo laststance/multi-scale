@@ -594,6 +594,28 @@ struct EngineZoomTests {
     #expect(World.failure(reply)?.code == .screenRecordingNotGranted)
     #expect(world.windows.moves.isEmpty)
   }
+
+  @Test("The agent is on watch from before the first window of its first zoom moves, and until every window is back")
+  func theWatchStartsBeforeTheFirstMove() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    var awayAtTheFirstMove: Bool?
+    world.windows.beforeMove = { if awayAtTheFirstMove == nil { awayAtTheFirstMove = engine.snapshot.hasWindowsAway } }
+
+    // Act
+    let beforeTheZoom = engine.snapshot.hasWindowsAway
+    _ = engine.apply(.frontmost, .percent(125))
+    let whileZoomed = engine.snapshot.hasWindowsAway
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: an agent that hangs in the middle of its first step must be ended and restored after too.
+    #expect(beforeTheZoom == false)
+    #expect(awayAtTheFirstMove == true)
+    #expect(whileZoomed == true)
+    #expect(engine.snapshot.hasWindowsAway == false)
+  }
 }
 
 @Suite("Resetting and restoring")
@@ -849,5 +871,223 @@ struct EngineRestoreTests {
     #expect(twoOff == false)
     #expect(rounded == true)
     #expect(offEveryDisplay == false)
+  }
+
+  @Test("A zoomed window that can only be found by its title stays on record as owed, because it cannot be moved without its number")
+  func aWindowWithoutANumberIsOwedNotForgotten() {
+    // Arrange: the window is where the zoom put it, but its number can no longer be read.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = [WindowInfo(id: 0, pid: 100, title: "Main", frame: CGRect(x: 10176, y: 2184, width: 720, height: 505))]
+    world.windows.elsewhere = [11]
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: it is still away, and the report says so instead of "every window is back".
+    #expect(report == RestoreReport(restored: 0, missing: [RestoreReport.Missing(appName: "Homebrew", bundleID: "sh.brew.app", title: "Main")]))
+    #expect(world.journal.journal.entries.map(\.state) == [.unresolved])
+    #expect(world.displays.removed == [])
+  }
+
+  @Test("A window on a display that was moved in the arrangement goes back to the same place on that display")
+  func aDisplayThatMovedTakesItsWindowsAlong() {
+    // Arrange: the second display stood right of the built-in one when the
+    // window was zoomed, and stands left of it now. Its UUID is the same.
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Main",
+      realFrame: CGRect(x: 2000, y: 100, width: 900, height: 632), realDisplayID: 2, realDisplayUUID: "DISPLAY-2",
+      relativeFrame: CGRect(x: 272, y: 75, width: 900, height: 632), percent: 125,
+      zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), stateSince: Date(timeIntervalSince1970: 0),
+      realDisplayBounds: CGRect(x: 1728, y: 0, width: 1920, height: 1080))
+    let moved = RealDisplay(
+      id: 2, uuid: "DISPLAY-2", bounds: CGRect(x: -1920, y: 0, width: 1920, height: 1080),
+      usable: CGRect(x: -1920, y: 25, width: 1920, height: 1055))
+
+    // Act
+    let goal = RestorePlanner.target(
+      for: entry, currentFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), geometry: nil, displays: [testDisplay, moved])
+
+    // Assert: 272 points from the display's left edge, as before; the old frame would be on the built-in display.
+    #expect(goal.frame == CGRect(x: -1648, y: 100, width: 900, height: 632))
+    #expect(goal.exact == false)
+  }
+
+  @Test("A window on a display that is smaller now is pulled onto it, and a display that is as it was gives the exact frame back")
+  func aDisplayInAnotherModeKeepsItsWindowsOnScreen() {
+    // Arrange: the window sat near the right edge of a display that was 1920 points wide.
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Main",
+      realFrame: CGRect(x: 900, y: 100, width: 900, height: 632), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+      relativeFrame: CGRect(x: 900, y: 75, width: 900, height: 632), percent: 125,
+      zoomedFrame: CGRect(x: 10720, y: 2084, width: 720, height: 505), stateSince: Date(timeIntervalSince1970: 0),
+      realDisplayBounds: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+    let smaller = RealDisplay(
+      id: 1, uuid: "DISPLAY-1", bounds: CGRect(x: 0, y: 0, width: 1280, height: 800), usable: CGRect(x: 0, y: 25, width: 1280, height: 775))
+    let asItWas = RealDisplay(
+      id: 1, uuid: "DISPLAY-1", bounds: CGRect(x: 0, y: 0, width: 1920, height: 1080), usable: CGRect(x: 0, y: 25, width: 1920, height: 1055))
+    let zoomed = CGRect(x: 10720, y: 2084, width: 720, height: 505)
+
+    // Act
+    let pulled = RestorePlanner.target(for: entry, currentFrame: zoomed, geometry: nil, displays: [smaller])
+    let exact = RestorePlanner.target(for: entry, currentFrame: zoomed, geometry: nil, displays: [asItWas])
+
+    // Assert
+    #expect(pulled.frame == CGRect(x: 380, y: 100, width: 900, height: 632))
+    #expect(pulled.exact == false)
+    #expect(exact.frame == CGRect(x: 900, y: 100, width: 900, height: 632))
+    #expect(exact.exact == true)
+  }
+
+  @Test("After a reset that leaves one window behind, the window that came back is not zoomed again at the next check")
+  func aPartialResetIsNotUndoneByTheNextCheck() {
+    // Arrange: two windows at 125%; the second one will not move back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, title: "Settings", frame: CGRect(x: 300, y: 300, width: 600, height: 400))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.stuckWindows = [12]
+
+    // Act
+    let reply = engine.apply(.frontmost, .reset)
+    _ = engine.handle(.tick)
+
+    // Assert: the app is at 100% again; only the window that is stuck is still owed.
+    #expect(World.failure(reply)?.code == .partialRestore)
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+    #expect(engine.snapshot.apps.isEmpty)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [12])
+    #expect(world.journal.journal.entries.map(\.state) == [.unresolved])
+    #expect(world.settings.settings.apps["sh.brew.app"] == nil)
+  }
+
+  @Test("After Restore all, an app that was zoomed while it had no window opens its next window unzoomed")
+  func restoreAllAlsoEndsTheZoomOfAnAppWithoutWindows() {
+    // Arrange: Homebrew is zoomed to 125% while it has no window.
+    let world = World()
+    world.apps.running = [homebrew]
+    world.apps.front = homebrew
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+
+    // Act
+    _ = engine.restoreAll(reason: .userRequest)
+    world.launch(homebrew, window: 12, frame: fixtureFrame)
+    _ = engine.handle(.windowsChanged(pid: 100))
+
+    // Assert
+    #expect(engine.snapshot.apps.isEmpty)
+    #expect(world.windows.frame(of: 12) == fixtureFrame)
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
+  @Test("Clicks are held on a zoomed window's picture while a reset moves the window back")
+  func clicksAreHeldDuringAReset() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    var heldAtTheMoveBack: [CGRect]?
+    world.windows.beforeMove = { if heldAtTheMoveBack == nil { heldAtTheMoveBack = engine.snapshot.covered } }
+
+    // Act
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the still lets a click through to whatever is under it.
+    #expect(heldAtTheMoveBack == [CGRect(x: 220, y: 226, width: 900, height: 631)])
+    #expect(engine.snapshot.covered == [])
+  }
+
+  @Test("After the restore of a quit, a zoom that was still waiting is refused and moves no window")
+  func nothingIsZoomedAfterTheQuitRestore() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    _ = engine.restoreAll(reason: .quit)
+
+    // Act: a key press that was queued behind the quit.
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert: the displays go a moment later, with whatever is on them.
+    #expect(World.failure(reply)?.code == .agentNotRunning)
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
+  @Test("After the restore of a quit, neither a launched app with a remembered zoom nor displays that settle zoom anything again")
+  func eventsAfterTheQuitRestoreChangeNothing() {
+    // Arrange: Homebrew's 125% is remembered.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    _ = engine.restoreAll(reason: .quit)
+
+    // Act: what can still wait in the queue behind the quit.
+    _ = engine.handle(.appLaunched(homebrew))
+    _ = engine.handle(.tick)
+    let notices = engine.handle(.displaysSettled)
+
+    // Assert
+    #expect(notices == [])
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+    #expect(engine.snapshot.apps.isEmpty)
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
+  @Test("A journal that could not be written after a reset is written at the next check, so a later start does not move the window again")
+  func aFailedJournalWriteIsRepeated() {
+    // Arrange: the disk is full for the one write that follows the reset.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.failNextSaves = 1
+
+    // Act
+    _ = engine.apply(.frontmost, .reset)
+    let onDiskAfterTheReset = world.journal.journal.entries.map(\.windowNumber)
+    let checkIsNeeded = engine.snapshot.needsPeriodicCheck
+    let notices = engine.handle(.tick)
+
+    // Assert: the entry that still said "away" is gone from the disk, and nobody had to be told.
+    #expect(onDiskAfterTheReset == [11])
+    #expect(checkIsNeeded == true)
+    #expect(notices == [])
+    #expect(world.journal.journal.entries.isEmpty)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
+  @Test("While the journal cannot be written, the user is told once and not at every check")
+  func aJournalThatStaysUnwrittenIsReportedOnce() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.failSaves = true
+    _ = engine.apply(.frontmost, .reset)
+
+    // Act
+    let first = engine.handle(.tick)
+    let second = engine.handle(.tick)
+
+    // Assert
+    #expect(
+      first == [
+        .failure(
+          MSFailure(
+            .unexpected, what: "the record of moved windows could not be written",
+            leftChanged: "your windows are where they should be; the record on disk is older, and is written again every two seconds",
+            fix: "free some disk space, or run `multi-scale doctor` to check the state folder; until then, quit multi-scale with its own Quit command"))
+      ])
+    #expect(second == [])
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
   }
 }

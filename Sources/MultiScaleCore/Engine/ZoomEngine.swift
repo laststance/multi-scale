@@ -50,10 +50,31 @@ public final class ZoomEngine {
   private var apps: [Int32: AppState] = [:]
   private var covered: [CGRect] = []
   private var revision: UInt64 = 0
-  /// Apps that were launched with a remembered zoom and have no window yet.
-  private var pendingRezoom: [Int32: (app: AppIdentity, since: Date)] = [:]
+  /// Apps that were launched a moment ago and have a remembered zoom, or
+  /// windows whose real size is owed to them.
+  private var pendingRezoom: [Int32: Relaunch] = [:]
   /// Set while displays change or the session is paused. No zoom is applied.
   private var paused = false
+  /// Set by the restore of a quit. The agent is on its way out: nothing is
+  /// zoomed any more and no event is acted on, whatever still waits in the
+  /// queue behind that restore.
+  private var closed = false
+  /// Whether the journal on disk is older than the one in memory, because a
+  /// write failed. It is written again at every periodic check.
+  private var journalUnsaved = false
+  /// Whether the user was told that the journal could not be written.
+  private var journalFailureTold = false
+
+  /// An app that was launched a moment ago.
+  ///
+  /// An app brings its windows back one after another, so the launch is
+  /// looked at again at every check until ``rezoomPatience`` has passed.
+  private struct Relaunch {
+    var app: AppIdentity
+    var since: Date
+    /// Whether the app's first window was seen and its remembered zoom applied.
+    var served = false
+  }
   /// Windows that could not follow their app's zoom, by window number.
   private var leftBehind: [WindowID: LeftBehind] = [:]
 
@@ -65,9 +86,10 @@ public final class ZoomEngine {
   private struct LeftBehind {
     var pid: Int32
     /// The app's zoom and the window's size at the try. Another zoom or
-    /// another size is a new question.
+    /// another size is a new question. No size means "whatever its size":
+    /// the window was taken out of the zoom on purpose.
     var percent: Int
-    var size: CGSize
+    var size: CGSize?
     /// `.distantFuture` for a window that is too large: only another size or
     /// another zoom can change that.
     var until: Date
@@ -142,6 +164,9 @@ public final class ZoomEngine {
   /// let reply = engine.apply(.frontmost, .zoomIn)
   /// ```
   public func apply(_ target: AppTarget, _ action: ZoomAction) -> Result<ZoomOutcome, MSFailure> {
+    // The agent is quitting, and the windows are back: a zoom that was still
+    // waiting behind the quit must not move one away again.
+    guard !closed else { return .failure(MSFailure(.agentNotRunning, what: Strings.Failures.agentQuitting)) }
     let app: AppIdentity
     switch resolve(target) {
     case .success(let resolved): app = resolved
@@ -196,13 +221,26 @@ public final class ZoomEngine {
     }
   }
 
-  /// Puts every window back from the journal.
+  /// Puts every window back from the journal. Afterwards no app is zoomed.
+  ///
+  /// A restore for ``RestoreReason/quit`` is the engine's last act: from
+  /// then on ``apply(_:_:)`` refuses and ``handle(_:)`` does nothing. The
+  /// agent removes the displays a moment after this restore, and a window
+  /// that an event moved onto one of them in between would go with it.
   ///
   /// - Parameter reason: Why. It decides the wording of the notice.
   /// - Returns: How many windows are back and which are not.
   @discardableResult
   public func restoreAll(reason: RestoreReason) -> RestoreReport {
+    if reason == .quit {
+      closed = true
+      pendingRezoom = [:]
+    }
     let report = restore(bringForward: false) { _ in true }
+    // Everything was asked back, so no app is zoomed any more: also not one
+    // that had no window to bring back, whose next window would be zoomed.
+    apps = [:]
+    leftBehind = [:]
     covered = []
     heldReveals = [:]
     ports.presentation.uncover()
@@ -224,7 +262,7 @@ public final class ZoomEngine {
   ///
   /// Called when the agent starts, and after displays or the session settled.
   public func reapplyRemembered() -> [EngineNotice] {
-    guard !paused else { return [] }
+    guard !paused, !closed else { return [] }
     var notices: [EngineNotice] = []
     for app in ports.apps.runningApps() where apps[app.pid] == nil {
       let step = settings.step(for: app.bundleID)
@@ -243,14 +281,21 @@ public final class ZoomEngine {
   ///
   /// - Returns: What the interface should show, if anything.
   public func handle(_ event: SystemEvent) -> [EngineNotice] {
+    // After the restore of a quit nothing is acted on any more.
+    guard !closed else { return [] }
     switch event {
     case .tick:
       var notices = expireClosingEntries()
+      notices += retryUnsavedJournal()
+      // Before any window is taken in: a window that just came back with its
+      // shrunken size must get its real size first.
+      correctRelaunchedApps()
       for pid in Array(apps.keys) { notices += reconcile(pid: pid) }
       notices += servePendingRezooms()
       return notices
 
     case .windowsChanged(let pid), .appActivated(let pid):
+      correctRelaunchedApps()
       return reconcile(pid: pid) + servePendingRezooms()
 
     case .desktopChanged:
@@ -260,7 +305,11 @@ public final class ZoomEngine {
       let remembered = settings.step(for: app.bundleID) > ZoomSteps.base
       let hasRecords = journal.entries.contains { $0.bundleID == app.bundleID && $0.state == .record }
       // The app has no window yet. Wait for one before touching it.
-      if remembered || hasRecords { pendingRezoom[app.pid] = (app, ports.clock.now) }
+      if remembered || hasRecords {
+        pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now)
+        // The periodic check has to run while the app's windows are awaited.
+        publish()
+      }
       return []
 
     case .appTerminated(let pid):
@@ -464,6 +513,7 @@ public final class ZoomEngine {
       journal.entries[index].realFrame = member.onScreen
       journal.entries[index].realDisplayID = member.display.id
       journal.entries[index].realDisplayUUID = member.display.uuid
+      journal.entries[index].realDisplayBounds = member.display.bounds
       journal.entries[index].relativeFrame = relative(member.onScreen, to: member.display)
     }
     apps[app.pid] = AppState(app: app, requestedStep: requested, appliedPercent: percent)
@@ -739,7 +789,7 @@ public final class ZoomEngine {
             title: member.info.title, realFrame: member.onScreen, realDisplayID: member.display.id,
             realDisplayUUID: member.display.uuid, relativeFrame: relative(member.onScreen, to: member.display),
             percent: member.pre.percent, zoomedFrame: member.pre.percent > ZoomSteps.base ? member.pre.frame : nil,
-            preStep: member.pre, state: .active, stateSince: now))
+            preStep: member.pre, state: .active, stateSince: now, realDisplayBounds: member.display.bounds))
       }
     }
     do {
@@ -765,15 +815,21 @@ public final class ZoomEngine {
       else { return nil }
       return CoverRequest(window: entry.windowNumber, onScreenFrame: record.geometry.toReal(zoomed))
     }
-    if !stills.isEmpty { try? ports.presentation.cover(stills) }
+    if !stills.isEmpty, (try? ports.presentation.cover(stills)) != nil {
+      // Clicks on a still are held back until its window is in place under
+      // it (decision R23): the still lets a click through to whatever is there.
+      covered = stills.map(\.onScreenFrame)
+      publish()
+    }
     let report = restore(bringForward: false) { $0.pid == app.pid }
     // The windows are in place under the stills, which now settle onto them.
     covered = []
     ports.presentation.settle()
-    if report.isComplete {
-      apps[app.pid] = nil
-      remember(app, step: ZoomSteps.base)
-    }
+    // The app is at 100% again, also when a window could not follow. That
+    // window stays in the journal as owed; it must not keep the app zoomed,
+    // or the next check would move the windows that came back away again.
+    apps[app.pid] = nil
+    remember(app, step: ZoomSteps.base)
     publish()
     guard report.isComplete else {
       return .failure(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(report), restore: report))
@@ -839,15 +895,23 @@ public final class ZoomEngine {
             markUnresolved(entry, at: now, in: &report)
           }
         } catch WindowPortError.windowGone {
-          removeEntry(entry)
+          // A window that was found by its title or its size has no number
+          // to move it by, so "gone" says nothing about it. As long as the
+          // window the entry names exists, it is still owed.
+          if window.id == 0, ports.windows.exists(window: entry.windowNumber) {
+            markUnresolved(entry, at: now, in: &report)
+          } else {
+            removeEntry(entry)
+          }
         } catch {
           markUnresolved(entry, at: now, in: &report)
         }
       }
-      // With no entry left the app is no longer zoomed.
-      if !journal.entries.contains(where: { $0.pid == pid && ($0.state == .active || $0.state == .unresolved) }) {
-        apps[pid] = nil
-      }
+      // An app is zoomed as long as one of its windows is. A window that
+      // could not be put back is owed, not zoomed: it does not keep its app
+      // zoomed, or the next check would take the windows that just came
+      // back for new ones and move them away again.
+      if !journal.entries.contains(where: { $0.pid == pid && $0.state == .active }) { apps[pid] = nil }
     }
     removeEmptyLevels()
     saveJournal()
@@ -924,6 +988,10 @@ public final class ZoomEngine {
       let back = try? ports.windows.setFrame(entry.realFrame, window: window.id, pid: pid)
       if let back, RestorePlanner.framesMatch(back, entry.realFrame) {
         removeEntry(entry)
+        // Zoom stays off for this window until its app's zoom changes.
+        // Without this note the next check would take it for a new window
+        // and zoom it again, two seconds after the user was told otherwise.
+        leftBehind[window.id] = LeftBehind(pid: pid, percent: state.appliedPercent, size: nil, until: .distantFuture)
       } else if let index = entryIndex(pid: pid, window: window.id) {
         // It did not leave full screen, or did not arrive: the entry, with
         // the real frame, stays for the next restore.
@@ -941,7 +1009,9 @@ public final class ZoomEngine {
       if let entry, entry.percent == state.appliedPercent, entry.state == .active { continue }
       if entry?.state == .unresolved { continue }
       // It could not follow a moment ago, and nothing about it has changed.
-      if let held = leftBehind[window.id], held.percent == state.appliedPercent, held.size == window.frame.size, now < held.until {
+      if let held = leftBehind[window.id], held.percent == state.appliedPercent, held.size == nil || held.size == window.frame.size,
+        now < held.until
+      {
         continue
       }
       if settle(window, app: state, displays: displays) {
@@ -970,7 +1040,17 @@ public final class ZoomEngine {
     // The app opened the window on its own level's display: only record it.
     if place.pre.percent == state.appliedPercent, levels[key] != nil {
       upsertEntry(window, app: state.app, place: place, percent: state.appliedPercent, zoomedFrame: window.frame, at: now)
-      refreshPicture(of: key)
+      guard refreshPicture(of: key) else {
+        // The level's picture cannot be shown. The window comes onto the
+        // real display, where it can be seen, and is tried again later. Its
+        // app stays zoomed: nobody asked for anything else.
+        _ = restore(bringForward: false) { $0.pid == window.pid && $0.windowNumber == window.id }
+        apps[window.pid] = state
+        leftBehind[window.id] = LeftBehind(
+          pid: window.pid, percent: state.appliedPercent, size: nil, until: now.addingTimeInterval(Self.followRetryPause))
+        publish()
+        return false
+      }
       return true
     }
 
@@ -1015,8 +1095,21 @@ public final class ZoomEngine {
       leave(window, behind: state, until: .distantFuture)
       return false
     }
+    // The entry as written ahead: what the window goes back to if its picture cannot be shown.
+    let ahead = entryIndex(pid: window.pid, window: window.id).map { journal.entries[$0] }
     upsertEntry(window, app: state.app, place: place, percent: state.appliedPercent, zoomedFrame: actual, at: now)
-    refreshPicture(of: key)
+    guard refreshPicture(of: key) else {
+      // No picture: a zoomed window nobody can see is worse than a window
+      // that is not zoomed. It goes back to where it was, and is tried again later.
+      if let ahead, let index = entryIndex(pid: window.pid, window: window.id) { journal.entries[index] = ahead }
+      unsettle(window, to: place.pre)
+      leave(window, behind: state, until: now.addingTimeInterval(Self.followRetryPause))
+      // A level that was made for this window alone is of no use now.
+      removeEmptyLevels()
+      saveJournal()
+      publish()
+      return false
+    }
     return true
   }
 
@@ -1064,10 +1157,13 @@ public final class ZoomEngine {
   }
 
   /// Tells the presenter that a level's windows changed.
-  private func refreshPicture(of key: LevelKey) {
+  ///
+  /// - Returns: Whether the level's picture is shown; `false` when its
+  ///   capture could not be started.
+  private func refreshPicture(of key: LevelKey) -> Bool {
     publish()
-    guard let level = snapshot.level(for: key) else { return }
-    try? ports.presentation.present(level: level, revealing: [])
+    guard let level = snapshot.level(for: key) else { return true }
+    return (try? ports.presentation.present(level: level, revealing: [])) != nil
   }
 
   private func upsertEntry(
@@ -1078,12 +1174,14 @@ public final class ZoomEngine {
       pid: app.pid, bundleID: app.bundleID, appName: app.name, windowNumber: window.id, title: window.title,
       realFrame: place.onScreen, realDisplayID: place.display.id, realDisplayUUID: place.display.uuid,
       relativeFrame: relative(place.onScreen, to: place.display), percent: percent, zoomedFrame: zoomedFrame,
-      preStep: preStep, state: .active, stateSince: now)
+      preStep: preStep, state: .active, stateSince: now, realDisplayBounds: place.display.bounds)
     if let index = entryIndex(pid: app.pid, window: window.id) {
       // Keep the frame the window had before it was first zoomed, when it did not move.
       if let known = journal.entries[index].zoomedFrame, RestorePlanner.framesMatch(known, window.frame) {
         entry.realFrame = journal.entries[index].realFrame
         entry.relativeFrame = journal.entries[index].relativeFrame
+        // That frame belongs to the display as it was when the frame was recorded.
+        entry.realDisplayBounds = journal.entries[index].realDisplayBounds
       }
       journal.entries[index] = entry
     } else {
@@ -1129,39 +1227,113 @@ public final class ZoomEngine {
     publish()
   }
 
-  /// Zooms launched apps once they have a window.
+  /// Zooms launched apps once they have a window, and ends the wait for
+  /// windows that did not come back.
+  ///
+  /// The corrections of ``correctRelaunchedApps()`` come first, in the same
+  /// reaction to an event: a window has its real size before it is zoomed.
   private func servePendingRezooms() -> [EngineNotice] {
     guard !paused else { return [] }
     var notices: [EngineNotice] = []
     let now = ports.clock.now
-    for (pid, pending) in pendingRezoom {
-      if now.timeIntervalSince(pending.since) > Self.rezoomPatience {
+    var changed = false
+    for (pid, relaunch) in pendingRezoom {
+      let owesSizes = hasRecords(of: relaunch.app)
+      if now.timeIntervalSince(relaunch.since) > Self.rezoomPatience {
+        // A window that is not back by now is not waited for: its record is spent.
+        if owesSizes {
+          journal.entries.removeAll { $0.bundleID == relaunch.app.bundleID && $0.state == .record }
+          saveJournal()
+        }
         pendingRezoom[pid] = nil
+        changed = true
+        continue
+      }
+      if relaunch.served {
+        // Zoomed already. Only the records of windows that are not back yet keep the app here.
+        if !owesSizes {
+          pendingRezoom[pid] = nil
+          changed = true
+        }
         continue
       }
       guard let windows = try? ports.windows.windows(of: pid), windows.contains(where: \.isZoomable) else { continue }
-      pendingRezoom[pid] = nil
-      correctAfterRelaunch(pending.app)
-      let step = settings.step(for: pending.app.bundleID)
+      if owesSizes { pendingRezoom[pid]?.served = true } else { pendingRezoom[pid] = nil }
+      changed = true
+      let step = settings.step(for: relaunch.app.bundleID)
       guard step > ZoomSteps.base else { continue }
-      if case .success(let outcome) = zoom(pending.app, to: step) { notices.append(.rezoomed(outcome)) }
+      if case .success(let outcome) = zoom(relaunch.app, to: step) { notices.append(.rezoomed(outcome)) }
     }
+    // The periodic check runs for as long as a launch is looked at.
+    if changed { publish() }
     return notices
   }
 
-  /// Gives a relaunched app's windows their real size back before it is
-  /// zoomed again, then drops the records (decisions R2 and R28).
+  /// Whether the journal holds records of windows an app left shrunken.
+  private func hasRecords(of app: AppIdentity) -> Bool {
+    journal.entries.contains { $0.bundleID == app.bundleID && $0.state == .record }
+  }
+
+  /// Gives the windows of apps that were launched a moment ago their real
+  /// size back (decision R28), before anything else looks at them.
+  ///
+  /// An app brings its windows back one after another. Each window is
+  /// corrected at the first check that sees it, and only its own record is
+  /// spent: the records of windows that are not back yet wait for them, until
+  /// the patience for the launch ends. A window that was taken in before its
+  /// correction would be zoomed from its shrunken size, and shrink once more
+  /// at every relaunch.
+  private func correctRelaunchedApps() {
+    guard !paused else { return }
+    for (pid, relaunch) in pendingRezoom where hasRecords(of: relaunch.app) {
+      // An app that does not answer keeps its records for the next check.
+      guard let windows = try? ports.windows.windows(of: pid) else { continue }
+      // Only the first look gives a place back: later, one window and one
+      // record can be what is left of a pair of look-alikes, and would only
+      // seem to belong together (decision R28).
+      correct(windows, of: relaunch.app, placing: !relaunch.served)
+    }
+  }
+
+  /// Gives a running app's windows their real size back before the app is
+  /// zoomed again, then drops its records (decisions R2 and R28).
+  ///
+  /// For an app that has been running for a while: every window it has is
+  /// there, so a record that matches none is spent. An app that was launched
+  /// a moment ago keeps the records of windows that are not back yet.
   private func correctAfterRelaunch(_ app: AppIdentity) {
+    guard hasRecords(of: app) else { return }
+    // An app that does not answer keeps its records for the next look.
+    guard let windows = try? ports.windows.windows(of: app.pid) else { return }
+    correct(windows, of: app, placing: true)
+    guard pendingRezoom[app.pid] == nil else { return }
+    journal.entries.removeAll { $0.bundleID == app.bundleID && $0.state == .record }
+    saveJournal()
+  }
+
+  /// Applies the corrections that match an app's windows, and spends the
+  /// records that were used.
+  ///
+  /// - Parameters:
+  ///   - windows: The app's windows now.
+  ///   - app: The relaunched app.
+  ///   - placing: Whether a window that matches exactly one record also gets
+  ///     its real place back.
+  private func correct(_ windows: [WindowInfo], of app: AppIdentity, placing: Bool) {
     let records = journal.entries.filter { $0.bundleID == app.bundleID && $0.state == .record }
-    guard !records.isEmpty else { return }
-    if let windows = try? ports.windows.windows(of: app.pid) {
-      for correction in RestorePlanner.relaunchCorrections(records: records, windows: windows.filter(\.isZoomable)) {
-        let origin = correction.origin ?? correction.window.frame.origin
-        _ = try? ports.windows.setFrame(CGRect(origin: origin, size: correction.size), window: correction.window.id, pid: app.pid)
+    // A window the tool tracks has its size from the tool, not from what the app saved.
+    let untracked = windows.filter { window in
+      window.isZoomable && !journal.entries.contains { $0.pid == window.pid && $0.windowNumber == window.id && $0.state != .record }
+    }
+    let corrections = RestorePlanner.relaunchCorrections(records: records, windows: untracked)
+    guard !corrections.isEmpty else { return }
+    for correction in corrections {
+      let origin = (placing ? correction.origin : nil) ?? correction.window.frame.origin
+      _ = try? ports.windows.setFrame(CGRect(origin: origin, size: correction.size), window: correction.window.id, pid: app.pid)
+      if let index = journal.entries.firstIndex(where: { $0.state == .record && $0 == correction.record }) {
+        journal.entries.remove(at: index)
       }
     }
-    // Applied or no longer matching: either way the records are spent.
-    journal.entries.removeAll { $0.bundleID == app.bundleID && $0.state == .record }
     saveJournal()
   }
 
@@ -1262,8 +1434,40 @@ public final class ZoomEngine {
     try? ports.settings.save(settings)
   }
 
+  /// Writes the journal. A write that fails is noted and tried again at the
+  /// next periodic check.
   private func saveJournal() {
-    try? ports.journal.save(journal)
+    do {
+      try ports.journal.save(journal)
+      journalUnsaved = false
+      journalFailureTold = false
+    } catch {
+      journalUnsaved = true
+    }
+  }
+
+  /// Writes the journal again after a write that failed, and tells the user
+  /// once while it keeps failing.
+  ///
+  /// A journal on disk that still lists a window that is back is not
+  /// harmless: the next start of the tool would "restore" that window to
+  /// where it was before the zoom, wherever the user has moved it since.
+  private func retryUnsavedJournal() -> [EngineNotice] {
+    guard journalUnsaved else { return [] }
+    saveJournal()
+    guard journalUnsaved else {
+      // Written: the periodic check is no longer needed for this.
+      publish()
+      return []
+    }
+    guard !journalFailureTold else { return [] }
+    journalFailureTold = true
+    return [
+      .failure(
+        MSFailure(
+          .unexpected, what: Strings.Failures.journalNotWritten, leftChanged: Strings.Failures.journalNotWrittenLeft,
+          fix: Strings.Failures.journalNotWrittenFix))
+    ]
   }
 
   private func outcome(_ app: AppIdentity, requested: Int, applied: Int, previous: Int) -> ZoomOutcome {
@@ -1346,9 +1550,11 @@ public final class ZoomEngine {
     let appSnapshots = apps.values
       .map { AppZoomSnapshot(app: $0.app, requestedStep: $0.requestedStep, appliedPercent: $0.appliedPercent) }
       .sorted { ($0.app.name, $0.app.pid) < ($1.app.name, $1.app.pid) }
+    let unresolved = journal.entries.contains { $0.state == .unresolved }
     snapshot = ZoomSnapshot(
-      revision: revision, levels: levelSnapshots, apps: appSnapshots, covered: covered,
-      hasUnresolvedWindows: journal.entries.contains { $0.state == .unresolved })
+      revision: revision, levels: levelSnapshots, apps: appSnapshots, covered: covered, hasUnresolvedWindows: unresolved,
+      hasWindowsAway: !journal.outstanding.isEmpty,
+      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || journalUnsaved)
     onSnapshot?(snapshot)
   }
 }

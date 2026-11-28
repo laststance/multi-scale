@@ -51,6 +51,8 @@ final class FakeWindows: WindowPort {
 
   func setFrame(_ frame: CGRect, window: WindowID, pid: Int32) throws -> CGRect {
     if silentPIDs.contains(pid) { throw WindowPortError.noAnswer }
+    // As on a real Mac: a window whose number could not be read cannot be moved by it.
+    if window == 0 { throw WindowPortError.windowGone }
     beforeMove?()
     guard let index = windowsByPID[pid]?.firstIndex(where: { $0.id == window }) else { throw WindowPortError.windowGone }
     let old = windowsByPID[pid]![index]
@@ -165,6 +167,8 @@ final class MemoryJournal: JournalStore {
   var journal = Journal()
   var saves = 0
   var failSaves = false
+  /// How many of the next saves fail; counted down. For a disk that is full for a moment.
+  var failNextSaves = 0
   var loadError: Error?
   /// Where a damaged journal was moved to, and how often that was asked for.
   var quarantinedTo: String?
@@ -180,6 +184,10 @@ final class MemoryJournal: JournalStore {
   }
   func save(_ journal: Journal) throws {
     if failSaves { throw CocoaError(.fileWriteNoPermission) }
+    if failNextSaves > 0 {
+      failNextSaves -= 1
+      throw CocoaError(.fileWriteOutOfSpace)
+    }
     self.journal = journal
     saves += 1
   }

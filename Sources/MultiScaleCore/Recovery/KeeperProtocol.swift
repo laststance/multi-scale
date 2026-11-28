@@ -249,6 +249,96 @@ public enum KeeperPolicy {
       return nil
     }
   }
+
+  /// Why an agent's hello is refused, or `nil` when it is taken.
+  ///
+  /// The keeper ends a silent agent with a signal to its process number. That
+  /// number must be the process that is really at the other end of the
+  /// connection, as the kernel reports it, and never one a message claims.
+  ///
+  /// - Parameters:
+  ///   - peer: The process on the connection, as the kernel knows it; `nil`
+  ///     when the kernel could not say.
+  ///   - claimed: The process number in the hello.
+  ///
+  /// ```swift
+  /// if let problem = KeeperPolicy.agentHelloProblem(peer: peer, claimed: pid) { return .failed(problem) }
+  /// ```
+  public static func agentHelloProblem(peer: Int32?, claimed: Int32) -> String? {
+    guard let peer, peer == claimed else { return "the process number \(claimed) is not the process on this connection" }
+    return nil
+  }
+
+  /// Why a request is refused on the connection it came on, or `nil` when
+  /// the connection may ask for it.
+  ///
+  /// Three kinds of request exist. A hello may come from any connection: it
+  /// is how a connection says who it is. The requests that change the watch
+  /// over the agent (arm, heartbeat, disarm, goodbye) count only on the
+  /// agent's own newest connection: on any other one they would switch off
+  /// the recovery of an agent that knows nothing about it, or keep a hung
+  /// agent looking alive. Everything else, the displays, needs a hello first.
+  ///
+  /// The other end is always a process of the same user (the socket checks
+  /// that), so this is no defence against that user. It keeps a confused or
+  /// outdated client from changing what it does not own.
+  ///
+  /// - Parameters:
+  ///   - request: The request.
+  ///   - peer: What the keeper knows about the connection.
+  ///   - agents: Which connection speaks for the agent now.
+  public static func refusal(of request: KeeperRequest, from peer: KeeperPeer, agents: AgentConnections) -> String? {
+    switch request {
+    case .hello:
+      return nil
+    case .arm, .heartbeat, .disarm, .goodbye:
+      return agents.isCurrent(peer.agentConnection) ? nil : "only the agent's own connection can change the watch over the agent"
+    default:
+      return peer.greeted ? nil : "this connection has not said hello"
+    }
+  }
+}
+
+/// What the keeper knows about one connection.
+public struct KeeperPeer: Equatable, Sendable {
+  /// Whether the other end said who it is.
+  public var greeted = false
+  /// Which of the agent's connections this is; `nil` for any other connection.
+  public var agentConnection: Int?
+
+  public init(greeted: Bool = false, agentConnection: Int? = nil) {
+    self.greeted = greeted
+    self.agentConnection = agentConnection
+  }
+}
+
+/// Which connection speaks for the agent, on the keeper's side.
+///
+/// An agent that lost its connection opens a new one. The end of the old one
+/// must then change nothing, and nothing that still arrives on it may count:
+/// only the newest connection is the agent.
+public struct AgentConnections: Equatable, Sendable {
+  /// The number of the agent's newest connection; 0 before the first.
+  public private(set) var newest = 0
+
+  public init() {}
+
+  /// Counts a connection an agent said hello on.
+  ///
+  /// - Returns: The number that connection has from now on.
+  public mutating func register() -> Int {
+    newest += 1
+    return newest
+  }
+
+  /// Whether a connection is the one the agent talks on now.
+  ///
+  /// - Parameter connection: The connection's number; `nil` for a connection
+  ///   no agent said hello on.
+  public func isCurrent(_ connection: Int?) -> Bool {
+    guard let connection else { return false }
+    return connection == newest
+  }
 }
 
 /// The private classes of macOS behind the virtual displays.

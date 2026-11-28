@@ -67,11 +67,18 @@ public struct JournalEntry: Equatable, Codable, Sendable {
   public var state: EntryState
   /// When `state` last changed.
   public var stateSince: Date
+  /// The bounds of the real display, in global coordinates, when `realFrame`
+  /// was recorded. A display keeps its UUID when it is moved in the
+  /// arrangement or changes its mode; these bounds tell that it did, and by
+  /// how much the frame has to move with it. `nil` in a journal written
+  /// before this field existed.
+  public var realDisplayBounds: CGRect?
 
   public init(
     pid: Int32, bundleID: String, appName: String, windowNumber: WindowID, title: String, realFrame: CGRect,
     realDisplayID: UInt32, realDisplayUUID: String, relativeFrame: CGRect, percent: Int = ZoomSteps.base,
-    zoomedFrame: CGRect? = nil, preStep: Placement? = nil, state: EntryState = .active, stateSince: Date
+    zoomedFrame: CGRect? = nil, preStep: Placement? = nil, state: EntryState = .active, stateSince: Date,
+    realDisplayBounds: CGRect? = nil
   ) {
     self.pid = pid
     self.bundleID = bundleID
@@ -87,11 +94,12 @@ public struct JournalEntry: Equatable, Codable, Sendable {
     self.preStep = preStep
     self.state = state
     self.stateSince = stateSince
+    self.realDisplayBounds = realDisplayBounds
   }
 
   private enum CodingKeys: String, CodingKey {
     case pid, bundleID, appName, windowNumber, title, realFrame, realDisplayID, realDisplayUUID, relativeFrame
-    case percent, zoomedFrame, preStep, state, stateSince
+    case percent, zoomedFrame, preStep, state, stateSince, realDisplayBounds
   }
 
   /// Decodes an entry written by this or a later version.
@@ -114,6 +122,7 @@ public struct JournalEntry: Equatable, Codable, Sendable {
     preStep = try values.decodeIfPresent(Placement.self, forKey: .preStep)
     state = try values.decodeIfPresent(EntryState.self, forKey: .state) ?? .active
     stateSince = try values.decodeIfPresent(Date.self, forKey: .stateSince) ?? Date(timeIntervalSince1970: 0)
+    realDisplayBounds = try values.decodeIfPresent(CGRect.self, forKey: .realDisplayBounds)
   }
 }
 

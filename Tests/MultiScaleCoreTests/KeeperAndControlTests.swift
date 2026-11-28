@@ -160,6 +160,86 @@ struct KeeperProtocolTests {
     #expect(decoded == request)
     #expect(!line.contains(0x0A))
   }
+
+  @Test("The keeper refuses an agent whose claimed process number is not the process on its connection")
+  func theKeeperRefusesAClaimedNumberThatIsNotThePeer() {
+    // Arrange: the kernel says process 5555 is on the connection, or cannot say.
+    let claimed: Int32 = 4242
+
+    // Act
+    let another = KeeperPolicy.agentHelloProblem(peer: 5555, claimed: claimed)
+    let unknown = KeeperPolicy.agentHelloProblem(peer: nil, claimed: claimed)
+    let itself = KeeperPolicy.agentHelloProblem(peer: 4242, claimed: claimed)
+
+    // Assert: the watchdog would otherwise end a process a message chose.
+    #expect(another == "the process number 4242 is not the process on this connection")
+    #expect(unknown == "the process number 4242 is not the process on this connection")
+    #expect(itself == nil)
+  }
+
+  @Test("The end of an agent's older connection changes nothing once the agent has connected again")
+  func anOlderConnectionOfTheAgentNoLongerCounts() {
+    // Arrange: the agent lost its connection and opened a second one.
+    var agents = AgentConnections()
+    let first = agents.register()
+    let second = agents.register()
+
+    // Act
+    let olderIsTheAgent = agents.isCurrent(first)
+    let newestIsTheAgent = agents.isCurrent(second)
+    let strangerIsTheAgent = agents.isCurrent(nil)
+
+    // Assert: only the end of the newest one starts restore-only mode.
+    #expect(first == 1)
+    #expect(second == 2)
+    #expect(olderIsTheAgent == false)
+    #expect(newestIsTheAgent == true)
+    #expect(strangerIsTheAgent == false)
+  }
+
+  @Test("Only the agent's own connection can switch the watch over the agent on or off")
+  func theWatchListensToTheAgentOnly() {
+    // Arrange: the agent on its second connection, its first connection, and restore-only mode.
+    var agents = AgentConnections()
+    _ = agents.register()
+    _ = agents.register()
+    let agent = KeeperPeer(greeted: true, agentConnection: 2)
+    let olderConnection = KeeperPeer(greeted: true, agentConnection: 1)
+    let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
+    let watchRequests: [KeeperRequest] = [.arm, .heartbeat, .disarm, .goodbye]
+
+    // Act
+    let fromTheAgent = watchRequests.map { KeeperPolicy.refusal(of: $0, from: agent, agents: agents) }
+    let fromItsOlderConnection = watchRequests.map { KeeperPolicy.refusal(of: $0, from: olderConnection, agents: agents) }
+    let fromRestoreOnly = watchRequests.map { KeeperPolicy.refusal(of: $0, from: restoreOnly, agents: agents) }
+
+    // Assert: a goodbye from anybody else would make the agent's crash look like a clean end.
+    let refusal = "only the agent's own connection can change the watch over the agent"
+    #expect(fromTheAgent == [nil, nil, nil, nil])
+    #expect(fromItsOlderConnection == [refusal, refusal, refusal, refusal])
+    #expect(fromRestoreOnly == [refusal, refusal, refusal, refusal])
+  }
+
+  @Test("A connection that has not said hello gets no display, and a hello is always heard")
+  func aConnectionMustSayHelloFirst() {
+    // Arrange
+    let agents = AgentConnections()
+    let stranger = KeeperPeer()
+    let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
+    let hello = KeeperRequest.hello(role: .restore, pid: 4242, restore: nil)
+
+    // Act
+    let removeAsStranger = KeeperPolicy.refusal(of: .removeAllDisplays, from: stranger, agents: agents)
+    let listAsStranger = KeeperPolicy.refusal(of: .listDisplays, from: stranger, agents: agents)
+    let helloAsStranger = KeeperPolicy.refusal(of: hello, from: stranger, agents: agents)
+    let removeAfterHello = KeeperPolicy.refusal(of: .removeAllDisplays, from: restoreOnly, agents: agents)
+
+    // Assert
+    #expect(removeAsStranger == "this connection has not said hello")
+    #expect(listAsStranger == "this connection has not said hello")
+    #expect(helloAsStranger == nil)
+    #expect(removeAfterHello == nil)
+  }
 }
 
 @Suite("Command line")
@@ -916,5 +996,69 @@ struct FilesAndSocketsTests {
     #expect(
       PrivateDisplayAPI.problem(missing: missing)
         == "this macOS has no virtual display API (missing: CGVirtualDisplayDescriptor, CGVirtualDisplaySettings)")
+  }
+
+  @Test("A sender that hands over its request a byte at a time is cut off after the time for the whole request")
+  func aTricklingSenderIsCutOff() throws {
+    // Arrange: a byte every 50 ms, and never the line break that ends a request.
+    var pair: [Int32] = [0, 0]
+    #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    let reader = pair[0]
+    let sender = pair[1]
+    defer { close(reader) }
+    let trickle = Thread {
+      var byte = UInt8(ascii: "x")
+      for _ in 0..<40 {
+        if write(sender, &byte, 1) != 1 { break }
+        usleep(50_000)
+      }
+      close(sender)
+    }
+    trickle.start()
+    let started = ProcessInfo.processInfo.systemUptime
+
+    // Act / Assert: without the limit the read would end only when the sender closes, after two seconds.
+    #expect(throws: SocketError.timedOut) { try UnixSocket.readLine(from: reader, within: 0.3) }
+    #expect(ProcessInfo.processInfo.systemUptime - started < 1)
+  }
+
+  @Test("A full log that another process is setting aside right now is not set aside a second time")
+  func aLogIsSetAsideByOneProcessOnly() throws {
+    // Arrange: the log is over its limit of 16 bytes, and "another process" holds the lock of the one that sets it aside.
+    let url = temporaryFolder().appendingPathComponent("agent.log")
+    LogFile.append("first line, long enough\n", to: url, sizeLimit: 16)
+    let other = open(url.path, O_RDONLY)
+    #expect(flock(other, LOCK_EX | LOCK_NB) == 0)
+
+    // Act: this writer finds the log full too.
+    LogFile.append("second line\n", to: url, sizeLimit: 16)
+    let asideWhileLocked = FileManager.default.fileExists(atPath: url.path + ".1")
+    close(other)
+    LogFile.append("third line\n", to: url, sizeLimit: 16)
+
+    // Assert: a second rename would have put a nearly empty log over the full one.
+    #expect(asideWhileLocked == false)
+    #expect(try String(contentsOf: URL(fileURLWithPath: url.path + ".1"), encoding: .utf8) == "first line, long enough\nsecond line\n")
+    #expect(try String(contentsOf: url, encoding: .utf8) == "third line\n")
+  }
+
+  @Test("The journal keeps where a window's display was, and a journal from before that was recorded still loads")
+  func theDisplaysBoundsTravelWithTheEntry() throws {
+    // Arrange
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Main",
+      realFrame: CGRect(x: 2000, y: 100, width: 900, height: 632), realDisplayID: 2, realDisplayUUID: "DISPLAY-2",
+      relativeFrame: CGRect(x: 272, y: 75, width: 900, height: 632), stateSince: Date(timeIntervalSince1970: 0),
+      realDisplayBounds: CGRect(x: 1728, y: 0, width: 1920, height: 1080))
+    let older = #"{"entries":[{"pid":100,"windowNumber":11,"title":"Main","realFrame":[[220,225],[900,632]]}]}"#
+
+    // Act
+    let copy = try JSONDecoder().decode(JournalEntry.self, from: try JSONEncoder().encode(entry))
+    let fromOlder = try JSONDecoder().decode(Journal.self, from: Data(older.utf8))
+
+    // Assert
+    #expect(copy.realDisplayBounds == CGRect(x: 1728, y: 0, width: 1920, height: 1080))
+    #expect(fromOlder.entries.map(\.realDisplayBounds) == [nil])
+    #expect(fromOlder.entries.map(\.realFrame) == [CGRect(x: 220, y: 225, width: 900, height: 632)])
   }
 }

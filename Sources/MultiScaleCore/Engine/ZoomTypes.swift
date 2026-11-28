@@ -127,16 +127,27 @@ public struct ZoomSnapshot: Equatable, Sendable {
   public var covered: [CGRect]
   /// Whether the journal holds windows that could not be restored yet.
   public var hasUnresolvedWindows: Bool
+  /// Whether the journal lists a window that is away from its real frame or
+  /// on its way there: zoomed, in the middle of a step, or not put back yet.
+  /// The agent asks the keeper to watch it for as long as this holds, which
+  /// begins before the first window of a step moves.
+  public var hasWindowsAway: Bool
+  /// Whether the engine needs its periodic check: an app is zoomed, a window
+  /// waits to be restored, a launched app's windows are awaited, or the
+  /// journal waits to be written.
+  public var needsPeriodicCheck: Bool
 
   public init(
     revision: UInt64 = 0, levels: [LevelSnapshot] = [], apps: [AppZoomSnapshot] = [], covered: [CGRect] = [],
-    hasUnresolvedWindows: Bool = false
+    hasUnresolvedWindows: Bool = false, hasWindowsAway: Bool = false, needsPeriodicCheck: Bool = false
   ) {
     self.revision = revision
     self.levels = levels
     self.apps = apps
     self.covered = covered
     self.hasUnresolvedWindows = hasUnresolvedWindows
+    self.hasWindowsAway = hasWindowsAway
+    self.needsPeriodicCheck = needsPeriodicCheck
   }
 
   /// The level an app is zoomed at on a display, if any.

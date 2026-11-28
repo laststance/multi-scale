@@ -105,6 +105,7 @@ final class Presenter: PresentationPort {
 
   func settle() {
     onMain {
+      discardStillsOfClosedWindows()
       for (window, still) in stills {
         // The picture shrinks back onto the window, which is already in place
         // under it. The still's own frame is used, not the window list's: the
@@ -124,6 +125,14 @@ final class Presenter: PresentationPort {
     picture.update(level)
     refreshFiltersSoon()
     guard !revealing.isEmpty else {
+      // A picture that was made just now, for a window its app opened by
+      // itself, has no still to take the place of. It has to come onto the
+      // screen all the same: nothing else would ever put it there, and the
+      // window, which is on the level's display by now, would be seen nowhere.
+      onMain {
+        if !picture.window.isVisible { placeInStack(picture) }
+        discardStillsOfClosedWindows()
+      }
       onChange?()
       return
     }
@@ -156,8 +165,27 @@ final class Presenter: PresentationPort {
         let target = level.geometry.toReal(frame)
         settle(window, onto: target, ratio: CGFloat(level.key.percent) / CGFloat(still.percent), fading: false, over: picture)
       }
+      discardStillsOfClosedWindows()
     }
     onChange?()
+  }
+
+  /// Takes a level's new set of apps and windows without showing anything.
+  ///
+  /// The engine presents a level when a window joins it, but not when one
+  /// leaves: a reset moves the window home and that is all. A picture that
+  /// kept its old members would be brought to the front when the app that
+  /// left is activated, and would lend its content to a still of a window
+  /// that is no longer on it. Called on the engine's queue with every new state.
+  func sync(_ levels: [LevelSnapshot]) {
+    var changed = false
+    for picture in allPictures() {
+      guard let level = levels.first(where: { $0.key == picture.key }), level != picture.level else { continue }
+      picture.update(level)
+      changed = true
+    }
+    // The windows a capture leaves out depend on the level's members.
+    if changed { refreshFiltersSoon() }
   }
 
   func dismiss(level key: LevelKey) {
@@ -450,6 +478,16 @@ final class Presenter: PresentationPort {
     // Right above what it covers: the window itself, or the overlay that shows it.
     let below = self.picture(showing: window)?.window.windowNumber ?? Int(window)
     cover.order(.above, relativeTo: below)
+  }
+
+  /// Removes the stills of windows that no longer exist. Main thread only.
+  ///
+  /// A window can close in the middle of a step. The engine goes on with the
+  /// others, and nothing ever settles the still of the one that is gone: its
+  /// picture would stay on the desktop, over whatever is there, and keep
+  /// its level's live picture frozen.
+  private func discardStillsOfClosedWindows() {
+    for window in Array(stills.keys) where WindowServer.window(window) == nil { removeStill(window) }
   }
 
   private func removeStill(_ window: WindowID) {

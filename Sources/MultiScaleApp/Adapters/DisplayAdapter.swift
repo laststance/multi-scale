@@ -85,6 +85,12 @@ final class DisplayAdapter: DisplayPort {
     defer { lock.unlock() }
     removal?.cancel()
     removal = nil
+    var levelMade = false
+    // However this ends without a level (no keeper, no display, a size macOS
+    // refuses): when every slot is idle, the timer that removes them, which
+    // was stopped just now, has to run again. Without it the displays would
+    // stay for the whole session with nothing on them.
+    defer { if !levelMade { removeSlotsLaterIfIdle() } }
 
     do {
       try keeper.connect(role: .agent, startIfNeeded: true)
@@ -104,9 +110,9 @@ final class DisplayAdapter: DisplayPort {
     }
     guard let index = slots.firstIndex(where: { !$0.inUse }) else { throw DisplayPortError.noFreeCorner }
     let slot = slots[index]
-    var levelMade = false
     defer {
-      // A level that could not be made leaves the slot idle again.
+      // A level that could not be made leaves the slot idle again. (This runs
+      // before the look at "every slot is idle" above.)
       if !levelMade { slots[index].levelSize = nil }
     }
 
@@ -153,7 +159,14 @@ final class DisplayAdapter: DisplayPort {
     slots[index].levelSize = nil
     slots[index].acceptedOrigin = nil
     Log.info("freed the \(slots[index].corner.rawValue) slot (virtual display \(virtualDisplayID))")
-    guard slots.allSatisfy({ !$0.inUse }) else { return }
+    removeSlotsLaterIfIdle()
+  }
+
+  /// Starts the timer that removes the slots, when none of them is in use.
+  /// The caller holds the lock.
+  private func removeSlotsLaterIfIdle() {
+    guard !slots.isEmpty, slots.allSatisfy({ !$0.inUse }) else { return }
+    removal?.cancel()
     let work = DispatchWorkItem { [weak self] in self?.removeIdleSlots() }
     removal = work
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.idleSlotLifetime, execute: work)
@@ -166,8 +179,21 @@ final class DisplayAdapter: DisplayPort {
     defer { lock.unlock() }
     removal?.cancel()
     removal = nil
+    bringStraysHome()
     _ = try? keeper.request(.removeAllDisplays)
     slots = []
+  }
+
+  /// Brings windows that still sit on one of the tool's displays onto the
+  /// real one, just before those displays go. The caller holds the lock.
+  ///
+  /// No window of a zoomed app is there any more at this point. What can be
+  /// left is a window of another app that macOS put there, and that did not
+  /// answer when its level went away. A display that goes with a window on
+  /// it sends that window to the first desktop, at a place macOS picks.
+  private func bringStraysHome() {
+    let moved = Self.evacuateAllVirtualDisplays()
+    if moved > 0 { Log.info("brought \(moved) windows of other apps back from the tool's displays before removing them") }
   }
 
   func evacuateForeignWindows(from level: LevelRecord) {
@@ -258,6 +284,7 @@ final class DisplayAdapter: DisplayPort {
     lock.lock()
     defer { lock.unlock() }
     guard !slots.isEmpty, slots.allSatisfy({ !$0.inUse }) else { return }
+    bringStraysHome()
     _ = try? keeper.request(.removeAllDisplays)
     Log.info("removed \(slots.count) idle display slots")
     slots = []
@@ -340,6 +367,9 @@ final class DisplayAdapter: DisplayPort {
   /// - Returns: The display's bounds, or `nil` after 3 seconds.
   private func waitForScreen(_ id: UInt32) -> CGRect? {
     for _ in 0..<200 {
+      // Waiting for macOS, with a limit, is not hanging: every look that
+      // came back from the main thread is a sign of life for the heartbeat.
+      EngineProgress.mark()
       let bounds: CGRect? = onMain {
         let bounds = CGDisplayBounds(id)
         guard bounds.width > 0, let screen = NSScreen.screens.first(where: { Self.displayID(of: $0) == id }),
@@ -365,6 +395,8 @@ final class DisplayAdapter: DisplayPort {
   private func measure(_ id: UInt32, expecting size: CGSize) -> (bounds: CGRect, usable: CGRect)? {
     // Screens are updated by the main run loop; poll it for up to 3 seconds.
     for _ in 0..<200 {
+      // As in ``waitForScreen(_:)``: a look that came back is a sign of life.
+      EngineProgress.mark()
       let found: (CGRect, CGRect)? = onMain {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         guard let screen = NSScreen.screens.first(where: { Self.displayID(of: $0) == id }) else { return nil }

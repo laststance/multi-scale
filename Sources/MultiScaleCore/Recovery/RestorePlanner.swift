@@ -74,7 +74,16 @@ public enum RestorePlanner {
     let home =
       displays.first { !entry.realDisplayUUID.isEmpty && $0.uuid == entry.realDisplayUUID }
       ?? displays.first { $0.id == entry.realDisplayID && entry.realDisplayUUID.isEmpty }
-    if home != nil { return (frame, true) }
+    if let home {
+      // The display is there, and where it was when the frame was recorded
+      // (or the entry is too old to say): the frame is still true.
+      guard let recorded = entry.realDisplayBounds, recorded != home.bounds else { return (frame, true) }
+      // The same display, but moved in the arrangement or in another mode:
+      // it keeps its UUID, and every frame on it has moved with it. The
+      // frame is in the coordinates of the old place, so it is moved too.
+      let moved = frame.offsetBy(dx: home.bounds.minX - recorded.minX, dy: home.bounds.minY - recorded.minY)
+      return (kept(moved, inside: home.usable), false)
+    }
 
     // The display the window lived on is gone: use the display it is on now,
     // else the main one, at the same place relative to the usable area.
@@ -83,15 +92,21 @@ public enum RestorePlanner {
         ?? displays.first(where: \.isMain) ?? displays.first
     else { return (frame, true) }
     let usable = fallback.usable
-    var moved = CGRect(
+    let moved = CGRect(
       x: usable.minX + entry.relativeFrame.minX, y: usable.minY + entry.relativeFrame.minY,
       width: frame.width, height: frame.height)
-    // Keep the whole window on the display where the size allows it.
+    return (kept(moved, inside: usable), false)
+  }
+
+  /// A frame pulled onto a display's usable area, as far as its size allows:
+  /// its top-left corner, with the title bar, is on the display in any case.
+  static func kept(_ frame: CGRect, inside usable: CGRect) -> CGRect {
+    var moved = frame
     if moved.maxX > usable.maxX { moved.origin.x = usable.maxX - moved.width }
     if moved.maxY > usable.maxY { moved.origin.y = usable.maxY - moved.height }
     if moved.minX < usable.minX { moved.origin.x = usable.minX }
     if moved.minY < usable.minY { moved.origin.y = usable.minY }
-    return (moved, false)
+    return moved
   }
 
   /// Whether a window is back where the restore wanted it.
@@ -111,6 +126,8 @@ public enum RestorePlanner {
   /// One window of a relaunched app and the frame it should get back.
   public struct Correction: Equatable, Sendable {
     public let window: WindowInfo
+    /// The record the correction comes from. It is spent once it was used.
+    public let record: JournalEntry
     /// The real size, always restored.
     public let size: CGSize
     /// The real position, restored only when the match is unique.
@@ -155,7 +172,8 @@ public enum RestorePlanner {
       for (record, index) in zip(group, candidates) {
         used.insert(index)
         corrections.append(
-          Correction(window: windows[index], size: record.realFrame.size, origin: unique ? record.realFrame.origin : nil))
+          Correction(
+            window: windows[index], record: record, size: record.realFrame.size, origin: unique ? record.realFrame.origin : nil))
       }
     }
     return corrections

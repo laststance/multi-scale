@@ -86,7 +86,15 @@ final class KeeperClient {
     let launch = RestoreLaunch(
       executablePath: AppLocation.executableURL.path, bundlePath: AppLocation.bundlePath,
       stateDirectory: ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"])
-    _ = try exchange(.hello(role: role, pid: getpid(), restore: role == .agent ? launch : nil))
+    let greeting = try exchange(.hello(role: role, pid: getpid(), restore: role == .agent ? launch : nil))
+    if case .failed(let reason) = greeting {
+      // The keeper does not know this process: it would neither watch it nor
+      // restore after it, and it answers nothing else on this connection. An
+      // agent that went on would zoom without its safety net.
+      close(connection)
+      connection = -1
+      throw KeeperClientError.refused(reason)
+    }
     // The keeper does not watch a connection it has just been greeted on.
     // An agent with something zoomed says again that it wants to be watched.
     if wantsWatch { _ = try? exchange(.arm) }

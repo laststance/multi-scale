@@ -5,8 +5,18 @@ import Foundation
 public enum AtomicFile {
   /// Writes `data` to `url` through a temporary file in the same folder.
   ///
-  /// The temporary file is flushed to disk before it replaces the target, so
-  /// the journal survives a crash right after a write. The file gets mode 0600.
+  /// The temporary file is flushed before it replaces the target, so the
+  /// journal survives a crash of the tool, or of the system, right after a
+  /// write. The file gets mode 0600.
+  ///
+  /// The flush is `fsync`, which hands the data to the drive but does not
+  /// make the drive write its own cache. Only `F_FULLFSYNC` does that, and
+  /// it was measured at 5 ms a write and up to 31 ms (2026-11-29, internal
+  /// SSD; `fsync`: 0.03 ms), several times in every zoom step. A power cut
+  /// in that last moment can therefore lose the newest write. It also ends
+  /// the session and every virtual display with it, so no window is left
+  /// where nobody can reach it: what can be lost is a record that gives a
+  /// window of a relaunched app its size back.
   ///
   /// - Parameters:
   ///   - data: The new content.
@@ -138,14 +148,38 @@ public enum LogFile {
   public static func append(_ text: String, to url: URL, sizeLimit: Int = sizeLimit) {
     let path = url.path
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    var info = stat()
-    // A rename replaces the older log in one step.
-    if stat(path, &info) == 0, Int(info.st_size) >= sizeLimit { rename(path, path + ".1") }
+    setAsideIfFull(path, sizeLimit: sizeLimit)
     let descriptor = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { return }
     defer { close(descriptor) }
     // One write per call: with O_APPEND it goes to the end as a whole.
     let bytes = Array(text.utf8)
     _ = bytes.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+  }
+
+  /// Renames a log that reached the limit to `<name>.1`, replacing the one before it.
+  ///
+  /// Two processes can find the same log full at the same moment. If both
+  /// renamed, the second would put the new, nearly empty log over the full
+  /// one, and what the first had just set aside would be lost. So the rename
+  /// happens under a lock on the full file itself, and only while that file
+  /// is still the one at the path.
+  private static func setAsideIfFull(_ path: String, sizeLimit: Int) {
+    var info = stat()
+    guard stat(path, &info) == 0, Int(info.st_size) >= sizeLimit else { return }
+    let full = open(path, O_RDONLY | O_CLOEXEC)
+    guard full >= 0 else { return }
+    // Closing the file lets go of the lock.
+    defer { close(full) }
+    // Somebody else holds the lock: that process is setting this file aside right now.
+    guard flock(full, LOCK_EX | LOCK_NB) == 0 else { return }
+    var held = stat()
+    var current = stat()
+    // Still full, and still the file at the path: nobody set it aside in between.
+    guard fstat(full, &held) == 0, stat(path, &current) == 0, held.st_ino == current.st_ino, held.st_dev == current.st_dev,
+      Int(held.st_size) >= sizeLimit
+    else { return }
+    // A rename replaces the older log in one step.
+    rename(path, path + ".1")
   }
 }

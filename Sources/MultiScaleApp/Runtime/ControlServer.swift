@@ -7,9 +7,32 @@ import MultiScaleCore
 /// seconds each, from the same user only (decision R19). A request can only
 /// ask for status, zoom, restore, doctor or quit.
 final class ControlServer {
+  /// How long a whole request may take to arrive, in seconds.
+  static let requestTimeLimit: TimeInterval = 5
+
   private let path: String
   private let handler: (ControlRequest) -> ControlReply
   private var listener: Int32 = -1
+  /// Set by ``stop()``, read by the thread that accepts connections.
+  private let stopped = Flag()
+
+  /// A flag one thread sets and another reads.
+  private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var isSet: Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      return value
+    }
+
+    func set() {
+      lock.lock()
+      value = true
+      lock.unlock()
+    }
+  }
 
   /// - Parameters:
   ///   - path: The socket path, normally ``PathLayout/agentSocketPath``.
@@ -27,18 +50,23 @@ final class ControlServer {
     listener = try UnixSocket.listen(at: path)
     let listener = self.listener
     let handler = self.handler
+    let stopped = self.stopped
     Thread.detachNewThread {
-      while true {
+      // The flag ends the loop, not a look at the listener's number: once
+      // the listener is closed, that number can belong to another file.
+      while !stopped.isSet {
         guard let connection = UnixSocket.accept(on: listener, timeout: 5) else {
-          // A closed listener ends the loop; a refused peer does not.
-          if fcntl(listener, F_GETFD) == -1 { return }
-          // A failure that stays (no descriptor left) must not spin the processor.
+          // A refused peer does not end the loop, and a failure that stays
+          // (no descriptor left) must not spin the processor.
           usleep(20_000)
           continue
         }
         Thread.detachNewThread {
           defer { close(connection) }
-          guard let request = try? UnixSocket.receive(ControlRequest.self, from: connection) else { return }
+          // One limit for the whole request: the connection's own timeout
+          // only bounds each read, and a sender that trickles its request
+          // would hold this thread for hours.
+          guard let request = try? UnixSocket.receive(ControlRequest.self, from: connection, within: Self.requestTimeLimit) else { return }
           // A zoom can take a moment; the reply has no time limit.
           UnixSocket.setTimeout(0, on: connection)
           try? UnixSocket.send(handler(request), on: connection)
@@ -49,6 +77,7 @@ final class ControlServer {
 
   /// Stops listening and removes the socket file.
   func stop() {
+    stopped.set()
     if listener >= 0 { close(listener) }
     listener = -1
     unlink(path)

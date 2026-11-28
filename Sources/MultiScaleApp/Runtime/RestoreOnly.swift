@@ -17,6 +17,13 @@ enum RestoreOnly {
   /// How long a run the keeper started waits for the agent's lock, in seconds.
   static let lockWait = 5.0
 
+  /// The agent's lock, held until the process ends.
+  ///
+  /// A local of ``run(afterCrash:)`` would not do: a local may be let go
+  /// after its last use, which is long before the notice with "Try again"
+  /// closes, and the second try writes the journal too.
+  nonisolated(unsafe) private static var journalLock: FileLock?
+
   /// Runs the restore and ends the process.
   ///
   /// - Parameter afterCrash: Whether the agent ended unexpectedly, which
@@ -25,7 +32,6 @@ enum RestoreOnly {
     let layout = PathLayout.current
     // The same lock as the agent's: a running agent owns the journal and
     // restores at its own start, so this process has nothing to do.
-    let lock: FileLock
     do {
       var taken = try FileLock.take(url: layout.agentLockURL)
       // Started by the keeper, this run can be ahead of the agent's end: an
@@ -40,7 +46,7 @@ enum RestoreOnly {
         taken = try FileLock.take(url: layout.agentLockURL)
       }
       guard let taken else { exit(lockBusyExitCode) }
-      lock = taken
+      journalLock = taken
     } catch {
       // Not "an agent is at work": the lock cannot be taken by anybody, so
       // the journal cannot be owned and nothing can be restored from here.
@@ -60,10 +66,8 @@ enum RestoreOnly {
 
     DispatchQueue.global(qos: .userInitiated).async {
       let outcome = restore(layout: layout, afterCrash: afterCrash)
-      DispatchQueue.main.async {
-        _ = lock
-        finish(outcome, afterCrash: afterCrash)
-      }
+      // Without a crash behind it, this run was started by `multi-scale restore`.
+      DispatchQueue.main.async { finish(outcome, afterCrash: afterCrash, byCommandLine: !afterCrash) }
     }
     application.run()
     exit(0)
@@ -112,7 +116,15 @@ enum RestoreOnly {
   /// not start a run loop of its own: it is called from a block of the main
   /// queue, and the main queue runs no further block (the timer that closes
   /// the notice among them) until that block returns.
-  private static func finish(_ outcome: Result<RestoreReport, MSFailure>, afterCrash: Bool) {
+  ///
+  /// - Parameters:
+  ///   - outcome: What the restore did.
+  ///   - afterCrash: Whether the notice speaks of an agent that ended
+  ///     unexpectedly. `false` for the second try of such a run.
+  ///   - byCommandLine: Whether `multi-scale restore` started this run. Its
+  ///     answer is the terminal's, so nothing is shown on screen and the
+  ///     process ends at once.
+  private static func finish(_ outcome: Result<RestoreReport, MSFailure>, afterCrash: Bool, byCommandLine: Bool) {
     switch outcome {
     case .failure(let failure):
       leaveResult(.failed(failure))
@@ -128,7 +140,16 @@ enum RestoreOnly {
     case .success(let report):
       leaveResult(reply(for: report))
       print(CLIRenderer.text(ControlReply(restore: report)).out.joined(separator: "\n"))
-      // A complete restore that the user asked for needs no notice: the terminal said it.
+      // A restore that the command line asked for needs no notice, complete
+      // or not: the terminal says it, with the windows that are still away.
+      // A notice would also keep this process, and with it `multi-scale
+      // restore` and the scripts that call it, waiting for somebody to
+      // close it.
+      guard !byCommandLine else {
+        Log.flush()
+        exit(report.isComplete ? 0 : MSCode.partialRestore.exitCode)
+      }
+      // A second try that brought every window back has nothing left to say.
       guard afterCrash || !report.isComplete else {
         Log.flush()
         exit(0)
@@ -140,7 +161,7 @@ enum RestoreOnly {
           // "Try again": bring each app forward, restore, and tell again.
           DispatchQueue.global(qos: .userInitiated).async {
             let second = retryStranded()
-            DispatchQueue.main.async { finish(.success(second), afterCrash: false) }
+            DispatchQueue.main.async { finish(.success(second), afterCrash: false, byCommandLine: false) }
           }
         } else {
           Log.info("restore-only: ending")

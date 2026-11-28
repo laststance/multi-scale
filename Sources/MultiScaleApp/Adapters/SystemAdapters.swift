@@ -48,8 +48,11 @@ final class SystemPermissions: PermissionPort {
 /// AppKit serves it on the calling thread, so ``ownWindows(_:_:)`` moves
 /// those calls to the main thread.
 final class AccessibilityWindows: WindowPort {
-  /// Window elements from the last listing, to avoid a second listing per move.
-  private var elements: [WindowID: AXUIElement] = [:]
+  /// Window elements from the last listing of each app, to avoid a second
+  /// listing per move. A new listing of an app replaces that app's elements,
+  /// and the elements of apps that have ended go with it: the cache holds
+  /// what exists, not everything that ever did.
+  private var elements: [WindowID: (owner: Int32, element: AXUIElement)] = [:]
 
   func windows(of pid: Int32) throws -> [WindowInfo] {
     try Self.ownWindows(pid) { try list(pid) }
@@ -98,8 +101,15 @@ final class AccessibilityWindows: WindowPort {
       throw WindowPortError.noAnswer
     }
 
+    // This listing replaces what was known about the app's windows, and the
+    // elements of processes that no longer exist are dropped with them.
+    elements = elements.filter { $0.value.owner != pid && (kill($0.value.owner, 0) == 0 || errno != ESRCH) }
     var result: [WindowInfo] = []
     for element in (value as? [AXUIElement]) ?? [] {
+      // Every window costs several questions to its app. Each window that
+      // was read is a sign of life of the engine: an app with many windows
+      // that answers slowly must not look like a hang (decision R7).
+      defer { EngineProgress.mark() }
       AXUIElementSetMessagingTimeout(element, accessibilityTimeLimit)
       guard let frame = Self.frame(of: element) else { continue }
       var number: CGWindowID = 0
@@ -109,7 +119,7 @@ final class AccessibilityWindows: WindowPort {
         id: number, pid: pid, title: Self.string(element, kAXTitleAttribute) ?? "", frame: frame,
         isStandard: !Self.isOwnHelper(number, pid: pid) && Self.isStandard(subrole: subrole, size: frame.size),
         isMinimized: Self.bool(element, kAXMinimizedAttribute), isFullScreen: Self.bool(element, "AXFullScreen"))
-      if number != 0 { elements[number] = element }
+      if number != 0 { elements[number] = (pid, element) }
       result.append(info)
     }
     return result
@@ -155,10 +165,10 @@ final class AccessibilityWindows: WindowPort {
 
   /// The Accessibility element of a window, from the last listing or a new one.
   private func element(for window: WindowID, pid: Int32) throws -> AXUIElement {
-    if let known = elements[window] { return known }
+    if let known = elements[window], known.owner == pid { return known.element }
     _ = try windows(of: pid)
-    guard let found = elements[window] else { throw WindowPortError.windowGone }
-    return found
+    guard let found = elements[window], found.owner == pid else { throw WindowPortError.windowGone }
+    return found.element
   }
 
   private func set(_ element: AXUIElement, _ attribute: String, size: CGSize) throws {

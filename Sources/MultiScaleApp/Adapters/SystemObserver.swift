@@ -72,13 +72,14 @@ final class SystemObserver {
     ) { [weak self] _ in self?.displaysMayHaveChanged() }
   }
 
-  /// Follows the zoom state: the periodic check runs only while something is
-  /// zoomed, and each zoomed app's windows are observed.
+  /// Follows the zoom state: the periodic check runs only while the engine
+  /// needs it (something is zoomed, a window waits to be restored, a launched
+  /// app's windows are awaited), and each zoomed app's windows are observed.
   ///
   /// - Parameter snapshot: The new state. Called on the engine queue.
   func update(_ snapshot: ZoomSnapshot) {
     let pids = Set(snapshot.apps.map(\.app.pid))
-    let needsTick = !snapshot.apps.isEmpty || snapshot.hasUnresolvedWindows
+    let needsTick = snapshot.needsPeriodicCheck
     // Creating an observer talks to the app, so it happens here, off the main
     // thread. Only for the tool's own windows it moves to the main thread.
     let known = Set(windowObservers.keys)

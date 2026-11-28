@@ -158,7 +158,12 @@ final class Interface {
     settings = current
     lock.unlock()
     observer.update(snapshot)
-    heartbeat.update(zoomed: !snapshot.apps.isEmpty)
+    // A level that lost a member is not presented again, so the pictures are told here.
+    presenter.sync(snapshot.levels)
+    // Watched from the moment a window is on record as on its way, which is
+    // before the first one moves, until none is away any more: an agent that
+    // hangs in the middle of its first step must be ended and restored after too.
+    heartbeat.update(zoomed: !snapshot.apps.isEmpty || snapshot.hasWindowsAway)
     refreshWorldSoon()
     DispatchQueue.main.async { [self] in
       refreshShortcuts()

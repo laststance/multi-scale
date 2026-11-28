@@ -159,12 +159,20 @@ public enum UnixSocket {
 
   /// Reads one line, without its line break.
   ///
+  /// - Parameters:
+  ///   - descriptor: The connection.
+  ///   - limit: How long the whole line may take, in seconds; `nil` for no
+  ///     limit of its own. The connection's timeout bounds each single read
+  ///     only: a sender that hands over a byte every few seconds would keep
+  ///     its reader for hours without this.
   /// - Throws: ``SocketError/closed`` at end of file, ``SocketError/timedOut``
-  ///   when the limit passes, ``SocketError/messageTooLong`` past the limit.
-  public static func readLine(from descriptor: Int32) throws -> Data {
+  ///   when a limit passes, ``SocketError/messageTooLong`` past the length limit.
+  public static func readLine(from descriptor: Int32, within limit: TimeInterval? = nil) throws -> Data {
+    let deadline = limit.map { ProcessInfo.processInfo.systemUptime + $0 }
     var line = Data()
     var byte: UInt8 = 0
     while true {
+      if let deadline, ProcessInfo.processInfo.systemUptime > deadline { throw SocketError.timedOut }
       let count = read(descriptor, &byte, 1)
       if count == 0 { throw SocketError.closed }
       if count < 0 {
@@ -185,8 +193,15 @@ public enum UnixSocket {
   }
 
   /// Receives one JSON line as a value.
-  public static func receive<Message: Decodable>(_ type: Message.Type, from descriptor: Int32) throws -> Message {
-    try JSONDecoder().decode(type, from: try readLine(from: descriptor))
+  ///
+  /// - Parameters:
+  ///   - type: The value's type.
+  ///   - descriptor: The connection.
+  ///   - limit: How long the whole line may take, as for ``readLine(from:within:)``.
+  public static func receive<Message: Decodable>(
+    _ type: Message.Type, from descriptor: Int32, within limit: TimeInterval? = nil
+  ) throws -> Message {
+    try JSONDecoder().decode(type, from: try readLine(from: descriptor, within: limit))
   }
 
   private static func makeAddress(_ path: String) throws -> sockaddr_un {
