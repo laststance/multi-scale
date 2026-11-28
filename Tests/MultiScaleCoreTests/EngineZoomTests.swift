@@ -770,4 +770,84 @@ struct EngineRestoreTests {
     #expect(bySize == sized)
     #expect(none == nil)
   }
+
+  // Value: protects=a window restored onto a surviving display is kept whole on its usable area; fails_when=the clamp to the usable
+  // area is removed or uses bounds instead of usable; why_new=aMissingDisplayFallsBackToASurvivor only covers a place that fits;
+  // seam=none; no_claim=the live move by Accessibility (planner only)
+  @Test("A window whose display is gone is pulled fully onto the display that is left, between its menu bar and its Dock")
+  func aFallbackPlaceKeepsTheWholeWindowOnTheSurvivor() {
+    // Arrange: the display that is left has a 25-point menu bar and an 80-point Dock, so its usable area ends at y 820.
+    // One window would hang off its right and bottom edges, the other off its left and top edges.
+    let survivor = RealDisplay(
+      id: 2, uuid: "DISPLAY-2", bounds: CGRect(x: 0, y: 0, width: 1440, height: 900),
+      usable: CGRect(x: 0, y: 25, width: 1440, height: 795))
+    let offBottomRight = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Main", realFrame: fixtureFrame,
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 900, y: 500, width: 900, height: 632),
+      percent: 125, zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505),
+      stateSince: Date(timeIntervalSince1970: 0))
+    let offTopLeft = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 12, title: "Second", realFrame: fixtureFrame,
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: -100, y: -60, width: 900, height: 632),
+      percent: 125, zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505),
+      stateSince: Date(timeIntervalSince1970: 0))
+    let onTheLevel = CGRect(x: 300, y: 300, width: 720, height: 505)
+
+    // Act
+    let bottomRight = RestorePlanner.target(for: offBottomRight, currentFrame: onTheLevel, geometry: nil, displays: [survivor])
+    let topLeft = RestorePlanner.target(for: offTopLeft, currentFrame: onTheLevel, geometry: nil, displays: [survivor])
+
+    // Assert: the usable area decides, not the display's bounds (which would give y 268 and y 0).
+    #expect(bottomRight.frame == CGRect(x: 540, y: 188, width: 900, height: 632))
+    #expect(bottomRight.exact == false)
+    #expect(topLeft.frame == CGRect(x: 0, y: 25, width: 900, height: 632))
+    #expect(topLeft.exact == false)
+  }
+
+  // Value: protects=a restore never guesses between look-alike windows and never reuses a claimed one; fails_when=the count==1
+  // guards or the claimed filter are dropped; why_new=matchingOrder covers only unique candidates; seam=none;
+  // no_claim=how the engine reports the unmatched entry (planner only)
+  @Test("Two untitled windows of the same size are not guessed between, and a window already given to another entry is skipped")
+  func lookAlikeWindowsAreNotGuessed() {
+    // Arrange
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Untitled", realFrame: fixtureFrame,
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: fixtureFrame, percent: 125,
+      zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), stateSince: Date(timeIntervalSince1970: 0))
+    let first = WindowInfo(id: 0, pid: 100, title: "Untitled", frame: CGRect(x: 0, y: 0, width: 720, height: 505))
+    let second = WindowInfo(id: 0, pid: 100, title: "Untitled", frame: CGRect(x: 40, y: 40, width: 720, height: 505))
+    let numbered = WindowInfo(id: 11, pid: 100, title: "Untitled", frame: CGRect(x: 0, y: 0, width: 720, height: 505))
+
+    // Act
+    let ambiguous = RestorePlanner.match(entry, in: [first, second])
+    let claimedSkipped = RestorePlanner.match(entry, in: [numbered, first], claimed: [11])
+
+    // Assert
+    #expect(ambiguous == nil)
+    #expect(claimedSkipped == first)
+  }
+
+  // Value: protects=a window counts as restored only within one point, and a fallback place only on a real display;
+  // fails_when=the tolerance grows or the on-display check is dropped; why_new=only the trivially equal case is tested;
+  // seam=none; no_claim=the frame macOS reports after a real move (planner only)
+  @Test("A window two points off its place, or left off every display, is not reported as back")
+  func restoredMeansWithinOnePoint() {
+    // Arrange
+    let display = RealDisplay(
+      id: 1, uuid: "DISPLAY-1", bounds: CGRect(x: 0, y: 0, width: 1440, height: 900),
+      usable: CGRect(x: 0, y: 25, width: 1440, height: 875))
+
+    // Act
+    let twoOff = RestorePlanner.isRestored(
+      actual: CGRect(x: 222, y: 225, width: 900, height: 632), target: fixtureFrame, exact: true, displays: [display])
+    let rounded = RestorePlanner.isRestored(
+      actual: CGRect(x: 221, y: 225.5, width: 900.5, height: 632), target: fixtureFrame, exact: true, displays: [display])
+    let offEveryDisplay = RestorePlanner.isRestored(
+      actual: CGRect(x: 3000, y: 225, width: 900, height: 632), target: fixtureFrame, exact: false, displays: [display])
+
+    // Assert
+    #expect(twoOff == false)
+    #expect(rounded == true)
+    #expect(offEveryDisplay == false)
+  }
 }
