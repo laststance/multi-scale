@@ -36,6 +36,10 @@ final class Presenter: PresentationPort {
     var frame: CGRect
     /// The real display the still is drawn on.
     let displayBounds: CGRect
+    /// The part of a level's live picture that is left blank while the still
+    /// is up. A window that goes back to its real size does so on the level's
+    /// display first, where the picture would show it larger than its still.
+    var blanked: (picture: LevelPicture, rect: CGRect)?
   }
 
   private let lock = NSLock()
@@ -195,6 +199,13 @@ final class Presenter: PresentationPort {
       changed = true
     }
     if changed { onChange?() }
+  }
+
+  /// Nudges the picture of the levels an app is zoomed at: the app refused a
+  /// zoom step before anything moved, so there is no still to nudge. Main thread only.
+  func nudge(pid: Int32) {
+    guard !DisplayOptions.current.reduceMotion else { return }
+    for picture in allPictures() where picture.level.pids.contains(pid) { picture.nudge() }
   }
 
   /// Stops every capture and removes every overlay and still. Called before the agent ends.
@@ -413,7 +424,15 @@ final class Presenter: PresentationPort {
     clip.addSublayer(picture)
     container.addSublayer(clip)
     cover.contentView?.layer?.addSublayer(container)
-    stills[window] = Still(container: container, image: picture, percent: percent, frame: frame, displayBounds: bounds)
+    var still = Still(container: container, image: picture, percent: percent, frame: frame, displayBounds: bounds)
+    if let shown = self.picture(showing: window) {
+      // At most the window grows to its real size, which the picture shows scaled up.
+      let scale = CGFloat(percent) / CGFloat(ZoomSteps.base)
+      let rect = CGRect(x: frame.minX, y: frame.minY, width: frame.width * scale, height: frame.height * scale)
+      shown.blank(rect)
+      still.blanked = (shown, rect)
+    }
+    stills[window] = still
 
     // Right above what it covers: the window itself, or the overlay that shows it.
     let below = self.picture(showing: window)?.window.windowNumber ?? Int(window)
@@ -423,6 +442,7 @@ final class Presenter: PresentationPort {
   private func removeStill(_ window: WindowID) {
     guard let still = stills.removeValue(forKey: window) else { return }
     still.container.removeFromSuperlayer()
+    if let blanked = still.blanked { blanked.picture.unblank(blanked.rect) }
     // A cover window without stills leaves the screen.
     for (_, cover) in coverWindows where cover.contentView?.layer?.sublayers?.isEmpty ?? true {
       cover.orderOut(nil)
@@ -445,6 +465,14 @@ final class Presenter: PresentationPort {
     if !fades { picture?.blank(target) }
     still.frame = target
     stills[window] = still
+    if fades {
+      // The stand-in shadow fills the whole frame. Under an image that shrinks
+      // or fades it would show as a dark area, so it goes first.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      still.container.shadowOpacity = 0
+      CATransaction.commit()
+    }
 
     CATransaction.begin()
     CATransaction.setAnimationDuration(DisplayOptions.current.reduceMotion ? Tokens.Motion.zoomReduced : Tokens.Motion.zoom)

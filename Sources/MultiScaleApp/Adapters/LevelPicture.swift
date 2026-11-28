@@ -252,6 +252,17 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     applyBlanks()
   }
 
+  /// The refusal: the picture moves 4 points aside and back. Main thread only.
+  func nudge() {
+    let animation = CAKeyframeAnimation(keyPath: "position.x")
+    animation.values = [0, Tokens.Size.refusalNudge, 0]
+    animation.keyTimes = [0, 0.4, 1]
+    animation.isAdditive = true
+    animation.duration = Tokens.Motion.refusalNudge
+    animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    live.add(animation, forKey: "nudge")
+  }
+
   private func applyBlanks() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)

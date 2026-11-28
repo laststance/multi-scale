@@ -195,6 +195,8 @@ final class Interface {
     switch failure.code {
     case .appWillNotShrink:
       line = current >= ZoomSteps.maximum ? Strings.HUD.atLargestStep(name) : Strings.HUD.atLargest(name)
+      // The picture nudges, as a still would have.
+      if let app { presenter.nudge(pid: app.pid) }
     case .windowInFullScreen:
       line = Strings.HUD.fullScreen(name)
     case .appDidNotAnswer:
