@@ -143,10 +143,10 @@ final class KeeperClient {
     }
 
     let arguments: [UnsafeMutablePointer<CChar>?] = [strdup(executable), nil]
-    defer { arguments.forEach { free($0) } }
+    defer { for argument in arguments { free(argument) } }
     let environment: [UnsafeMutablePointer<CChar>?] =
       ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
-    defer { environment.forEach { free($0) } }
+    defer { for variable in environment { free(variable) } }
 
     var pid: pid_t = 0
     guard posix_spawn(&pid, executable, &actions, &attributes, arguments, environment) == 0 else {

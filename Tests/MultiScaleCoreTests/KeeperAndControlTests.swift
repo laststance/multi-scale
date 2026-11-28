@@ -514,7 +514,7 @@ struct FilesAndSocketsTests {
     var holder = FileLock(url: url)
     var child: pid_t = 0
     let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("5"), nil]
-    defer { arguments.forEach { free($0) } }
+    defer { for argument in arguments { free(argument) } }
     posix_spawn(&child, "/bin/sleep", nil, nil, arguments, nil)
     defer { kill(child, SIGKILL) }
 
