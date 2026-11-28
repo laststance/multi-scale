@@ -2,7 +2,7 @@
 
 This document explains the model, the parts, and the reasons behind the two least obvious choices: a separate keeper process, and display slots. The full design, with every decision and its evidence, is in [designs/per-app-zoom.md](designs/per-app-zoom.md).
 
-Some parts are still being built: the live picture (the capture and its overlay), the event tap that reads the keys and moves the pointer, the zoom transition, the HUD, the menu bar popover and the setup window. Where this document describes them, it describes what the design specifies, not a measured result. What is measured is listed at the end, and in [gates.md](gates.md).
+Every part described here is in the code. What was measured, and what was not, is listed at the end and in [gates.md](gates.md). Where the build had to depart from the design, the design's "Build Record" says so.
 
 ## The model
 
@@ -63,7 +63,7 @@ The code is a functional core with a thin shell.
  └──────────────────────────────────────────┘
 ```
 
-The map is the one the engineering review accepted. In the code, the error catalog is the `MSCode` enum in `MSError.swift`; the tap thread, the menu scanner and the main-thread surfaces are among the parts still being built.
+The map is the one the engineering review accepted. In the code, the error catalog is the `MSCode` enum in `MSError.swift`, the tap thread is `EventTap.swift`, the menu scanner is `MenuScanner.swift`, and the main-thread surfaces are wired together in `Interface.swift`.
 
 Three lanes never wait for each other in the wrong direction: the engine queue may ask the main thread for something, the main thread never waits for the engine, and the event tap's thread waits for neither. Every Accessibility call runs on the engine queue with a limit of one second; an app that does not answer is reported as MS2005 and nothing is left moved.
 
@@ -118,16 +118,18 @@ The window server routes clicks, hover, scrolling and focus by where the real po
 
  Every mouse-down inside: the owner is worked out again across all levels, front to back, and
    the window server is asked which window would receive the click.
-     a window the picture does not show ─▶ the click is swallowed
+     a zoomed window is there but something the picture hides would get the click ─▶ swallowed
      a covered window (a transition is running) ─▶ the click is swallowed
  A held button: no transition in any direction. A level whose removal is due waits for the
    release, at most 5 s; then the tool posts the release itself and leaves.
 ```
 
-- **The entry test.** The picture owns a point when the mapped frame of one of its content windows contains it (menus, popovers, sheets and tooltips count), and the window that a click there would hit is not above the overlay.
-- **Speed.** Inside the bridge, pointer movement is divided by z, so the cursor's speed on screen does not change. The tool draws the current system cursor in the overlay, at its normal size.
+- **The entry test.** The picture owns a point when three things hold. The mapped frame of one of its content windows contains the point (menus, popovers, sheets and tooltips count). No real window that would take a click there is above the overlay. And the window server would give a click at the matching point of the level's display to a window the picture shows. The first is checked without asking anyone. The other two are hit tests, asked at most once per 8 ms of movement and on every mouse-down. When several levels show something at the point, they are asked front to back.
+- **Why the third condition.** Other tools keep see-through windows on every display: dictation panels, overlays of automation tools, menu bar extras. A frame says nothing about who takes a click; the hit test does.
+- **Speed.** Inside the bridge, pointer movement is divided by z, so the cursor's speed on screen does not change. The bridge works from where the pointer is, not from the movement an event reports: after the bridge has moved the pointer, macOS adds that jump to the next reported movement. The tool draws the current system cursor in a small window of its own, at its normal size.
 - **The fence.** Whenever the pointer is on a virtual display outside a bridge session, it is moved back to the real display.
-- The decisions are pure functions in `BridgeLogic.swift` and are unit tested. The event tap that calls them is still being built.
+- **Other programs.** A movement or a click that arrives on the real display while a session is open was made by another program. The session ends where the pointer is; the pointer is not pulled back, and the click is judged like any other.
+- The decisions are pure functions in `BridgeLogic.swift` and are unit tested. `EventTap.swift` carries them out on a thread of its own. `MULTI_SCALE_TRACE_BRIDGE=1` writes each decision to the log.
 
 ## Recovery
 
@@ -209,12 +211,16 @@ Measured on macOS 27.2.1, Apple silicon, the 16-inch built-in display at "looks 
 - In a first bridge run with posted clicks, 30 of 30 clicks reached the fixture, and the picture trailed the window by a mean of 11.2 ms.
 - Reading an app's menus takes 75 to 558 ms.
 - A window on a display that vanishes leaves the current desktop and Accessibility's reach.
-- After `kill -9` of the agent, a development build put a zoomed window back in about 150 ms.
-- The first zoom of a session takes about 3 seconds; later steps take well under a second.
+- After `kill -9` of the agent, a development build put a zoomed window back in 130 to 230 ms.
+- The first zoom of a session takes about 3 seconds. A step to a percentage that is not in use takes 0.8 to 1.3 seconds, most of it the resize of a display slot. A reset takes about 0.2 seconds.
+- Through the running tool, with posted input: the zoom keys zoom, fold five quick presses into one step and reset; 30 of 30 clicks on the pictures of two zoomed apps at two levels reached the right window; typed text arrived (gates `keys` and `bridge`).
+- Asking the window server which windows are above the overlay took 24 to 37 ms on the event tap's thread with about 270 windows open; two hit tests answer the same question in under 20 ms.
 
 Not measured yet:
 
-- Clicks, typing and menus with a hand on the mouse, through the event tap (gate G3).
+- Clicks, typing and menus with a hand on the mouse: the gates post their input, and a posted click does not always bring an app forward as a real one does.
+- A context menu, a real window overlapping a zoomed one, and a desktop switch (the rest of gate G3).
+- The zoom transition on a recording.
 - Whether the zoomed app is pleasant to use, and the added click-to-highlight delay against the proposed 50 ms threshold (gate G4).
 - Recovery for an installed bundle under its own grants, and `multi-scale restore` from a shell that holds no permission ([issue #11](https://github.com/laststance/multi-scale/issues/11)).
 - Whether one pointer warp per event stays smooth at 120 Hz.

@@ -47,6 +47,7 @@ Live tests and gates run against a real window server with real permissions. Two
 
 - **Live tests touch only the fixture app** (`multi-scale-fixture`). Never zoom, move or click a window of another app in a test.
 - **A test must never warp the pointer into a hot corner.** A hot corner can put the display to sleep or lock the screen in the middle of a run. The tool hangs its virtual displays from corners without a hot-corner action for the same reason.
+- **Run the gates where nothing else uses the pointer or the keyboard**: a Mac nobody is working on, or a macOS virtual machine. The gates post pointer and key events as hardware would. Another person or program moving the pointer makes them fail, and a window in front of the fixture hides its picture. A key goes to whichever app is in front, so the gates send no key unless that app is the fixture.
 
 ## Commands
 
@@ -72,6 +73,9 @@ A development build (`make run`, `make gates`) is not an app bundle, so it runs 
 |---|---|
 | `MULTI_SCALE_HOME=/path` | Points the whole tool at another state folder, with its logs in `logs/` inside it. Use it for an isolated run, so that your real journal and settings in `~/Library/Application Support/multi-scale` are never touched. The unit tests and the live gates use it. |
 | `MULTI_SCALE_NO_WATCHDOG=1` | The keeper does not kill an agent that has been silent for 10 seconds. Set it when you debug the agent and stop it at a breakpoint. |
+| `MULTI_SCALE_NO_SETUP=1` | The setup window stays closed, also when the settings are new. The live gates set it. |
+| `MULTI_SCALE_ONLY=<bundle id>` | The zoom keys act in this one app and are left alone everywhere else. The live gates set it to the fixture, so a test run never takes a key in another app. |
+| `MULTI_SCALE_TRACE_BRIDGE=1` | Every mouse-down and every change of the pointer bridge's session goes to the log, with coordinates. It answers "why did my click not reach the zoomed window". Coordinates are logged only with this switch on. |
 
 For example:
 

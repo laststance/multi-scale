@@ -3158,6 +3158,61 @@ Synthesized from this review's findings. Each task derives from a finding above.
   - Files: `Sources/MultiScaleCore/Control`, `Sources/MultiScaleApp/Runtime`
   - Verify: `multi-scale status --json` lists a level while the fixture is zoomed
 
+## Build Record
+
+Written during the build on 2026-11-29. It says where the build had to depart from the plan above, and why. Where this section and an earlier one disagree, this section is what the code does. Every number here was measured on the test machine named in `docs/gates.md` unless it says otherwise.
+
+### What exists
+
+- `MultiScaleCore`: the engine, the fit rule, the journal and the restore planner, the shortcut policy, the pointer bridge logic, the keeper and control protocols, the command line, the error contract. 137 unit tests.
+- `multi-scale-keeper`: holds the virtual displays, watches the agent's heartbeat, starts restore-only mode.
+- `multi-scale`: the agent (engine queue, control socket, presenter, event tap, HUD, menu bar item, setup and Settings windows), restore-only mode, the command line client, the gallery.
+- `multi-scale-fixture` and `multi-scale-gates`: the live gates `steps`, `keys`, `bridge` and `crash`.
+
+### Corrections found while building
+
+| The plan said | What is true | What the build does |
+|---|---|---|
+| A level's display is created when the level is first used and removed when it is empty (Levels; R20). | macOS reacts to any change of the *set* of displays: it applies an arrangement it remembers for that set, and it can move windows of another virtual display to the main display. | One virtual display, a slot, is created per free corner at the first zoom, all in one configuration change. A level takes an idle slot and resizes it. All slots are removed together two minutes after the last level went away. |
+| There is no limit on the number of levels (R18). | A screen has four corners; one may have a hot-corner action, and moving an app from one level to another needs two displays for a moment. | A real display carries one level fewer than it has free corners (two on the test machine). A further percentage is refused with MS2006 before anything moves. |
+| The corner is the first one without a hot-corner action (R21). | A display touching a corner that has an action is where the pointer lands if the display goes away. | Every corner without an action gets a slot; corners with an action get none. |
+| A virtual display can be given any mode later. | The largest size is fixed when the display is created, and a display whose physical size makes it less than about 200 pixels per inch starts in a 1x mode twice as large. | Slots are created with the real display's size as their limit and a physical size taken from the smallest level. |
+| A slot stays where it was put. | macOS can move a slot some time after it was resized. | After every display change the slots are checked and put back. A slot in use that cannot be put back makes the engine start over, as after a real display change. |
+| The entry test asks the window server which windows are above the overlay (The model). | Listing the windows took 24 to 37 ms per question on the event tap's thread on a Mac with about 270 windows. | Two hit tests answer it: the window that takes a click at the point, and the same among the windows below the overlay. A different answer means a real window is on top. |
+| The picture owns a point when a content window's frame contains it and no real window is on top. | Other tools keep see-through windows on every display (dictation panels, agent overlays, menu bar extras). A frame says nothing about who takes a click. | A third condition: the window server would give a click at the matching point of the level's display to a window the picture shows. Every level that shows something at the point is asked, front to back. |
+| A content window is any window on the level's display that is not left out. | A window of the real display that hangs over the touching corner overlaps the level's bounds; overlays of other tools lag behind when a display changes size. | A window counts only when most of it is on the level's display. A window of an app that is not zoomed there and covers half the display or more is left out, as are the system's marks at the cursor's layer. |
+| Inside the bridge, pointer movement is divided by the zoom, from the movement each event reports (PointerBridge). | After the bridge moved the pointer, macOS adds that jump to the movement the next event reports. | The bridge works from where the pointer is, measured from where it left it. The reported movement is used only for an event that was made before the pointer was moved. |
+| The pointer is the user's alone. | Other programs move the pointer and click, by absolute position. | A movement or a click that arrives on the real display while a session is open ends the session where it is; the pointer is not pulled back, and the click is judged like any other. |
+| A click that would go to a window the picture hides is swallowed (R24). | Swallowing is right only when the user aimed at a zoomed window. | The click is swallowed when a zoomed app's window is at the point; elsewhere it goes to the real display. |
+| Reset moves the window back; stills cover steps (the zoom transition). | Without a still the window is seen in two places for a frame or two. | A reset covers each zoomed window with a still taken from the live picture, moves the window, then lets the still settle onto it. |
+| Restore-only shows its notice and ends. | A second run loop started from a block of the main queue keeps every later block from running, so the notice never closed. | Restore-only returns to the run loop it already has. |
+| `<app>` is "frontmost", a bundle id or a name. | Two running copies of one app cannot be told apart by either. | `pid:<number>` names one running copy. |
+
+### Measured against the plan's budgets
+
+| What | Budget in the plan | Measured |
+|---|---|---|
+| First zoom of a session | up to 600 ms | 2.9 to 3.5 s: the slots are created then |
+| A step to a percentage not in use | up to 600 ms | 0.8 to 1.3 s: about 0.5 s to resize the slot, 0.2 s to start its capture, 0.03 to 0.17 s for the stills |
+| Reset | 250 ms | about 0.2 s |
+| Windows back after `kill -9` of the agent | 2 s | 130 to 230 ms |
+| The notice of restore-only | at once | about 2 s after the windows are back, in a process started by the keeper |
+
+The first two are over budget. They are stated in the README and in `docs/gates.md`. Keeping one capture per slot instead of one per level, and shorter waits in the display adapter, are the known ways to shorten them; neither is done.
+
+### Not done, and said so
+
+- The zoom transition was not checked on a recording on the test machine: another window was in front of the fixture during the recording. The acceptance recording at 120 frames a second is open.
+- G3 ran with a reduced script: clicks and typing on two zoomed apps at two levels, and crossings between them. A context menu, a real window overlapping a zoomed one, and a desktop switch are not in the script.
+- A posted click does not always bring an app forward as a real click does, so the gates bring the fixture forward themselves before they send keys. Whether a real click on a picture brings the app forward is part of G4.
+- G4 (feel) needs the owner. G5 for an installed bundle under its own grants is issue #11.
+- Idle CPU and idle frames while a zoomed window is still were not measured.
+- Launch at login can only be switched on in an installed app.
+
+### Switches for development
+
+`MULTI_SCALE_HOME` (an isolated state folder), `MULTI_SCALE_NO_SETUP=1` (no setup window), `MULTI_SCALE_ONLY=<bundle id>` (the keys act in one app only), `MULTI_SCALE_TRACE_BRIDGE=1` (the bridge's decisions go to the log, with coordinates), `MULTI_SCALE_NO_WATCHDOG=1` (the keeper does not end a silent agent).
+
 ## GSTACK REVIEW REPORT
 
 | Review | Trigger | Why | Runs | Status | Findings |
