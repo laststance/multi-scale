@@ -104,13 +104,13 @@ enum CommandLineClient {
     guard !before.outstanding.isEmpty else { return ControlReply(restore: RestoreReport()) }
 
     let process = Process()
-    let bundlePath = Bundle.main.bundlePath
-    if bundlePath.hasSuffix(".app") {
-      // Through Launch Services, so that the app's own grant applies.
+    if let bundlePath = AppLocation.bundlePath {
+      // Through Launch Services, so that the app's own grant applies, also
+      // when the command was started through the link on the PATH.
       process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
       process.arguments = ["-W", "-n", "-a", bundlePath, "--args", "restore-only"]
     } else {
-      process.executableURL = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
+      process.executableURL = AppLocation.executableURL
       process.arguments = ["restore-only"]
     }
     process.standardOutput = FileHandle.nullDevice

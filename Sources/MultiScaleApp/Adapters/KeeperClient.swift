@@ -71,10 +71,8 @@ final class KeeperClient {
     guard let descriptor else { throw KeeperClientError.notStarted }
     connection = descriptor
 
-    let bundlePath = Bundle.main.bundlePath
     let launch = RestoreLaunch(
-      executablePath: Bundle.main.executablePath ?? CommandLine.arguments[0],
-      bundlePath: bundlePath.hasSuffix(".app") ? bundlePath : nil,
+      executablePath: AppLocation.executableURL.path, bundlePath: AppLocation.bundlePath,
       stateDirectory: ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"])
     _ = try exchange(.hello(role: role, pid: getpid(), restore: role == .agent ? launch : nil))
   }
@@ -158,8 +156,7 @@ final class KeeperClient {
   /// The keeper executable: it sits beside the tool's own executable, in the
   /// app bundle as well as in a build folder.
   static func keeperExecutablePath() -> String? {
-    let own = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath()
-    let sibling = own.deletingLastPathComponent().appendingPathComponent("multi-scale-keeper").path
+    let sibling = AppLocation.executableURL.deletingLastPathComponent().appendingPathComponent("multi-scale-keeper").path
     return FileManager.default.isExecutableFile(atPath: sibling) ? sibling : nil
   }
 }

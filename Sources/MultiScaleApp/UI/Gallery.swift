@@ -356,8 +356,9 @@ enum GalleryShots {
       GalleryShot(surface: "notice", state: state, chrome: .floating) {
         // A sticky notice wraps; at its ideal size its text would be measured
         // on one line and spill out of the background, so it gets its
-        // largest width (the 520 pt cap of NoticeView) to wrap in.
-        content.isSticky ? AnyView(NoticeView(content: content).frame(width: 520)) : AnyView(NoticeView(content: content))
+        // largest width (the cap of NoticeView) to wrap in, as on screen.
+        content.isSticky
+          ? AnyView(NoticeView(content: content).frame(width: Tokens.Size.noticeMaxWidth)) : AnyView(NoticeView(content: content))
       }
     }
   }

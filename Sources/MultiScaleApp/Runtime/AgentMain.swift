@@ -50,9 +50,8 @@ enum AgentMain {
   /// through Launch Services, so that it runs under its own permission
   /// grants and not under the terminal's. A development build runs in place.
   private static func relaunchThroughLaunchServicesIfNeeded(foreground: Bool) {
-    let bundlePath = Bundle.main.bundlePath
     // A parent other than launchd means a shell or a script started us.
-    guard !foreground, bundlePath.hasSuffix(".app"), getppid() != 1 else { return }
+    guard !foreground, let bundlePath = AppLocation.bundlePath, getppid() != 1 else { return }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     process.arguments = ["-a", bundlePath]

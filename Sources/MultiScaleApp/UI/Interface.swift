@@ -551,10 +551,9 @@ final class Interface {
   /// Starts the tool again once this process has ended, so that a permission
   /// granted meanwhile takes effect. Windows are restored first.
   private func relaunch() {
-    let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath().path
     let again =
-      bundle.hasSuffix(".app")
-      ? "/usr/bin/open -n -a \(Self.quoted(bundle))" : "\(Self.quoted(CommandLine.arguments[0])) agent --foreground"
+      AppLocation.bundlePath.map { "/usr/bin/open -n -a \(Self.quoted($0))" }
+      ?? "\(Self.quoted(AppLocation.executableURL.path)) agent --foreground"
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     // The new process can take the lock only after this one is gone.

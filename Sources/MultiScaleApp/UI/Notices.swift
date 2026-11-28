@@ -63,7 +63,7 @@ struct NoticeView: View {
     }
     .padding(.horizontal, Tokens.Space.m)
     .padding(.vertical, Tokens.Space.s)
-    .frame(maxWidth: 520)
+    .frame(maxWidth: Tokens.Size.noticeMaxWidth)
     .background(HUDBackground())
     .accessibilityElement(children: .contain)
   }
@@ -110,7 +110,14 @@ final class NoticePresenter {
     }
     let view = NoticeView(content: content, onAction: { finish(true) }, onDismiss: { finish(false) })
     let hosting = NSHostingView(rootView: view)
-    let size = hosting.fittingSize
+    // A notice with buttons carries long text: at a fixed width the text
+    // wraps inside the background. At its ideal size it would run past it.
+    var size = hosting.fittingSize
+    if content.isSticky {
+      hosting.frame = NSRect(x: 0, y: 0, width: Tokens.Size.noticeMaxWidth, height: 0)
+      hosting.layoutSubtreeIfNeeded()
+      size = NSSize(width: Tokens.Size.noticeMaxWidth, height: hosting.fittingSize.height)
+    }
 
     let panel = NSPanel(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,

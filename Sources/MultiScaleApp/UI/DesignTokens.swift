@@ -55,6 +55,8 @@ enum Tokens {
   /// Sizes of fixed surfaces, in points.
   enum Size {
     static let hud = CGSize(width: 230, height: 56)
+    /// The widest a notice gets; a notice with buttons is always this wide.
+    static let noticeMaxWidth: CGFloat = 520
     static let popoverWidth: CGFloat = 320
     static let setupWindow = CGSize(width: 520, height: 340)
     static let stepDot: CGFloat = 6
