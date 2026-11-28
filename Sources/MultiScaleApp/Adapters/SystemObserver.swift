@@ -15,10 +15,14 @@ final class SystemObserver {
   /// The real displays as last seen, to tell a real change from the tool's own.
   private var displaySignature = ""
   private var settle: DispatchWorkItem?
+  /// Waits to see whether a change of the real displays lasts.
+  private var confirmation: DispatchWorkItem?
   private var paused = false
 
   /// How long the displays must be quiet before zoom is applied again (decision R11).
   static let settleTime: TimeInterval = 0.5
+  /// How long a change of the real displays must last before it counts.
+  static let confirmationTime: TimeInterval = 0.3
 
   init(runtime: AgentRuntime) {
     self.runtime = runtime
@@ -116,6 +120,20 @@ final class SystemObserver {
       }
       return
     }
+    // While the tool's own displays come and go, macOS rearranges the Dock
+    // and the menu bar, and a real display's usable area can differ for a
+    // moment. Only a change that is still there a little later counts.
+    confirmation?.cancel()
+    let work = DispatchWorkItem { [weak self] in self?.confirmDisplayChange() }
+    confirmation = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.confirmationTime, execute: work)
+  }
+
+  /// Acts on a change of the real displays that lasted.
+  private func confirmDisplayChange() {
+    let signature = Self.signatureOfRealDisplays()
+    guard signature != displaySignature else { return }
+    Log.info("the real displays changed from [\(displaySignature)] to [\(signature)]")
     displaySignature = signature
     guard !paused else { return }
     runtime.send(.displaysChanging)

@@ -237,8 +237,10 @@ final class Interface {
     for notice in notices {
       switch notice {
       case .restored(let report, let reason):
-        // A complete restore that the user asked for needs no words.
-        guard report.total > 0, !report.isComplete || reason != .userRequest else { continue }
+        // Words are for windows that are still away, and for a crash. A
+        // complete restore that the user asked for, or that a display change
+        // caused, speaks for itself.
+        guard report.total > 0, !report.isComplete || reason == .afterCrash else { continue }
         NoticePresenter.shared.showRestoreNotice(report, afterCrash: reason == .afterCrash) { [weak self] retry in
           if retry { self?.runtime.restoreAll(retry: true) }
         }
