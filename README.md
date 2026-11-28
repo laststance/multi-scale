@@ -2,11 +2,9 @@
 
 Press ⌘ + in a native Mac app and everything in its window gets larger and re-lays out in place, while every other app stays as it was.
 
-<!-- demo clip is added by the release process -->
+![TextEdit goes from 100% to 125%, 150% and 175% and back: its window keeps its place, and its text is larger and wraps again at every step](docs/assets/zoom-textedit.gif)
 
-![A window at 125 percent: its text is larger and wraps earlier, and the HUD shows the app and its zoom](docs/assets/zoom-125.png)
-
-The window above is zoomed to 125%. Its frame on screen is the same as before; its content is larger and has re-wrapped. The menu bar item shows what ⌘ + does in the app in front, and every zoomed app:
+TextEdit above goes from 100% to 125%, 150% and 175% and back. Its window keeps its place on screen; its content is larger and wraps again at every step. The clip was recorded in a macOS 26 virtual machine, after the first zoom of the session, which takes about 3 seconds. The menu bar item shows what ⌘ + does in the app in front, and every zoomed app:
 
 <img src="docs/assets/popover.png" alt="The menu bar popover: the app in front with a stepper, the zoomed apps, Restore all windows, Settings and Quit" width="368">
 
@@ -127,7 +125,7 @@ Every failure carries what failed with the real values, a stable code, what was 
 - Zoom turns off for a window that enters native full screen.
 - Dragging between a zoomed window and another app's window is not supported.
 - A zoomed window cannot be dragged to another display. Reset it, move it, and zoom again.
-- The menu bar stays at 1x; the zoomed app's menus open in the picture at its zoom.
+- The menu bar stays at 1x, and so do the menus that open from it. While a zoomed app is in front, the menu bar looks dimmed, as it does on a display that is not the active one; it works as usual with one click ([issue #14](https://github.com/laststance/multi-scale/issues/14)).
 - Tested on one display, with "Displays have separate Spaces" on. A second display and the setting turned off are untested ([issue #12](https://github.com/laststance/multi-scale/issues/12)).
 - VoiceOver's focus ring inside a zoomed window is not verified ([issue #8](https://github.com/laststance/multi-scale/issues/8)).
 - The drawn cursor is not verified against the system's pointer size and colour settings ([issue #10](https://github.com/laststance/multi-scale/issues/10)).

@@ -18,18 +18,20 @@ Two test machines. The first, for every result below unless it says otherwise: m
 | G5 Unclean exit, development build | Do windows come back when the tool is killed? | `kill -9` while a window is zoomed; every window back at its journaled frame within two seconds | `multi-scale-gates crash` | **Pass.** The zoomed window was back at its exact frame 130 to 230 ms after the kill (five runs). Restore-only ended by itself and no virtual display was left. | 2026-11-29 |
 | Zoom steps | Does a window leave for its level's display, does its picture stay on screen, and is a reset exact? | 110, 125, 150 and 175 percent in turn: the window is on a virtual display and the screen still shows it at its place; out gives 150; reset returns the exact frame | `multi-scale-gates steps` | **Pass.** At every step the window was on its level's display and its picture on screen; reset returned (220,260 900x600) exactly. | 2026-11-29 |
 | Zoom keys | Do the keys work through the event tap? | In an app without its own zoom keys: Command-plus gives 110%; five quick presses end at 175%; Command-minus and Control-Command-plus step; Command-0 resets to the exact frame | `multi-scale-gates keys` | **Pass.** | 2026-11-29 |
+| First-run demo | Does the tool survive zooming its own window, and do its own windows open where they can be seen? | The setup window at 110% and 125% with the HUD over its picture on the real display; "Done" puts it back and then closes it; with a zoomed app in front, the popover and Settings open on the real display; quit with Settings open ends the agent with status 0 | `multi-scale-gates demo` | **Pass** in the virtual machine. Not run on the first machine. With the fix removed it fails at the first step. | 2026-11-29 |
 | G5 Unclean exit, installed bundle | The same, for `~/Applications/multi-scale.app` under its own grants, with restore-only started through Launch Services | As above | `make install`, grant both permissions, then as above | **OPEN**: waits for the owner's permission grant ([issue #11](https://github.com/laststance/multi-scale/issues/11)). | not run yet |
 
 ## The live gates in the virtual machine
 
-2026-11-29, `multi-scale-gates` with no arguments, development build, run three times after the last change to the code. All four gates passed each time.
+2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time.
 
 | Gate | Result in the virtual machine |
 |---|---|
-| `steps` | Pass. First zoom 1.7 to 2.0 s, a step to a percentage not in use 0.6 to 1.0 s. Reset returned (220,260 900x600) exactly. |
+| `steps` | Pass. First zoom 1.7 to 2.9 s, a step to a percentage not in use 0.6 to 1.3 s, over every run of the day; the later runs were the slower ones, and the build from before the design review's last changes was as slow in the same minutes, so the machine was busier, not the code slower. Reset returned (220,260 900x600) exactly. |
 | `keys` | Pass. Command-plus 110%; five quick presses 175%; Command-minus and Control-Command-plus; Command-0 back to the exact frame. |
 | `bridge` | Pass. 30 of 30 clicks on the pictures of two fixture processes at 125% and 150%, 5 crossings between the levels; typed text arrived; the pointer returned to the real display. |
-| `crash` | Pass. Window back at its exact frame 120 to 145 ms after `kill -9` of the agent in these three runs (100 to 438 ms over every run in the virtual machine); restore-only ended by itself; no virtual display left. |
+| `crash` | Pass. Window back at its exact frame 120 to 145 ms after `kill -9` of the agent in the first three runs (100 to 438 ms over every run in the virtual machine); restore-only ended by itself; no virtual display left. |
+| `demo` | Pass. The tool zoomed its own setup window to 110% and 125%, with the HUD on the real display over the picture; "Done" put the window back and then closed it, with nothing zoomed and no window away; with a zoomed app in front, the popover and Settings opened on the real display; quit with Settings open ended the agent with status 0 and the fixture's window at its exact frame. |
 
 What the virtual machine adds to the first machine's results:
 
@@ -41,6 +43,23 @@ What the virtual machine adds to the first machine's results:
 - **The gates three times in a row.** The first such run failed in its last gate, and every gate after it: the gates shared one state folder, the previous gate's keeper ended a few seconds later and removed the socket file at a path that by then belonged to the next gate's keeper, so restore-only could not reach the keeper and the displays were held for ever. The keeper now removes only its own socket file, a restore it started itself lets the displays go when it ends with every window back, and each gate has a state folder of its own.
 
 What it found in the gates themselves: typed characters must be sent as the keys that produce them (an event that only carries the character was not typed in the virtual machine), and a posted click does not bring another app forward, here or on the first machine, so the gate types into the fixture that is already in front.
+
+## The real panels in the virtual machine
+
+2026-11-29, during the design review of the built interface. The gallery draws every state of every surface, but in windows that never become key and that no app is zoomed behind. So the HUD, the popover, the first-run demo and Settings were also opened in the running tool, with screenshots (`screencapture -x`) and with the windows' frames read through Accessibility.
+
+What it showed that the pictures could not:
+
+- **The first Command-plus of the first-run demo ended the agent** (`EXC_BREAKPOINT`, "Must only be used from the main thread", in `-[NSWMWindowCoordinator clearDisplayAffinityForWindow:]`). The demo zooms the tool's own window, and an Accessibility request to the own process is served by AppKit on the calling thread, which was the engine's queue. Seen again when `quit` moved a Settings window of the tool off a level's display. Fixed: such requests run on the main thread.
+- **The demo's second step was refused** with "110% is already the largest zoom its windows allow", and **its HUD could not be seen**: the tool's picture, as large as the screen, and its HUD counted as windows of the app being zoomed. Fixed: of the tool's own windows only those with a title bar count.
+- **"Done" left the tool zoomed** at 110% with one window "waiting to be restored": the window closed while its reset was on its way. Fixed: the reset finishes first.
+- **Settings opened at (-1028,1157)**, on one of the tool's own displays, when a zoomed app was in front: a window is centred on the main screen, and that is the zoomed app's display. Fixed: the tool's windows go to a real screen.
+- **The popover opened at the zoomed size, through the picture**, when its item was pressed through Accessibility, as the keyboard and VoiceOver do: while a zoomed app is in front, the active menu bar is the one of the tool's display. A click on the item of the real display's menu bar was not affected. Fixed: the popover opens under the same item on the real display.
+- **The menu bar on the real display is dimmed while a zoomed app is in front.** Its menus and items work with one click: a click on the app's menu title opened the menu on the real display at its normal size, and a click on the tool's item opened the popover there. Not fixed ([issue #14](https://github.com/laststance/multi-scale/issues/14)); `SLSSetActiveMenuBarDisplayIdentifier` with the real display's identifier returned 0 and changed nothing.
+
+With real key presses in the setup window: Command-plus gave 110%, a second one 125%, Command-minus 110%, and "Done" left nothing zoomed, no window away, and the agent running. The gate `demo` repeats this without posted input.
+
+Checked in Light appearance with Keyboard Navigation on. Dark, Increase Contrast, Reduce Transparency, a pass with the keyboard alone and VoiceOver are [issue #20](https://github.com/laststance/multi-scale/issues/20).
 
 ## The zoom transition on a recording
 

@@ -191,6 +191,17 @@ So the displays are kept as **slots**:
 
 The cost is a slower first zoom: about 3 seconds, because the slots are created then. Later steps take well under a second.
 
+## The tool's own windows
+
+The tool's displays are screens like any other to macOS. While a zoomed app is in front, one of them is even the main screen, and its menu bar is the active one. Four rules follow, each from something that went wrong in a live run:
+
+- **Every window of the tool's own opens on a real screen.** The HUD, notices, Settings, the setup window and the popover ask `DisplayAdapter.realScreens` where to go, never the main screen. The popover opens under the same item of the real display's menu bar when the item that was pressed (by the keyboard or VoiceOver) is on one of the tool's displays.
+- **Only windows with a title bar are "the app's windows" of the tool itself.** The setup window is zoomed by its own demo, so the tool can be its own target. Its pictures, stills, HUD and popover are the tool at work and are never zoomed, moved or measured (`AccessibilityWindows.isOwnHelper`).
+- **Accessibility requests to the tool's own windows run on the main thread.** A request to another app travels to that app. A request to this process is served by AppKit on the calling thread, and AppKit stops the process when a window changes its display off the main thread (`AccessibilityWindows.ownWindows`).
+- **The demo window goes back before it closes.** "Done" and the close button reset its zoom and close the window when the reset has finished.
+
+While a zoomed app is in front, the menu bar on the real display is drawn dimmed, as on any display that is not the active one. Its menus and items work with one click ([issue #14](https://github.com/laststance/multi-scale/issues/14)).
+
 ## Keys
 
 The rule is a pure function in `ShortcutPolicy.swift`, unit tested for US and JIS layouts.
@@ -216,10 +227,14 @@ Measured on macOS 27.2.1, Apple silicon, the 16-inch built-in display at "looks 
 - Through the running tool, with posted input: the zoom keys zoom, fold five quick presses into one step and reset; 30 of 30 clicks on the pictures of two zoomed apps at two levels reached the right window; typed text arrived (gates `keys` and `bridge`).
 - Asking the window server which windows are above the overlay took 24 to 37 ms on the event tap's thread with about 270 windows open; two hit tests answer the same question in under 20 ms.
 
+- The first-run demo, where the tool zooms its own setup window: 110% and 125% and back with the real keys, "Done", and the agent still running (gate `demo`, in the virtual machine).
+
 Not measured yet:
 
 - Clicks, typing and menus with a hand on the mouse: the gates post their input, and a posted click does not always bring an app forward as a real one does.
 - A context menu, a real window overlapping a zoomed one, and a desktop switch (the rest of gate G3).
+- The pointer's handoff between the real pointer and the drawn cursor, frame by frame ([issue #17](https://github.com/laststance/multi-scale/issues/17)).
+- The real panels in Dark, Increase Contrast and Reduce Transparency, with the keyboard alone, and with VoiceOver ([issue #20](https://github.com/laststance/multi-scale/issues/20)).
 - The zoom transition on a recording.
 - Whether the zoomed app is pleasant to use, and the added click-to-highlight delay against the proposed 50 ms threshold (gate G4).
 - Recovery for an installed bundle under its own grants, and `multi-scale restore` from a shell that holds no permission ([issue #11](https://github.com/laststance/multi-scale/issues/11)).

@@ -3182,7 +3182,7 @@ Written during the build on 2026-11-29. It says where the build had to depart fr
 - `MultiScaleCore`: the engine, the fit rule, the journal and the restore planner, the shortcut policy, the pointer bridge logic, the keeper and control protocols, the command line, the error contract. 141 unit tests.
 - `multi-scale-keeper`: holds the virtual displays, watches the agent's heartbeat, starts restore-only mode.
 - `multi-scale`: the agent (engine queue, control socket, presenter, event tap, HUD, menu bar item, setup and Settings windows), restore-only mode, the command line client, the gallery.
-- `multi-scale-fixture` and `multi-scale-gates`: the live gates `steps`, `keys`, `bridge` and `crash`.
+- `multi-scale-fixture` and `multi-scale-gates`: the live gates `steps`, `keys`, `bridge`, `crash` and `demo`.
 
 ### Corrections found while building
 
@@ -3241,7 +3241,18 @@ The review on 2026-11-29 looked at the built surfaces (the gallery's pictures in
 | The crossfade to the demo | Runs with Reduce Motion | A fade moves nothing; without it the content jumped |
 | A failure's restore report | Stays in the process: it is not part of the encoded failure | It holds window titles, which must never reach a terminal or a log |
 
-Left for later, each with its issue: see `docs/gates.md` and the issues linked from the pull request.
+The review also walked through the real panels in the virtual machine, which the gallery cannot show. That found what the pictures could not:
+
+| Found live | What it was | Now |
+|---|---|---|
+| The first Command-plus of the first-run demo ended the agent | Accessibility requests to the tool's own window ran on the engine's queue; AppKit stops the process when a window changes display off the main thread | Fixed; gate `demo` |
+| The demo's second step was refused, and its HUD could not be seen | The tool's picture, stills and HUD counted as windows of the app being zoomed | Fixed; gate `demo` |
+| "Done" left the tool zoomed and a window "waiting to be restored" | The window closed while its reset was on its way | Fixed; gate `demo` |
+| Settings opened on one of the tool's displays | A window is centred on the main screen, which is the zoomed app's display | Fixed; gate `demo` |
+| The popover opened at the zoomed size, through the picture | The keyboard and VoiceOver press the item of the active menu bar, which is on the tool's display | Fixed; gate `demo` |
+| The menu bar on the real display is dimmed while a zoomed app is in front | macOS dims the menu bar of every display but the active one | Not fixed: issue #14 |
+
+Left for later, each with its issue: #14 (the dimmed menu bar), #15 and #16 (the first-takeover HUD), #17 (the pointer's handoff and a 120 fps recording), #18 (a window with a transparent centre), #19 (step times), #20 (the real panels in every appearance, with the keyboard and VoiceOver).
 
 ### Switches for development
 
