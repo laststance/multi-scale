@@ -128,6 +128,7 @@ final class FakePresentation: PresentationPort {
   var presentError: Error?
   var covers: [[CoverRequest]] = []
   var uncovers = 0
+  var settles = 0
   var presented: [LevelSnapshot] = []
   var dismissed: [LevelKey] = []
 
@@ -136,6 +137,7 @@ final class FakePresentation: PresentationPort {
     covers.append(windows)
   }
   func uncover() { uncovers += 1 }
+  func settle() { settles += 1 }
   func present(level: LevelSnapshot, revealing: [WindowID]) throws {
     if let presentError { throw presentError }
     presented.append(level)

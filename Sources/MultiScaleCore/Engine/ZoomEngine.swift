@@ -710,7 +710,7 @@ public final class ZoomEngine {
     let report = restore(bringForward: false) { $0.pid == app.pid }
     // The windows are in place under the stills, which now settle onto them.
     covered = []
-    ports.presentation.uncover()
+    ports.presentation.settle()
     if report.isComplete {
       apps[app.pid] = nil
       remember(app, step: ZoomSteps.base)

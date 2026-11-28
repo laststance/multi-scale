@@ -116,8 +116,13 @@ public protocol PresentationPort: AnyObject {
   /// - Throws: ``PresentationError`` when no still exists after 1 second.
   func cover(_ windows: [CoverRequest]) throws
 
-  /// Removes the stills without a transition, after a failed step.
+  /// Removes the stills after a step that was refused or failed. The windows
+  /// are where they were when the stills went up.
   func uncover()
+
+  /// Lets the stills settle onto their windows after a reset: each window is
+  /// back at its real frame, at 100%, under its still.
+  func settle()
 
   /// Starts or updates the live picture of a level and, once the first live
   /// frame at the new size is on screen, replaces the stills with it.

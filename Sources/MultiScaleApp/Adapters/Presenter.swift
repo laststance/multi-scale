@@ -97,20 +97,19 @@ final class Presenter: PresentationPort {
   }
 
   func uncover() {
+    // The step was refused: each still nudges and goes away.
+    onMain {
+      for window in Array(stills.keys) { nudge(window) }
+    }
+  }
+
+  func settle() {
     onMain {
       for (window, still) in stills {
-        let now = WindowServer.window(window)?.frame
-        let backOnRealDisplay =
-          now.map { frame in
-            !allPictures().contains { $0.geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) }
-          } ?? false
-        if still.percent > ZoomSteps.base, backOnRealDisplay, let now {
-          // A reset: the picture shrinks back onto the window, which is already in place under it.
-          settle(window, onto: now, ratio: CGFloat(ZoomSteps.base) / CGFloat(still.percent), fading: true, over: nil)
-        } else {
-          // The step was refused: the still nudges and goes away.
-          nudge(window)
-        }
+        // The picture shrinks back onto the window, which is already in place
+        // under it. The still's own frame is used, not the window list's: the
+        // list can still report a place the window passed through.
+        settle(window, onto: still.frame, ratio: CGFloat(ZoomSteps.base) / CGFloat(still.percent), fading: true, over: nil)
       }
     }
   }
