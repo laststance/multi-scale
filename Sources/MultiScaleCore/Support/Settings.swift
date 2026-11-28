@@ -135,7 +135,18 @@ public final class FileSettingsStore: SettingsStore {
     return settings
   }
 
+  /// Where a settings file that could not be read is kept.
+  public var unreadableURL: URL { url.deletingPathExtension().appendingPathExtension("unreadable.json") }
+
   public func save(_ settings: Settings) throws {
+    // A file that is there and cannot be read holds somebody's settings: a
+    // hand edit gone wrong, or a newer version's format. ``load()`` answered
+    // with the defaults, and writing them over the file would destroy the
+    // rest without a trace. So the file is kept beside the new one.
+    if let data = try? Data(contentsOf: url), (try? JSONDecoder().decode(Settings.self, from: data)) == nil {
+      try? FileManager.default.removeItem(at: unreadableURL)
+      try? FileManager.default.moveItem(at: url, to: unreadableURL)
+    }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try AtomicFile.write(try encoder.encode(settings), to: url)

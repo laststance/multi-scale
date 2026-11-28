@@ -176,8 +176,20 @@ enum CommandLineClient {
     if let data = try? Data(contentsOf: layout.restoreResultURL), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) {
       return reply
     }
-    // It left no result (it found the lock taken, or it was stopped): the journal says what is left.
-    let after = (try? store.load()) ?? Journal()
+    // It left no result: it found the lock taken (another restore is at
+    // work, or its notice is still on the screen), or it was stopped. The
+    // journal says what is left.
+    let after: Journal
+    do {
+      after = try store.load()
+    } catch {
+      // Still not readable, so nothing was restored. "Nothing to restore"
+      // would be a guess, and the wrong one.
+      return .failed(
+        MSFailure(
+          .partialRestore, what: Strings.Failures.journalUnreadableInPlace(layout.journalURL.path),
+          leftChanged: "unknown; the record cannot be read and the restore did not run", fix: Strings.Failures.restoreLeftNoResultFix))
+    }
     let missing = after.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") }
     let report = RestoreReport(restored: max(0, before.outstanding.count - missing.count), missing: missing)
     if report.isComplete { return ControlReply(restore: report) }

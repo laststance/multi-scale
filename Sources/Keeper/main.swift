@@ -44,15 +44,7 @@ func log(_ message: String) {
   let formatter = ISO8601DateFormatter()
   formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
   let line = "\(formatter.string(from: Date())) keeper[\(getpid())] \(message)\n"
-  let url = layout.logDirectory.appendingPathComponent("keeper.log")
-  try? FileManager.default.createDirectory(at: layout.logDirectory, withIntermediateDirectories: true)
-  if let handle = try? FileHandle(forWritingTo: url) {
-    handle.seekToEndOfFile()
-    handle.write(Data(line.utf8))
-    try? handle.close()
-  } else {
-    try? Data(line.utf8).write(to: url)
-  }
+  LogFile.append(line, to: layout.logDirectory.appendingPathComponent("keeper.log"))
 }
 
 /// Creates HiDPI virtual displays and places them in one configuration change.
@@ -291,8 +283,23 @@ func serve(_ connection: Int32) {
 signal(SIGPIPE, SIG_IGN)
 try? layout.ensureStateDirectory()
 
+// The private classes are referenced weakly. On a macOS without them the
+// keeper says so and ends; using one would stop it without a word.
+let missingClasses = PrivateDisplayAPI.missingClasses()
+guard missingClasses.isEmpty else {
+  log("\(PrivateDisplayAPI.problem(missing: missingClasses)); see MS3001")
+  exit(1)
+}
+
 // One keeper at a time. A second start simply ends.
-guard let lock = FileLock(url: layout.keeperLockURL) else { exit(0) }
+let lock: FileLock
+do {
+  guard let taken = try FileLock.take(url: layout.keeperLockURL) else { exit(0) }
+  lock = taken
+} catch {
+  log("could not start: \(error)")
+  exit(1)
+}
 
 let listener: Int32
 do {
@@ -313,7 +320,11 @@ log("started")
 // Accept connections off the main thread; display work happens on the main queue.
 Thread.detachNewThread {
   while true {
-    guard let connection = UnixSocket.accept(on: listener, timeout: 0) else { continue }
+    guard let connection = UnixSocket.accept(on: listener, timeout: 0) else {
+      // A failure that stays (no descriptor left) must not spin the processor.
+      usleep(20_000)
+      continue
+    }
     Thread.detachNewThread { serve(connection) }
   }
 }

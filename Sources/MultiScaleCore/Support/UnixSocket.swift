@@ -6,6 +6,8 @@ public enum SocketError: Error, Equatable {
   case system(String, Int32)
   /// The other end belongs to a different user.
   case foreignPeer
+  /// The folder for the socket is not a folder of this user's.
+  case foreignFolder(String)
   /// A message was longer than the limit.
   case messageTooLong
   case timedOut
@@ -31,9 +33,16 @@ public enum UnixSocket {
   /// - Throws: ``SocketError``.
   public static func listen(at path: String) throws -> Int32 {
     var address = try makeAddress(path)
+    let folder = (path as NSString).deletingLastPathComponent
     try? FileManager.default.createDirectory(
-      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700])
+      atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    // The folder must be this user's own. Under /tmp anybody can make a
+    // folder first, and the owner of a folder can replace what is in it.
+    // A link is followed: what counts is who owns the folder it leads to.
+    var info = stat()
+    guard stat(folder, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid() else {
+      throw SocketError.foreignFolder(folder)
+    }
     unlink(path)
     let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
     guard descriptor >= 0 else { throw SocketError.system("socket", errno) }

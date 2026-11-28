@@ -11,10 +11,16 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// A weak reference: a macOS without these classes still loads the keeper,
+// which then says so in its log and ends, instead of failing in the loader
+// before it can say anything.
+#define MS_WEAK_CLASS __attribute__((weak_import))
+
 @class CGVirtualDisplay;
 
 /// One display mode of a virtual display. With `hiDPI` set on the settings,
 /// width and height are in points and the backing store is twice as large.
+MS_WEAK_CLASS
 @interface CGVirtualDisplayMode : NSObject
 - (instancetype)initWithWidth:(NSUInteger)width
                        height:(NSUInteger)height
@@ -25,6 +31,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 /// The modes a virtual display offers, and whether it is HiDPI.
+MS_WEAK_CLASS
 @interface CGVirtualDisplaySettings : NSObject
 @property(retain, nonatomic) NSArray<CGVirtualDisplayMode *> *modes;
 @property(nonatomic) unsigned int hiDPI;
@@ -32,6 +39,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Identity and limits of a virtual display. macOS remembers the arrangement
 /// of a display by its vendor, product and serial numbers.
+MS_WEAK_CLASS
 @interface CGVirtualDisplayDescriptor : NSObject
 @property(retain, nonatomic, nullable) dispatch_queue_t queue;
 @property(retain, nonatomic) NSString *name;
@@ -45,6 +53,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 /// A display that exists only as long as this object does.
+MS_WEAK_CLASS
 @interface CGVirtualDisplay : NSObject
 @property(readonly, nonatomic) unsigned int displayID;
 - (nullable instancetype)initWithDescriptor:(CGVirtualDisplayDescriptor *)descriptor;

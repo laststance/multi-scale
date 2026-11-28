@@ -83,10 +83,44 @@ final class Heartbeat {
     }
     lock.lock()
     let main = mainAnsweredAt
-    let engine = engineAnsweredAt
+    // A busy queue cannot answer the question, but it shows that it works.
+    let engine = max(engineAnsweredAt, EngineProgress.lastMark)
     lock.unlock()
     let alive = HeartbeatRule.shouldBeat(
       now: ProcessInfo.processInfo.systemUptime, mainAnsweredAt: main, engineAnsweredAt: engine, tapEnabled: tapIsEnabled())
     if alive { runtime.keeper.beat() }
+  }
+}
+
+/// When the engine's queue last got something done.
+///
+/// The heartbeat asks the engine's queue to answer, and a queue that is busy
+/// cannot. Busy is not hanging: a step over an app that does not answer waits
+/// a second for every request, and with enough windows that is longer than
+/// the keeper's patience, which would end a healthy agent. So every request
+/// to an app or to the keeper that comes back, answered or timed out, counts
+/// as a sign of life. A queue that really hangs marks nothing, and is ended
+/// as before (decision R7).
+enum EngineProgress {
+  /// Set on the engine's queue by ``AgentRuntime``: only work on that queue counts.
+  static let queueKey = DispatchSpecificKey<Bool>()
+  private static let lock = NSLock()
+  // Guarded by `lock`.
+  nonisolated(unsafe) private static var last: TimeInterval = 0
+
+  /// Notes that something was done. Does nothing on any other queue, so the
+  /// interface's own requests to apps never speak for a hanging engine.
+  static func mark() {
+    guard DispatchQueue.getSpecific(key: queueKey) == true else { return }
+    lock.lock()
+    last = ProcessInfo.processInfo.systemUptime
+    lock.unlock()
+  }
+
+  /// The system uptime of the last mark, 0 before the first.
+  static var lastMark: TimeInterval {
+    lock.lock()
+    defer { lock.unlock() }
+    return last
   }
 }

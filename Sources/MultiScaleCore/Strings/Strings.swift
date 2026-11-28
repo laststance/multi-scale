@@ -303,14 +303,25 @@ public enum Strings {
     public static func journalUnreadable(_ path: String) -> String {
       "the record of moved windows could not be read; it was kept at \(path)"
     }
-    /// What an unreadable record leaves: nobody knows the windows' real sizes.
+    /// What an unreadable record leaves: the tool no longer knows the windows'
+    /// real sizes. (macOS often puts such a window back by itself once the
+    /// tool's displays are gone, as seen in the virtual machine; the tool
+    /// cannot promise it.)
     public static let journalUnreadableLeft =
-      "windows that were zoomed are brought back onto the screen at their zoomed size; their real sizes were in the record"
+      "windows that were zoomed are brought back onto the screen; one may still have its zoomed size, because the real sizes were in the record"
     public static let journalUnreadableFix =
-      "resize those windows by hand; if one is missing, look on your first desktop, and attach the kept file to an issue"
+      "resize a window that is too small by hand; if one is missing, look on your first desktop, and attach the kept file to an issue"
+    /// The fix when a restore left no result: another process holds the lock.
+    public static let restoreLeftNoResultFix =
+      "another multi-scale process may be at work: close its notice or wait a moment, then run `multi-scale restore` again"
     /// The client could not read the record, and it is not the one to move it.
     public static func journalUnreadableInPlace(_ path: String) -> String {
       "the record of moved windows at \(path) could not be read"
+    }
+    public static let couldNotStart = "multi-scale could not start"
+    public static func stateFolderUnusable(_ detail: String) -> String { "multi-scale cannot use its folder: \(detail)" }
+    public static func stateFolderUnusableFix(_ folder: String) -> String {
+      "check that \(folder) exists, belongs to you and can be written to, then start multi-scale again"
     }
     public static let agentQuitting = "the multi-scale agent is quitting"
     public static let zoomDidNotFinish = "the zoom did not finish within 30 seconds"

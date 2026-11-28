@@ -47,11 +47,16 @@ final class AgentRuntime {
   /// Set once the agent is on its way out: no zoom starts any more, and a
   /// second quit does nothing. Guarded by `stateLock`.
   private var quitting = false
+  /// Whether a periodic check waits for its turn on the engine's queue.
+  /// Guarded by `stateLock`.
+  private var tickWaiting = false
 
   init(layout: PathLayout = .current) {
     self.layout = layout
     keeper = KeeperClient(layout: layout)
     displays = DisplayAdapter(keeper: keeper)
+    // The heartbeat counts work done on this queue as a sign of life.
+    engineQueue.setSpecific(key: EngineProgress.queueKey, value: true)
   }
 
   // MARK: Start and stop
@@ -60,10 +65,13 @@ final class AgentRuntime {
   /// behind, and opens the control socket.
   ///
   /// - Returns: `false` when another agent already holds the lock.
-  func start() -> Bool {
+  /// - Throws: ``FileLockError`` when the lock cannot be taken at all, because
+  ///   the state folder cannot be written to. Without the lock nobody owns
+  ///   the journal, so nothing may be zoomed.
+  func start() throws -> Bool {
     try? layout.ensureStateDirectory()
     // One lock makes one process the owner of the journal and the socket (decision R25).
-    guard let lock = FileLock(url: layout.agentLockURL) else { return false }
+    guard let lock = try FileLock.take(url: layout.agentLockURL) else { return false }
     self.lock = lock
 
     let ports = EnginePorts(
@@ -243,7 +251,23 @@ final class AgentRuntime {
 
   /// Feeds a system event to the engine.
   func send(_ event: SystemEvent) {
+    if event == .tick {
+      // The periodic check is worth nothing twice in a row. While the engine
+      // is still busy with the last one (an app that does not answer costs a
+      // second per request), one check waits its turn; more of them would
+      // queue up without end, in front of every key the user presses.
+      stateLock.lock()
+      let waiting = tickWaiting
+      tickWaiting = true
+      stateLock.unlock()
+      if waiting { return }
+    }
     engineQueue.async { [self] in
+      if event == .tick {
+        stateLock.lock()
+        tickWaiting = false
+        stateLock.unlock()
+      }
       // The periodic check would flood the log; everything else is worth a line.
       if event != .tick { Log.info("event: \(Self.name(of: event))") }
       report(engine.handle(event))

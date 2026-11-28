@@ -70,6 +70,9 @@ final class AccessibilityWindows: WindowPort {
   /// - Returns: What `work` returns.
   /// - Throws: What `work` throws.
   static func ownWindows<T>(_ pid: Int32, _ work: () throws -> T) throws -> T {
+    // Answered or timed out, the request came back: on the engine's queue
+    // that is a sign of life for the heartbeat.
+    defer { EngineProgress.mark() }
     // Another process: the request goes there, from any thread.
     guard pid == getpid() else { return try work() }
     return try onMain { Result { try work() } }.get()

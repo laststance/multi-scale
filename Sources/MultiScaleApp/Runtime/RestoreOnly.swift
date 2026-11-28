@@ -22,7 +22,23 @@ enum RestoreOnly {
     let layout = PathLayout.current
     // The same lock as the agent's: a running agent owns the journal and
     // restores at its own start, so this process has nothing to do.
-    guard let lock = FileLock(url: layout.agentLockURL) else { exit(lockBusyExitCode) }
+    let lock: FileLock
+    do {
+      guard let taken = try FileLock.take(url: layout.agentLockURL) else { exit(lockBusyExitCode) }
+      lock = taken
+    } catch {
+      // Not "an agent is at work": the lock cannot be taken by anybody, so
+      // the journal cannot be owned and nothing can be restored from here.
+      let failure = MSFailure(
+        .unexpected, what: Strings.Failures.stateFolderUnusable("\(error)"),
+        leftChanged: "unknown; the record of moved windows could not be claimed",
+        fix: Strings.Failures.stateFolderUnusableFix(layout.stateDirectory.path))
+      leaveResult(.failed(failure))
+      FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
+      Log.error("restore-only could not start: \(error)")
+      Log.flush()
+      exit(failure.exitCode)
+    }
 
     let application = NSApplication.shared
     application.setActivationPolicy(.accessory)

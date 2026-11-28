@@ -653,7 +653,7 @@ struct FilesAndSocketsTests {
     #expect(engine.startupFailure?.what == "the record of moved windows could not be read; it was kept at /tmp/journal.unreadable-1.json")
     #expect(
       engine.startupFailure?.leftChanged
-        == "windows that were zoomed are brought back onto the screen at their zoomed size; their real sizes were in the record")
+        == "windows that were zoomed are brought back onto the screen; one may still have its zoomed size, because the real sizes were in the record")
     #expect(world.journal.quarantines == 1)
   }
 
@@ -697,15 +697,15 @@ struct FilesAndSocketsTests {
   }
 
   @Test("Only one process can hold the lock; it is free again when the holder lets go")
-  func theLockIsExclusive() {
+  func theLockIsExclusive() throws {
     // Arrange
     let url = temporaryFolder().appendingPathComponent("agent.lock")
-    var first = FileLock(url: url)
+    var first = try FileLock.take(url: url)
 
     // Act
-    let secondWhileHeld = FileLock(url: url)
+    let secondWhileHeld = try FileLock.take(url: url)
     first = nil
-    let secondAfterRelease = FileLock(url: url)
+    let secondAfterRelease = try FileLock.take(url: url)
 
     // Assert
     #expect(secondWhileHeld == nil)
@@ -714,11 +714,11 @@ struct FilesAndSocketsTests {
   }
 
   @Test("A child process that outlives the holder does not keep the lock held")
-  func theLockIsNotInheritedByAChild() {
+  func theLockIsNotInheritedByAChild() throws {
     // Arrange: take the lock, then start a child the way the agent starts
     // the keeper, without asking for any descriptor to be closed.
     let url = temporaryFolder().appendingPathComponent("agent.lock")
-    var holder = FileLock(url: url)
+    var holder = try FileLock.take(url: url)
     var child: pid_t = 0
     let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("5"), nil]
     defer { for argument in arguments { free(argument) } }
@@ -727,7 +727,7 @@ struct FilesAndSocketsTests {
 
     // Act: the holder goes away while the child lives on.
     holder = nil
-    let next = FileLock(url: url)
+    let next = try FileLock.take(url: url)
 
     // Assert
     #expect(child > 0)
@@ -770,10 +770,85 @@ struct FilesAndSocketsTests {
     let deep = URL(fileURLWithPath: "/Users/someone-with-a-very-long-account-name/Library/Application Support/multi-scale-with-a-long-suffix-for-testing")
     let layout = PathLayout(stateDirectory: deep)
 
+    let other = PathLayout(
+      stateDirectory: URL(
+        fileURLWithPath: "/Users/someone-with-a-very-long-account-name/Library/Application Support/multi-scale-with-another-suffix-for-testing"))
+
     // Act
     let path = layout.socketPath(named: "agent.sock")
+    let otherPath = other.socketPath(named: "agent.sock")
+
+    // Assert: each state folder gets a socket of its own.
+    #expect(path == "/tmp/multi-scale-\(getuid())/ad2c7536-agent.sock")
+    #expect(otherPath == "/tmp/multi-scale-\(getuid())/eccf4791-agent.sock")
+  }
+
+  @Test("A socket is not opened in a folder that belongs to another user")
+  func aSocketIsNotOpenedInAForeignFolder() {
+    // Arrange: the system's temporary folder belongs to root.
+    let path = "/private/tmp/ms-test-\(UUID().uuidString.prefix(8)).sock"
+
+    // Act / Assert
+    #expect(throws: SocketError.foreignFolder("/private/tmp")) { try UnixSocket.listen(at: path) }
+    #expect(!FileManager.default.fileExists(atPath: path))
+  }
+
+  @Test("A lock whose file cannot be created is reported as unusable, not as held by somebody else")
+  func anUnusableLockIsNotTakenForAHeldOne() {
+    // Arrange: nothing can be created below a regular file.
+    let file = temporaryFolder().appendingPathComponent("not-a-folder")
+    FileManager.default.createFile(atPath: file.path, contents: Data())
+    let url = file.appendingPathComponent("agent.lock")
+
+    // Act / Assert
+    #expect(throws: FileLockError.unavailable(path: url.path, reason: "Not a directory")) { try FileLock.take(url: url) }
+  }
+
+  @Test("A log that reached its size limit is set aside and a new one is begun, so the logs cannot grow without bound")
+  func aFullLogIsSetAside() throws {
+    // Arrange
+    let url = temporaryFolder().appendingPathComponent("agent.log")
+
+    // Act: 11 bytes, then 23, which is over the limit of 16 at the third line.
+    LogFile.append("first line\n", to: url, sizeLimit: 16)
+    LogFile.append("second line\n", to: url, sizeLimit: 16)
+    LogFile.append("third line\n", to: url, sizeLimit: 16)
 
     // Assert
-    #expect(path == "/tmp/multi-scale-\(getuid())/agent.sock")
+    #expect(try String(contentsOf: url, encoding: .utf8) == "third line\n")
+    #expect(try String(contentsOf: URL(fileURLWithPath: url.path + ".1"), encoding: .utf8) == "first line\nsecond line\n")
+  }
+
+  @Test("Settings that cannot be read are kept beside the new file instead of being overwritten by the defaults")
+  func unreadableSettingsAreKept() throws {
+    // Arrange: a hand edit gone wrong.
+    let url = temporaryFolder().appendingPathComponent("settings.json")
+    try Data("{ \"showHUD\": \"yes\" ".utf8).write(to: url)
+    let store = FileSettingsStore(url: url)
+
+    // Act
+    let loaded = store.load()
+    try store.save(loaded)
+
+    // Assert
+    #expect(loaded == Settings())
+    #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == "{ \"showHUD\": \"yes\" ")
+    #expect(store.unreadableURL.lastPathComponent == "settings.unreadable.json")
+    #expect(store.load() == Settings())
+  }
+
+  @Test("A macOS without the private display classes is named as the problem, with the classes that are missing")
+  func missingPrivateClassesAreNamed() {
+    // Arrange
+    let present: Set = ["CGVirtualDisplay", "CGVirtualDisplayMode"]
+
+    // Act
+    let missing = PrivateDisplayAPI.missingClasses { present.contains($0) }
+
+    // Assert
+    #expect(missing == ["CGVirtualDisplayDescriptor", "CGVirtualDisplaySettings"])
+    #expect(
+      PrivateDisplayAPI.problem(missing: missing)
+        == "this macOS has no virtual display API (missing: CGVirtualDisplayDescriptor, CGVirtualDisplaySettings)")
   }
 }

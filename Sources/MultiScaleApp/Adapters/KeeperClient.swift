@@ -114,6 +114,8 @@ final class KeeperClient {
     // A connection that was lost (a reply that came too late closes it) is
     // opened again: the keeper is still there, with the displays.
     reopen()
+    // Display work can take seconds; its end is a sign of life of the engine.
+    defer { EngineProgress.mark() }
     let reply = try exchange(request)
     if case .failed(let reason) = reply { throw KeeperClientError.refused(reason) }
     return reply
@@ -157,6 +159,9 @@ final class KeeperClient {
   /// Starts the keeper in a session of its own, so that neither a signal to
   /// the agent's process group nor the agent's death takes it along.
   private func startKeeper() throws {
+    // A keeper on a macOS without the private classes would only end again.
+    let missing = PrivateDisplayAPI.missingClasses()
+    guard missing.isEmpty else { throw KeeperClientError.refused(PrivateDisplayAPI.problem(missing: missing)) }
     guard let executable = Self.keeperExecutablePath() else { throw KeeperClientError.notFound }
     var attributes: posix_spawnattr_t?
     posix_spawnattr_init(&attributes)

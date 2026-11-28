@@ -30,17 +30,8 @@ enum Log {
   private static func write(_ level: String, _ message: String) {
     let line = "\(timestamp()) \(level) [\(getpid())] \(Redaction.homeAsTilde(message))\n"
     if verbose { FileHandle.standardError.write(Data(line.utf8)) }
-    queue.async {
-      let url = fileURL
-      try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-      if let handle = try? FileHandle(forWritingTo: url) {
-        handle.seekToEndOfFile()
-        handle.write(Data(line.utf8))
-        try? handle.close()
-      } else {
-        try? Data(line.utf8).write(to: url)
-      }
-    }
+    // The agent and restore-only mode share this file; see ``LogFile``.
+    queue.async { LogFile.append(line, to: fileURL) }
   }
 
   /// The time of a log line, to the millisecond: restores are timed from the log.

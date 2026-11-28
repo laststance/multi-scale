@@ -27,9 +27,31 @@ enum AgentMain {
     let interface = Interface(runtime: runtime)
     self.interface = interface
 
-    guard runtime.start() else {
-      print("multi-scale is already running")
-      exit(0)
+    do {
+      guard try runtime.start() else {
+        print("multi-scale is already running")
+        exit(0)
+      }
+    } catch {
+      // Not "already running": the state folder cannot be used, so nothing
+      // could be recorded and nothing may be zoomed.
+      let failure = MSFailure(
+        .unexpected, what: Strings.Failures.stateFolderUnusable("\(error)"), leftChanged: "nothing; multi-scale did not start",
+        fix: Strings.Failures.stateFolderUnusableFix(PathLayout.current.stateDirectory.path))
+      FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
+      Log.error("the agent could not start: \(error)")
+      Log.flush()
+      // Started from the Finder or at login, nobody reads this process's
+      // output: there it is said on screen. In a terminal the lines above do.
+      if isatty(STDERR_FILENO) == 0 {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = Strings.Failures.couldNotStart
+        alert.informativeText = failure.what + "\n\n" + failure.fix
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+      }
+      exit(failure.exitCode)
     }
     interface.start()
 

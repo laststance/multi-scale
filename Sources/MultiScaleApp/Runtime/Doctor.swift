@@ -55,8 +55,7 @@ enum Doctor {
           code: MSCode.agentNotRunning.rawValue))
     }
 
-    let privateClasses = ["CGVirtualDisplay", "CGVirtualDisplayDescriptor", "CGVirtualDisplaySettings", "CGVirtualDisplayMode"]
-    let missing = privateClasses.filter { NSClassFromString($0) == nil }
+    let missing = PrivateDisplayAPI.missingClasses()
     checks.append(
       DoctorCheck(
         name: "Virtual displays", ok: missing.isEmpty,

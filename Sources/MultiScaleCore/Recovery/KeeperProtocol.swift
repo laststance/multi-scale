@@ -245,6 +245,27 @@ public enum KeeperPolicy {
   }
 }
 
+/// The private classes of macOS behind the virtual displays.
+///
+/// They are referenced weakly, so a macOS without them still starts the
+/// tool. Whoever is about to use one asks here first: the keeper at its
+/// start, the agent before it starts a keeper, and `multi-scale doctor`.
+public enum PrivateDisplayAPI {
+  public static let classNames = ["CGVirtualDisplay", "CGVirtualDisplayDescriptor", "CGVirtualDisplaySettings", "CGVirtualDisplayMode"]
+
+  /// - Parameter isPresent: Whether a class of that name exists; the
+  ///   Objective-C runtime by default.
+  /// - Returns: The classes this macOS does not have. Empty where the tool can work.
+  public static func missingClasses(isPresent: (String) -> Bool = { NSClassFromString($0) != nil }) -> [String] {
+    classNames.filter { !isPresent($0) }
+  }
+
+  /// What to say when classes are missing (MS3001).
+  public static func problem(missing: [String]) -> String {
+    "this macOS has no virtual display API (missing: \(missing.joined(separator: ", ")))"
+  }
+}
+
 /// The four corners a virtual display can hang from.
 public enum ScreenCorner: String, CaseIterable, Codable, Sendable {
   case bottomRight, bottomLeft, topRight, topLeft

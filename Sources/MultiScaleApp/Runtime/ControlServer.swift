@@ -32,6 +32,8 @@ final class ControlServer {
         guard let connection = UnixSocket.accept(on: listener, timeout: 5) else {
           // A closed listener ends the loop; a refused peer does not.
           if fcntl(listener, F_GETFD) == -1 { return }
+          // A failure that stays (no descriptor left) must not spin the processor.
+          usleep(20_000)
           continue
         }
         Thread.detachNewThread {

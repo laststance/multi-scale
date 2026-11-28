@@ -63,15 +63,30 @@ public struct PathLayout: Equatable, Sendable {
   public static let maximumSocketPathLength = 103
 
   /// A socket path inside the state folder, or under `/tmp` when that would be
-  /// too long for a socket address.
+  /// too long for a socket address. ``UnixSocket/listen(at:)`` refuses a
+  /// folder that belongs to another user, which matters under `/tmp`.
   ///
   /// - Parameter name: The file name of the socket.
   /// - Returns: A path of at most ``maximumSocketPathLength`` bytes.
   public func socketPath(named name: String) -> String {
     let preferred = stateDirectory.appendingPathComponent(name).path
     if preferred.utf8.count <= Self.maximumSocketPathLength { return preferred }
-    // Too long for a socket address: fall back to a short, per-user folder.
-    return "/tmp/multi-scale-\(getuid())/\(name)"
+    // Too long for a socket address: a short folder of this user's. The
+    // name carries the state folder, so that two state folders (an installed
+    // tool and a build under test) never meet at one socket.
+    return "/tmp/multi-scale-\(getuid())/\(Self.shortName(of: stateDirectory.path))-\(name)"
+  }
+
+  /// Eight hexadecimal digits that stand for a path: the same in every
+  /// process and on every launch (FNV-1a over the path's bytes).
+  static func shortName(of path: String) -> String {
+    var hash: UInt32 = 0x811c_9dc5
+    for byte in path.utf8 {
+      hash ^= UInt32(byte)
+      hash = hash &* 0x0100_0193
+    }
+    let digits = String(hash, radix: 16)
+    return String(repeating: "0", count: 8 - digits.count) + digits
   }
 
   /// Creates the state folder with mode 0700 if it does not exist.
