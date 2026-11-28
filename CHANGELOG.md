@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-The first version, 0.1.0, built from source. Tested only on macOS 27 on Apple silicon with one display.
+The first version, 0.1.0, built from source. Tested on macOS 27 on Apple silicon with one display, and on macOS 26.5 in a virtual machine.
 
 ### Added
 

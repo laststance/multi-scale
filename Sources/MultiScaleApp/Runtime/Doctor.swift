@@ -21,8 +21,8 @@ enum Doctor {
     checks.append(
       DoctorCheck(
         name: "macOS version", ok: true,
-        detail: version.majorVersion == 27
-          ? "\(macOS), the tested version" : "\(macOS), untested: only macOS 27 on Apple silicon is tested"))
+        detail: DoctorReport.testedMajorVersions.contains(version.majorVersion)
+          ? "\(macOS), a tested version" : "\(macOS), untested: \(DoctorReport.testedConfiguration) is tested"))
 
     if let agent {
       let status = agent.status()

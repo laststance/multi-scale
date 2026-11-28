@@ -2,7 +2,7 @@
 
 A gate is a question the build must answer before it is trusted, with a pass condition fixed in advance. A failed gate changes the plan; it is not worked around silently. The gates and what happens when one fails are defined in [designs/per-app-zoom.md](designs/per-app-zoom.md) ("Gates before the build is trusted").
 
-Test machine for every result below: macOS 27.2.1, Apple silicon, 16-inch built-in display at "looks like 1728x1117", one display, "Displays have separate Spaces" on. Live gates touch only the fixture app (`multi-scale-fixture`), except G0, which was run against the motivating app before any window was moved by the product. The development builds run under the terminal's own permission grants.
+Two test machines. The first, for every result below unless it says otherwise: macOS 27.2.1, Apple silicon, 16-inch built-in display at "looks like 1728x1117", one display, "Displays have separate Spaces" on. The second, named "the virtual machine": macOS 26.5.2 in a Lume virtual machine on the same Mac, one display at 1920x1080 at 1x, the Dock visible, nothing else running, built there from source with the Command Line Tools (Swift 6.3.3). Live gates touch only the fixture app (`multi-scale-fixture`), except G0, which was run against the motivating app before any window was moved by the product. The development builds run under the terminal's own permission grants.
 
 "not run yet" means no result has been recorded. "OPEN" means the gate cannot be closed without the owner.
 
@@ -19,6 +19,37 @@ Test machine for every result below: macOS 27.2.1, Apple silicon, 16-inch built-
 | Zoom steps | Does a window leave for its level's display, does its picture stay on screen, and is a reset exact? | 110, 125, 150 and 175 percent in turn: the window is on a virtual display and the screen still shows it at its place; out gives 150; reset returns the exact frame | `multi-scale-gates steps` | **Pass.** At every step the window was on its level's display and its picture on screen; reset returned (220,260 900x600) exactly. | 2026-11-29 |
 | Zoom keys | Do the keys work through the event tap? | In an app without its own zoom keys: Command-plus gives 110%; five quick presses end at 175%; Command-minus and Control-Command-plus step; Command-0 resets to the exact frame | `multi-scale-gates keys` | **Pass.** | 2026-11-29 |
 | G5 Unclean exit, installed bundle | The same, for `~/Applications/multi-scale.app` under its own grants, with restore-only started through Launch Services | As above | `make install`, grant both permissions, then as above | **OPEN**: waits for the owner's permission grant ([issue #11](https://github.com/laststance/multi-scale/issues/11)). | not run yet |
+
+## The live gates in the virtual machine
+
+2026-11-29, `multi-scale-gates` with no arguments, development build, run three times after the last change to the code. All four gates passed each time.
+
+| Gate | Result in the virtual machine |
+|---|---|
+| `steps` | Pass. First zoom 1.7 to 1.9 s, a step to a percentage not in use 0.6 to 1.0 s. Reset returned (220,260 900x600) exactly. |
+| `keys` | Pass. Command-plus 110%; five quick presses 175%; Command-minus and Control-Command-plus; Command-0 back to the exact frame. |
+| `bridge` | Pass. 30 of 30 clicks on the pictures of two fixture processes at 125% and 150%, 5 crossings between the levels; typed text arrived; the pointer returned to the real display. |
+| `crash` | Pass. Window back at its exact frame 119 to 438 ms after `kill -9` of the agent; restore-only ended by itself; no virtual display left. |
+
+What the virtual machine adds to the first machine's results:
+
+- **A second macOS version.** The private virtual display API, the capture and the event tap work on macOS 26.5 as they do on 27.2.
+- **A machine nobody else uses.** On the first machine other automation moved the pointer and put windows in front of the fixture; here every failure was the product's or the gate's own.
+- **A visible Dock and a 1x display.** With the Dock visible, the real display's usable area differed for a moment while the display slots were created, and the engine put every window back and zoomed again. A change of the real displays now counts only when it lasts 0.3 seconds.
+- **The zoom transition on a recording**, below.
+
+What it found in the gates themselves: typed characters must be sent as the keys that produce them (an event that only carries the character was not typed in the virtual machine), and a posted click does not bring another app forward, here or on the first machine, so the gate types into the fixture that is already in front.
+
+## The zoom transition on a recording
+
+2026-11-29, in the virtual machine: `screencapture -v` of the fixture's area at 60 frames a second while the fixture went 110% to 125%, 125% to 175%, a refused step at 175%, 175% to 150%, and 150% to 100%. The frames were cut out with `ffmpeg` and looked at one by one around each step.
+
+- **Zoom in (110% to 125%):** the still stays in place while the display slot is resized (about 0.9 s), then its content grows from the window's top-left corner, clipped to the window, for about five frames at 30 frames a second, and the live picture with the re-wrapped text replaces it in one frame. No blank frame and no frame with the window somewhere else.
+- **Zoom out (175% to 150%):** the new picture replaces the old one within a frame or two.
+- **Reset (150% to 100%):** the still shrinks toward the top-left corner and fades over the real window, which is already in place, for about seven frames at 60 frames a second.
+- **Refusal at the largest step:** the HUD's line appears. The 4-point nudge of the picture is too small to see at the size the frames were looked at.
+
+The recording found three defects, all fixed before the result above: on the way back the live picture showed the window larger than its still for one frame; the still's stand-in shadow showed as a dark area while the still shrank; and the still flew toward a place the window list still reported from the window's way back. The design asks for a recording at 120 frames a second next to a still window of another app; this one is 60 frames a second with no other window, so that acceptance stays open.
 
 ## G3, first bridge run (lite)
 
@@ -79,4 +110,4 @@ A private call to move the window to the current desktop had no effect. So a win
 | Time to first zoom from a fresh clone (target 2 to 5 minutes) | stopwatch, from the README's quick start | not run yet | not run yet |
 | Pointer warp per event at 120 Hz | not decided | not run yet | not run yet |
 | CPU and frames while a zoomed window is still (under 2% of one core over 10 s; no complete frame in 5 s) | `make gates` | not run yet | not run yet |
-| The zoom transition, recorded at 120 fps | a screen recording next to a still window | not run yet. A recording on the test machine was not usable: another app's window was in front of the fixture. | not run yet |
+| The zoom transition, recorded at 120 fps | a screen recording next to a still window | Recorded at 60 frames a second in the virtual machine; see "The zoom transition on a recording". At 120 frames a second, next to another app's window: not run yet. | 2026-11-29 (60 fps) |

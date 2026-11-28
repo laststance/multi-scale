@@ -178,7 +178,7 @@ tccutil reset ScreenCapture io.laststance.multi-scale
 ## Status of the project
 
 - Version 0.1.0, built from source only. Signed releases and a Homebrew cask are [issue #1](https://github.com/laststance/multi-scale/issues/1); a Homebrew formula is [issue #2](https://github.com/laststance/multi-scale/issues/2); a stable signing identity, so that grants survive a rebuild, is [issue #3](https://github.com/laststance/multi-scale/issues/3).
-- Tested only on macOS 27 on Apple silicon, with one display. The build accepts macOS 14 and later; other versions are untested.
+- Tested on macOS 27 on Apple silicon with one display, and on macOS 26.5 in a virtual machine, where the live gates pass as well. The build accepts macOS 14 and later; other versions are untested.
 - It uses Apple private API (`CGVirtualDisplay`) for the invisible displays. A macOS update can break it. When that happens, `multi-scale doctor` and the first zoom report [MS3001](docs/errors.md#ms3001), and no window is moved.
 - Measured results of each gate are in [docs/gates.md](docs/gates.md).
 

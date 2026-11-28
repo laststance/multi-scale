@@ -3160,7 +3160,7 @@ Synthesized from this review's findings. Each task derives from a finding above.
 
 ## Build Record
 
-Written during the build on 2026-11-29. It says where the build had to depart from the plan above, and why. Where this section and an earlier one disagree, this section is what the code does. Every number here was measured on the test machine named in `docs/gates.md` unless it says otherwise.
+Written during the build on 2026-11-29. It says where the build had to depart from the plan above, and why. Where this section and an earlier one disagree, this section is what the code does. Every number here was measured on the first test machine named in `docs/gates.md` unless it says otherwise. The live gates also pass in a macOS 26.5 virtual machine on the same Mac; `docs/gates.md` has those results.
 
 ### What exists
 
@@ -3187,6 +3187,9 @@ Written during the build on 2026-11-29. It says where the build had to depart fr
 | Reset moves the window back; stills cover steps (the zoom transition). | Without a still the window is seen in two places for a frame or two. | A reset covers each zoomed window with a still taken from the live picture, moves the window, then lets the still settle onto it. |
 | Restore-only shows its notice and ends. | A second run loop started from a block of the main queue keeps every later block from running, so the notice never closed. | Restore-only returns to the run loop it already has. |
 | `<app>` is "frontmost", a bundle id or a name. | Two running copies of one app cannot be told apart by either. | `pid:<number>` names one running copy. |
+| Any change to the real displays resets every level, at once. | While the tool's own displays are created, a real display's usable area can differ for a moment (seen with a visible Dock). | A change of the real displays counts only when it is still there after 0.3 seconds. |
+| The presenter removes the stills after a reset. | The window list can still report a place the window passed through on its way back. | The port has two calls: `uncover` after a refusal, `settle` after a reset. A settling still uses its own frame. |
+| The live picture shows whatever is on the level's display. | A window on its way out is resized and moved on the level's display first. | A level's picture stands still while a still covers one of its windows. |
 
 ### Measured against the plan's budgets
 
@@ -3202,7 +3205,7 @@ The first two are over budget. They are stated in the README and in `docs/gates.
 
 ### Not done, and said so
 
-- The zoom transition was not checked on a recording on the test machine: another window was in front of the fixture during the recording. The acceptance recording at 120 frames a second is open.
+- The zoom transition was checked on a recording at 60 frames a second in a macOS 26 virtual machine, which found and fixed three defects (`docs/gates.md`). The acceptance recording at 120 frames a second, next to another app's window, is open.
 - G3 ran with a reduced script: clicks and typing on two zoomed apps at two levels, and crossings between them. A context menu, a real window overlapping a zoomed one, and a desktop switch are not in the script.
 - A posted click does not always bring an app forward as a real click does, so the gates bring the fixture forward themselves before they send keys. Whether a real click on a picture brings the app forward is part of G4.
 - G4 (feel) needs the owner. G5 for an installed bundle under its own grants is issue #11.

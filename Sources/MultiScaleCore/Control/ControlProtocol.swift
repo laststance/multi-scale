@@ -129,7 +129,7 @@ public struct DoctorCheck: Codable, Equatable, Sendable {
 public struct DoctorReport: Codable, Equatable, Sendable {
   public var version: String
   public var macOS: String
-  /// The only configuration the tool was tested on.
+  /// The configurations the tool was tested on.
   public var testedOn: String
   public var checks: [DoctorCheck]
 
@@ -140,7 +140,9 @@ public struct DoctorReport: Codable, Equatable, Sendable {
     self.checks = checks
   }
 
-  public static let testedConfiguration = "macOS 27 on Apple silicon, one display"
+  public static let testedConfiguration = "macOS 27, and macOS 26 in a virtual machine; Apple silicon, one display"
+  /// The major versions of macOS the live gates passed on.
+  public static let testedMajorVersions: Set<Int> = [26, 27]
 
   /// Whether every check passed.
   public var isHealthy: Bool { checks.allSatisfy(\.ok) }
