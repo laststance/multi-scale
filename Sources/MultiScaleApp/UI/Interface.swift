@@ -195,6 +195,13 @@ final class Interface {
   /// - Parameter target: The process the command was for, when it named one.
   private func replied(_ result: Result<ZoomOutcome, MSFailure>, _ action: ZoomAction, target: Int32?) {
     let (snapshot, settings) = state()
+    // The key press this reply belongs to is used up here, whatever the
+    // reply is: left standing after a failure or with the HUD off, it would
+    // make a later zoom from the popover look like a key the tool took.
+    lock.lock()
+    let plainKey = lastZoomInWasPlain
+    lastZoomInWasPlain = false
+    lock.unlock()
     switch result {
     case .success(let outcome):
       let app = outcome.app
@@ -202,10 +209,6 @@ final class Interface {
       guard settings.showHUD else { return }
       var kind: HUDModel.Kind = outcome.isFittedMaximum ? .fittedMaximum : .steps
       var giveBack: (() -> Void)?
-      lock.lock()
-      let plainKey = lastZoomInWasPlain
-      lastZoomInWasPlain = false
-      lock.unlock()
       let known = settings.apps[app.bundleID]
       if plainKey, action == .zoomIn, outcome.appliedPercent > ZoomSteps.base, app.pid != getpid(), known?.takeoverNoticeShown != true,
         (known?.keyOwner ?? .automatic) == .automatic
@@ -545,7 +548,9 @@ final class Interface {
   /// full screen, where zoom is not available, and refreshes an open popover
   /// when the answer changed.
   private func checkFullScreen(of pid: Int32) {
-    worldQueue.async { [self] in
+    // Not on the world queue: an app that does not answer takes a second per
+    // request, and the pointer bridge's list of windows must not wait for it.
+    DispatchQueue.global(qos: .userInitiated).async { [self] in
       let app = AXUIElementCreateApplication(pid)
       AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
       var window: CFTypeRef?
@@ -701,8 +706,9 @@ final class Interface {
       // An app that is removed from the list goes back to 100% first.
       controller.onRemove = { [weak self] bundleID in self?.runtime.submit(.bundleID(bundleID), .reset) }
       controller.doctorReport = { [weak self] done in
-        // The report asks the engine, which may be waiting for the main thread.
-        self?.worldQueue.async {
+        // The report asks the engine, which may be waiting for the main
+        // thread, and can take seconds: it gets a thread of its own.
+        DispatchQueue.global(qos: .userInitiated).async {
           guard let self else { return }
           let report = Doctor.report(agent: self.runtime)
           let text = CLIRenderer.json(ControlReply(exitCode: report.isHealthy ? 0 : MSCode.accessibilityNotGranted.exitCode, doctor: report))

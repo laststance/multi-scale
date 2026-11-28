@@ -79,7 +79,8 @@ final class SystemObserver {
   func update(_ snapshot: ZoomSnapshot) {
     let pids = Set(snapshot.apps.map(\.app.pid))
     let needsTick = !snapshot.apps.isEmpty || snapshot.hasUnresolvedWindows
-    // Creating an observer talks to the app, so it happens here, off the main thread.
+    // Creating an observer talks to the app, so it happens here, off the main
+    // thread. Only for the tool's own windows it moves to the main thread.
     let known = Set(windowObservers.keys)
     for pid in pids.subtracting(known) { observeWindows(of: pid) }
     for pid in known.subtracting(pids) { stopObservingWindows(of: pid) }
@@ -168,6 +169,15 @@ final class SystemObserver {
   // MARK: Windows of zoomed apps
 
   private func observeWindows(of pid: Int32) {
+    // The tool's own windows are served inside this process, on the calling
+    // thread, and AppKit must be called on the main one.
+    let made = try? AccessibilityWindows.ownWindows(pid) { makeObserver(for: pid) }
+    guard let observer = made ?? nil else { return }
+    windowObservers[pid] = observer
+  }
+
+  /// Creates the observer of one app's windows and adds it to the main run loop.
+  private func makeObserver(for pid: Int32) -> AXObserver? {
     var observer: AXObserver?
     let callback: AXObserverCallback = { _, element, _, context in
       guard let context else { return }
@@ -175,7 +185,7 @@ final class SystemObserver {
       AXUIElementGetPid(element, &pid)
       Unmanaged<SystemObserver>.fromOpaque(context).takeUnretainedValue().runtime.send(.windowsChanged(pid: pid))
     }
-    guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return }
+    guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return nil }
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
     let context = Unmanaged.passUnretained(self).toOpaque()
@@ -183,7 +193,7 @@ final class SystemObserver {
       AXObserverAddNotification(observer, app, notification as CFString, context)
     }
     CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
-    windowObservers[pid] = observer
+    return observer
   }
 
   private func stopObservingWindows(of pid: Int32) {
