@@ -29,7 +29,14 @@ struct SettingsView: View {
   /// The four switches and "Show the demo".
   private var generalSection: some View {
     Section(Strings.SettingsText.general) {
-      Toggle(Strings.SettingsText.launchAtLogin, isOn: binding(model.launchAtLogin, actions.setLaunchAtLogin))
+      Toggle(isOn: binding(model.launchAtLogin, actions.setLaunchAtLogin)) {
+        Text(Strings.SettingsText.launchAtLogin)
+        // A switch that cannot work says why instead of failing silently.
+        if !model.launchAtLoginAvailable {
+          Text(Strings.SettingsText.launchAtLoginUnavailable)
+        }
+      }
+      .disabled(!model.launchAtLoginAvailable)
       Toggle(Strings.SettingsText.showHUD, isOn: binding(model.showHUD, actions.setShowHUD))
       Toggle(Strings.SettingsText.showHint, isOn: binding(model.showHint, actions.setShowHint))
       Toggle(Strings.SettingsText.keepPointerSpeed, isOn: binding(model.keepPointerSpeed, actions.setKeepPointerSpeed))
@@ -53,9 +60,12 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
         Text(Strings.SettingsText.ownershipRule)
         Text(Strings.SettingsText.resetRule)
+        Text(Strings.SettingsText.restoreRule)
       }
       .font(.system(size: Tokens.TypeSize.secondary))
       .foregroundStyle(.secondary)
+      // A rule that wraps stays at the leading edge, like the lines around it.
+      .multilineTextAlignment(.leading)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -84,11 +94,18 @@ struct SettingsView: View {
     Section(Strings.SettingsText.about) {
       LabeledContent(Strings.productName, value: Strings.SettingsText.version(model.version))
       Text(Strings.SettingsText.noTelemetry)
-      HStack(spacing: Tokens.Space.m) {
-        Button(Strings.SettingsText.repository, action: actions.openRepository)
-          .buttonStyle(.link)
-        Button(Strings.SettingsText.reportProblem, action: actions.reportProblem)
-          .buttonStyle(.link)
+      VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+        HStack(spacing: Tokens.Space.m) {
+          Button(Strings.SettingsText.repository, action: actions.openRepository)
+            .buttonStyle(.link)
+          Button(Strings.SettingsText.reportProblem, action: actions.reportProblem)
+            .buttonStyle(.link)
+        }
+        // The clipboard changes, so the window says it before the click.
+        Text(Strings.SettingsText.reportProblemHint)
+          .font(.system(size: Tokens.TypeSize.secondary))
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
       }
     }
   }

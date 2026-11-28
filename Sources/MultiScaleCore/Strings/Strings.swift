@@ -170,6 +170,8 @@ public enum Strings {
     public static let windowTitle = "multi-scale Settings"
     public static let general = "General"
     public static let launchAtLogin = "Launch at login"
+    /// Under the switch in a development build, which cannot be a login item.
+    public static let launchAtLoginUnavailable = "Available once multi-scale is installed as an app."
     public static let showHUD = "Show the zoom HUD"
     public static let showHint = "Show a hint in apps that zoom themselves"
     public static let keepPointerSpeed = "Keep the pointer's speed inside zoomed windows"
@@ -183,8 +185,8 @@ public enum Strings {
     public static func either(_ first: String, _ second: String) -> String { "\(first) and \(second)" }
     public static let ownershipRule =
       "\(Keys.zoomIn), \(Keys.zoomOut) and \(Keys.reset) belong to an app when its menus have their own \(Keys.zoomIn) or \(Keys.zoomOut)."
-    public static let resetRule =
-      "\(Keys.alwaysReset) and \(Keys.restoreAll) are taken only while something is zoomed."
+    public static let resetRule = "\(Keys.reset) and \(Keys.alwaysReset) are taken only while the app in front is zoomed."
+    public static let restoreRule = "\(Keys.restoreAll) is taken only while something is zoomed."
     public static let apps = "Apps"
     public static let columnApp = "App"
     public static let columnZoom = "Zoom"
@@ -206,6 +208,9 @@ public enum Strings {
     public static let noTelemetry = "No telemetry"
     public static let repository = "Repository"
     public static let reportProblem = "Report a problem"
+    /// Under the two links: what "Report a problem" does besides opening the page.
+    public static let reportProblemHint =
+      "Report a problem copies the doctor report for you to paste into the issue. It holds no window title, and nothing is sent for you."
   }
 
   // MARK: Notices

@@ -342,7 +342,10 @@ enum GalleryShots {
     var empty = base
     empty.apps = []
     empty.launchAtLogin = false
-    return [("apps", base), ("empty", empty)].map { state, model in
+    // A development build cannot be a login item.
+    var development = empty
+    development.launchAtLoginAvailable = false
+    return [("apps", base), ("empty", empty), ("development-build", development)].map { state, model in
       GalleryShot(surface: "settings", state: state, chrome: .panel) { AnyView(SettingsView(model: model)) }
     }
   }

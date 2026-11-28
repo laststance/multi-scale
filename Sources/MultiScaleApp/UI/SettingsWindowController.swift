@@ -17,6 +17,9 @@ final class SettingsWindowController: NSObject {
   var onShowDemo: () -> Void = {}
   /// Called when an app is removed from the list, with its bundle id, so its zoom is reset too.
   var onRemove: (String) -> Void = { _ in }
+  /// Produces the `doctor` report as text and hands it over on the main
+  /// thread. The report asks the engine, so it is never made on the main thread.
+  var doctorReport: (@escaping (String) -> Void) -> Void = { $0("") }
 
   /// Where the project lives.
   static let repositoryURL = URL(string: "https://github.com/laststance/multi-scale")
@@ -60,15 +63,19 @@ final class SettingsWindowController: NSObject {
 
   private func model() -> SettingsModel {
     let (settings, snapshot) = state()
-    // Apps with a remembered zoom or a choice about the key, by name.
-    let rows = settings.apps.filter { !$0.value.isDefault }.map { bundleID, app -> SettingsAppRow in
+    // Apps with a remembered zoom or a choice about the key, by name. An
+    // entry that only remembers that a hint was shown says nothing here: its
+    // row would read "100%, Automatic".
+    let rows = settings.apps.compactMap { bundleID, app -> SettingsAppRow? in
       let running = snapshot.apps.first { $0.app.bundleID == bundleID }
+      guard app.step > ZoomSteps.base || app.keyOwner != .automatic || running != nil else { return nil }
       return SettingsAppRow(
         bundleID: bundleID, name: app.name, icon: Self.icon(forBundleID: bundleID), percent: running?.appliedPercent ?? app.step,
         keyOwner: app.keyOwner)
     }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     return SettingsModel(
-      launchAtLogin: SMAppService.mainApp.status == .enabled, showHUD: settings.showHUD, showHint: settings.showSelfZoomHint,
+      launchAtLogin: SMAppService.mainApp.status == .enabled, launchAtLoginAvailable: AppLocation.bundlePath != nil, showHUD: settings.showHUD,
+      showHint: settings.showSelfZoomHint,
       keepPointerSpeed: settings.pointerSpeedCompensation, apps: rows, version: MultiScaleVersion.current)
   }
 
@@ -100,8 +107,16 @@ final class SettingsWindowController: NSObject {
     actions.openRepository = {
       if let url = Self.repositoryURL { NSWorkspace.shared.open(url) }
     }
-    actions.reportProblem = {
-      if let url = Self.newIssueURL { NSWorkspace.shared.open(url) }
+    actions.reportProblem = { [weak self] in
+      // The issue template asks for the doctor report. It goes to the
+      // clipboard for the user to paste: nothing is sent on their behalf.
+      self?.doctorReport { report in
+        if !report.isEmpty {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(report, forType: .string)
+        }
+        if let url = Self.newIssueURL { NSWorkspace.shared.open(url) }
+      }
     }
     return actions
   }

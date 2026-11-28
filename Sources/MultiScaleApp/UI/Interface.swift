@@ -104,6 +104,13 @@ final class Interface {
     }
     if let front = NSWorkspace.shared.frontmostApplication { appActivated(front) }
 
+    // Increase Contrast, Reduce Transparency and Reduce Motion change how the
+    // tool's surfaces are drawn: an open popover is drawn again at once. The
+    // setup window polls, and the Settings form follows the system by itself.
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.statusItem?.refresh() }
+
     // The settings are the engine's; they are read on its queue.
     runtime.engineQueue.async { [self] in
       let current = runtime.engine.currentSettings
@@ -653,6 +660,15 @@ final class Interface {
       controller.onShowDemo = { [weak self] in self?.showSetup() }
       // An app that is removed from the list goes back to 100% first.
       controller.onRemove = { [weak self] bundleID in self?.runtime.submit(.bundleID(bundleID), .reset) }
+      controller.doctorReport = { [weak self] done in
+        // The report asks the engine, which may be waiting for the main thread.
+        self?.worldQueue.async {
+          guard let self else { return }
+          let report = Doctor.report(agent: self.runtime)
+          let text = CLIRenderer.json(ControlReply(exitCode: report.isHealthy ? 0 : MSCode.accessibilityNotGranted.exitCode, doctor: report))
+          DispatchQueue.main.async { done(text) }
+        }
+      }
       settingsWindow = controller
     }
     settingsWindow?.show()

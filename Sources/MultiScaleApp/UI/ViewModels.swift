@@ -280,6 +280,9 @@ struct SettingsAppRow: Equatable, Identifiable {
 /// ``SettingsView`` draws it.
 struct SettingsModel: Equatable {
   var launchAtLogin: Bool
+  /// Whether the switch can work: only an installed app can be a login item,
+  /// a development build cannot.
+  var launchAtLoginAvailable = true
   var showHUD: Bool
   var showHint: Bool
   var keepPointerSpeed: Bool
@@ -302,7 +305,7 @@ struct SettingsActions {
   /// "Show the demo": open the setup window at its demo.
   var showDemo: () -> Void = {}
   var openRepository: () -> Void = {}
-  /// "Report a problem", which includes the `doctor` output.
+  /// "Report a problem": copies the `doctor` report and opens the page for a new issue.
   var reportProblem: () -> Void = {}
 }
 
