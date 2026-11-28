@@ -27,6 +27,82 @@ struct EngineReconcileTests {
     #expect(engine.snapshot.levels.first?.windows == [11, 12])
   }
 
+  @Test("A window too large for its app's zoom is tried once and then left where it is, not moved away and back at every check")
+  func aWindowThatCannotFollowIsLeftAlone() {
+    // Arrange: the app is at 125% and opens a panel that cannot shrink below 1500 x 900.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let panel = CGRect(x: 100, y: 100, width: 1500, height: 900)
+    world.launch(homebrew, window: 12, title: "Panel", frame: panel)
+    world.windows.minimumSizes[12] = CGSize(width: 1500, height: 900)
+
+    // Act: the panel is noticed, then three periodic checks pass.
+    _ = engine.handle(.windowsChanged(pid: 100))
+    _ = engine.handle(.tick)
+    _ = engine.handle(.tick)
+    _ = engine.handle(.tick)
+
+    // Assert: one try, there and back, and the panel is where it was.
+    #expect(world.windows.moves.filter { $0.window == 12 }.count == 2)
+    #expect(world.windows.frame(of: 12) == panel)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("A window that was too large for its app's zoom is taken along once it was made smaller")
+  func aWindowThatWasTooLargeFollowsOnceItFits() {
+    // Arrange: the panel was tried at 1500 x 900 and left alone.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.launch(homebrew, window: 12, title: "Panel", frame: CGRect(x: 100, y: 100, width: 1500, height: 900))
+    world.windows.minimumSizes[12] = CGSize(width: 1500, height: 900)
+    _ = engine.handle(.windowsChanged(pid: 100))
+
+    // Act: the user makes it 800 x 600, and the next periodic check comes.
+    world.windows.minimumSizes[12] = nil
+    world.windows.windowsByPID[100] = world.windows.windowsByPID[100]?.map {
+      $0.id == 12 ? WindowInfo(id: 12, pid: 100, title: "Panel", frame: CGRect(x: 100, y: 100, width: 800, height: 600)) : $0
+    }
+    _ = engine.handle(.tick)
+
+    // Assert
+    #expect(world.windows.frame(of: 12)?.size == CGSize(width: 640, height: 480))
+    #expect(world.journal.journal.entries.first { $0.windowNumber == 12 }?.percent == 125)
+    #expect(engine.snapshot.levels.first?.windows == [11, 12])
+  }
+
+  @Test("A window whose move failed is tried again ten seconds later, not at every check")
+  func aWindowWhoseMoveFailedIsTriedAgainLater() {
+    // Arrange: the app is at 125%; its new window takes the move and then does not answer, once.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.launch(homebrew, window: 12, title: "Settings", frame: CGRect(x: 300, y: 300, width: 600, height: 400))
+    world.windows.movesThenFails = [12]
+
+    // Act: noticed, then two periodic checks two seconds apart.
+    _ = engine.handle(.windowsChanged(pid: 100))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    let movesWhileWaiting = world.windows.moves.filter { $0.window == 12 }.count
+    let entriesWhileWaiting = world.journal.journal.entries.map(\.windowNumber)
+    // Ten seconds after the failed try the next check takes the window along.
+    world.clock.advance(7)
+    _ = engine.handle(.tick)
+
+    // Assert: the failed move and the move back, nothing more until the pause is over.
+    #expect(movesWhileWaiting == 2)
+    #expect(entriesWhileWaiting == [11])
+    #expect(world.windows.frame(of: 12) == CGRect(x: 10240, y: 2244, width: 480, height: 320))
+    #expect(world.journal.journal.entries.map(\.windowNumber).sorted() == [11, 12])
+  }
+
   @Test("A window the app opened on the level's display is recorded where it is, without being moved")
   func aWindowBornOnTheLevelIsOnlyRecorded() {
     // Arrange

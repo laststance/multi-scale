@@ -54,6 +54,28 @@ public final class ZoomEngine {
   private var pendingRezoom: [Int32: (app: AppIdentity, since: Date)] = [:]
   /// Set while displays change or the session is paused. No zoom is applied.
   private var paused = false
+  /// Windows that could not follow their app's zoom, by window number.
+  private var leftBehind: [WindowID: LeftBehind] = [:]
+
+  /// A window that could not follow its app's zoom, and when to try again.
+  ///
+  /// Without this, the periodic check would try every two seconds, and each
+  /// try moves the window to the level's display and back: it would jump away
+  /// and return for as long as the app is zoomed.
+  private struct LeftBehind {
+    var pid: Int32
+    /// The app's zoom and the window's size at the try. Another zoom or
+    /// another size is a new question.
+    var percent: Int
+    var size: CGSize
+    /// `.distantFuture` for a window that is too large: only another size or
+    /// another zoom can change that.
+    var until: Date
+  }
+
+  /// How long a window whose move failed is left alone before the next try.
+  /// A failed request costs a second of the engine's time.
+  static let followRetryPause: TimeInterval = 10
   /// Sizes below which a window refused to shrink, per axis (zero: unknown).
   /// Hints only: they save a second display creation, never decide a fit.
   private var sizeHints: [WindowID: CGSize] = [:]
@@ -877,6 +899,8 @@ public final class ZoomEngine {
     var notices: [EngineNotice] = []
     let now = ports.clock.now
     var changed = false
+    // A window that is gone is no longer waited for.
+    leftBehind = leftBehind.filter { number, held in held.pid != pid || windows.contains { $0.id == number } }
 
     for index in journal.entries.indices where journal.entries[index].pid == pid {
       let entry = journal.entries[index]
@@ -916,7 +940,14 @@ public final class ZoomEngine {
       let entry = journal.entries.first { $0.pid == pid && $0.windowNumber == window.id && $0.state != .record }
       if let entry, entry.percent == state.appliedPercent, entry.state == .active { continue }
       if entry?.state == .unresolved { continue }
-      if settle(window, app: state, displays: displays) { changed = true }
+      // It could not follow a moment ago, and nothing about it has changed.
+      if let held = leftBehind[window.id], held.percent == state.appliedPercent, held.size == window.frame.size, now < held.until {
+        continue
+      }
+      if settle(window, app: state, displays: displays) {
+        changed = true
+        leftBehind[window.id] = nil
+      }
     }
 
     if changed {
@@ -947,7 +978,10 @@ public final class ZoomEngine {
     if let existing = levels[key] {
       record = existing
     } else {
-      guard let made = try? ports.displays.createLevel(on: place.display, percent: state.appliedPercent) else { return false }
+      guard let made = try? ports.displays.createLevel(on: place.display, percent: state.appliedPercent) else {
+        leave(window, behind: state, until: now.addingTimeInterval(Self.followRetryPause))
+        return false
+      }
       record = LevelRecord(realDisplayID: place.display.id, percent: state.appliedPercent, virtualDisplayID: made.virtualDisplayID, geometry: made.geometry)
       levels[key] = record
       journal.levels.append(record)
@@ -959,12 +993,14 @@ public final class ZoomEngine {
       preStep: place.pre)
     guard (try? ports.journal.save(journal)) != nil else {
       journal.entries.removeAll { $0.pid == window.pid && $0.windowNumber == window.id && $0.percent == ZoomSteps.base }
+      leave(window, behind: state, until: now.addingTimeInterval(Self.followRetryPause))
       return false
     }
 
     let target = record.geometry.toVirtual(place.onScreen)
     guard var actual = try? ports.windows.setFrame(target, window: window.id, pid: window.pid) else {
       unsettle(window, to: place.pre)
+      leave(window, behind: state, until: now.addingTimeInterval(Self.followRetryPause))
       return false
     }
     switch FitPlanner.verdict(actual: [window.id: actual], geometry: record.geometry) {
@@ -973,13 +1009,21 @@ public final class ZoomEngine {
         actual = moved
       }
     case .tooLarge:
-      // This window cannot be shown at the app's zoom. It stays where it was.
+      // This window cannot be shown at the app's zoom. It stays where it
+      // was, and is not tried again as long as it has this size.
       unsettle(window, to: place.pre)
+      leave(window, behind: state, until: .distantFuture)
       return false
     }
     upsertEntry(window, app: state.app, place: place, percent: state.appliedPercent, zoomedFrame: actual, at: now)
     refreshPicture(of: key)
     return true
+  }
+
+  /// Notes that a window could not follow its app's zoom, so that the next
+  /// check leaves it alone until `until`, or until its size or the zoom changes.
+  private func leave(_ window: WindowInfo, behind state: AppState, until: Date) {
+    leftBehind[window.id] = LeftBehind(pid: window.pid, percent: state.appliedPercent, size: window.frame.size, until: until)
   }
 
   /// Undoes a settle that could not finish: the window goes back to where it
@@ -1079,6 +1123,7 @@ public final class ZoomEngine {
     journal.entries.removeAll { $0.pid == pid && $0.state != .record }
     apps[pid] = nil
     pendingRezoom[pid] = nil
+    leftBehind = leftBehind.filter { $0.value.pid != pid }
     removeEmptyLevels()
     saveJournal()
     publish()
