@@ -65,7 +65,7 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 
 ## MS2003
 
-**No running app matches the name.** `multi-scale zoom <app>` takes `frontmost`, a bundle id, or an app name. A name may be shortened to a unique beginning.
+**No running app matches the name.** `multi-scale zoom <app>` takes `frontmost`, a bundle id, an app name, or `pid:<number>` for one running copy. A name may be shortened to a unique beginning.
 
 - Fix: the message names the closest running app; or use `frontmost`.
 - Left changed: nothing.

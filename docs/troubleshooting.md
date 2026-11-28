@@ -50,7 +50,7 @@ Reset another zoomed app, or use a percentage that is already in use ([MS2006](e
 
 ## The first zoom is slow
 
-The first zoom of a session takes about 3 seconds, because the invisible displays for every free corner are created then, all together. Later steps take well under a second. The displays are removed together about two minutes after the last zoom is reset, so a zoom after a long pause pays the 3 seconds again.
+The first zoom of a session takes about 3 seconds, because the invisible displays for every free corner are created then, all together. A step to a percentage that no app is at yet takes about a second, because an invisible display is resized; a reset takes about 0.2 seconds. The displays are removed together about two minutes after the last zoom is reset, so a zoom after a long pause pays the 3 seconds again.
 
 This is a deliberate trade: macOS moves displays and windows around whenever the set of displays changes, so the set is kept unchanged for as long as anything is zoomed. The reason is in [how-it-works.md](how-it-works.md#why-slots).
 

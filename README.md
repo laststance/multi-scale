@@ -85,7 +85,7 @@ multi-scale 0.1.0: per-app zoom for native Mac apps
 
   multi-scale                               start the menu bar agent (what opening the app does)
   multi-scale status [--json]               is the agent running, permissions, zoomed apps and steps
-  multi-scale zoom <app> <in|out|reset|PERCEchange one app's zoom
+  multi-scale zoom <app> <in|out|reset|PERCENT> [--json]  change one app's zoom
   multi-scale restore [--json]              put every window back from the journal; works without the agent
   multi-scale doctor [--json]               permissions, private API, displays, versions, and the fix for each failure
   multi-scale quit                          restore windows and stop the agent
@@ -104,7 +104,7 @@ $ multi-scale zoom --help
 multi-scale zoom <app> <in|out|reset|PERCENT> [--json]
 
   change one app's zoom
-  <app> is "frontmost", a bundle id, or an app name.
+  <app> is "frontmost", a bundle id, an app name, or pid:<number> for one running copy.
   PERCENT is one of 100, 110, 125, 150, 175. A percentage is safe to repeat; `in` and `out` are not.
   Every reply states the resulting percentage.
 ```
@@ -114,7 +114,7 @@ Every failure carries what failed with the real values, a stable code, what was 
 ## Limits of the first version
 
 - **A screen holds a limited number of different zoom percentages at once.** One invisible display is kept at each free corner of the screen (a corner with a hot-corner action is not free), and one corner stays spare for moving an app between percentages. So a screen carries one fewer different percentage than it has free corners: two on a Mac with one hot corner. Any number of apps can share a percentage. A further percentage is refused with [MS2006](docs/errors.md#ms2006).
-- **The first zoom of a session takes about 3 seconds**, because the invisible displays are created then, all together. Later steps take well under a second. The displays are removed together about two minutes after the last zoom is reset.
+- **The first zoom of a session takes about 3 seconds**, because the invisible displays are created then, all together. A step to a percentage that no app is at yet takes about a second, because an invisible display is resized; a reset takes about 0.2 seconds. The displays are removed together about two minutes after the last zoom is reset.
 - Zoomed windows at one percentage move through the stacking order together, so another window cannot sit between two of them. One overlay per window is [issue #7](https://github.com/laststance/multi-scale/issues/7).
 - A zoomed window shows on every desktop ([issue #7](https://github.com/laststance/multi-scale/issues/7)).
 - Zoomed windows are not listed one by one in Mission Control.
