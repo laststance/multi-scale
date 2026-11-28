@@ -26,18 +26,14 @@ enum WindowServer {
     return list.first.flatMap(window(from:))
   }
 
-  /// The numbers of the on-screen windows above a window.
-  static func windowNumbers(above window: Int) -> Set<Int> {
-    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(window)) as? [[String: Any]] else { return [] }
-    return Set(list.compactMap { $0[kCGWindowNumber as String] as? Int })
-  }
-
   /// The window that would take a mouse-down at a point, or 0. Windows that
   /// ignore mouse events, and windows that are transparent there, are skipped.
   ///
-  /// - Parameter point: In global coordinates, origin top-left.
-  static func windowNumber(takingClickAt point: CGPoint) -> Int {
-    NSWindow.windowNumber(at: NSPoint(x: point.x, y: primaryHeight - point.y), belowWindowWithWindowNumber: 0)
+  /// - Parameters:
+  ///   - point: In global coordinates, origin top-left.
+  ///   - window: Only windows below this one are considered; 0 for all.
+  static func windowNumber(takingClickAt point: CGPoint, below window: Int = 0) -> Int {
+    NSWindow.windowNumber(at: NSPoint(x: point.x, y: primaryHeight - point.y), belowWindowWithWindowNumber: window)
   }
 
   /// The height of the primary display. AppKit measures y from its bottom edge.
@@ -71,6 +67,19 @@ enum PictureRule {
   /// The window layers of the menu bar and of its status items.
   private static let menuBarLayers: Set<Int> = [24, 25]
 
+  /// Whether a window is on a level's display.
+  ///
+  /// A window is shown on one display only. A window of the real display that
+  /// hangs over the corner where the two displays touch overlaps the level's
+  /// bounds on paper, but most of it is elsewhere.
+  static func isOn(_ level: LevelSnapshot, frame: CGRect) -> Bool {
+    let onLevel = frame.intersection(level.geometry.virtualBounds)
+    guard !onLevel.isNull, !onLevel.isEmpty else { return false }
+    let onReal = frame.intersection(level.geometry.realBounds)
+    let realArea = onReal.isNull ? 0 : onReal.width * onReal.height
+    return onLevel.width * onLevel.height > realArea
+  }
+
   /// - Parameters:
   ///   - layer: The window's layer.
   ///   - owner: The process that owns the window.
@@ -78,14 +87,16 @@ enum PictureRule {
   ///   - level: The level whose display the window is on.
   /// - Returns: Whether the picture leaves the window out.
   static func isLeftOut(layer: Int, owner: pid_t, frame: CGRect, level: LevelSnapshot) -> Bool {
-    // The desktop and the wallpaper sit below layer 0.
-    if layer < 0 || menuBarLayers.contains(layer) { return true }
-    // A window of an app that is not zoomed here and that covers the whole
-    // display is some tool's overlay, not content.
+    // The desktop and the wallpaper sit below layer 0; the system's own
+    // marks at a display's corners sit at the cursor's layer.
+    if layer < 0 || menuBarLayers.contains(layer) || layer >= Int(CGWindowLevelForKey(.cursorWindow)) { return true }
+    // A large window of an app that is not zoomed here is some tool's overlay
+    // of the whole display, not content. Half the display is the limit, not
+    // all of it, because such overlays lag behind when a display changes size.
     if !level.pids.contains(owner) {
       let usable = level.geometry.virtualUsable
       let covered = frame.intersection(usable)
-      if covered.width >= usable.width - 1, covered.height >= usable.height - 1 { return true }
+      if covered.width >= usable.width / 2, covered.height >= usable.height / 2 { return true }
     }
     return false
   }

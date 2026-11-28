@@ -57,7 +57,10 @@ final class BridgeBoard: BridgeFacts {
     // The hit test skips click-through windows, the overlays among them.
     let hit = WindowServer.windowNumber(takingClickAt: point)
     guard hit > 0, let overlay else { return false }
-    return WindowServer.windowNumbers(above: overlay).contains(hit)
+    // The same question among the windows below the overlay: a different
+    // answer means that the window that takes the click is above the overlay.
+    // Two hit tests cost far less than listing every window on screen.
+    return hit != WindowServer.windowNumber(takingClickAt: point, below: overlay)
   }
 
   func recipient(at point: CGPoint, on level: LevelKey) -> BridgeRecipient {
@@ -143,6 +146,8 @@ final class EventTap: PointerPort {
   /// The bridge session. Touched on the tap's thread only.
   private var logic = BridgeLogic()
   private let ready = DispatchSemaphore(value: 0)
+  /// `MULTI_SCALE_TRACE_BRIDGE=1` logs the bridge's decisions, for troubleshooting.
+  private let trace = ProcessInfo.processInfo.environment["MULTI_SCALE_TRACE_BRIDGE"] == "1"
 
   init(board: BridgeBoard) {
     self.board = board
@@ -294,9 +299,38 @@ final class EventTap: PointerPort {
     let world = board.world
     // Nothing is zoomed and no session is open: movement is not the tool's business.
     if case .moved = pointer, world.levels.isEmpty, logic.state == .outside { return false }
+    let before = logic.state
+    let started = ProcessInfo.processInfo.systemUptime
     let output = logic.handle(pointer, world: world, facts: board)
+    let took = ProcessInfo.processInfo.systemUptime - started
     apply(output, to: event)
+    if trace {
+      // A decision that took long kept the event, and every event behind it, waiting.
+      if took > 0.02 { Log.info("bridge: a decision took \(Int(took * 1000)) ms") }
+      traceLine(pointer, before: before, output: output, world: world)
+    }
     return output.swallow
+  }
+
+  /// One line per mouse-down and per change of the session, when
+  /// `MULTI_SCALE_TRACE_BRIDGE=1`. It answers "why did my click not reach
+  /// the zoomed window". Coordinates are logged only with this switch on.
+  private func traceLine(_ pointer: BridgeEvent, before: BridgeLogic.State, output: BridgeOutput, world: BridgeWorld) {
+    var isDown = false
+    var location = CGPoint.zero
+    switch pointer {
+    case .down(_, let point, _):
+      isDown = true
+      location = point
+    case .moved(let point, _, _), .up(_, let point, _):
+      location = point
+    }
+    guard isDown || before != logic.state else { return }
+    let hit = WindowServer.windowNumber(takingClickAt: location)
+    let levels = world.levels.map { "\($0.key.percent)%:\($0.contentFrames.count) windows" }.joined(separator: ", ")
+    Log.info(
+      "bridge: \(isDown ? "down" : "move") at (\(Int(location.x)),\(Int(location.y))) \(before) -> \(logic.state); window under it \(hit); levels [\(levels)]; warp \(output.warp.map { "(\(Int($0.x)),\(Int($0.y)))" } ?? "no"), swallow \(output.swallow)"
+    )
   }
 
   private func apply(_ output: BridgeOutput, to event: CGEvent?) {

@@ -9,11 +9,18 @@ public struct BridgeLevel: Equatable, Sendable {
   /// the zoomed windows and their menus, popovers, sheets and tooltips, and
   /// input-method windows (decision R3).
   public var contentFrames: [CGRect]
+  /// Frames, on the virtual display, of the windows of the apps that are
+  /// zoomed at this level. A click aimed at one of them never goes to
+  /// anything else.
+  public var zoomedFrames: [CGRect]
 
-  public init(key: LevelKey, geometry: LevelGeometry, contentFrames: [CGRect]) {
+  /// - Parameter zoomedFrames: Without a value, every content frame counts
+  ///   as a zoomed app's.
+  public init(key: LevelKey, geometry: LevelGeometry, contentFrames: [CGRect], zoomedFrames: [CGRect]? = nil) {
     self.key = key
     self.geometry = geometry
     self.contentFrames = contentFrames
+    self.zoomedFrames = zoomedFrames ?? contentFrames
   }
 }
 
@@ -99,6 +106,16 @@ public struct BridgeOutput: Equatable, Sendable {
 /// cursor over the picture. The bridge returns the pointer as soon as
 /// something else owns the point.
 ///
+/// The picture owns a point when three things hold: a window the picture
+/// shows is there, no real window is on top of the overlay there, and the
+/// window server would give a click on the level's display to a window the
+/// picture shows. The first is checked without asking anyone; the other two
+/// are questions to the window server.
+///
+/// Inside a level the bridge works from where the pointer is, not from the
+/// movement an event reports: after the bridge has moved the pointer, macOS
+/// adds that jump to the next reported movement.
+///
 /// The event tap owns one value of this type on its own thread and feeds it
 /// every pointer event. All the rules are here so that unit tests can cover
 /// them without a window server.
@@ -110,14 +127,19 @@ public struct BridgeLogic {
 
   /// At most one question to the window server per this many seconds of movement.
   public static let questionInterval: TimeInterval = 0.008
+  /// How far from the point of entry an event on the real display may still
+  /// be a movement that was under way when the pointer was moved onto the level.
+  static let lateMovementRadius: CGFloat = 64
 
   public private(set) var state: State = .outside
   /// The mouse buttons that are held.
   public private(set) var buttonsDown: Set<Int> = []
   /// Held buttons whose mouse-down was swallowed; their release is swallowed too.
   private var swallowedButtons: Set<Int> = []
-  /// The pointer's position on the level's virtual display.
+  /// The pointer's position on the level's virtual display, as the user sees it through the picture.
   private var ideal: CGPoint = .zero
+  /// Where the bridge last left the system's pointer on the level's display.
+  private var pointer: CGPoint = .zero
   /// The last position on a real display, where the fence sends the pointer back.
   private var lastRealPoint: CGPoint?
   private var lastQuestionTime: TimeInterval = -.infinity
@@ -184,11 +206,11 @@ public struct BridgeLogic {
       // A held button means a drag is under way: it is never split between two displays.
       guard buttonsDown.isEmpty else { return BridgeOutput() }
       // Pure check first: most movement is nowhere near a zoomed window.
-      guard let candidate = frontLevel(showingContentAt: location, in: world) else { return BridgeOutput() }
-      guard time - lastQuestionTime >= Self.questionInterval else { return BridgeOutput() }
+      let candidates = levels(showingContentAt: location, in: world)
+      guard !candidates.isEmpty, time - lastQuestionTime >= Self.questionInterval else { return BridgeOutput() }
       lastQuestionTime = time
-      if facts.realWindowIsOnTop(at: location, of: candidate.key) { return BridgeOutput() }
-      return enter(candidate, at: location)
+      guard let owner = owner(of: location, among: candidates, current: nil, facts: facts).level else { return BridgeOutput() }
+      return enter(owner, at: location)
     }
 
     guard let level = world.levels.first(where: { $0.key == key }) else {
@@ -197,43 +219,72 @@ public struct BridgeLogic {
       return BridgeOutput(cursor: .hidden)
     }
 
-    // Where the pointer is on the virtual display after this movement.
-    if world.speedCompensation {
-      ideal.x += delta.dx / level.geometry.factorX
-      ideal.y += delta.dy / level.geometry.factorY
+    // Inside a session the bridge keeps the pointer on the level's display.
+    // An event on the real display, away from where the session began, means
+    // that another program moved the pointer: the session ends where it is,
+    // and the pointer is not pulled back.
+    let onRealDisplay = level.geometry.realBounds.contains(location)
+    if onRealDisplay, !isNearEntry(location) {
+      state = .outside
+      lastRealPoint = location
+      return BridgeOutput(cursor: .hidden)
+    }
+
+    // How far the system moved the pointer. Normally that is read from where
+    // the pointer is now. An event still located on the real display was
+    // made before the bridge moved the pointer; its own movement is all it has.
+    let movement = onRealDisplay ? delta : CGVector(dx: location.x - pointer.x, dy: location.y - pointer.y)
+    let bounds = level.geometry.virtualBounds
+    let keepsSpeed = world.speedCompensation
+    if keepsSpeed || onRealDisplay {
+      // Dividing by the zoom keeps the cursor's speed on screen unchanged.
+      ideal.x += movement.dx / (keepsSpeed ? level.geometry.factorX : 1)
+      ideal.y += movement.dy / (keepsSpeed ? level.geometry.factorY : 1)
     } else {
       ideal = location
     }
-    let bounds = level.geometry.virtualBounds
-    let unclamped = ideal
+    // The system stops the pointer at the display's edge. Pressing against
+    // it means the user wants to go past it.
+    var pressedAnEdge = false
+    if !onRealDisplay {
+      if location.x <= bounds.minX + 0.5, movement.dx < 0 { (ideal.x, pressedAnEdge) = (bounds.minX, true) }
+      if location.x >= bounds.maxX - 1.5, movement.dx > 0 { (ideal.x, pressedAnEdge) = (bounds.maxX - 1, true) }
+      if location.y <= bounds.minY + 0.5, movement.dy < 0 { (ideal.y, pressedAnEdge) = (bounds.minY, true) }
+      if location.y >= bounds.maxY - 1.5, movement.dy > 0 { (ideal.y, pressedAnEdge) = (bounds.maxY - 1, true) }
+    }
     ideal.x = min(max(ideal.x, bounds.minX), bounds.maxX - 1)
     ideal.y = min(max(ideal.y, bounds.minY), bounds.maxY - 1)
     let onScreen = level.geometry.toReal(ideal)
 
     var output = BridgeOutput(cursor: .shown(level: key, at: onScreen))
-    if world.speedCompensation {
-      output.warp = ideal
+    if keepsSpeed || onRealDisplay {
+      pointer = ideal
       output.location = ideal
+      // A pointer that is already there is not moved again.
+      if abs(location.x - ideal.x) > 0.01 || abs(location.y - ideal.y) > 0.01 { output.warp = ideal }
+    } else {
+      pointer = location
     }
     guard buttonsDown.isEmpty else { return output }
 
-    // Pressing against an edge, reaching the screen's outermost row or column,
-    // or entering the menu bar: the real display takes over, so that hot
-    // corners, the Dock and the menu bar behave as they always do.
+    // Pressing against an edge, reaching the screen's outermost row or
+    // column, or entering the menu bar: the real display takes over, so that
+    // hot corners, the Dock and the menu bar behave as they always do.
     let real = level.geometry.realBounds
-    let pressedAnEdge = unclamped != ideal
     let atScreenEdge = onScreen.x <= real.minX + 1 || onScreen.x >= real.maxX - 1 || onScreen.y >= real.maxY - 1
     if pressedAnEdge || atScreenEdge || !level.geometry.realUsable.contains(onScreen) {
       return exit(to: clamp(onScreen, into: real))
     }
-    // Nothing the picture shows is under the pointer any more.
-    guard let candidate = frontLevel(showingContentAt: onScreen, in: world) else { return exit(to: onScreen) }
+    // Nothing any picture shows is under the pointer any more.
+    let candidates = levels(showingContentAt: onScreen, in: world)
+    guard !candidates.isEmpty else { return exit(to: onScreen) }
 
     if time - lastQuestionTime >= Self.questionInterval {
       lastQuestionTime = time
-      if facts.realWindowIsOnTop(at: onScreen, of: candidate.key) { return exit(to: onScreen) }
-      // Another level's picture is in front here: move straight to it.
-      if candidate.key != key { return enter(candidate, at: onScreen) }
+      // A real window on top, or nothing shown that would take a click here: the real display takes over.
+      guard let owner = owner(of: onScreen, among: candidates, current: key, facts: facts).level else { return exit(to: onScreen) }
+      // Another level's picture owns the point: move straight to it.
+      if owner.key != key { return enter(owner, at: onScreen) }
     }
     return output
   }
@@ -243,38 +294,39 @@ public struct BridgeLogic {
   private mutating func down(_ button: Int, at location: CGPoint, time: TimeInterval, world: BridgeWorld, facts: BridgeFacts) -> BridgeOutput {
     var output = BridgeOutput()
     var onScreen = location
+    var unreachable = false
 
     if buttonsDown.isEmpty {
       // The owner of the point is worked out again on every mouse-down, across all levels.
       lastQuestionTime = time
-      switch state {
-      case .outside:
-        lastRealPoint = location
-        if let candidate = frontLevel(showingContentAt: location, in: world),
-          !facts.realWindowIsOnTop(at: location, of: candidate.key)
-        {
-          output = enter(candidate, at: location)
-        }
-      case .inside(let key):
-        if let level = world.levels.first(where: { $0.key == key }) {
-          onScreen = level.geometry.toReal(ideal)
-          if let candidate = frontLevel(showingContentAt: onScreen, in: world) {
-            if facts.realWindowIsOnTop(at: onScreen, of: candidate.key) {
-              // A real window is visibly on top: the click is its.
-              output = exit(to: onScreen)
-            } else if candidate.key != key {
-              output = enter(candidate, at: onScreen)
-            } else if world.speedCompensation {
-              output.location = ideal
-            }
-          } else {
-            output = exit(to: onScreen)
-          }
-        } else {
+      var current: BridgeLevel?
+      if case .inside(let key) = state {
+        current = world.levels.first { $0.key == key }
+        if current == nil {
           state = .outside
-          output = BridgeOutput(cursor: .hidden)
+          output.cursor = .hidden
         }
       }
+      if let level = current, level.geometry.realBounds.contains(location) {
+        // Another program moved the pointer to the real display and clicks
+        // there: the session is over, and the click is judged like any other.
+        state = .outside
+        current = nil
+        output.cursor = .hidden
+      }
+      if let level = current {
+        onScreen = level.geometry.toReal(ideal)
+      } else {
+        lastRealPoint = location
+      }
+      let verdict = judgeClick(at: onScreen, inside: current, world: world, facts: facts)
+      if let decided = verdict.output {
+        // A decision that only keeps things as they are must not undo "the cursor goes away".
+        let hidden = output.cursor
+        output = decided
+        if output.cursor == nil { output.cursor = hidden }
+      }
+      unreachable = verdict.unreachable
     } else if case .inside(let key) = state, let level = world.levels.first(where: { $0.key == key }) {
       // A second button while one is held: no transition, only the position.
       onScreen = level.geometry.toReal(ideal)
@@ -282,17 +334,57 @@ public struct BridgeLogic {
     }
     buttonsDown.insert(button)
 
-    // A window covered by a still, or a window the picture does not show,
-    // must not receive a click the user aimed at something else.
-    var swallow = world.covered.contains { $0.contains(onScreen) }
-    if !swallow, case .inside(let key) = state {
-      swallow = facts.recipient(at: ideal, on: key) != .shown
-    }
-    if swallow {
+    // A window covered by a still, or a zoomed window that the click cannot
+    // reach, must not let the click fall through to something else.
+    if unreachable || world.covered.contains(where: { $0.contains(onScreen) }) {
       swallowedButtons.insert(button)
       output.swallow = true
     }
     return output
+  }
+
+  /// Decides who gets a click at an on-screen point.
+  ///
+  /// - Parameters:
+  ///   - onScreen: Where the user sees the cursor.
+  ///   - current: The level the pointer is on, if a session is open.
+  /// - Returns: What to do, or `nil` to leave everything as it is; and
+  ///   whether the click is aimed at a zoomed window it cannot reach.
+  private mutating func judgeClick(
+    at onScreen: CGPoint, inside current: BridgeLevel?, world: BridgeWorld, facts: BridgeFacts
+  ) -> (output: BridgeOutput?, unreachable: Bool) {
+    let candidates = levels(showingContentAt: onScreen, in: world)
+    let verdict = owner(of: onScreen, among: candidates, current: current?.key, facts: facts)
+    if let owner = verdict.level {
+      if owner.key == current?.key { return (world.speedCompensation ? BridgeOutput(location: ideal) : nil, false) }
+      return (enter(owner, at: onScreen), false)
+    }
+    // The user aimed at a zoomed window, and the window server would give
+    // the click to something the picture does not show: nothing else may get it.
+    if verdict.blocked { return (nil, true) }
+    // No picture owns the point: the click belongs to the real display.
+    return (current == nil ? nil : exit(to: onScreen), false)
+  }
+
+  /// Finds the level whose picture owns an on-screen point, asking the window server.
+  ///
+  /// - Parameters:
+  ///   - candidates: The levels that show something there, front to back.
+  ///   - current: The level the pointer is on; its own position is used there.
+  /// - Returns: The owning level, if any. `blocked` says that a zoomed window
+  ///   is at the point but a click would go to something the picture hides.
+  private func owner(
+    of onScreen: CGPoint, among candidates: [BridgeLevel], current: LevelKey?, facts: BridgeFacts
+  ) -> (level: BridgeLevel?, blocked: Bool) {
+    for candidate in candidates {
+      // A real window on top of this overlay is on top of every overlay behind it.
+      if facts.realWindowIsOnTop(at: onScreen, of: candidate.key) { return (nil, false) }
+      let onLevel = candidate.key == current ? ideal : candidate.geometry.toVirtual(onScreen)
+      if facts.recipient(at: onLevel, on: candidate.key) == .shown { return (candidate, false) }
+      if candidate.zoomedFrames.contains(where: { $0.contains(onLevel) }) { return (nil, true) }
+      // Only something see-through of another tool is here; the next level may own the point.
+    }
+    return (nil, false)
   }
 
   private mutating func up(_ button: Int, world: BridgeWorld) -> BridgeOutput {
@@ -316,9 +408,9 @@ public struct BridgeLogic {
 
   // MARK: Transitions
 
-  /// The front-most level whose picture shows something at an on-screen point.
-  private func frontLevel(showingContentAt point: CGPoint, in world: BridgeWorld) -> BridgeLevel? {
-    world.levels.first { level in
+  /// The levels whose pictures show something at an on-screen point, front to back.
+  private func levels(showingContentAt point: CGPoint, in world: BridgeWorld) -> [BridgeLevel] {
+    world.levels.filter { level in
       let real = level.geometry.realBounds
       // The screen's outermost row and column stay with the real display.
       guard point.x > real.minX + 1, point.x < real.maxX - 1, point.y < real.maxY - 1 else { return false }
@@ -328,11 +420,20 @@ public struct BridgeLogic {
     }
   }
 
+  /// Whether a point on the real display is close to where the session
+  /// began. A movement that was under way when the bridge moved the pointer
+  /// still carries such a place.
+  private func isNearEntry(_ point: CGPoint) -> Bool {
+    guard let entry = lastRealPoint else { return false }
+    return abs(point.x - entry.x) <= Self.lateMovementRadius && abs(point.y - entry.y) <= Self.lateMovementRadius
+  }
+
   /// Moves the pointer onto a level at the point matching an on-screen point.
   private mutating func enter(_ level: BridgeLevel, at onScreen: CGPoint) -> BridgeOutput {
     let onVirtual = level.geometry.toVirtual(onScreen)
     state = .inside(level.key)
     ideal = onVirtual
+    pointer = onVirtual
     lastRealPoint = onScreen
     return BridgeOutput(warp: onVirtual, location: onVirtual, cursor: .shown(level: level.key, at: onScreen))
   }

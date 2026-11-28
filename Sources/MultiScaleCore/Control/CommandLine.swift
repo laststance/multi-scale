@@ -58,7 +58,7 @@ public enum CLI {
       name: "zoom", usage: "multi-scale zoom <app> <in|out|reset|PERCENT> [--json]",
       summary: "change one app's zoom",
       details: [
-        "<app> is \"frontmost\", a bundle id, or an app name.",
+        "<app> is \"frontmost\", a bundle id, an app name, or pid:<number> for one running copy.",
         "PERCENT is one of \(ZoomSteps.listed). A percentage is safe to repeat; `in` and `out` are not.",
         "Every reply states the resulting percentage.",
       ]),
@@ -140,15 +140,21 @@ public enum CLI {
     rest.isEmpty ? .success(()) : .failure(UsageError("\(name) takes no argument, got \"\(rest[0])\"", fix: "run `multi-scale \(name) --help`"))
   }
 
+  /// A usage padded to the width of the summaries' column. A usage wider than
+  /// the column is kept whole and followed by two spaces.
+  private static func column(_ usage: String) -> String {
+    usage.count < 42 ? usage.padding(toLength: 44, withPad: " ", startingAt: 0) : usage + "  "
+  }
+
   /// The help for everything.
   public static func help() -> String {
     var lines = [
       "multi-scale \(MultiScaleVersion.current): per-app zoom for native Mac apps",
       "",
-      "  multi-scale".padding(toLength: 44, withPad: " ", startingAt: 0) + "start the menu bar agent (what opening the app does)",
+      column("  multi-scale") + "start the menu bar agent (what opening the app does)",
     ]
     for command in commands {
-      lines.append(("  " + command.usage).padding(toLength: 44, withPad: " ", startingAt: 0) + command.summary)
+      lines.append(column("  " + command.usage) + command.summary)
     }
     lines += [
       "  multi-scale --help | <command> --help | --version",

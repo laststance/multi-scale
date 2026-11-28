@@ -366,15 +366,17 @@ final class Interface {
       for overlay in overlays.sorted(by: { (order[$0.window] ?? .max) < (order[$1.window] ?? .max) }) {
         let level = snapshot.level(for: overlay.level.key) ?? overlay.level
         var frames: [CGRect] = []
+        var zoomed: [CGRect] = []
         var hidden: Set<Int> = []
-        for window in windows where window.frame.intersects(level.geometry.virtualBounds) {
+        for window in windows where PictureRule.isOn(level, frame: window.frame) {
           if PictureRule.isLeftOut(layer: window.layer, owner: window.owner, frame: window.frame, level: level) {
             hidden.insert(Int(window.id))
           } else {
             frames.append(window.frame)
+            if level.pids.contains(window.owner) { zoomed.append(window.frame) }
           }
         }
-        levels.append(BridgeLevel(key: level.key, geometry: level.geometry, contentFrames: frames))
+        levels.append(BridgeLevel(key: level.key, geometry: level.geometry, contentFrames: frames, zoomedFrames: zoomed))
         numbers[level.key] = overlay.window
         leftOut[level.key] = hidden
       }

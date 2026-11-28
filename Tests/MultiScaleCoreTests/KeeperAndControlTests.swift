@@ -240,10 +240,22 @@ struct CommandLineTests {
     #expect(CLI.help(for: "zoom")?.contains("100, 110, 125, 150, 175") == true)
   }
 
+  @Test("The help shows every command's usage in full, however long it is")
+  func helpNeverCutsAUsageShort() {
+    // Arrange
+    let expected = "  multi-scale zoom <app> <in|out|reset|PERCENT> [--json]  change one app's zoom"
+
+    // Act
+    let help = CLI.help()
+
+    // Assert
+    #expect(help.contains(expected))
+  }
+
   @Test("The text of a zoom request becomes a target and an action")
   func zoomTextIsParsed() {
     // Arrange
-    let targets = ["frontmost", "sh.brew.app", "System Settings"]
+    let targets = ["frontmost", "sh.brew.app", "System Settings", "pid:4711"]
     let actions = ["in", "out", "reset", "125", "150%"]
 
     // Act
@@ -251,7 +263,7 @@ struct CommandLineTests {
     let parsedActions = actions.map { try? ControlParsing.action($0).get() }
 
     // Assert
-    #expect(parsedTargets == [.frontmost, .bundleID("sh.brew.app"), .name("System Settings")])
+    #expect(parsedTargets == [.frontmost, .bundleID("sh.brew.app"), .name("System Settings"), .pid(4711)])
     #expect(parsedActions == [.zoomIn, .zoomOut, .reset, .percent(125), .percent(150)])
   }
 

@@ -52,6 +52,8 @@ final class Presenter: PresentationPort {
   // MARK: PresentationPort
 
   func cover(_ windows: [CoverRequest]) throws {
+    let started = Date()
+    defer { Log.info("stills of \(windows.count) windows after \(Self.milliseconds(since: started)) ms") }
     let deadline = Date().addingTimeInterval(Self.stillLimit)
     // A window that is still covered keeps its still: it shows the picture
     // from before the steps that are being merged.
@@ -110,8 +112,10 @@ final class Presenter: PresentationPort {
   }
 
   func present(level: LevelSnapshot, revealing: [WindowID]) throws {
+    let started = Date()
     let deadline = Date().addingTimeInterval(Self.liveFrameLimit)
     let picture = try picture(for: level, until: deadline)
+    let pictureReady = Self.milliseconds(since: started)
     picture.update(level)
     refreshFiltersSoon()
     guard !revealing.isEmpty else {
@@ -138,6 +142,8 @@ final class Presenter: PresentationPort {
       usleep(4_000)
     }
 
+    Log.info(
+      "live picture of the \(level.key.percent)% level: capture ready after \(pictureReady) ms, windows shown after \(Self.milliseconds(since: started)) ms")
     onMain {
       placeInStack(picture)
       for (window, frame) in frames {
@@ -159,6 +165,10 @@ final class Presenter: PresentationPort {
     onMain { picture.close() }
     if none { stopFilterTimer() }
     onChange?()
+  }
+
+  private static func milliseconds(since start: Date) -> Int {
+    Int(Date().timeIntervalSince(start) * 1000)
   }
 
   // MARK: For the interface and the pointer bridge

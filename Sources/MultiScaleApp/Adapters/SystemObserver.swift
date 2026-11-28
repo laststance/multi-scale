@@ -105,8 +105,17 @@ final class SystemObserver {
 
   private func displaysMayHaveChanged() {
     let signature = Self.signatureOfRealDisplays()
-    // The tool's own display appeared or went away: the real ones are as before.
-    guard signature != displaySignature else { return }
+    // The tool's own display appeared, went away or was moved: the real ones are as before.
+    guard signature != displaySignature else {
+      runtime.engineQueue.async { [runtime] in
+        // A slot in use that macOS moved for good: its level's geometry is
+        // wrong now, so the engine starts over as after a real display change.
+        guard runtime.displays.reassertPlaces() else { return }
+        runtime.send(.displaysChanging)
+        runtime.send(.displaysSettled)
+      }
+      return
+    }
     displaySignature = signature
     guard !paused else { return }
     runtime.send(.displaysChanging)

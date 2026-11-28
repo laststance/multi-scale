@@ -98,6 +98,8 @@ final class NoticePresenter {
   ///   - completion: Called once when the notice closes, with whether the
   ///     action button was chosen.
   func show(_ content: NoticeContent, completion: @escaping (Bool) -> Void = { _ in }) {
+    let started = Date()
+    defer { Log.info("a notice is on screen after \(Int(Date().timeIntervalSince(started) * 1000)) ms") }
     close()
     var finished = false
     let finish: (Bool) -> Void = { [weak self] acted in

@@ -256,6 +256,39 @@ final class DisplayAdapter: DisplayPort {
     removal = nil
   }
 
+  /// Checks that every slot is still where it belongs and puts displaced
+  /// ones back. Called on the engine queue after any change of the displays:
+  /// macOS may apply an arrangement it remembers some time after a slot was resized.
+  ///
+  /// - Returns: Whether a slot that a level uses stays displaced. Its level's
+  ///   geometry is then no longer true, and the caller has the engine start over.
+  func reassertPlaces() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    func displaced() -> [Int] {
+      slots.indices.filter { CGDisplayBounds(slots[$0].id).origin != slots[$0].origin }
+    }
+    var moved = displaced()
+    guard !moved.isEmpty else { return false }
+    let detail = moved.map { index -> String in
+      let actual = CGDisplayBounds(slots[index].id).origin
+      return "\(slots[index].corner.rawValue) at (\(Int(actual.x)),\(Int(actual.y))) instead of (\(Int(slots[index].origin.x)),\(Int(slots[index].origin.y)))"
+    }.joined(separator: "; ")
+    Log.info("macOS moved display slots: \(detail); putting them back")
+    _ = try? keeper.request(.placeDisplays(slots.map { DisplayOrigin(id: $0.id, x: Double($0.origin.x), y: Double($0.origin.y)) }))
+    // The change takes a moment to show.
+    for _ in 0..<10 {
+      moved = displaced()
+      if moved.isEmpty { return false }
+      usleep(30_000)
+    }
+    // An idle slot may stay where macOS wants it; a slot in use may not.
+    for index in moved where !slots[index].inUse { slots[index].acceptedOrigin = CGDisplayBounds(slots[index].id).origin }
+    let stuck = moved.filter { slots[$0].inUse }
+    if !stuck.isEmpty { Log.error("\(stuck.count) display slots in use could not be put back") }
+    return !stuck.isEmpty
+  }
+
   /// Makes sure every slot is where it belongs. The caller holds the lock.
   ///
   /// macOS remembers an arrangement for every set of displays and may apply

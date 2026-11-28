@@ -175,9 +175,12 @@ public struct ControlReply: Codable, Equatable, Sendable {
 
 /// Turns the text of a zoom request into engine commands.
 public enum ControlParsing {
-  /// - Parameter text: "frontmost", a bundle id or an app name.
+  /// - Parameter text: "frontmost", "pid:" followed by a process number, a
+  ///   bundle id or an app name.
   public static func target(_ text: String) -> AppTarget {
     if text.lowercased() == "frontmost" { return .frontmost }
+    // A process number tells two running copies of one app apart.
+    if text.lowercased().hasPrefix("pid:"), let pid = Int32(text.dropFirst(4)) { return .pid(pid) }
     // A bundle id has dots and no spaces; anything else is a name.
     if text.contains(".") && !text.contains(" ") { return .bundleID(text) }
     return .name(text)

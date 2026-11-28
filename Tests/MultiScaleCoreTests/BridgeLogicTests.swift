@@ -177,6 +177,122 @@ struct BridgeLogicTests {
     }
   }
 
+  @Test("The jump that macOS reports after the pointer was moved onto a level does not throw the pointer back out")
+  func theBridgesOwnJumpIsIgnored() {
+    // Arrange: entering moves the pointer from (670, 541) to (2263.845, 1553.306).
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel], speedCompensation: true)
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act: macOS reports that jump as one movement, then the user moves 10 points right.
+    let echo = bridge.handle(
+      .moved(location: CGPoint(x: 2263.845, y: 1553.306), delta: CGVector(dx: 1593.845, dy: 1012.306), time: 1.01), world: world,
+      facts: facts)
+    let next = bridge.handle(
+      .moved(location: CGPoint(x: 2273.845, y: 1553.306), delta: CGVector(dx: 10, dy: 0), time: 1.02), world: world, facts: facts)
+
+    // Assert: the report moves nothing, and the 10 points are 8 on the level.
+    #expect(echo.warp == nil)
+    #expect(close(echo.location, CGPoint(x: 2263.845, y: 1553.306)))
+    #expect(bridge.state == .inside(key125))
+    #expect(close(next.warp, CGPoint(x: 2271.843, y: 1553.306)))
+  }
+
+  @Test("A pointer that another program moved far away on the real display ends the session without being pulled back")
+  func aPointerMovedByAnotherProgramIsLeftAlone() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel], speedCompensation: true)
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act: an absolute move to the real display, 800 points from the picture.
+    let output = bridge.handle(.moved(location: CGPoint(x: 1500, y: 400), delta: .zero, time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(output.warp == nil)
+    #expect(output.cursor == .hidden)
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("A movement that was under way when the pointer entered still counts as the user's")
+  func aMovementUnderWayAtEntryIsKept() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel], speedCompensation: true)
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act: an event made before the jump, still located on the real display, 5 points on.
+    let output = bridge.handle(.moved(location: CGPoint(x: 675, y: 541), delta: CGVector(dx: 5, dy: 0), time: 1.001), world: world, facts: facts)
+
+    // Assert: the pointer is 4 points further on the level, which is 5 points on screen.
+    #expect(bridge.state == .inside(key125))
+    #expect(close(output.warp, CGPoint(x: 2267.844, y: 1553.306)))
+  }
+
+  @Test("The pointer does not enter a place where another tool's see-through overlay is all the level has")
+  func anOverlayAloneDoesNotOwnThePoint() {
+    // Arrange: a full-display overlay counts as content, but the window server gives clicks there to nothing shown.
+    var bridge = BridgeLogic()
+    let overlay = BridgeLevel(
+      key: key125, geometry: geometry125, contentFrames: [CGRect(x: 1728, y: 1147, width: 1382, height: 867)],
+      zoomedFrames: [CGRect(x: 1904, y: 1301, width: 720, height: 505)])
+    let world = BridgeWorld(levels: [overlay])
+    let facts = FakeFacts()
+    facts.recipientValue = .hidden
+
+    // Act: hover and click at (1500, 400), which is outside the zoomed window's picture.
+    let hover = bridge.handle(.moved(location: CGPoint(x: 1500, y: 400), delta: .zero, time: 1), world: world, facts: facts)
+    let click = bridge.handle(.down(button: 0, location: CGPoint(x: 1500, y: 400), time: 2), world: world, facts: facts)
+
+    // Assert: the pointer stays on the real display and the click is delivered there.
+    #expect(hover == BridgeOutput())
+    #expect(click == BridgeOutput())
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("A level in front that shows only another tool's panel does not keep the pointer from the zoomed window behind it")
+  func aPanelOnTheFrontLevelDoesNotShadowTheLevelBehind() {
+    // Arrange: the 150% level is in front and shows a panel of another tool
+    // where, on screen, the 125% level shows the zoomed window.
+    final class PanelFacts: BridgeFacts {
+      func realWindowIsOnTop(at point: CGPoint, of level: LevelKey) -> Bool { false }
+      func recipient(at point: CGPoint, on level: LevelKey) -> BridgeRecipient { level.percent == 125 ? .shown : .hidden }
+    }
+    var bridge = BridgeLogic()
+    let panelLevel = BridgeLevel(
+      key: key150, geometry: geometry150, contentFrames: [CGRect(x: 3110, y: 2044, width: 1152, height: 723)], zoomedFrames: [])
+    let world = BridgeWorld(levels: [panelLevel, fixtureOnLevel])
+
+    // Act
+    let output = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: PanelFacts())
+
+    // Assert
+    #expect(bridge.state == .inside(key125))
+    #expect(close(output.warp, CGPoint(x: 2263.845, y: 1553.306)))
+  }
+
+  @Test("A click that another program aims at the real display while the pointer is inside goes where it was aimed")
+  func aClickAimedAtTheRealDisplayIsNotRedirected() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel], speedCompensation: true)
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act: a click at a real point that no picture covers.
+    let output = bridge.handle(.down(button: 0, location: CGPoint(x: 1500, y: 400), time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(output.location == nil)
+    #expect(output.warp == nil)
+    #expect(output.swallow == false)
+    #expect(output.cursor == .hidden)
+    #expect(bridge.state == .outside)
+  }
+
   @Test("Without speed compensation the pointer stays where the system put it")
   func uncompensatedMovementIsNotWarped() {
     // Arrange
@@ -208,7 +324,9 @@ struct BridgeLogicTests {
     _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
 
     // Act: 500 points to the left ends at x 170, left of the picture's edge at 220.
-    let output = bridge.handle(.moved(location: .zero, delta: CGVector(dx: -500, dy: 0), time: 2), world: world, facts: facts)
+    // The system reports the pointer on the level's display, where the bridge keeps it.
+    let output = bridge.handle(
+      .moved(location: CGPoint(x: 1763.845, y: 1553.306), delta: CGVector(dx: -500, dy: 0), time: 2), world: world, facts: facts)
 
     // Assert
     #expect(close(output.warp, CGPoint(x: 170, y: 541)))
@@ -225,7 +343,8 @@ struct BridgeLogicTests {
     _ = bridge.handle(.moved(location: CGPoint(x: 800, y: 1000), delta: .zero, time: 1), world: world, facts: facts)
 
     // Act
-    let output = bridge.handle(.moved(location: .zero, delta: CGVector(dx: 0, dy: 400), time: 2), world: world, facts: facts)
+    let output = bridge.handle(
+      .moved(location: CGPoint(x: 2367.8148148148148, y: 2013), delta: CGVector(dx: 0, dy: 400), time: 2), world: world, facts: facts)
 
     // Assert
     #expect(close(output.warp, CGPoint(x: 800, y: 1116), within: 1))
@@ -241,7 +360,9 @@ struct BridgeLogicTests {
     _ = bridge.handle(.moved(location: CGPoint(x: 800, y: 40), delta: .zero, time: 1), world: world, facts: facts)
 
     // Act
-    let output = bridge.handle(.moved(location: .zero, delta: CGVector(dx: 0, dy: -20), time: 2), world: world, facts: facts)
+    let output = bridge.handle(
+      .moved(location: CGPoint(x: 2367.8148148148148, y: 1132.598708487085), delta: CGVector(dx: 0, dy: -20), time: 2), world: world,
+      facts: facts)
 
     // Assert
     #expect(bridge.state == .outside)

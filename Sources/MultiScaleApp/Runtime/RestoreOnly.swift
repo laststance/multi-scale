@@ -79,6 +79,7 @@ enum RestoreOnly {
         exit(0)
       }
       // After a crash the user is told, on screen, that the windows are back.
+      Log.info("restore-only: showing the notice")
       NoticePresenter.shared.showRestoreNotice(report, afterCrash: afterCrash) { retry in
         if retry {
           // "Try again": bring each app forward, restore, and tell again.
