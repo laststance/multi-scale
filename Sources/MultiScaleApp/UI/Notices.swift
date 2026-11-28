@@ -56,7 +56,9 @@ struct NoticeView: View {
       if content.isSticky {
         Spacer(minLength: Tokens.Space.xs)
         if let action = content.action {
-          Button(action, action: onAction).keyboardShortcut(.defaultAction)
+          // The panel never becomes key, so the default button would not
+          // stand out by itself: it is made prominent.
+          Button(action, action: onAction).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
         }
         Button(Strings.Notices.dismiss, action: onDismiss).keyboardShortcut(.cancelAction)
       }
@@ -79,6 +81,8 @@ final class NoticePresenter {
 
   private var panel: NSPanel?
   private var dismissal: DispatchWorkItem?
+  /// Whether the notice on screen stays until it is dismissed.
+  private var showsSticky = false
 
   /// Shows the notice of a restore.
   ///
@@ -98,9 +102,13 @@ final class NoticePresenter {
   ///   - completion: Called once when the notice closes, with whether the
   ///     action button was chosen.
   func show(_ content: NoticeContent, completion: @escaping (Bool) -> Void = { _ in }) {
+    // A notice about windows that are still away stays until the user has
+    // dealt with it: a passing notice must not take its place.
+    if showsSticky, panel != nil, !content.isSticky { return }
     let started = Date()
     defer { Log.info("a notice is on screen after \(Int(Date().timeIntervalSince(started) * 1000)) ms") }
     close()
+    showsSticky = content.isSticky
     var finished = false
     let finish: (Bool) -> Void = { [weak self] acted in
       guard !finished else { return }
@@ -144,7 +152,10 @@ final class NoticePresenter {
     // VoiceOver says the same words.
     NSAccessibility.post(
       element: NSApp as Any, notification: .announcementRequested,
-      userInfo: [.announcement: content.text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+      userInfo: [
+        .announcement: [content.text, content.detail].compactMap { $0 }.joined(separator: " "),
+        .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      ])
 
     guard !content.isSticky else { return }
     let work = DispatchWorkItem { finish(false) }
@@ -158,5 +169,6 @@ final class NoticePresenter {
     dismissal = nil
     panel?.orderOut(nil)
     panel = nil
+    showsSticky = false
   }
 }
