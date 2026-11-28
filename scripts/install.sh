@@ -12,7 +12,8 @@
 #   2. scripts/restore-through-installed.sh: an older install quits, restores
 #      every window and is checked; the install stops if any window is away.
 #   3. swift build -c release, then scripts/bundle.sh.
-#   4. copy build/multi-scale.app to ~/Applications/multi-scale.app.
+#   4. copy build/multi-scale.app into ~/Applications beside the installed
+#      app, and let it take that app's place only once the copy is complete.
 #   5. link ~/.local/bin/multi-scale to the app's executable.
 #   6. open the app.
 #
@@ -69,15 +70,37 @@ fi
 echo "done in $((SECONDS - started))s"
 scripts/bundle.sh >/dev/null
 
-# 4. Install. The old bundle was asked to stop in step 2; a running file keeps
-#    its old copy until it exits, so removing it first is safe.
+# 4. Install. The new bundle is copied beside the installed one first and
+#    takes its place only when the copy is complete: a copy that fails (a
+#    full disk, an interrupted run) must not cost the user the app that worked.
 mkdir -p "$HOME/Applications"
-rm -rf "$target"
-if ! ditto "$root/build/multi-scale.app" "$target"; then
-  fail "could not copy build/multi-scale.app to ~/Applications/multi-scale.app" \
-    "~/Applications/multi-scale.app may be incomplete" \
+readonly staged="$HOME/Applications/.multi-scale.app.installing"
+readonly replaced="$HOME/Applications/.multi-scale.app.replaced"
+if [[ -d "$target" ]]; then kept="nothing; the app that was installed before is still in place"; else kept="nothing"; fi
+rm -rf "$staged" "$replaced"
+if ! ditto "$root/build/multi-scale.app" "$staged"; then
+  rm -rf "$staged"
+  fail "could not copy build/multi-scale.app into ~/Applications" \
+    "$kept" \
+    "check that ~/Applications is writable and that the disk has room, then rerun \`make install\`"
+fi
+# The old bundle was asked to stop in step 2; a running file keeps its old
+# copy until it exits, so moving it away is safe.
+if [[ -e "$target" ]] && ! mv "$target" "$replaced"; then
+  rm -rf "$staged"
+  fail "could not move the installed ~/Applications/multi-scale.app out of the way" \
+    "$kept" \
     "check that ~/Applications is writable, then rerun \`make install\`"
 fi
+if ! mv "$staged" "$target"; then
+  # The app that worked goes back to its place.
+  if [[ -e "$replaced" ]]; then mv "$replaced" "$target"; fi
+  rm -rf "$staged"
+  fail "could not put the new app at ~/Applications/multi-scale.app" \
+    "$kept" \
+    "check that ~/Applications is writable, then rerun \`make install\`"
+fi
+rm -rf "$replaced"
 echo "==> Installed ~/Applications/multi-scale.app"
 
 # 5. The command line. Never replace a file that is not our own link.

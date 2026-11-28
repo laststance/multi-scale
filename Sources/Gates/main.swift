@@ -522,6 +522,20 @@ func isOnMainDisplay(_ frame: CGRect) -> Bool {
   mainBounds.contains(CGPoint(x: frame.midX, y: frame.midY))
 }
 
+/// How many of the tool's own displays exist right now.
+///
+/// Counted by the identity the keeper gives them, not as "every display but
+/// one": a Mac with two real displays has two left when the tool's are gone.
+func toolDisplayCount() -> Int {
+  var count: UInt32 = 0
+  guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return 0 }
+  var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+  guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return 0 }
+  // The vendor and product numbers the keeper gives its displays ("LS", "MS").
+  // Written out here: the gates look at the product from outside and share no code with it.
+  return ids.prefix(Int(count)).filter { CGDisplayVendorNumber($0) == 0x4C53 && CGDisplayModelNumber($0) == 0x4D53 }.count
+}
+
 /// Brings a fixture to the front and makes sure it is there.
 ///
 /// Keys go to whichever app is in front. A gate never types or presses a
@@ -727,8 +741,7 @@ func gateCrash(_ harness: Harness) throws -> [String] {
   // Anchored at the executable: a shell whose command line merely mentions the words must not count.
   let restoreOnly = "^" + NSRegularExpression.escapedPattern(for: harness.binaries.appendingPathComponent("multi-scale").path) + " restore-only"
   try expect(wait(upTo: 20) { !Harness.isRunning(restoreOnly) }, "restore-only is still running 20 seconds after the kill")
-  var online: UInt32 = 0
-  try expect(wait(upTo: 8) { CGGetOnlineDisplayList(0, nil, &online) == .success && online == 1 }, "\(online) displays are online after the restore")
+  try expect(wait(upTo: 8) { toolDisplayCount() == 0 }, "\(toolDisplayCount()) of the tool's displays are still there after the restore")
   return ["kill -9 of the agent at 125%: window back at its exact frame after \(took) ms; restore-only ended by itself; no virtual display left"]
 }
 
