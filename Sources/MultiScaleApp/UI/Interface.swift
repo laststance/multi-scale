@@ -126,8 +126,13 @@ final class Interface {
   }
 
   /// Creates the event tap once Accessibility allows it.
+  ///
+  /// Never before: creating an event tap without the grant makes macOS show
+  /// its own "would like to control this computer" alert. On a first run
+  /// that alert came up over the setup window, before the window had said
+  /// what the permission is for. Called at the start and after every grant.
   private func startTapIfNeeded() {
-    guard !tapStarted else { return }
+    guard !tapStarted, AXIsProcessTrusted() else { return }
     tapStarted = tap.start()
     if !tapStarted { Log.error("the event tap could not be created; Accessibility is not granted") }
   }
