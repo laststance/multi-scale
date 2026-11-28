@@ -3190,6 +3190,7 @@ Written during the build on 2026-11-29. It says where the build had to depart fr
 | Any change to the real displays resets every level, at once. | While the tool's own displays are created, a real display's usable area can differ for a moment (seen with a visible Dock). | A change of the real displays counts only when it is still there after 0.3 seconds. |
 | The presenter removes the stills after a reset. | The window list can still report a place the window passed through on its way back. | The port has two calls: `uncover` after a refusal, `settle` after a reset. A settling still uses its own frame. |
 | The live picture shows whatever is on the level's display. | A window on its way out is resized and moved on the level's display first. | A level's picture stands still while a still covers one of its windows. |
+| The keeper removes its socket file when it ends. | If the state folder was replaced meanwhile, the file at that path is a newer keeper's; without it restore-only cannot reach the keeper, and the displays are held for ever. | The keeper removes the file only when it is still its own. A restore the keeper started itself, and that ended with every window back, lets the displays go even when it could not say so. |
 
 ### Measured against the plan's budgets
 

@@ -26,10 +26,10 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 | Gate | Result in the virtual machine |
 |---|---|
-| `steps` | Pass. First zoom 1.7 to 1.9 s, a step to a percentage not in use 0.6 to 1.0 s. Reset returned (220,260 900x600) exactly. |
+| `steps` | Pass. First zoom 1.7 to 2.0 s, a step to a percentage not in use 0.6 to 1.0 s. Reset returned (220,260 900x600) exactly. |
 | `keys` | Pass. Command-plus 110%; five quick presses 175%; Command-minus and Control-Command-plus; Command-0 back to the exact frame. |
 | `bridge` | Pass. 30 of 30 clicks on the pictures of two fixture processes at 125% and 150%, 5 crossings between the levels; typed text arrived; the pointer returned to the real display. |
-| `crash` | Pass. Window back at its exact frame 119 to 438 ms after `kill -9` of the agent; restore-only ended by itself; no virtual display left. |
+| `crash` | Pass. Window back at its exact frame 120 to 145 ms after `kill -9` of the agent in these three runs (100 to 438 ms over every run in the virtual machine); restore-only ended by itself; no virtual display left. |
 
 What the virtual machine adds to the first machine's results:
 
@@ -37,6 +37,8 @@ What the virtual machine adds to the first machine's results:
 - **A machine nobody else uses.** On the first machine other automation moved the pointer and put windows in front of the fixture; here every failure was the product's or the gate's own.
 - **A visible Dock and a 1x display.** With the Dock visible, the real display's usable area differed for a moment while the display slots were created, and the engine put every window back and zoomed again. A change of the real displays now counts only when it lasts 0.3 seconds.
 - **The zoom transition on a recording**, below.
+
+- **The gates three times in a row.** The first such run failed in its last gate, and every gate after it: the gates shared one state folder, the previous gate's keeper ended a few seconds later and removed the socket file at a path that by then belonged to the next gate's keeper, so restore-only could not reach the keeper and the displays were held for ever. The keeper now removes only its own socket file, a restore it started itself lets the displays go when it ends with every window back, and each gate has a state folder of its own.
 
 What it found in the gates themselves: typed characters must be sent as the keys that produce them (an event that only carries the character was not typed in the virtual machine), and a posted click does not bring another app forward, here or on the first machine, so the gate types into the fixture that is already in front.
 
