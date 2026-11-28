@@ -342,6 +342,66 @@ struct EngineZoomTests {
     #expect(failure?.restore == nil)
   }
 
+  @Test("A window that took its new place and then stopped answering is put back, and nothing of the step stays in the journal")
+  func aPartlyMovedWindowIsRolledBack() {
+    // Arrange: the window moves, and its app stops answering before the engine can read it back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.windows.movesThenFails = [11]
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .zoomIn)
+
+    // Assert
+    #expect(World.failure(reply)?.code == .appDidNotAnswer)
+    #expect(world.windows.frame(of: 11) == CGRect(x: 220, y: 225, width: 900, height: 632))
+    #expect(world.journal.journal.entries.isEmpty)
+    #expect(engine.snapshot.levels.isEmpty)
+  }
+
+  @Test("A level that still holds a window that could not be moved back is not removed")
+  func aLevelWithAStuckWindowStays() {
+    // Arrange: the second window is too large for any zoom, and after both
+    // windows were placed the first one stops accepting moves.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 0, y: 33, width: 1700, height: 1000))
+    world.windows.minimumSizes[12] = CGSize(width: 1700, height: 1000)
+    world.windows.beforeMove = {
+      if world.windows.moves.count >= 2 { world.windows.stuckWindows = [11] }
+    }
+    let engine = world.makeEngine()
+
+    // Act
+    _ = engine.apply(.frontmost, .zoomIn)
+
+    // Assert
+    #expect(world.displays.removed.isEmpty)
+    #expect(engine.snapshot.levels.map(\.key) == [LevelKey(realDisplayID: 1, percent: 110)])
+  }
+
+  @Test("A window that closes while its app is being zoomed does not fail the step for the other windows")
+  func aWindowThatClosesMidStepIsLeftOut() {
+    // Arrange: the second window cannot get narrower than 500 points, so at
+    // 110% it sticks out of its level and is shifted. It closes before that shift.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 1200, y: 100, width: 500, height: 600))
+    world.windows.minimumSizes[12] = CGSize(width: 500, height: 100)
+    world.windows.beforeMove = {
+      if world.windows.moves.count == 2 { world.windows.windowsByPID[100]?.removeAll { $0.id == 12 } }
+    }
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .zoomIn)
+
+    // Assert
+    #expect(World.outcome(reply)?.appliedPercent == 110)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+  }
+
   @Test("When no still can be shown the zoom is refused and no window moves")
   func aMissingStillStopsTheStep() {
     // Arrange

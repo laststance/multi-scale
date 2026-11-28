@@ -120,6 +120,14 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 - Left changed: nothing; the windows were restored.
 - Exit code: 3.
 
+## MS3003
+
+**The displays or the session are changing.** A display was just connected, removed or rearranged, or the login session is being switched. While that goes on, every window is put back and no new zoom starts, because the sizes a zoom would be built from are changing.
+
+- Fix: wait a moment until the displays have settled, then zoom again. Apps with a remembered zoom are zoomed again by themselves.
+- Left changed: nothing.
+- Exit code: 3.
+
 ## MS4001
 
 **The agent is not running.** The command needs the menu bar agent. `multi-scale restore` is the exception: it works without it.

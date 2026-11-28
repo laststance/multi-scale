@@ -32,6 +32,9 @@ final class FakeWindows: WindowPort {
   var silentPIDs: Set<Int32> = []
   /// Windows that accept a move but stay where they are.
   var stuckWindows: Set<WindowID> = []
+  /// Windows that take their next move and then stop answering, once: the
+  /// move happened, but the caller gets "no answer".
+  var movesThenFails: Set<WindowID> = []
   /// Windows the window server still has although Accessibility does not list them.
   var elsewhere: Set<WindowID> = []
   /// Every frame that was set, in order.
@@ -61,6 +64,7 @@ final class FakeWindows: WindowPort {
     windowsByPID[pid]![index] = WindowInfo(
       id: old.id, pid: old.pid, title: old.title, frame: taken, isStandard: old.isStandard, isMinimized: old.isMinimized,
       isFullScreen: old.isFullScreen)
+    if movesThenFails.remove(window) != nil { throw WindowPortError.noAnswer }
     return taken
   }
 

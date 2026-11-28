@@ -144,10 +144,99 @@ struct EngineReconcileTests {
     #expect(world.windows.frame(of: 11) == fixtureFrame)
     #expect(world.journal.journal.entries.isEmpty)
   }
+
+  @Test("A zoomed window that does not come back from full screen stays in the journal as waiting to be restored")
+  func aWindowStuckInFullScreenStaysInTheJournal() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 10000, y: 2000, width: 1382, height: 897), isFullScreen: true))
+    world.windows.stuckWindows = [11]
+
+    // Act
+    _ = engine.handle(.windowsChanged(pid: 100))
+
+    // Assert
+    #expect(world.journal.journal.entries.map(\.state) == [.unresolved])
+    #expect(world.journal.journal.entries.first?.realFrame == CGRect(x: 220, y: 225, width: 900, height: 632))
+    #expect(engine.snapshot.hasUnresolvedWindows == true)
+  }
+
+  @Test("A new window of a zoomed app that moved and then could not be moved back stays in the journal with its real frame")
+  func aNewWindowThatCannotBeUndoneStaysInTheJournal() {
+    // Arrange: the app is at 125%. It opens a second window, which takes its
+    // place on the level, stops answering, and then accepts no move at all.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.windows.movesThenFails = [12]
+    world.windows.beforeMove = {
+      if world.windows.movesThenFails.isEmpty { world.windows.stuckWindows = [12] }
+    }
+
+    // Act
+    _ = engine.handle(.windowsChanged(pid: 100))
+
+    // Assert
+    let entry = world.journal.journal.entries.first { $0.windowNumber == 12 }
+    #expect(entry?.state == .unresolved)
+    #expect(entry?.realFrame == CGRect(x: 300, y: 200, width: 800, height: 600))
+  }
+
+  @Test("A window that cannot shrink to its app's new zoom keeps its older zoom and its place in the journal")
+  func aWindowThatCannotFollowKeepsItsOlderZoom() {
+    // Arrange: two windows at 125%. The second, which cannot get narrower than
+    // 1200 points, is on another desktop while the app goes to 150%, and comes back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 100, y: 100, width: 1500, height: 600))
+    world.windows.minimumSizes[12] = CGSize(width: 1200, height: 100)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let atOlderZoom = world.windows.windowsByPID[100]!.first { $0.id == 12 }!
+    world.windows.windowsByPID[100]?.removeAll { $0.id == 12 }
+    world.windows.elsewhere = [12]
+    _ = engine.apply(.frontmost, .percent(150))
+    world.windows.elsewhere = []
+    world.windows.replace(atOlderZoom)
+
+    // Act
+    _ = engine.handle(.windowsChanged(pid: 100))
+
+    // Assert
+    let entry = world.journal.journal.entries.first { $0.windowNumber == 12 }
+    #expect(entry?.percent == 125)
+    #expect(entry?.realFrame == CGRect(x: 100, y: 100, width: 1500, height: 600))
+    #expect(entry?.state == .active)
+    #expect(world.windows.frame(of: 12) == atOlderZoom.frame)
+    #expect(engine.snapshot.levels.map(\.key.percent).sorted() == [125, 150])
+  }
 }
 
 @Suite("Displays and the session")
 struct EngineSystemEventsTests {
+  @Test("While the displays change, a zoom is refused with MS3003 and no window moves")
+  func aZoomDuringADisplayChangeIsRefused() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.handle(.displaysChanging)
+
+    // Act
+    let reply = engine.apply(.frontmost, .zoomIn)
+
+    // Assert
+    let failure = World.failure(reply)
+    #expect(failure?.code == .displaysChanging)
+    #expect(failure?.leftChanged == "nothing")
+    #expect(world.windows.moves.isEmpty)
+  }
+
   @Test("A display change puts every window back at once and zooms again after the displays settled")
   func aDisplayChangeResetsAndRezooms() {
     // Arrange
@@ -250,6 +339,27 @@ struct EngineSystemEventsTests {
 
 @Suite("Rapid key presses")
 struct EngineHeldRevealTests {
+  @Test("When the step after a held one fails, the picture of the held step is shown")
+  func aFailedStepShowsTheHeldPicture() {
+    // Arrange: 110% is in place with its picture held back for the next press,
+    // and no display can be made for 125%.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    engine.shouldHoldReveal = { _ in true }
+    _ = engine.apply(.frontmost, .zoomIn)
+    world.displays.failingPercents = [125]
+
+    // Act
+    let reply = engine.apply(.frontmost, .zoomIn)
+
+    // Assert
+    #expect(World.failure(reply)?.code == .virtualDisplayUnavailable)
+    #expect(world.presentation.presented.map(\.key) == [LevelKey(realDisplayID: 1, percent: 110)])
+    #expect(engine.hasHeldReveal(pid: 100) == false)
+    #expect(engine.snapshot.zoom(ofPID: 100)?.appliedPercent == 110)
+  }
+
   @Test("While more presses are waiting, the in-between picture is not shown and clicks stay held")
   func theRevealIsHeldWhilePressesWait() {
     // Arrange

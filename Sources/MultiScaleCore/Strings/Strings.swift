@@ -47,6 +47,7 @@ public enum Strings {
     public static func fullScreen(_ app: String) -> String { "Leave full screen to zoom \(app)" }
     public static let notAvailable = "Zoom isn't available on this macOS version. Nothing was moved."
     public static let captureEnded = "Zoom stopped: screen capture ended. Your windows are back."
+    public static let displaysChanging = "The displays are changing. Try again in a moment."
     public static func notResponding(_ app: String) -> String { "\(app) isn't responding. Nothing was moved." }
     public static let needsPermissions = "multi-scale needs two permissions. Open it from the menu bar."
     public static func selfZoomHint(_ app: String) -> String {
@@ -275,6 +276,9 @@ public enum Strings {
     }
     public static func captureFailed(_ app: AppIdentity, detail: String) -> String {
       "zoom \(named(app)) stopped: the capture stream failed (\(detail))"
+    }
+    public static func displaysChanging(_ app: AppIdentity) -> String {
+      "zoom \(named(app)) refused: the displays or the login session are changing right now"
     }
     public static func captureFailedOnLevel(percent: Int, detail: String) -> String {
       "zoom at \(percent)% stopped: the capture stream failed (\(detail))"

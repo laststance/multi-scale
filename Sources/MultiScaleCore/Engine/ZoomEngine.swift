@@ -305,6 +305,9 @@ public final class ZoomEngine {
   private func zoom(_ app: AppIdentity, to requested: Int, repeatIsNoOp: Bool = true) -> Result<ZoomOutcome, MSFailure> {
     let previous = apps[app.pid]?.appliedPercent ?? ZoomSteps.base
     if let failure = permissionFailure() { return .failure(failure) }
+    // While the displays or the session change, the sizes a level would be
+    // built from are on their way out. A reset is still allowed: it only moves back.
+    guard !paused else { return .failure(MSFailure(.displaysChanging, what: Strings.Failures.displaysChanging(app))) }
 
     // 3. The app's windows on this desktop.
     let all: [WindowInfo]
@@ -414,7 +417,7 @@ public final class ZoomEngine {
 
     // A window can close in the middle of a step. With none left there is nothing to commit.
     if members.isEmpty {
-      _ = rollback(members, app: app)
+      rollback(members, app: app)
       apps[app.pid] = AppState(app: app, requestedStep: requested, appliedPercent: requested)
       remember(app, step: requested)
       publish()
@@ -529,10 +532,12 @@ public final class ZoomEngine {
     for member in members {
       guard let record = records[member.display.id] else { continue }
       let target = record.geometry.toVirtual(member.onScreen)
+      // Counted as moved before the call: a window can take its new place and
+      // then stop answering, and the rollback must not skip it.
+      touched.insert(member.info.id)
       do {
         let taken = try ports.windows.setFrame(target, window: member.info.id, pid: app.pid)
         actual[member.info.id] = taken
-        touched.insert(member.info.id)
         // The window stopped shrinking here: remember that size as a hint.
         if taken.width > target.width + 0.5 || taken.height > target.height + 0.5 {
           sizeHints[member.info.id] = CGSize(
@@ -561,6 +566,11 @@ public final class ZoomEngine {
         for (window, frame) in shifted.sorted(by: { $0.key < $1.key }) {
           do {
             actual[window] = try ports.windows.setFrame(frame, window: window, pid: app.pid)
+          } catch WindowPortError.windowGone {
+            // It closed between its placement and this shift: the step goes on without it.
+            actual[window] = nil
+            members.removeAll { $0.info.id == window }
+            journal.entries.removeAll { $0.pid == app.pid && $0.windowNumber == window }
           } catch {
             return .failed(windowFailure(error, app: app, percent: percent, leftChanged: nil))
           }
@@ -588,7 +598,11 @@ public final class ZoomEngine {
   /// Ends a step that failed after the journal was written: returns every
   /// window to where it was, and says honestly what could not be undone.
   private func finishFailedStep(_ members: [Member], app: AppIdentity, failure: MSFailure) -> MSFailure {
-    let stuck = rollback(members, app: app)
+    let undone = rollback(members, app: app)
+    // The picture of the step before could not be shown either, and the app
+    // was put back: that failure says more than this step's.
+    if let revealFailure = undone.revealFailure { return revealFailure }
+    let stuck = undone.stuck
     guard stuck > 0 else { return failure }
     // The rollback itself failed for some windows. They stay in the journal.
     var honest = failure
@@ -606,7 +620,8 @@ public final class ZoomEngine {
   ///
   /// - Returns: The number of windows that could not be returned. Their
   ///   entries stay in the journal as unresolved (decision R22).
-  private func rollback(_ members: [Member], app: AppIdentity) -> Int {
+  @discardableResult
+  private func rollback(_ members: [Member], app: AppIdentity) -> (stuck: Int, revealFailure: MSFailure?) {
     let stuck = moveBack(members, app: app)
     for member in members {
       guard let index = entryIndex(pid: app.pid, window: member.info.id), journal.entries[index].state != .unresolved else { continue }
@@ -618,12 +633,20 @@ public final class ZoomEngine {
       }
     }
     covered = []
-    heldReveals[app.pid] = nil
-    ports.presentation.uncover()
+    var revealFailure: MSFailure?
+    if let held = heldReveals[app.pid] {
+      // An earlier step of this app is committed, and its live picture was
+      // held back for the step that just failed. The windows are back on that
+      // step's level, so its picture is shown now: nothing else would show it.
+      publish()
+      revealFailure = reveal(held)
+    } else {
+      ports.presentation.uncover()
+    }
     removeEmptyLevels()
     saveJournal()
     publish()
-    return stuck
+    return (stuck, revealFailure)
   }
 
   /// Moves every window that was touched in this step back to its placement
@@ -822,9 +845,11 @@ public final class ZoomEngine {
   /// leaves first, and windows of other apps that sit there are moved back.
   private func removeEmptyLevels() {
     for (key, record) in levels {
+      // A window that could not be moved back may sit on any level of its
+      // display: until it is resolved, none of them is taken for empty.
       let inUse = journal.entries.contains {
         $0.state != .record && $0.realDisplayID == key.realDisplayID
-          && ($0.percent == key.percent || $0.preStep?.percent == key.percent)
+          && ($0.percent == key.percent || $0.preStep?.percent == key.percent || $0.state == .unresolved)
       }
       if inUse { continue }
       ports.pointer.leave(level: key)
@@ -867,8 +892,15 @@ public final class ZoomEngine {
     for window in windows where window.isFullScreen {
       guard let entry = journal.entries.first(where: { $0.pid == pid && $0.windowNumber == window.id && $0.state == .active }) else { continue }
       try? ports.windows.leaveFullScreen(window: window.id, pid: pid)
-      _ = try? ports.windows.setFrame(entry.realFrame, window: window.id, pid: pid)
-      removeEntry(entry)
+      let back = try? ports.windows.setFrame(entry.realFrame, window: window.id, pid: pid)
+      if let back, RestorePlanner.framesMatch(back, entry.realFrame) {
+        removeEntry(entry)
+      } else if let index = entryIndex(pid: pid, window: window.id) {
+        // It did not leave full screen, or did not arrive: the entry, with
+        // the real frame, stays for the next restore.
+        journal.entries[index].state = .unresolved
+        journal.entries[index].stateSince = now
+      }
       changed = true
       notices.append(.fullScreenTurnedZoomOff(state.app))
     }
@@ -927,8 +959,7 @@ public final class ZoomEngine {
 
     let target = record.geometry.toVirtual(place.onScreen)
     guard var actual = try? ports.windows.setFrame(target, window: window.id, pid: window.pid) else {
-      _ = try? ports.windows.setFrame(place.pre.frame, window: window.id, pid: window.pid)
-      journal.entries.removeAll { $0.pid == window.pid && $0.windowNumber == window.id && $0.percent == ZoomSteps.base }
+      unsettle(window, to: place.pre)
       return false
     }
     switch FitPlanner.verdict(actual: [window.id: actual], geometry: record.geometry) {
@@ -937,14 +968,50 @@ public final class ZoomEngine {
         actual = moved
       }
     case .tooLarge:
-      // This window cannot be shown at the app's zoom. It stays at 100%.
-      _ = try? ports.windows.setFrame(place.pre.frame, window: window.id, pid: window.pid)
-      journal.entries.removeAll { $0.pid == window.pid && $0.windowNumber == window.id }
+      // This window cannot be shown at the app's zoom. It stays where it was.
+      unsettle(window, to: place.pre)
       return false
     }
     upsertEntry(window, app: state.app, place: place, percent: state.appliedPercent, zoomedFrame: actual, at: now)
     refreshPicture(of: key)
     return true
+  }
+
+  /// Undoes a settle that could not finish: the window goes back to where it
+  /// was, and its entry says so.
+  ///
+  /// A window that was never zoomed loses its entry only when it is seen back
+  /// at its place. A window that was at an older percentage keeps that entry,
+  /// with its real frame. A window that does not arrive stays in the journal
+  /// as unresolved, for the next restore.
+  private func unsettle(_ window: WindowInfo, to pre: Placement) {
+    guard let index = entryIndex(pid: window.pid, window: window.id) else { return }
+    // The caller reports "not settled" and saves nothing: what is decided
+    // here about the entry is written down here.
+    defer {
+      saveJournal()
+      publish()
+    }
+    do {
+      let back = try ports.windows.setFrame(pre.frame, window: window.id, pid: window.pid)
+      guard RestorePlanner.framesMatch(back, pre.frame) else {
+        journal.entries[index].state = .unresolved
+        journal.entries[index].stateSince = ports.clock.now
+        return
+      }
+    } catch WindowPortError.windowGone {
+      journal.entries.remove(at: index)
+      return
+    } catch {
+      journal.entries[index].state = .unresolved
+      journal.entries[index].stateSince = ports.clock.now
+      return
+    }
+    if pre.percent == ZoomSteps.base {
+      journal.entries.remove(at: index)
+    } else {
+      journal.entries[index].preStep = nil
+    }
   }
 
   /// Tells the presenter that a level's windows changed.

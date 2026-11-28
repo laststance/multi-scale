@@ -275,6 +275,8 @@ final class Interface {
     case .captureFailed:
       line = Strings.HUD.captureEnded
       percent = nil
+    case .displaysChanging:
+      line = Strings.HUD.displaysChanging
     case .accessibilityNotGranted, .screenRecordingNotGranted, .grantRefusedForThisBuild:
       line = Strings.HUD.needsPermissions
       percent = nil
