@@ -353,20 +353,26 @@ enum Controls {
     return CGRect(origin: point, size: extent)
   }
 
-  static func find(_ root: AXUIElement, role: String, title: String? = nil, depth: Int = 8) -> AXUIElement? {
+  /// Finds a control by its role and, when given, its title or its placeholder.
+  ///
+  /// The fixture's text field is told from its labels by its placeholder:
+  /// a label that wraps can carry the text field role too.
+  static func find(_ root: AXUIElement, role: String, title: String? = nil, placeholder: String? = nil, depth: Int = 8) -> AXUIElement? {
     guard depth >= 0 else { return nil }
-    var value: CFTypeRef?
-    AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &value)
-    if value as? String == role {
-      guard let title else { return root }
-      var found: CFTypeRef?
-      AXUIElementCopyAttributeValue(root, kAXTitleAttribute as CFString, &found)
-      if found as? String == title { return root }
+    func text(_ attribute: String) -> String? {
+      var value: CFTypeRef?
+      AXUIElementCopyAttributeValue(root, attribute as CFString, &value)
+      return value as? String
+    }
+    if text(kAXRoleAttribute as String) == role, title == nil || text(kAXTitleAttribute as String) == title,
+      placeholder == nil || text(kAXPlaceholderValueAttribute as String) == placeholder
+    {
+      return root
     }
     var children: CFTypeRef?
     AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &children)
     for child in (children as? [AXUIElement]) ?? [] {
-      if let match = find(child, role: role, title: title, depth: depth - 1) { return match }
+      if let match = find(child, role: role, title: title, placeholder: placeholder, depth: depth - 1) { return match }
     }
     return nil
   }
@@ -383,12 +389,12 @@ enum Controls {
   ///
   /// - Parameters:
   ///   - picture: The frame of the window's picture on the real display.
-  static func onScreenCenter(pid: Int32, role: String, title: String? = nil, picture: CGRect) -> CGPoint? {
+  static func onScreenCenter(pid: Int32, role: String, title: String? = nil, placeholder: String? = nil, picture: CGRect) -> CGPoint? {
     let app = AXUIElementCreateApplication(pid)
     var windows: CFTypeRef?
     AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows)
     guard let window = (windows as? [AXUIElement])?.first, let windowFrame = frame(of: window),
-      let control = find(window, role: role, title: title), let controlFrame = frame(of: control)
+      let control = find(window, role: role, title: title, placeholder: placeholder), let controlFrame = frame(of: control)
     else { return nil }
     // The picture shows the window scaled by this much.
     let scale = picture.width / windowFrame.width
@@ -552,8 +558,8 @@ func gateBridge(_ harness: Harness) throws -> [String] {
     return nil
   }
 
-  func point(_ fixture: Fixture, _ picture: CGRect, role: String, title: String? = nil) throws -> CGPoint {
-    guard let point = Controls.onScreenCenter(pid: fixture.pid, role: role, title: title, picture: picture) else {
+  func point(_ fixture: Fixture, _ picture: CGRect, role: String, title: String? = nil, placeholder: String? = nil) throws -> CGPoint {
+    guard let point = Controls.onScreenCenter(pid: fixture.pid, role: role, title: title, placeholder: placeholder, picture: picture) else {
       throw GateFailure(message: "a control of the fixture was not found through Accessibility")
     }
     return point
@@ -582,7 +588,7 @@ func gateBridge(_ harness: Harness) throws -> [String] {
   // B's: B was started last and is the app in front. A posted click does not
   // bring another app forward as a real click does, and typed text goes to
   // whichever app is in front.
-  input.move(to: try point(b, frameB, role: kAXTextFieldRole as String))
+  input.move(to: try point(b, frameB, role: kAXTextFieldRole as String, placeholder: "type here"))
   try expect(
     wait(upTo: 1) { !mainBounds.contains(CGEvent(source: nil)?.location ?? .zero) },
     "the pointer did not enter the level over the picture of the text field")
