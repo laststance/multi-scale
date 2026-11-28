@@ -19,7 +19,7 @@ The first version, 0.1.0, built from source. Tested on macOS 27 on Apple silicon
 - The event tap on a thread of its own: the zoom keys, and the pointer bridge that moves the pointer onto a zoomed window's display so that clicks, hover and typing reach it. The tool draws the cursor over the picture.
 - The pointer bridge's rules: entry and exit, a window server check before a click is sent anywhere, level to level, held buttons, and standing aside when another program moves the pointer.
 - The interface: the HUD, the menu bar item and its popover, the setup window with its demo, Settings, notices, and a gallery command that renders every state of every surface to PNG files.
-- The live gates `steps`, `keys`, `bridge` and `crash`, which drive the product with the fixture app.
+- The live gates `steps`, `keys`, `bridge`, `crash` and `demo`, which drive the product with the fixture app; `demo` walks through the first-run demo, where the tool zooms a window of its own.
 - The command line: `status`, `zoom` (by name, bundle id, `pid:<number>` or `frontmost`), `restore`, `doctor`, `quit`, each with `--json`, stable exit codes, and the error contract with codes MS0001 to MS9001 documented in `docs/errors.md`.
 - `make build | test | run | bundle | install | uninstall | gates | screenshots | lint | format | clean`. `make install` checks the tools, lets an older install put its windows back first, builds, bundles, signs ad hoc, installs to `~/Applications` and links `~/.local/bin/multi-scale`.
-- The README, `docs/how-it-works.md`, `docs/troubleshooting.md`, `docs/gates.md`, `CONTRIBUTING.md`, `DESIGN.md`, a bug report template, and CI that builds, tests and lints every pull request.
+- The README, `docs/how-it-works.md`, `docs/troubleshooting.md`, `docs/gates.md`, `CONTRIBUTING.md`, `DESIGN.md`, `SECURITY.md`, templates for bug reports and feature requests, and CI that builds, tests and lints every pull request.

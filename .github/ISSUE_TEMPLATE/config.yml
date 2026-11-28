@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A window is missing right now
+    url: https://github.com/laststance/multi-scale/blob/main/docs/troubleshooting.md
+    about: Press Control-Option-Command-0, or run `multi-scale restore`. The troubleshooting page has the rest.
+  - name: Report a security problem
+    url: https://github.com/laststance/multi-scale/security/advisories/new
+    about: Privately, through GitHub's vulnerability reporting.
