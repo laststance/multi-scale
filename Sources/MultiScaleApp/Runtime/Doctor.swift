@@ -1,0 +1,94 @@
+import AppKit
+import CoreGraphics
+import MultiScaleCore
+
+/// `multi-scale doctor`: every precondition, with the fix for each failure.
+///
+/// The report holds versions, sizes and yes-or-no answers. It holds no window
+/// title, and paths are printed with the home folder as `~`, so the output
+/// is safe to paste into a public issue.
+enum Doctor {
+  /// The checks that need the running agent, because they are about its
+  /// identity: permissions and the event tap.
+  ///
+  /// - Parameter agent: The running agent, or `nil` from the command line
+  ///   when no agent runs.
+  static func report(agent: AgentRuntime?) -> DoctorReport {
+    var checks: [DoctorCheck] = []
+    let version = ProcessInfo.processInfo.operatingSystemVersion
+    let macOS = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+
+    checks.append(
+      DoctorCheck(
+        name: "macOS version", ok: true,
+        detail: version.majorVersion == 27
+          ? "\(macOS), the tested version" : "\(macOS), untested: only macOS 27 on Apple silicon is tested"))
+
+    if let agent {
+      let status = agent.status()
+      checks.append(DoctorCheck(name: "Agent", ok: true, detail: "running as process \(status.pid ?? 0)"))
+      checks.append(
+        DoctorCheck(
+          name: "Accessibility", ok: status.accessibility == true,
+          detail: status.accessibility == true ? "granted" : "not granted", fix: MSCode.accessibilityNotGranted.defaultFix,
+          code: MSCode.accessibilityNotGranted.rawValue))
+      checks.append(
+        DoctorCheck(
+          name: "Screen Recording", ok: status.screenRecording == true,
+          detail: status.screenRecording == true ? "granted" : "not granted",
+          fix: MSCode.screenRecordingNotGranted.defaultFix, code: MSCode.screenRecordingNotGranted.rawValue))
+      checks.append(
+        DoctorCheck(
+          name: "Event tap", ok: status.tapEnabled == true, detail: status.tapEnabled == true ? "on" : "off",
+          fix: "grant Accessibility, then restart multi-scale", code: MSCode.accessibilityNotGranted.rawValue))
+      checks.append(
+        DoctorCheck(
+          name: "Windows away from their real frames", ok: status.windowsWaitingForRestore == 0,
+          detail: "\(status.windowsAwayFromHome) zoomed, \(status.windowsWaitingForRestore) waiting to be restored",
+          fix: MSCode.partialRestore.defaultFix, code: MSCode.partialRestore.rawValue))
+    } else {
+      checks.append(
+        DoctorCheck(
+          name: "Agent", ok: false, detail: "not running, so its permissions cannot be checked from here",
+          fix: MSCode.agentNotRunning.defaultFix, code: MSCode.agentNotRunning.rawValue))
+    }
+
+    let privateClasses = ["CGVirtualDisplay", "CGVirtualDisplayDescriptor", "CGVirtualDisplaySettings", "CGVirtualDisplayMode"]
+    let missing = privateClasses.filter { NSClassFromString($0) == nil }
+    checks.append(
+      DoctorCheck(
+        name: "Virtual displays", ok: missing.isEmpty,
+        detail: missing.isEmpty ? "the private classes are present" : "missing: \(missing.joined(separator: ", "))",
+        fix: MSCode.virtualDisplayUnavailable.defaultFix, code: MSCode.virtualDisplayUnavailable.rawValue))
+
+    let keeper = KeeperClient.keeperExecutablePath()
+    checks.append(
+      DoctorCheck(
+        name: "Keeper", ok: keeper != nil,
+        detail: keeper.map { "\($0), \(KeeperClient.isRunning(layout: .current) ? "running" : "not running")" }
+          ?? "multi-scale-keeper was not found beside the tool",
+        fix: "run `make install` again", code: MSCode.virtualDisplayUnavailable.rawValue))
+
+    var displayCount: UInt32 = 0
+    CGGetOnlineDisplayList(0, nil, &displayCount)
+    let virtual = DisplayAdapter.virtualDisplayIDs().count
+    let main = CGDisplayBounds(CGMainDisplayID())
+    checks.append(
+      DoctorCheck(
+        name: "Displays", ok: true,
+        detail: "\(Int(displayCount) - virtual) real (main \(Int(main.width))x\(Int(main.height))), \(virtual) virtual"))
+
+    let spansDisplays = CFPreferencesCopyAppValue("spans-displays" as CFString, "com.apple.spaces" as CFString) as? Bool ?? false
+    checks.append(
+      DoctorCheck(
+        name: "Displays have separate Spaces", ok: true,
+        detail: spansDisplays ? "off, untested: the tool is tested with this setting on" : "on, the tested setting"))
+
+    let corner = DisplayPlacement.corner(avoiding: DisplayAdapter.hotCorners())
+    checks.append(DoctorCheck(name: "Virtual display corner", ok: true, detail: "\(corner.rawValue), the first without a hot-corner action"))
+
+    checks.append(DoctorCheck(name: "State folder", ok: true, detail: PathLayout.current.stateDirectory.path))
+    checks.append(DoctorCheck(name: "Log", ok: true, detail: Log.fileURL.path))
+    return DoctorReport(macOS: macOS, checks: checks)
+  }
+}

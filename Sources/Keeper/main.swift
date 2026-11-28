@@ -1,2 +1,317 @@
-// Placeholder until the target is written.
-print("Keeper: not built yet")
+// multi-scale-keeper: holds the virtual displays and watches the agent.
+//
+// This process exists because of one measurement: when a virtual display goes
+// away, macOS puts the windows that were on it on the first desktop, and
+// Accessibility can no longer reach them. So the displays must not die with
+// the agent. The keeper has no other job besides the heartbeat watch, needs no
+// permission, and is kept as small as possible so that it is the process least
+// likely to crash.
+//
+// It is started by the agent, takes one lock, listens on a socket in the tool's
+// private folder, and ends by itself when it holds no display and no agent
+// talks to it.
+
+import CPrivateAPI
+import CoreGraphics
+import Foundation
+import MultiScaleCore
+
+/// Everything the keeper knows. Touched on the main queue only.
+final class KeeperState {
+  /// One held display. The display exists as long as `object` does.
+  struct Held {
+    let object: CGVirtualDisplay
+    let serial: UInt32
+    var width: Int
+    var height: Int
+  }
+
+  var displays: [UInt32: Held] = [:]
+  var watchdog = Watchdog()
+  var agentPID: Int32?
+  var restoreLaunch: RestoreLaunch?
+  var agentConnected = false
+  var agentSaidGoodbye = false
+  /// When the keeper last had a reason to stay alive.
+  var lastBusy = ProcessInfo.processInfo.systemUptime
+}
+
+let state = KeeperState()
+let layout = PathLayout.current
+
+/// Writes one line to the keeper's log. Display identifiers and sizes only.
+func log(_ message: String) {
+  let formatter = ISO8601DateFormatter()
+  formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+  let line = "\(formatter.string(from: Date())) keeper[\(getpid())] \(message)\n"
+  let url = layout.logDirectory.appendingPathComponent("keeper.log")
+  try? FileManager.default.createDirectory(at: layout.logDirectory, withIntermediateDirectories: true)
+  if let handle = try? FileHandle(forWritingTo: url) {
+    handle.seekToEndOfFile()
+    handle.write(Data(line.utf8))
+    try? handle.close()
+  } else {
+    try? Data(line.utf8).write(to: url)
+  }
+}
+
+/// Creates HiDPI virtual displays and places them in one configuration change.
+///
+/// - Returns: The identifier of each display, in the order of the
+///   specifications; `nil` where macOS refused.
+func createDisplays(_ specs: [DisplaySpec]) -> [UInt32?] {
+  var made: [(display: CGVirtualDisplay, spec: DisplaySpec)?] = []
+  for spec in specs {
+    let descriptor = CGVirtualDisplayDescriptor()
+    descriptor.queue = DispatchQueue.main
+    descriptor.name = spec.name
+    // HiDPI: the backing store is twice the size in points. The limit is the
+    // largest size the display will ever get, because a later size above it is refused.
+    descriptor.maxPixelsWide = UInt32(spec.maxWidth * 2)
+    descriptor.maxPixelsHigh = UInt32(spec.maxHeight * 2)
+    // The physical size decides whether macOS treats the display as Retina:
+    // below about 200 pixels per inch it starts in a 1x mode twice as large in
+    // points. The size is therefore taken from the first (smallest) mode, at
+    // 110 points per inch, so that every later, larger mode is denser still.
+    descriptor.sizeInMillimeters = CGSize(width: Double(spec.width) * 25.4 / 110, height: Double(spec.height) * 25.4 / 110)
+    descriptor.productID = VirtualDisplayIdentity.productID
+    descriptor.vendorID = VirtualDisplayIdentity.vendorID
+    descriptor.serialNum = spec.serial
+    guard let display = CGVirtualDisplay(descriptor: descriptor),
+      apply(width: spec.width, height: spec.height, refreshRate: spec.refreshRate, to: display)
+    else {
+      made.append(nil)
+      continue
+    }
+    made.append((display, spec))
+  }
+
+  var configuration: CGDisplayConfigRef?
+  if CGBeginDisplayConfiguration(&configuration) == .success {
+    for case (let display, let spec)? in made {
+      // macOS can mirror displays that look alike. A mirrored display is no
+      // screen of its own, so each one is taken out of any mirror set.
+      CGConfigureDisplayMirrorOfDisplay(configuration, display.displayID, kCGNullDirectDisplay)
+      CGConfigureDisplayOrigin(configuration, display.displayID, Int32(spec.originX), Int32(spec.originY))
+    }
+    CGCompleteDisplayConfiguration(configuration, .forSession)
+  }
+  for case (let display, let spec)? in made {
+    state.displays[display.displayID] = KeeperState.Held(object: display, serial: spec.serial, width: spec.width, height: spec.height)
+  }
+  return made.map { $0?.display.displayID }
+}
+
+/// Gives a display its one mode.
+func apply(width: Int, height: Int, refreshRate: Double, to display: CGVirtualDisplay) -> Bool {
+  let settings = CGVirtualDisplaySettings()
+  settings.hiDPI = 1
+  settings.modes = [CGVirtualDisplayMode(width: UInt(width), height: UInt(height), refreshRate: refreshRate)]
+  return display.apply(settings)
+}
+
+/// Answers one request. Runs on the main queue.
+func answer(_ request: KeeperRequest, isAgent: inout Bool) -> KeeperReply {
+  state.lastBusy = ProcessInfo.processInfo.systemUptime
+  switch request {
+  case .hello(let role, let pid, let restore):
+    if role == .agent {
+      isAgent = true
+      state.agentPID = pid
+      state.restoreLaunch = restore
+      state.agentConnected = true
+      state.agentSaidGoodbye = false
+      state.watchdog.disarm()
+      log("agent \(pid) connected")
+    }
+    return .ok
+
+  case .createDisplay(let spec):
+    guard let id = createDisplays([spec])[0] else {
+      log("could not create a \(spec.width)x\(spec.height) display")
+      return .failed("macOS refused to create a \(spec.width)x\(spec.height) virtual display")
+    }
+    log("created display \(id) \(spec.width)x\(spec.height) at (\(Int(spec.originX)),\(Int(spec.originY)))")
+    return .display(id: id)
+
+  case .createDisplays(let specs):
+    let ids = createDisplays(specs)
+    var held: [HeldDisplay] = []
+    for (id, spec) in zip(ids, specs) {
+      guard let id else { continue }
+      held.append(HeldDisplay(id: id, serial: spec.serial, width: spec.width, height: spec.height))
+      log("created display \(id) \(spec.width)x\(spec.height) at (\(Int(spec.originX)),\(Int(spec.originY)))")
+    }
+    guard !held.isEmpty else { return .failed("macOS refused to create any virtual display") }
+    return .displays(held)
+
+  case .resizeDisplay(let id, let width, let height, let refreshRate, let originX, let originY):
+    guard var held = state.displays[id] else { return .failed("no display \(id)") }
+    guard apply(width: width, height: height, refreshRate: refreshRate, to: held.object) else {
+      return .failed("macOS refused the size \(width)x\(height)")
+    }
+    // The origin of a display that hangs from a left or top corner depends on its size.
+    var configuration: CGDisplayConfigRef?
+    if CGBeginDisplayConfiguration(&configuration) == .success {
+      CGConfigureDisplayOrigin(configuration, id, Int32(originX), Int32(originY))
+      CGCompleteDisplayConfiguration(configuration, .forSession)
+    }
+    held.width = width
+    held.height = height
+    state.displays[id] = held
+    log("resized display \(id) to \(width)x\(height) at (\(Int(originX)),\(Int(originY)))")
+    return .ok
+
+  case .placeDisplays(let origins):
+    var configuration: CGDisplayConfigRef?
+    guard CGBeginDisplayConfiguration(&configuration) == .success else { return .failed("the display configuration could not be opened") }
+    for origin in origins where state.displays[origin.id] != nil {
+      CGConfigureDisplayMirrorOfDisplay(configuration, origin.id, kCGNullDirectDisplay)
+      CGConfigureDisplayOrigin(configuration, origin.id, Int32(origin.x), Int32(origin.y))
+    }
+    CGCompleteDisplayConfiguration(configuration, .forSession)
+    log("placed \(origins.count) displays again")
+    return .ok
+
+  case .removeDisplay(let id):
+    // The display goes away when its object does, once this pool drains.
+    autoreleasepool { _ = state.displays.removeValue(forKey: id) }
+    log("removed display \(id)")
+    return .ok
+
+  case .removeAllDisplays:
+    autoreleasepool { state.displays.removeAll() }
+    log("removed every display")
+    return .ok
+
+  case .listDisplays:
+    return .displays(
+      state.displays.map { HeldDisplay(id: $0.key, serial: $0.value.serial, width: $0.value.width, height: $0.value.height) }
+        .sorted { $0.id < $1.id })
+
+  case .arm:
+    state.watchdog.arm(at: ProcessInfo.processInfo.systemUptime)
+    return .ok
+
+  case .heartbeat:
+    state.watchdog.beat(at: ProcessInfo.processInfo.systemUptime)
+    return .ok
+
+  case .disarm:
+    state.watchdog.disarm()
+    return .ok
+
+  case .goodbye:
+    state.agentSaidGoodbye = true
+    state.watchdog.disarm()
+    return .ok
+  }
+}
+
+/// The agent's connection ended. Starts restore-only mode when it ended
+/// without a goodbye while displays are held.
+func agentDidDisconnect() {
+  state.agentConnected = false
+  state.watchdog.disarm()
+  let pid = state.agentPID.map(String.init) ?? "?"
+  guard KeeperPolicy.shouldStartRestore(saidGoodbye: state.agentSaidGoodbye, heldDisplays: state.displays.count) else {
+    log("agent \(pid) ended cleanly")
+    return
+  }
+  log("agent \(pid) ended without restoring; starting restore-only")
+  guard let launch = state.restoreLaunch else { return }
+  startRestore(launch)
+}
+
+/// Starts the tool in restore-only mode.
+///
+/// An app bundle is started through Launch Services, so that the new instance
+/// is authorized as the app itself. A development build is started directly.
+func startRestore(_ launch: RestoreLaunch) {
+  let process = Process()
+  if let bundle = launch.bundlePath {
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    process.arguments = ["-n", "-a", bundle, "--args", "restore-only", "--after-crash"]
+  } else {
+    process.executableURL = URL(fileURLWithPath: launch.executablePath)
+    process.arguments = ["restore-only", "--after-crash"]
+  }
+  var environment = ProcessInfo.processInfo.environment
+  if let directory = launch.stateDirectory { environment["MULTI_SCALE_HOME"] = directory }
+  process.environment = environment
+  process.standardInput = FileHandle.nullDevice
+  process.standardOutput = FileHandle.nullDevice
+  process.standardError = FileHandle.nullDevice
+  do {
+    try process.run()
+  } catch {
+    log("could not start restore-only: \(error.localizedDescription)")
+  }
+}
+
+/// Serves one connection until it closes.
+func serve(_ connection: Int32) {
+  var isAgent = false
+  // A connection may stay open for hours; only the heartbeat has a rhythm.
+  UnixSocket.setTimeout(0, on: connection)
+  while true {
+    guard let request = try? UnixSocket.receive(KeeperRequest.self, from: connection) else { break }
+    var agent = isAgent
+    let reply = DispatchQueue.main.sync { answer(request, isAgent: &agent) }
+    isAgent = agent
+    // A heartbeat needs no answer; one byte a second is enough traffic.
+    if request == .heartbeat { continue }
+    guard (try? UnixSocket.send(reply, on: connection)) != nil else { break }
+  }
+  close(connection)
+  if isAgent { DispatchQueue.main.async { agentDidDisconnect() } }
+}
+
+// MARK: Start
+
+signal(SIGPIPE, SIG_IGN)
+try? layout.ensureStateDirectory()
+
+// One keeper at a time. A second start simply ends.
+guard let lock = FileLock(url: layout.keeperLockURL) else { exit(0) }
+
+let listener: Int32
+do {
+  listener = try UnixSocket.listen(at: layout.keeperSocketPath)
+} catch {
+  log("could not listen: \(error)")
+  exit(1)
+}
+log("started")
+
+// Accept connections off the main thread; display work happens on the main queue.
+Thread.detachNewThread {
+  while true {
+    guard let connection = UnixSocket.accept(on: listener, timeout: 0) else { continue }
+    Thread.detachNewThread { serve(connection) }
+  }
+}
+
+let watchdogDisabled = ProcessInfo.processInfo.environment["MULTI_SCALE_NO_WATCHDOG"] == "1"
+let timer = DispatchSource.makeTimerSource(queue: .main)
+timer.schedule(deadline: .now() + 1, repeating: 1)
+timer.setEventHandler {
+  let now = ProcessInfo.processInfo.systemUptime
+  // A silent agent hangs: ending it turns the hang into the crash that is handled.
+  if !watchdogDisabled, state.watchdog.isOverdue(at: now), let pid = state.agentPID {
+    log("agent \(pid) was silent for \(Int(Watchdog.silenceLimit)) s; ending it")
+    state.watchdog.disarm()
+    kill(pid, SIGKILL)
+  }
+  if state.agentConnected || !state.displays.isEmpty { state.lastBusy = now }
+  // Nothing held and nobody talking: the keeper is no longer needed.
+  if now - state.lastBusy > 5 {
+    log("idle; ending")
+    unlink(layout.keeperSocketPath)
+    _ = lock
+    exit(0)
+  }
+}
+timer.resume()
+
+RunLoop.main.run()

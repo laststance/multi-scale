@@ -44,6 +44,11 @@ public enum Strings {
       "\(app) went full screen. Its zoom is off."
     }
     public static let unexpected = "Something went wrong. Your windows are back."
+    public static func tooManyLevels(_ room: Int) -> String {
+      room == 1
+        ? "Only one zoom size fits at once here. Reset another app first."
+        : "Only \(room) different zoom sizes fit at once. Reset another app first."
+    }
     public static func partialRestore(restored: Int, total: Int) -> String {
       "\(restored) of \(total) windows restored."
     }
@@ -212,6 +217,13 @@ public enum Strings {
     }
     public static let noFrontmostApp = "no app is in front"
     public static func notAStep(_ text: String) -> String { "\(text) is not a zoom step" }
+    public static func tooManyLevels(_ app: AppIdentity, percent: Int, inUse: [Int], room: Int) -> String {
+      let used = inUse.sorted().map { "\($0)%" }.joined(separator: " and ")
+      return "zoom \(named(app)) to \(percent)% refused: this display already carries \(inUse.count) zoom levels (\(used)) and has room for \(room)"
+    }
+    public static func useLevelInUse(_ bundleID: String, percent: Int) -> String {
+      "reset another zoomed app, or use a percentage that is already in use: `multi-scale zoom \(bundleID) \(percent)`"
+    }
     public static func didNotAnswer(_ app: AppIdentity, percent: Int) -> String {
       "zoom \(named(app)) to \(percent)% stopped: the app did not answer within 1 second"
     }

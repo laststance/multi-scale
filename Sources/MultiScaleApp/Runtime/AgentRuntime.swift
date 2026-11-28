@@ -1,0 +1,327 @@
+import AppKit
+import MultiScaleCore
+
+/// The running agent: the engine on its own queue, the system adapters, the
+/// control socket, and the wiring between them.
+///
+/// Three lanes never wait for each other in the wrong direction
+/// (decision R1): the engine queue may ask the main thread for something,
+/// the main thread never waits for the engine, and the event tap's thread
+/// waits for neither.
+final class AgentRuntime {
+  let layout: PathLayout
+  /// The engine's lane. Every call into ``engine`` happens here.
+  let engineQueue = DispatchQueue(label: "io.laststance.multi-scale.engine", qos: .userInteractive)
+  let keeper: KeeperClient
+  let displays: DisplayAdapter
+  let windows = AccessibilityWindows()
+  let apps = WorkspaceApps()
+  let permissions = SystemPermissions()
+  private(set) var engine: ZoomEngine!
+
+  /// The picture. Replaced by the real presenter once the interface is up.
+  var presentation: PresentationPort = NullPresentation()
+  /// The pointer bridge, as far as the engine needs it.
+  var pointer: PointerPort = RestoringPointer(levels: [])
+
+  /// Called on the main thread with what the engine wants shown.
+  var onNotices: (([EngineNotice]) -> Void)?
+  /// Called on the main thread after each zoom command, for the HUD.
+  var onReply: ((Result<ZoomOutcome, MSFailure>, ZoomAction) -> Void)?
+  /// Called on the engine queue whenever the zoom state changed.
+  var onSnapshot: ((ZoomSnapshot) -> Void)?
+  /// Whether the event tap is enabled, for `status` and the heartbeat.
+  var tapIsEnabled: () -> Bool = { false }
+
+  private var lock: FileLock?
+  private var server: ControlServer?
+  private let stateLock = NSLock()
+  private var merger = IntentMerger()
+  /// Apps whose zoom step is running or queued. Guarded by `stateLock`.
+  private var inFlight: Set<Int32> = []
+
+  init(layout: PathLayout = .current) {
+    self.layout = layout
+    keeper = KeeperClient(layout: layout)
+    displays = DisplayAdapter(keeper: keeper)
+  }
+
+  // MARK: Start and stop
+
+  /// Takes the lock, builds the engine, restores what an earlier run left
+  /// behind, and opens the control socket.
+  ///
+  /// - Returns: `false` when another agent already holds the lock.
+  func start() -> Bool {
+    try? layout.ensureStateDirectory()
+    // One lock makes one process the owner of the journal and the socket (decision R25).
+    guard let lock = FileLock(url: layout.agentLockURL) else { return false }
+    self.lock = lock
+
+    let ports = EnginePorts(
+      apps: apps, windows: windows, displays: displays, presentation: presentation, pointer: pointer,
+      permissions: permissions, journal: FileJournalStore(url: layout.journalURL),
+      settings: FileSettingsStore(url: layout.settingsURL))
+    engineQueue.sync {
+      engine = ZoomEngine(ports: ports)
+      engine.onSnapshot = { [weak self] snapshot in self?.onSnapshot?(snapshot) }
+      engine.shouldHoldReveal = { [weak self] pid in
+        guard let self else { return false }
+        self.stateLock.lock()
+        defer { self.stateLock.unlock() }
+        return self.merger.hasPending(for: pid)
+      }
+    }
+    recoverFromEarlierRun()
+
+    let server = ControlServer(path: layout.agentSocketPath) { [weak self] request in
+      self?.answer(request) ?? .failed(MSFailure(.agentNotRunning, what: Strings.Failures.agentNotRunning))
+    }
+    do {
+      try server.start()
+      self.server = server
+    } catch {
+      Log.error("the control socket could not be opened: \(error)")
+    }
+    Log.info("agent \(MultiScaleVersion.current) started")
+    return true
+  }
+
+  /// Windows that an earlier run left away from their real frames are put
+  /// back before anything else happens.
+  ///
+  /// It runs on the engine queue without the main thread waiting for it: a
+  /// restore asks the main thread for the screens, so the main thread must
+  /// stay free.
+  private func recoverFromEarlierRun() {
+    engineQueue.async { [self] in
+      if let failure = engine.startupFailure {
+        Log.error(failure.what)
+        report([.failure(failure)])
+      }
+      let leftovers = engine.currentJournal.outstanding.count
+      let keeperRunning = KeeperClient.isRunning(layout: layout)
+      guard leftovers > 0 || keeperRunning else { return }
+      try? keeper.connect(role: .agent, startIfNeeded: false)
+      if leftovers > 0 {
+        let outcome = engine.restoreAll(reason: .afterCrash)
+        Log.info("restored \(outcome.restored) of \(outcome.total) windows left by an earlier run")
+        report([.restored(outcome, .afterCrash)])
+      }
+      // Displays that hold no window any more are of no use to anyone.
+      if engine.currentJournal.outstanding.isEmpty { _ = try? keeper.request(.removeAllDisplays) }
+    }
+  }
+
+  /// Restores every window and ends the process.
+  ///
+  /// The restore runs on the engine queue and the process ends from there, so
+  /// the main thread never waits for the engine.
+  ///
+  /// - Parameter code: The exit code.
+  func quit(code: Int32 = 0) {
+    engineQueue.async { [self] in
+      finishQuit(after: engine.restoreAll(reason: .quit), code: code)
+    }
+  }
+
+  /// Says goodbye to the keeper and ends the process.
+  private func finishQuit(after outcome: RestoreReport, code: Int32) -> Never {
+    Log.info("quitting; restored \(outcome.restored) of \(outcome.total) windows")
+    // Only a complete restore is a clean end. Otherwise the keeper keeps the
+    // displays and starts restore-only mode, which tries again.
+    if outcome.isComplete {
+      displays.removeAllSlots()
+      _ = try? keeper.request(.goodbye)
+    }
+    keeper.disconnect()
+    server?.stop()
+    Log.flush()
+    exit(code)
+  }
+
+  // MARK: Commands
+
+  /// Runs a zoom command on the engine queue and reports the result.
+  ///
+  /// Presses that arrive while a step for the same app is still running are
+  /// merged into one final step, so an in-between picture is never shown.
+  ///
+  /// - Parameters:
+  ///   - target: Which app.
+  ///   - action: In, out, reset or a step.
+  ///   - completion: Called on the engine queue with the final result.
+  func submit(_ target: AppTarget, _ action: ZoomAction, completion: ((Result<ZoomOutcome, MSFailure>) -> Void)? = nil) {
+    // Resolve the app now: "frontmost" must mean the app in front at the press.
+    let pid: Int32? = {
+      switch target {
+      case .frontmost: return apps.frontmostApp()?.pid
+      case .pid(let pid): return pid
+      default: return nil
+      }
+    }()
+    if let pid {
+      stateLock.lock()
+      if inFlight.contains(pid) {
+        // A step for this app is running: fold this press into what follows it.
+        merger.push(action, for: pid)
+        stateLock.unlock()
+        return
+      }
+      inFlight.insert(pid)
+      stateLock.unlock()
+    }
+
+    engineQueue.async { [self] in
+      let fixed = pid.map(AppTarget.pid) ?? target
+      var result = engine.apply(fixed, action)
+      var lastAction = action
+      // Fold the presses that arrived meanwhile into one more step, and repeat.
+      while let pid {
+        stateLock.lock()
+        let applied = engine.snapshot.zoom(ofPID: pid)?.appliedPercent ?? ZoomSteps.base
+        let next = merger.merged(for: pid, appliedPercent: applied)
+        if next == nil { inFlight.remove(pid) }
+        stateLock.unlock()
+        guard let next else { break }
+        lastAction = next
+        result = engine.apply(.pid(pid), next)
+      }
+      // A reveal that was held back for presses that changed nothing is shown now.
+      if let pid, engine.hasHeldReveal(pid: pid), let failure = engine.completeHeldReveal(pid: pid) {
+        result = .failure(failure)
+      }
+      if case .failure(let failure) = result { Log.info("\(failure.code.rawValue): \(failure.what)") }
+      completion?(result)
+      DispatchQueue.main.async { self.onReply?(result, lastAction) }
+    }
+  }
+
+  /// Feeds a system event to the engine.
+  func send(_ event: SystemEvent) {
+    engineQueue.async { [self] in
+      // The periodic check would flood the log; everything else is worth a line.
+      if event != .tick { Log.info("event: \(Self.name(of: event))") }
+      report(engine.handle(event))
+    }
+  }
+
+  /// An event's name for the log, without anything that identifies a window.
+  private static func name(of event: SystemEvent) -> String {
+    switch event {
+    case .windowsChanged(let pid): return "windows changed in process \(pid)"
+    case .tick: return "tick"
+    case .appActivated(let pid): return "process \(pid) came to the front"
+    case .appLaunched(let app): return "\(app.bundleID) launched"
+    case .appTerminated(let pid): return "process \(pid) ended"
+    case .desktopChanged: return "the desktop changed"
+    case .displaysChanging: return "a real display changed"
+    case .displaysSettled: return "the displays settled"
+    case .sessionWillPause: return "the session pauses"
+    case .sessionResumed: return "the session resumed"
+    case .captureFailed(let key): return "the capture of the \(key.percent)% level stopped"
+    }
+  }
+
+  /// Puts every window back, on request.
+  ///
+  /// - Parameter retry: Also bring apps with stranded windows forward first.
+  func restoreAll(retry: Bool, completion: ((RestoreReport) -> Void)? = nil) {
+    engineQueue.async { [self] in
+      var outcome = engine.restoreAll(reason: .userRequest)
+      if retry && !outcome.isComplete {
+        let second = engine.retryUnresolved()
+        outcome = RestoreReport(restored: outcome.restored + second.restored, missing: second.missing)
+      }
+      report([.restored(outcome, .userRequest)])
+      completion?(outcome)
+    }
+  }
+
+  private func report(_ notices: [EngineNotice]) {
+    guard !notices.isEmpty else { return }
+    DispatchQueue.main.async { self.onNotices?(notices) }
+  }
+
+  // MARK: Control socket
+
+  /// Answers one request from the command line.
+  private func answer(_ request: ControlRequest) -> ControlReply {
+    switch request.command {
+    case .status:
+      return ControlReply(status: status())
+
+    case .zoom:
+      guard let app = request.app, let text = request.action else {
+        return .failed(MSFailure(.notAZoomStep, what: Strings.Failures.notAStep("")))
+      }
+      let action: ZoomAction
+      switch ControlParsing.action(text) {
+      case .success(let parsed): action = parsed
+      case .failure(let failure): return .failed(failure)
+      }
+      let done = DispatchSemaphore(value: 0)
+      var result: Result<ZoomOutcome, MSFailure>?
+      submit(ControlParsing.target(app), action) {
+        result = $0
+        done.signal()
+      }
+      // A press merged into a running step has no result of its own.
+      guard done.wait(timeout: .now() + 30) == .success, let result else {
+        return ControlReply(status: status())
+      }
+      switch result {
+      case .success(let outcome): return ControlReply(zoom: outcome)
+      case .failure(let failure): return .failed(failure)
+      }
+
+    case .restore:
+      let done = DispatchSemaphore(value: 0)
+      var outcome = RestoreReport()
+      restoreAll(retry: false) {
+        outcome = $0
+        done.signal()
+      }
+      done.wait()
+      if outcome.isComplete { return ControlReply(restore: outcome) }
+      var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome)))
+      reply.restore = outcome
+      return reply
+
+    case .doctor:
+      let report = Doctor.report(agent: self)
+      return ControlReply(exitCode: report.isHealthy ? 0 : MSCode.accessibilityNotGranted.exitCode, doctor: report)
+
+    case .quit:
+      let outcome = engineQueue.sync { engine.restoreAll(reason: .quit) }
+      // Reply first, then end: the client must get its answer.
+      DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { self.finishQuit(after: outcome, code: 0) }
+      if outcome.isComplete { return ControlReply(restore: outcome) }
+      var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome)))
+      reply.restore = outcome
+      return reply
+    }
+  }
+
+  /// What `multi-scale status` reports about the running agent.
+  func status() -> StatusReport {
+    engineQueue.sync {
+      let snapshot = engine.snapshot
+      let journal = engine.currentJournal
+      return StatusReport(
+        agentRunning: true, pid: getpid(), accessibility: permissions.accessibilityGranted(),
+        screenRecording: permissions.screenRecordingGranted(), tapEnabled: tapIsEnabled(), keeperRunning: keeper.isConnected,
+        apps: snapshot.apps.map {
+          AppStatus(name: $0.app.name, bundleID: $0.app.bundleID, requestedStep: $0.requestedStep, appliedPercent: $0.appliedPercent)
+        },
+        levels: snapshot.levels.map {
+          LevelStatus(
+            display: $0.key.realDisplayID, percent: $0.key.percent, windows: $0.windows.count,
+            pictureMemoryMB: LevelStatus.pictureMemoryMB(
+              width: Double($0.geometry.virtualBounds.width), height: Double($0.geometry.virtualBounds.height)))
+        },
+        windowsAwayFromHome: journal.outstanding.count,
+        windowsWaitingForRestore: journal.entries.filter { $0.state == .unresolved }.count)
+    }
+  }
+}

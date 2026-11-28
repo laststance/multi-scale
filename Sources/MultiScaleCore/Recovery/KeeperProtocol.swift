@@ -8,6 +8,14 @@ import Foundation
 // also the guardian: it watches the agent's heartbeat and starts restore-only
 // mode when the agent ends without saying goodbye.
 
+/// The identity every virtual display of the tool carries ("LS" and "MS" in
+/// ASCII), so that they can be told from real displays, also after a restart
+/// of the agent while the keeper still holds them.
+public enum VirtualDisplayIdentity {
+  public static let vendorID: UInt32 = 0x4C53
+  public static let productID: UInt32 = 0x4D53
+}
+
 /// What a virtual display should look like.
 public struct DisplaySpec: Codable, Equatable, Sendable {
   /// Size in points. The display is HiDPI, so its pixels are twice that.
@@ -20,8 +28,15 @@ public struct DisplaySpec: Codable, Equatable, Sendable {
   /// macOS remembers a display's arrangement by its serial number.
   public var serial: UInt32
   public var name: String
+  /// The largest size, in points, the display will ever be given. A display
+  /// refuses a later size above the limit it was created with.
+  public var maxWidth: Int
+  public var maxHeight: Int
 
-  public init(width: Int, height: Int, refreshRate: Double, originX: Double, originY: Double, serial: UInt32, name: String) {
+  public init(
+    width: Int, height: Int, refreshRate: Double, originX: Double, originY: Double, serial: UInt32, name: String,
+    maxWidth: Int? = nil, maxHeight: Int? = nil
+  ) {
     self.width = width
     self.height = height
     self.refreshRate = refreshRate
@@ -29,6 +44,21 @@ public struct DisplaySpec: Codable, Equatable, Sendable {
     self.originY = originY
     self.serial = serial
     self.name = name
+    self.maxWidth = max(width, maxWidth ?? width)
+    self.maxHeight = max(height, maxHeight ?? height)
+  }
+}
+
+/// Where one held display belongs.
+public struct DisplayOrigin: Codable, Equatable, Sendable {
+  public var id: UInt32
+  public var x: Double
+  public var y: Double
+
+  public init(id: UInt32, x: Double, y: Double) {
+    self.id = id
+    self.x = x
+    self.y = y
   }
 }
 
@@ -76,8 +106,16 @@ public struct RestoreLaunch: Codable, Equatable, Sendable {
 public enum KeeperRequest: Codable, Equatable, Sendable {
   case hello(role: KeeperRole, pid: Int32, restore: RestoreLaunch?)
   case createDisplay(DisplaySpec)
-  /// Changes a display's size in place, after its menu bar was measured.
-  case resizeDisplay(id: UInt32, width: Int, height: Int, refreshRate: Double)
+  /// Creates several displays and places them in one configuration change,
+  /// which is much faster than one change per display.
+  case createDisplays([DisplaySpec])
+  /// Changes a display's size in place and puts it at the origin that
+  /// belongs to the new size.
+  case resizeDisplay(id: UInt32, width: Int, height: Int, refreshRate: Double, originX: Double, originY: Double)
+  /// Puts displays back at their origins, in one configuration change.
+  /// macOS remembers an arrangement for every set of displays and applies it
+  /// whenever the set changes, which can move a display that holds windows.
+  case placeDisplays([DisplayOrigin])
   case removeDisplay(id: UInt32)
   case removeAllDisplays
   case listDisplays
@@ -193,42 +231,112 @@ public struct HotCorners: Equatable, Sendable {
 
 /// Where a virtual display is put.
 ///
-/// It touches the real display at one corner only, so the pointer cannot
-/// wander onto it. Which corner matters: if a display ever goes away with the
-/// pointer on it, macOS drops the pointer on that corner. So the first corner
-/// without a hot-corner action is used (decision R21).
+/// It touches a real display at one corner only, so the pointer cannot wander
+/// onto it. Every virtual display hangs from a corner of a *real* display on
+/// its own: a chain of virtual displays was tried and failed live, because
+/// removing one link makes macOS rearrange the rest and their coordinates
+/// change under the windows.
+///
+/// Which corner matters as well: if a display ever goes away with the pointer
+/// on it, macOS drops the pointer on that corner. So corners with a hot-corner
+/// action are avoided (decision R21).
 public enum DisplayPlacement {
-  /// The corner to hang virtual displays from.
+  /// The order in which corners are tried.
+  public static let preference: [ScreenCorner] = [.bottomRight, .bottomLeft, .topRight, .topLeft]
+
+  /// The corners virtual displays may hang from.
   ///
-  /// - Returns: The first of bottom-right, bottom-left, top-right, top-left
-  ///   that has no hot-corner action; bottom-right when all four have one.
-  public static func corner(avoiding hot: HotCorners) -> ScreenCorner {
-    ScreenCorner.allCases.first { !hot.isHot($0) } ?? .bottomRight
+  /// - Returns: The corners without a hot-corner action, in order of
+  ///   preference; all four when every corner has one.
+  public static func corners(avoiding hot: HotCorners) -> [ScreenCorner] {
+    let free = preference.filter { !hot.isHot($0) }
+    return free.isEmpty ? preference : free
   }
 
-  /// The origin for a new virtual display.
+  /// The first corner virtual displays hang from.
+  public static func corner(avoiding hot: HotCorners) -> ScreenCorner {
+    corners(avoiding: hot)[0]
+  }
+
+  /// One place a virtual display can hang from.
+  public struct Place: Equatable, Sendable {
+    public let corner: ScreenCorner
+    /// The index, in `realDisplays`, of the display whose corner it is.
+    public let host: Int
+    public let hostBounds: CGRect
+    /// The origin a display of the asked size takes there.
+    public let origin: CGPoint
+  }
+
+  /// Every place a new virtual display could take, best first.
   ///
-  /// Displays form a diagonal chain from the chosen corner: each touches the
-  /// previous one at a corner only.
+  /// A place is the diagonal position at a corner of a real display. It is
+  /// free when the new display would touch no real display along an edge and
+  /// would overlap no display at all.
   ///
   /// - Parameters:
   ///   - size: The new display's size in points.
-  ///   - corner: The corner to hang from.
-  ///   - realDisplays: The bounds of the real displays.
+  ///   - home: The bounds of the real display the level belongs to. Its
+  ///     corners are tried first.
+  ///   - realDisplays: The bounds of every real display.
   ///   - heldVirtual: The bounds of virtual displays that already exist.
-  public static func origin(for size: CGSize, corner: ScreenCorner, realDisplays: [CGRect], heldVirtual: [CGRect]) -> CGPoint {
-    guard !realDisplays.isEmpty else { return .zero }
-    let right = corner == .bottomRight || corner == .topRight
-    let bottom = corner == .bottomRight || corner == .bottomLeft
-    // The real display that sticks out furthest on that side; nothing real lies beyond its corner.
-    let anchorDisplay = realDisplays.max { a, b in
-      let (ax, bx) = right ? (a.maxX, b.maxX) : (-a.minX, -b.minX)
-      if ax != bx { return ax < bx }
-      return bottom ? a.maxY < b.maxY : a.minY > b.minY
-    }!
-    let chain = [anchorDisplay] + heldVirtual
-    let x = right ? chain.map(\.maxX).max()! : chain.map(\.minX).min()! - size.width
-    let y = bottom ? chain.map(\.maxY).max()! : chain.map(\.minY).min()! - size.height
-    return CGPoint(x: x, y: y)
+  ///   - hot: The corners with a hot-corner action.
+  /// - Returns: The free places. Empty when every corner is taken.
+  public static func freePlaces(
+    for size: CGSize, home: CGRect, realDisplays: [CGRect], heldVirtual: [CGRect], avoiding hot: HotCorners
+  ) -> [Place] {
+    var places: [Place] = []
+    // The home display's corners come first.
+    let order = realDisplays.indices.sorted { a, b in
+      (realDisplays[a] == home ? 0 : 1, a) < (realDisplays[b] == home ? 0 : 1, b)
+    }
+    for index in order {
+      let display = realDisplays[index]
+      for corner in corners(avoiding: hot) {
+        let origin = self.origin(for: size, at: corner, of: display)
+        let candidate = CGRect(origin: origin, size: size)
+        // One point of contact at the corner is wanted; a shared edge is not.
+        let touchesAnEdge = realDisplays.contains { real in
+          let contact = candidate.insetBy(dx: -1, dy: -1).intersection(real)
+          return !contact.isNull && (contact.width > 1 || contact.height > 1)
+        }
+        let overlaps = (realDisplays + heldVirtual).contains { $0.intersects(candidate) }
+        if !touchesAnEdge && !overlaps {
+          places.append(Place(corner: corner, host: index, hostBounds: display, origin: origin))
+        }
+      }
+    }
+    return places
+  }
+
+  /// The origins of ``freePlaces(for:home:realDisplays:heldVirtual:avoiding:)``.
+  public static func freeOrigins(
+    for size: CGSize, home: CGRect, realDisplays: [CGRect], heldVirtual: [CGRect], avoiding hot: HotCorners
+  ) -> [CGPoint] {
+    freePlaces(for: size, home: home, realDisplays: realDisplays, heldVirtual: heldVirtual, avoiding: hot).map(\.origin)
+  }
+
+  /// The serial number of a slot: one corner of one real display.
+  ///
+  /// The tool keeps one virtual display per free corner and changes its size
+  /// when a level needs it. The set of displays therefore stays the same for
+  /// as long as anything is zoomed, which matters: macOS reacts to a change of
+  /// the set by moving displays and windows back to places it remembers.
+  ///
+  /// - Parameters:
+  ///   - corner: The corner the display hangs from.
+  ///   - host: The index of the real display whose corner it is.
+  public static func serial(corner: ScreenCorner, host: Int) -> UInt32 {
+    UInt32(host % 100) * 10 + UInt32(preference.firstIndex(of: corner) ?? 0) + 1
+  }
+
+  /// The origin that puts a display diagonally at a corner of another.
+  public static func origin(for size: CGSize, at corner: ScreenCorner, of display: CGRect) -> CGPoint {
+    switch corner {
+    case .bottomRight: return CGPoint(x: display.maxX, y: display.maxY)
+    case .bottomLeft: return CGPoint(x: display.minX - size.width, y: display.maxY)
+    case .topRight: return CGPoint(x: display.maxX, y: display.minY - size.height)
+    case .topLeft: return CGPoint(x: display.minX - size.width, y: display.minY - size.height)
+    }
   }
 }

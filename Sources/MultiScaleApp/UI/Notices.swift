@@ -1,0 +1,153 @@
+import AppKit
+import MultiScaleCore
+import SwiftUI
+
+/// What a notice says and offers.
+struct NoticeContent: Equatable {
+  var text: String
+  /// A second, quieter line.
+  var detail: String?
+  /// The label of the action button, if the notice has one.
+  var action: String?
+  /// Whether the notice stays until it is dismissed.
+  var isSticky: Bool
+
+  /// The notice after windows were restored outside an ordinary reset.
+  ///
+  /// - Parameters:
+  ///   - report: What the restore did.
+  ///   - afterCrash: Whether the agent had ended unexpectedly.
+  static func restore(_ report: RestoreReport, afterCrash: Bool) -> NoticeContent {
+    if let first = report.missing.first {
+      return NoticeContent(
+        text: Strings.Notices.partialRestore(restored: report.restored, total: report.total, app: first.appName, title: first.title),
+        detail: Strings.Notices.lookOnFirstDesktop, action: Strings.Notices.tryAgain, isSticky: true)
+    }
+    return NoticeContent(
+      text: afterCrash ? Strings.Notices.unexpectedQuit : Strings.HUD.partialRestore(restored: report.restored, total: report.total),
+      detail: nil, action: nil, isSticky: false)
+  }
+}
+
+/// A notice: HUD material, one or two lines of text, at most two buttons.
+struct NoticeView: View {
+  let content: NoticeContent
+  var onAction: () -> Void = {}
+  var onDismiss: () -> Void = {}
+
+  var body: some View {
+    HStack(alignment: .center, spacing: Tokens.Space.s) {
+      Image(systemName: content.isSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+        .foregroundStyle(content.isSticky ? Color.orange : Color.green)
+        .font(.system(size: 18))
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+        Text(content.text)
+          .font(.system(size: Tokens.TypeSize.body))
+          .foregroundStyle(.primary)
+          .fixedSize(horizontal: false, vertical: true)
+        if let detail = content.detail {
+          Text(detail)
+            .font(.system(size: Tokens.TypeSize.secondary))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      if content.isSticky {
+        Spacer(minLength: Tokens.Space.xs)
+        if let action = content.action {
+          Button(action, action: onAction).keyboardShortcut(.defaultAction)
+        }
+        Button(Strings.Notices.dismiss, action: onDismiss).keyboardShortcut(.cancelAction)
+      }
+    }
+    .padding(.horizontal, Tokens.Space.m)
+    .padding(.vertical, Tokens.Space.s)
+    .frame(maxWidth: 520)
+    .background(HUDBackground())
+    .accessibilityElement(children: .contain)
+  }
+}
+
+/// Shows notices at the top centre of the main display.
+///
+/// A notice is a small panel that never takes focus. No notification
+/// permission is asked for. A notice about windows that could not be restored
+/// stays until it is dismissed; the others leave after four seconds.
+final class NoticePresenter {
+  static let shared = NoticePresenter()
+
+  private var panel: NSPanel?
+  private var dismissal: DispatchWorkItem?
+
+  /// Shows the notice of a restore.
+  ///
+  /// - Parameters:
+  ///   - report: What the restore did.
+  ///   - afterCrash: Whether the agent had ended unexpectedly.
+  ///   - completion: Called once when the notice closes. `true` means the
+  ///     user chose "Try again".
+  func showRestoreNotice(_ report: RestoreReport, afterCrash: Bool, completion: @escaping (Bool) -> Void) {
+    show(NoticeContent.restore(report, afterCrash: afterCrash), completion: completion)
+  }
+
+  /// Shows a notice.
+  ///
+  /// - Parameters:
+  ///   - content: What it says.
+  ///   - completion: Called once when the notice closes, with whether the
+  ///     action button was chosen.
+  func show(_ content: NoticeContent, completion: @escaping (Bool) -> Void = { _ in }) {
+    close()
+    var finished = false
+    let finish: (Bool) -> Void = { [weak self] acted in
+      guard !finished else { return }
+      finished = true
+      self?.close()
+      completion(acted)
+    }
+    let view = NoticeView(content: content, onAction: { finish(true) }, onDismiss: { finish(false) })
+    let hosting = NSHostingView(rootView: view)
+    let size = hosting.fittingSize
+
+    let panel = NSPanel(
+      contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+      defer: false)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.level = .statusBar
+    panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+    // A notice without buttons must never be in the way of a click.
+    panel.ignoresMouseEvents = !content.isSticky
+    panel.contentView = hosting
+    if let screen = NSScreen.main ?? NSScreen.screens.first {
+      let visible = screen.visibleFrame
+      panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - Tokens.Space.xl))
+    }
+    panel.alphaValue = 0
+    panel.orderFrontRegardless()
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = Tokens.Motion.hudIn
+      panel.animator().alphaValue = 1
+    }
+    self.panel = panel
+    // VoiceOver says the same words.
+    NSAccessibility.post(
+      element: NSApp as Any, notification: .announcementRequested,
+      userInfo: [.announcement: content.text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+
+    guard !content.isSticky else { return }
+    let work = DispatchWorkItem { finish(false) }
+    dismissal = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Tokens.Motion.noticeHold, execute: work)
+  }
+
+  /// Closes the notice that is showing, if any.
+  func close() {
+    dismissal?.cancel()
+    dismissal = nil
+    panel?.orderOut(nil)
+    panel = nil
+  }
+}

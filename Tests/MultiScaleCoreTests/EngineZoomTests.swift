@@ -87,6 +87,90 @@ struct EngineZoomTests {
     #expect(engine.snapshot.levels.map(\.key.percent) == [148])
   }
 
+  @Test("After a window refused to shrink once, the next zoom goes straight to the percentage that fits")
+  func aRememberedMinimumSkipsTheFailedAttempt() {
+    // Arrange: the first try at 150% learns that the window stops at 732 points.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 0, y: 33, width: 1728, height: 1084))
+    world.windows.minimumSizes[11] = CGSize(width: 500, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    let levelsMadeBefore = world.displays.created.count
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert
+    #expect(World.outcome(reply)?.appliedPercent == 148)
+    #expect(world.displays.created.dropFirst(levelsMadeBefore).map(\.percent) == [148])
+  }
+
+  @Test("A display with three free corners carries two percentages; a third is refused with MS2006 before anything moves")
+  func aThirdPercentageIsRefused() {
+    // Arrange: the owner's Mac has three free corners, and one stays spare.
+    let world = World()
+    world.displays.capacity = 3
+    let mail = AppIdentity(pid: 300, bundleID: "com.example.mail", name: "Mail")
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.launch(notes, window: 21, frame: CGRect(x: 200, y: 150, width: 800, height: 600))
+    world.launch(mail, window: 31, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(110))
+    _ = engine.apply(.pid(200), .percent(125))
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    let reply = engine.apply(.pid(300), .percent(150))
+
+    // Assert
+    let failure = World.failure(reply)
+    #expect(failure?.code == .tooManyLevels)
+    #expect(failure?.what == "zoom Mail (com.example.mail) to 150% refused: this display already carries 2 zoom levels (110% and 125%) and has room for 2")
+    #expect(failure?.fix == "reset another zoomed app, or use a percentage that is already in use: `multi-scale zoom com.example.mail 125`")
+    #expect(world.windows.moves.count == movesBefore)
+  }
+
+  @Test("With two percentages in use, an app that is alone on its level can still move to another percentage")
+  func theSpareCornerServesTransitions() {
+    // Arrange
+    let world = World()
+    world.displays.capacity = 3
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.launch(notes, window: 21, frame: CGRect(x: 200, y: 150, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(110))
+    _ = engine.apply(.pid(200), .percent(125))
+
+    // Act
+    let reply = engine.apply(.pid(200), .percent(150))
+
+    // Assert
+    #expect(World.outcome(reply)?.appliedPercent == 150)
+    #expect(engine.snapshot.levels.map(\.key.percent) == [110, 150])
+  }
+
+  @Test("An app may join a percentage that is already in use even when no further level fits")
+  func joiningAnExistingLevelNeedsNoRoom() {
+    // Arrange
+    let world = World()
+    world.displays.capacity = 3
+    let mail = AppIdentity(pid: 300, bundleID: "com.example.mail", name: "Mail")
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.launch(notes, window: 21, frame: CGRect(x: 200, y: 150, width: 800, height: 600))
+    world.launch(mail, window: 31, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(110))
+    _ = engine.apply(.pid(200), .percent(125))
+
+    // Act
+    let reply = engine.apply(.pid(300), .percent(125))
+
+    // Assert
+    #expect(World.outcome(reply)?.appliedPercent == 125)
+    #expect(engine.snapshot.levels.first { $0.key.percent == 125 }?.pids == [200, 300])
+  }
+
   @Test("Zooming in again at the fitted maximum is refused and the window stays at 148%")
   func zoomInAtTheFittedMaximumIsRefused() {
     // Arrange

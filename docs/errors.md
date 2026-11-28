@@ -87,6 +87,14 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 - Left changed: nothing; every window is where it was.
 - Exit code: 5.
 
+## MS2006
+
+**Too many different zoom percentages at once.** Each zoom percentage in use needs its own invisible display, and each of those hangs from one corner of your screen. Corners with a hot-corner action are not used, and one corner is kept free for the moment an app moves from one percentage to another. So a screen carries two or three different percentages at once.
+
+- Fix: reset another zoomed app, or use a percentage that is already in use; the message names one.
+- Left changed: nothing.
+- Exit code: 3.
+
 ## MS3001
 
 **A virtual display could not be created on this macOS.** multi-scale uses a private part of macOS to create its invisible displays. It is tested on macOS 27 on Apple silicon; an update can change it.

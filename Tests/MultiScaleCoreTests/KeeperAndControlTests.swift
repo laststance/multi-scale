@@ -97,26 +97,53 @@ struct KeeperProtocolTests {
     #expect(allTaken == .bottomRight)
   }
 
-  @Test("Virtual displays form a diagonal chain from the corner, each touching the previous at a corner only")
-  func displaysChainFromTheCorner() {
-    // Arrange
-    let real = [CGRect(x: 0, y: 0, width: 1728, height: 1117)]
-    let first = CGSize(width: 1382, height: 897)
-    let second = CGSize(width: 1152, height: 753)
+  @Test("Each virtual display hangs from its own free corner of the real display, never from another virtual one")
+  func eachDisplayTakesItsOwnCorner() {
+    // Arrange: the owner's Mac, where the bottom-right corner is a hot corner.
+    let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    let size = CGSize(width: 1382, height: 897)
+    let hot = HotCorners(bottomRight: true)
 
     // Act
-    let firstAtBottomRight = DisplayPlacement.origin(for: first, corner: .bottomRight, realDisplays: real, heldVirtual: [])
-    let secondAtBottomRight = DisplayPlacement.origin(
-      for: second, corner: .bottomRight, realDisplays: real, heldVirtual: [CGRect(origin: firstAtBottomRight, size: first)])
-    let firstAtBottomLeft = DisplayPlacement.origin(for: first, corner: .bottomLeft, realDisplays: real, heldVirtual: [])
-    let secondAtBottomLeft = DisplayPlacement.origin(
-      for: second, corner: .bottomLeft, realDisplays: real, heldVirtual: [CGRect(origin: firstAtBottomLeft, size: first)])
+    let first = DisplayPlacement.freeOrigins(for: size, home: main, realDisplays: [main], heldVirtual: [], avoiding: hot)
+    let second = DisplayPlacement.freeOrigins(
+      for: size, home: main, realDisplays: [main], heldVirtual: [CGRect(origin: first[0], size: size)], avoiding: hot)
 
     // Assert
-    #expect(firstAtBottomRight == CGPoint(x: 1728, y: 1117))
-    #expect(secondAtBottomRight == CGPoint(x: 3110, y: 2014))
-    #expect(firstAtBottomLeft == CGPoint(x: -1382, y: 1117))
-    #expect(secondAtBottomLeft == CGPoint(x: -2534, y: 2014))
+    #expect(first == [CGPoint(x: -1382, y: 1117), CGPoint(x: 1728, y: -897), CGPoint(x: -1382, y: -897)])
+    #expect(second == [CGPoint(x: 1728, y: -897), CGPoint(x: -1382, y: -897)])
+  }
+
+  @Test("A corner where the new display would lie along another real display's edge is not used")
+  func cornersBesideAnotherDisplayAreSkipped() {
+    // Arrange: an external display to the right of the built-in one.
+    let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    let external = CGRect(x: 1728, y: 0, width: 1920, height: 1080)
+    let size = CGSize(width: 1382, height: 897)
+
+    // Act
+    let origins = DisplayPlacement.freeOrigins(for: size, home: main, realDisplays: [main, external], heldVirtual: [], avoiding: HotCorners())
+
+    // Assert
+    #expect(
+      origins == [
+        CGPoint(x: 1728, y: 1117), CGPoint(x: -1382, y: 1117), CGPoint(x: -1382, y: -897), CGPoint(x: 3648, y: 1080),
+        CGPoint(x: 3648, y: -897),
+      ])
+  }
+
+  @Test("When every corner is taken there is no place for one more display")
+  func noCornerLeft() {
+    // Arrange
+    let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    let size = CGSize(width: 1382, height: 897)
+    let held = ScreenCorner.allCases.map { CGRect(origin: DisplayPlacement.origin(for: size, at: $0, of: main), size: size) }
+
+    // Act
+    let origins = DisplayPlacement.freeOrigins(for: size, home: main, realDisplays: [main], heldVirtual: held, avoiding: HotCorners())
+
+    // Assert
+    #expect(origins.isEmpty)
   }
 
   @Test("A request to the keeper survives the trip through one line of JSON")
@@ -477,6 +504,28 @@ struct FilesAndSocketsTests {
     #expect(secondWhileHeld == nil)
     #expect(secondAfterRelease != nil)
     _ = first
+  }
+
+  @Test("A child process that outlives the holder does not keep the lock held")
+  func theLockIsNotInheritedByAChild() {
+    // Arrange: take the lock, then start a child the way the agent starts
+    // the keeper, without asking for any descriptor to be closed.
+    let url = temporaryFolder().appendingPathComponent("agent.lock")
+    var holder = FileLock(url: url)
+    var child: pid_t = 0
+    let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("5"), nil]
+    defer { arguments.forEach { free($0) } }
+    posix_spawn(&child, "/bin/sleep", nil, nil, arguments, nil)
+    defer { kill(child, SIGKILL) }
+
+    // Act: the holder goes away while the child lives on.
+    holder = nil
+    let next = FileLock(url: url)
+
+    // Assert
+    #expect(child > 0)
+    #expect(next != nil)
+    _ = holder
   }
 
   @Test("A request sent over the local socket arrives, and the reply comes back")

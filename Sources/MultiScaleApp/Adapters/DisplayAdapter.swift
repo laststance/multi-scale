@@ -1,0 +1,437 @@
+import AppKit
+import ApplicationServices
+import CPrivateAPI
+import CoreGraphics
+import MultiScaleCore
+
+/// Real displays, and the virtual display of each level.
+///
+/// The virtual displays are created and held by the keeper process
+/// (decision R20). This type asks the keeper for them and then *measures*
+/// what macOS actually made: nothing about a virtual display is assumed,
+/// because its menu bar height is only known once it exists.
+///
+/// The displays are kept as **slots**: one per free corner of the real
+/// displays, all created at the first zoom and all removed together once
+/// nothing has been zoomed for a while. A level takes an idle slot and gives
+/// it the size it needs. This keeps the *set* of displays unchanged for as
+/// long as anything is zoomed, which was learned the hard way: macOS reacts
+/// to a change of the set by moving displays and windows back to places it
+/// remembers, also windows that sit on a different virtual display.
+final class DisplayAdapter: DisplayPort {
+  /// One virtual display at one corner of a real display.
+  private struct Slot {
+    let id: UInt32
+    let corner: ScreenCorner
+    /// The real display whose corner the slot hangs from.
+    let hostBounds: CGRect
+    /// The size a level gave the slot. `nil` while no level uses it: an idle
+    /// slot keeps whatever size macOS gave it.
+    var levelSize: CGSize?
+    /// A place macOS insisted on instead of the corner.
+    var acceptedOrigin: CGPoint?
+
+    var inUse: Bool { levelSize != nil }
+
+    /// Where the display belongs: diagonally at its corner, for the size it has.
+    var origin: CGPoint {
+      acceptedOrigin ?? DisplayPlacement.origin(for: levelSize ?? CGDisplayBounds(id).size, at: corner, of: hostBounds)
+    }
+  }
+
+  private let keeper: KeeperClient
+  /// The menu bar height of the tool's virtual displays, once measured.
+  private var measuredMenuBarHeight: CGFloat?
+  private var slots: [Slot] = []
+  /// Guards `slots`: the engine queue uses them, and so does the timer that
+  /// removes idle slots.
+  private let lock = NSLock()
+  private var removal: DispatchWorkItem?
+
+  /// How long idle slots are kept after the last level went away. Long enough
+  /// that zooming again soon does not pay for creating them a second time.
+  static let idleSlotLifetime: TimeInterval = 120
+
+  init(keeper: KeeperClient) {
+    self.keeper = keeper
+  }
+
+  // MARK: Real displays
+
+  func realDisplays() -> [RealDisplay] {
+    onMain {
+      let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+      return NSScreen.screens.compactMap { screen -> RealDisplay? in
+        guard let id = Self.displayID(of: screen), Self.isReal(id) else { return nil }
+        return RealDisplay(
+          id: id, uuid: Self.uuid(of: id), bounds: CGDisplayBounds(id),
+          usable: Self.topLeft(screen.visibleFrame, primaryHeight: primaryHeight),
+          refreshRate: Double(screen.maximumFramesPerSecond), isMain: id == CGMainDisplayID())
+      }
+    }
+  }
+
+  // MARK: Levels
+
+  func levelCapacity(on display: RealDisplay) -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    if !slots.isEmpty { return slots.count }
+    return places(for: display).count
+  }
+
+  func createLevel(on display: RealDisplay, percent: Int) throws -> (virtualDisplayID: UInt32, geometry: LevelGeometry) {
+    lock.lock()
+    defer { lock.unlock() }
+    removal?.cancel()
+    removal = nil
+
+    do {
+      try keeper.connect(role: .agent, startIfNeeded: true)
+      if slots.isEmpty { try createSlots(for: display) }
+    } catch let error as DisplayPortError {
+      throw error
+    } catch {
+      throw DisplayPortError.unavailable("\(error)")
+    }
+    guard let index = slots.firstIndex(where: { !$0.inUse }) else { throw DisplayPortError.noFreeCorner }
+    let slot = slots[index]
+    var levelMade = false
+    defer {
+      // A level that could not be made leaves the slot idle again.
+      if !levelMade { slots[index].levelSize = nil }
+    }
+
+    let usable = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: percent)
+    let refreshRate = display.refreshRate > 0 ? display.refreshRate : 60
+    // The menu bar height is a guess until the first display was measured.
+    var size = CGSize(width: usable.width, height: usable.height + (measuredMenuBarHeight ?? 30))
+    guard var measured = resize(index, to: size, refreshRate: refreshRate) else {
+      throw DisplayPortError.unavailable("the display for \(percent)% did not appear within 3 seconds")
+    }
+
+    // The display has its own menu bar (or none). When the guess was wrong,
+    // give the display the height that makes its usable area the wanted one.
+    let actualMenuBar = measured.bounds.height - measured.usable.height
+    measuredMenuBarHeight = actualMenuBar
+    if abs(measured.usable.height - usable.height) >= 1 {
+      size = CGSize(width: usable.width, height: usable.height + actualMenuBar)
+      if let again = resize(index, to: size, refreshRate: refreshRate) { measured = again }
+    }
+    // Any change can make macOS move displays to places it remembers.
+    settle()
+    if let again = measure(slot.id, expecting: size) { measured = again }
+    levelMade = true
+
+    let geometry = LevelGeometry(
+      percent: percent, realBounds: display.bounds, realUsable: display.usable, virtualBounds: measured.bounds,
+      virtualUsable: measured.usable)
+    Log.info(
+      "level \(percent)% on display \(display.id): slot \(slot.corner.rawValue), virtual display \(slot.id) \(Int(measured.bounds.width))x\(Int(measured.bounds.height)) at (\(Int(measured.bounds.minX)),\(Int(measured.bounds.minY))), usable \(Int(measured.usable.width))x\(Int(measured.usable.height))"
+    )
+    return (slot.id, geometry)
+  }
+
+  func removeLevel(virtualDisplayID: UInt32) {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let index = slots.firstIndex(where: { $0.id == virtualDisplayID }) else {
+      // Not a slot of this process: a display left by an earlier run.
+      _ = try? keeper.request(.removeDisplay(id: virtualDisplayID))
+      return
+    }
+    // The display itself stays. Only when every slot is idle for a while do
+    // all of them go, together.
+    slots[index].levelSize = nil
+    slots[index].acceptedOrigin = nil
+    Log.info("freed the \(slots[index].corner.rawValue) slot (virtual display \(virtualDisplayID))")
+    guard slots.allSatisfy({ !$0.inUse }) else { return }
+    let work = DispatchWorkItem { [weak self] in self?.removeIdleSlots() }
+    removal = work
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.idleSlotLifetime, execute: work)
+  }
+
+  /// Removes every slot now. Called when the agent quits, after every
+  /// window was restored.
+  func removeAllSlots() {
+    lock.lock()
+    defer { lock.unlock() }
+    removal?.cancel()
+    removal = nil
+    _ = try? keeper.request(.removeAllDisplays)
+    slots = []
+  }
+
+  func evacuateForeignWindows(from level: LevelRecord) {
+    let bounds = level.geometry.virtualBounds
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    for entry in list {
+      guard let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
+        let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+        let number = entry[kCGWindowNumber as String] as? CGWindowID,
+        let box = entry[kCGWindowBounds as String] as? [String: CGFloat]
+      else { continue }
+      let frame = CGRect(x: box["X"] ?? 0, y: box["Y"] ?? 0, width: box["Width"] ?? 0, height: box["Height"] ?? 0)
+      // Only windows that sit on this display, and not ones that cover all of it.
+      guard bounds.contains(CGPoint(x: frame.midX, y: frame.midY)), !frame.contains(bounds) else { continue }
+      Self.moveBack(window: number, pid: pid, level: level)
+    }
+  }
+
+  // MARK: Slots
+
+  /// The corners virtual displays may hang from, judged for the largest
+  /// level a display can have.
+  private func places(for display: RealDisplay) -> [DisplayPlacement.Place] {
+    let real = realDisplays()
+    let largest = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: ZoomSteps.all[1])
+    return DisplayPlacement.freePlaces(
+      for: CGSize(width: largest.width, height: largest.height + 40), home: display.bounds, realDisplays: real.map(\.bounds),
+      heldVirtual: [], avoiding: Self.hotCorners())
+  }
+
+  /// Creates one small display at every free corner. The caller holds the lock.
+  ///
+  /// - Throws: ``DisplayPortError`` when no display could be made at all.
+  private func createSlots(for display: RealDisplay) throws {
+    // An idle slot gets the size of the smallest level. A much smaller display
+    // is not kept at the size asked for: macOS shows 640x400 as 1280x800, which
+    // then overlaps the real display.
+    let smallest = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: ZoomSteps.maximum)
+    let size = CGSize(width: smallest.width, height: smallest.height + (measuredMenuBarHeight ?? 30))
+    let found = places(for: display)
+    guard !found.isEmpty else { throw DisplayPortError.unavailable("no corner of the display is free") }
+    let specs = found.map { place -> DisplaySpec in
+      let origin = DisplayPlacement.origin(for: size, at: place.corner, of: place.hostBounds)
+      return DisplaySpec(
+        width: Int(size.width), height: Int(size.height), refreshRate: display.refreshRate > 0 ? display.refreshRate : 60,
+        originX: Double(origin.x), originY: Double(origin.y),
+        serial: DisplayPlacement.serial(corner: place.corner, host: place.host), name: "multi-scale \(place.corner.rawValue)",
+        // No level is ever larger than the real display it belongs to.
+        maxWidth: Int(display.bounds.width.rounded(.up)), maxHeight: Int(display.bounds.height.rounded(.up)))
+    }
+    // All slots in one request: one configuration change instead of one per display.
+    guard case .displays(let held) = try keeper.request(.createDisplays(specs)) else {
+      throw DisplayPortError.unavailable("the keeper gave no displays")
+    }
+    for display in held {
+      guard let index = specs.firstIndex(where: { $0.serial == display.serial }) else { continue }
+      slots.append(Slot(id: display.id, corner: found[index].corner, hostBounds: found[index].hostBounds))
+    }
+    guard !slots.isEmpty else { throw DisplayPortError.unavailable("macOS refused to create any virtual display") }
+    // Wait for every slot to exist as a screen. Its size is not checked:
+    // macOS brings a display back in the mode it last had, and an idle
+    // slot's place simply follows the size it really has.
+    for slot in slots { _ = waitForScreen(slot.id) }
+    settle()
+    Log.info("created \(slots.count) display slots: \(slots.map { $0.corner.rawValue }.joined(separator: ", "))")
+  }
+
+  /// Gives a slot a new size and waits until macOS shows it. The caller holds the lock.
+  private func resize(_ index: Int, to size: CGSize, refreshRate: Double) -> (bounds: CGRect, usable: CGRect)? {
+    slots[index].levelSize = size
+    slots[index].acceptedOrigin = nil
+    let slot = slots[index]
+    let origin = slot.origin
+    do {
+      try keeper.request(
+        .resizeDisplay(
+          id: slot.id, width: Int(size.width), height: Int(size.height), refreshRate: refreshRate, originX: Double(origin.x),
+          originY: Double(origin.y)))
+    } catch {
+      Log.error("the \(slot.corner.rawValue) slot refused \(Int(size.width))x\(Int(size.height)): \(error)")
+      return nil
+    }
+    return measure(slot.id, expecting: size)
+  }
+
+  /// Removes all slots when none is in use any more.
+  private func removeIdleSlots() {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !slots.isEmpty, slots.allSatisfy({ !$0.inUse }) else { return }
+    _ = try? keeper.request(.removeAllDisplays)
+    Log.info("removed \(slots.count) idle display slots")
+    slots = []
+    removal = nil
+  }
+
+  /// Makes sure every slot is where it belongs. The caller holds the lock.
+  ///
+  /// macOS remembers an arrangement for every set of displays and may apply
+  /// it after a change. The slots are checked until they have been in place
+  /// for two checks in a row, and put back when they are not.
+  private func settle() {
+    var stable = 0
+    var corrections = 0
+    for _ in 0..<20 {
+      let displaced = slots.indices.filter { CGDisplayBounds(slots[$0].id).origin != slots[$0].origin }
+      if displaced.isEmpty {
+        stable += 1
+        if stable >= 2 { return }
+      } else if corrections < 2 {
+        stable = 0
+        corrections += 1
+        let detail = displaced.map { index -> String in
+          let actual = CGDisplayBounds(slots[index].id).origin
+          return
+            "\(slots[index].corner.rawValue) at (\(Int(actual.x)),\(Int(actual.y))) instead of (\(Int(slots[index].origin.x)),\(Int(slots[index].origin.y)))"
+        }.joined(separator: "; ")
+        Log.info("putting displaced display slots back: \(detail)")
+        _ = try? keeper.request(.placeDisplays(slots.map { DisplayOrigin(id: $0.id, x: Double($0.origin.x), y: Double($0.origin.y)) }))
+      } else {
+        // macOS insists on its own place. The geometry is measured anyway, so
+        // the place it chose is taken as the truth instead of fighting it.
+        for index in displaced { slots[index].acceptedOrigin = CGDisplayBounds(slots[index].id).origin }
+        Log.info("accepted the places macOS chose for \(displaced.count) display slots")
+        return
+      }
+      usleep(60_000)
+    }
+  }
+
+  // MARK: Measuring
+
+  /// Waits until a virtual display exists as a screen, whatever its size.
+  ///
+  /// - Returns: The display's bounds, or `nil` after 3 seconds.
+  private func waitForScreen(_ id: UInt32) -> CGRect? {
+    for _ in 0..<60 {
+      let bounds: CGRect? = onMain {
+        let bounds = CGDisplayBounds(id)
+        guard bounds.width > 0, let screen = NSScreen.screens.first(where: { Self.displayID(of: $0) == id }),
+          abs(screen.frame.width - bounds.width) < 1
+        else { return nil }
+        return bounds
+      }
+      if let bounds { return bounds }
+      usleep(50_000)
+    }
+    Log.error(
+      "virtual display \(id) did not appear as a screen within 3 seconds (in a mirror set: \(CGDisplayIsInMirrorSet(id) != 0), mirrors display \(CGDisplayMirrorsDisplay(id)))"
+    )
+    return nil
+  }
+
+  /// Waits for a virtual display to have a size as a screen, and reads its
+  /// bounds and usable area.
+  ///
+  /// - Parameters:
+  ///   - id: The display.
+  ///   - size: The size to wait for.
+  private func measure(_ id: UInt32, expecting size: CGSize) -> (bounds: CGRect, usable: CGRect)? {
+    // Screens are updated by the main run loop; poll it for up to 3 seconds.
+    for _ in 0..<60 {
+      let found: (CGRect, CGRect)? = onMain {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        guard let screen = NSScreen.screens.first(where: { Self.displayID(of: $0) == id }) else { return nil }
+        let bounds = CGDisplayBounds(id)
+        guard abs(bounds.width - size.width) < 1, abs(bounds.height - size.height) < 1 else { return nil }
+        // The screen object can lag behind the display's bounds for a moment.
+        guard abs(screen.frame.width - bounds.width) < 1, abs(screen.frame.height - bounds.height) < 1 else { return nil }
+        return (bounds, Self.topLeft(screen.visibleFrame, primaryHeight: primaryHeight))
+      }
+      if let found { return found }
+      usleep(50_000)
+    }
+    // Say what was seen instead: this is the line that explains a refusal.
+    let seen: String = onMain {
+      let bounds = CGDisplayBounds(id)
+      let screen = NSScreen.screens.first(where: { Self.displayID(of: $0) == id })
+      return "bounds \(Int(bounds.width))x\(Int(bounds.height)), screen \(screen.map { "\(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "missing")"
+    }
+    Log.error("virtual display \(id) did not reach \(Int(size.width))x\(Int(size.height)) within 3 seconds: \(seen)")
+    return nil
+  }
+
+  // MARK: Helpers
+
+  /// The tool's own virtual displays that exist right now.
+  static func virtualDisplayIDs() -> [CGDirectDisplayID] {
+    onlineDisplayIDs().filter(isVirtual)
+  }
+
+  private static func onlineDisplayIDs() -> [CGDirectDisplayID] {
+    var count: UInt32 = 0
+    CGGetOnlineDisplayList(0, nil, &count)
+    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+    CGGetOnlineDisplayList(count, &ids, &count)
+    return Array(ids.prefix(Int(count)))
+  }
+
+  /// Whether a display exists right now and is not one of the tool's own.
+  ///
+  /// A screen object can outlive its display for a moment. Such a screen
+  /// answers no question about itself, so it must not be taken for a real
+  /// display: the removal of a virtual display would otherwise look like a
+  /// change of the real ones.
+  static func isReal(_ id: CGDirectDisplayID) -> Bool {
+    onlineDisplayIDs().contains(id) && !isVirtual(id)
+  }
+
+  /// Whether a display is one of the tool's own.
+  static func isVirtual(_ id: CGDirectDisplayID) -> Bool {
+    CGDisplayVendorNumber(id) == VirtualDisplayIdentity.vendorID && CGDisplayModelNumber(id) == VirtualDisplayIdentity.productID
+  }
+
+  static func displayID(of screen: NSScreen) -> CGDirectDisplayID? {
+    (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+  }
+
+  private static func uuid(of id: CGDirectDisplayID) -> String {
+    guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return "" }
+    return CFUUIDCreateString(nil, uuid) as String
+  }
+
+  /// Converts an AppKit rectangle (origin bottom-left of the primary screen)
+  /// to global display coordinates (origin top-left).
+  static func topLeft(_ rect: CGRect, primaryHeight: CGFloat) -> CGRect {
+    CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
+  }
+
+  /// Which screen corners have a hot-corner action, from the Dock's settings.
+  static func hotCorners() -> HotCorners {
+    func isHot(_ key: String) -> Bool {
+      // 0 and 1 mean "no action".
+      let value = CFPreferencesCopyAppValue(key as CFString, "com.apple.dock" as CFString) as? Int ?? 0
+      return value > 1
+    }
+    return HotCorners(
+      topLeft: isHot("wvous-tl-corner"), topRight: isHot("wvous-tr-corner"), bottomLeft: isHot("wvous-bl-corner"),
+      bottomRight: isHot("wvous-br-corner"))
+  }
+
+  /// Moves one window that still sits on a level's display to the matching
+  /// place on the real display.
+  ///
+  /// The window list can lag behind a move by a moment, so the window's
+  /// position is read again from the app itself: a window that the engine has
+  /// just restored is already on the real display and must not be touched.
+  private static func moveBack(window: CGWindowID, pid: pid_t, level: LevelRecord) {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return }
+    for element in (value as? [AXUIElement]) ?? [] {
+      var number: CGWindowID = 0
+      guard _AXUIElementGetWindow(element, &number) == .success, number == window else { continue }
+      var positionValue: CFTypeRef?
+      var sizeValue: CFTypeRef?
+      guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue) == .success,
+        AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success,
+        let positionValue, let sizeValue
+      else { return }
+      var origin = CGPoint.zero
+      var size = CGSize.zero
+      AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin)
+      AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+      let frame = CGRect(origin: origin, size: size)
+      // Already off this display: nothing to do.
+      guard level.geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return }
+      var target = level.geometry.toReal(frame).origin
+      if let position = AXValueCreate(.cgPoint, &target) {
+        AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position)
+      }
+    }
+  }
+}

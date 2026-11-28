@@ -1,0 +1,165 @@
+import Foundation
+import MultiScaleCore
+
+/// Why the keeper could not be reached.
+enum KeeperClientError: Error, CustomStringConvertible {
+  case notFound
+  case notStarted
+  case noAnswer
+  case refused(String)
+
+  var description: String {
+    switch self {
+    case .notFound: return "the keeper executable was not found beside the tool"
+    case .notStarted: return "the keeper did not start"
+    case .noAnswer: return "the keeper did not answer"
+    case .refused(let reason): return reason
+    }
+  }
+}
+
+/// The agent's and restore-only mode's connection to the keeper process.
+///
+/// The keeper holds the virtual displays (decision R20). The agent keeps one
+/// connection open: display requests and the heartbeat travel on it, and its
+/// end tells the keeper that the agent is gone.
+final class KeeperClient {
+  private let layout: PathLayout
+  private var connection: Int32 = -1
+  private let lock = NSLock()
+
+  init(layout: PathLayout) {
+    self.layout = layout
+  }
+
+  /// Whether a connection is open.
+  var isConnected: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return connection >= 0
+  }
+
+  /// Whether a keeper is running, without starting one.
+  static func isRunning(layout: PathLayout) -> Bool {
+    guard let descriptor = try? UnixSocket.connect(to: layout.keeperSocketPath, timeout: 1) else { return false }
+    close(descriptor)
+    return true
+  }
+
+  /// Connects to the keeper and says who is calling.
+  ///
+  /// - Parameters:
+  ///   - role: The agent, or restore-only mode.
+  ///   - startIfNeeded: Start a keeper when none is running.
+  /// - Throws: ``KeeperClientError`` when no keeper can be reached.
+  func connect(role: KeeperRole, startIfNeeded: Bool) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    if connection >= 0 { return }
+
+    var descriptor = try? UnixSocket.connect(to: layout.keeperSocketPath, timeout: 5)
+    if descriptor == nil {
+      guard startIfNeeded else { throw KeeperClientError.notStarted }
+      try startKeeper()
+      // The keeper needs a moment to take its lock and listen.
+      for _ in 0..<60 {
+        descriptor = try? UnixSocket.connect(to: layout.keeperSocketPath, timeout: 5)
+        if descriptor != nil { break }
+        usleep(50_000)
+      }
+    }
+    guard let descriptor else { throw KeeperClientError.notStarted }
+    connection = descriptor
+
+    let bundlePath = Bundle.main.bundlePath
+    let launch = RestoreLaunch(
+      executablePath: Bundle.main.executablePath ?? CommandLine.arguments[0],
+      bundlePath: bundlePath.hasSuffix(".app") ? bundlePath : nil,
+      stateDirectory: ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"])
+    _ = try exchange(.hello(role: role, pid: getpid(), restore: role == .agent ? launch : nil))
+  }
+
+  /// Sends a request and waits for the answer.
+  ///
+  /// - Throws: ``KeeperClientError`` when the keeper is gone or refuses.
+  @discardableResult
+  func request(_ request: KeeperRequest) throws -> KeeperReply {
+    lock.lock()
+    defer { lock.unlock() }
+    let reply = try exchange(request)
+    if case .failed(let reason) = reply { throw KeeperClientError.refused(reason) }
+    return reply
+  }
+
+  /// Sends a heartbeat. No answer is expected.
+  func beat() {
+    lock.lock()
+    defer { lock.unlock() }
+    guard connection >= 0 else { return }
+    if (try? UnixSocket.send(KeeperRequest.heartbeat, on: connection)) == nil {
+      close(connection)
+      connection = -1
+    }
+  }
+
+  /// Closes the connection. For the agent, call ``request(_:)`` with
+  /// `.goodbye` first, or the keeper takes the end for a crash.
+  func disconnect() {
+    lock.lock()
+    defer { lock.unlock() }
+    if connection >= 0 { close(connection) }
+    connection = -1
+  }
+
+  /// One request and its reply. The caller holds the lock.
+  private func exchange(_ request: KeeperRequest) throws -> KeeperReply {
+    guard connection >= 0 else { throw KeeperClientError.noAnswer }
+    do {
+      try UnixSocket.send(request, on: connection)
+      return try UnixSocket.receive(KeeperReply.self, from: connection)
+    } catch {
+      close(connection)
+      connection = -1
+      throw KeeperClientError.noAnswer
+    }
+  }
+
+  /// Starts the keeper in a session of its own, so that neither a signal to
+  /// the agent's process group nor the agent's death takes it along.
+  private func startKeeper() throws {
+    guard let executable = Self.keeperExecutablePath() else { throw KeeperClientError.notFound }
+    var attributes: posix_spawnattr_t?
+    posix_spawnattr_init(&attributes)
+    defer { posix_spawnattr_destroy(&attributes) }
+    // A session of its own, and none of the agent's open files: an inherited
+    // lock or socket would outlive the agent inside the keeper.
+    posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+    var actions: posix_spawn_file_actions_t?
+    posix_spawn_file_actions_init(&actions)
+    defer { posix_spawn_file_actions_destroy(&actions) }
+    for descriptor in [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO] {
+      posix_spawn_file_actions_addopen(&actions, descriptor, "/dev/null", O_RDWR, 0)
+    }
+
+    let arguments: [UnsafeMutablePointer<CChar>?] = [strdup(executable), nil]
+    defer { arguments.forEach { free($0) } }
+    let environment: [UnsafeMutablePointer<CChar>?] =
+      ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+    defer { environment.forEach { free($0) } }
+
+    var pid: pid_t = 0
+    guard posix_spawn(&pid, executable, &actions, &attributes, arguments, environment) == 0 else {
+      throw KeeperClientError.notStarted
+    }
+    Log.info("started the keeper as process \(pid)")
+  }
+
+  /// The keeper executable: it sits beside the tool's own executable, in the
+  /// app bundle as well as in a build folder.
+  static func keeperExecutablePath() -> String? {
+    let own = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath()
+    let sibling = own.deletingLastPathComponent().appendingPathComponent("multi-scale-keeper").path
+    return FileManager.default.isExecutableFile(atPath: sibling) ? sibling : nil
+  }
+}

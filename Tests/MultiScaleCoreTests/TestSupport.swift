@@ -95,6 +95,8 @@ final class FakeDisplays: DisplayPort {
   var displays: [RealDisplay] = [testDisplay]
   /// Percentages for which a virtual display cannot be made.
   var failingPercents: Set<Int> = []
+  /// How many virtual displays a real display can carry (four free corners).
+  var capacity = 4
   var created: [LevelKey] = []
   var removed: [UInt32] = []
   var evacuated: [LevelKey] = []
@@ -117,6 +119,7 @@ final class FakeDisplays: DisplayPort {
   }
 
   func removeLevel(virtualDisplayID: UInt32) { removed.append(virtualDisplayID) }
+  func levelCapacity(on display: RealDisplay) -> Int { capacity }
   func evacuateForeignWindows(from level: LevelRecord) { evacuated.append(level.key) }
 }
 

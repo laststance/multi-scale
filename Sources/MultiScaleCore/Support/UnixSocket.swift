@@ -37,6 +37,7 @@ public enum UnixSocket {
     unlink(path)
     let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
     guard descriptor >= 0 else { throw SocketError.system("socket", errno) }
+    _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
     let size = socklen_t(MemoryLayout<sockaddr_un>.size)
     let bound = withUnsafePointer(to: &address) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, size) }
@@ -64,6 +65,7 @@ public enum UnixSocket {
     var address = try makeAddress(path)
     let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
     guard descriptor >= 0 else { throw SocketError.system("socket", errno) }
+    _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
     let size = socklen_t(MemoryLayout<sockaddr_un>.size)
     let connected = withUnsafePointer(to: &address) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(descriptor, $0, size) }
@@ -88,6 +90,7 @@ public enum UnixSocket {
   public static func accept(on listener: Int32, timeout: TimeInterval = 5) -> Int32? {
     let descriptor = Darwin.accept(listener, nil, nil)
     guard descriptor >= 0 else { return nil }
+    _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
     guard peerIsSameUser(descriptor) else {
       close(descriptor)
       return nil

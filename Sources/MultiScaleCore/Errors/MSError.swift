@@ -24,6 +24,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
   case noSuchApp = "MS2003"
   case notAZoomStep = "MS2004"
   case appDidNotAnswer = "MS2005"
+  case tooManyLevels = "MS2006"
   case virtualDisplayUnavailable = "MS3001"
   case captureFailed = "MS3002"
   case agentNotRunning = "MS4001"
@@ -42,6 +43,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
     case .noSuchApp: return "No running app matches the name"
     case .notAZoomStep: return "Not a zoom step"
     case .appDidNotAnswer: return "The app did not answer within the time limit"
+    case .tooManyLevels: return "Too many different zoom percentages at once"
     case .virtualDisplayUnavailable: return "A virtual display could not be created on this macOS"
     case .captureFailed: return "The capture stream failed"
     case .agentNotRunning: return "The agent is not running"
@@ -74,6 +76,8 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
       return "use one of \(ZoomSteps.listed), or `in`, `out` or `reset`"
     case .appDidNotAnswer:
       return "wait until the app responds, then zoom again"
+    case .tooManyLevels:
+      return "reset another zoomed app, or use a percentage that is already in use"
     case .virtualDisplayUnavailable:
       return
         "run `multi-scale doctor --json` and open an issue with its output at \(MultiScaleVersion.repositoryURL)/issues/new"
@@ -110,7 +114,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
     switch self {
     case .noSuchApp, .notAZoomStep: return 2
     case .buildToolTooOld, .accessibilityNotGranted, .screenRecordingNotGranted, .grantRefusedForThisBuild,
-      .virtualDisplayUnavailable, .captureFailed:
+      .virtualDisplayUnavailable, .captureFailed, .tooManyLevels:
       return 3
     case .agentNotRunning: return 4
     case .appWillNotShrink, .windowInFullScreen, .appDidNotAnswer: return 5

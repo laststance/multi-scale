@@ -18,7 +18,7 @@ public enum AtomicFile {
       at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
 
-    let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+    let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     do {
       try data.withUnsafeBytes { buffer in
@@ -62,7 +62,10 @@ public final class FileLock {
     try? FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
-    let descriptor = open(url.path, O_RDWR | O_CREAT, 0o600)
+    // Close-on-exec matters: a lock is shared with every process that inherits
+    // its descriptor, so a child (the keeper) would keep the agent's lock held
+    // after the agent died, and restore-only mode could never take it.
+    let descriptor = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { return nil }
     guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
       close(descriptor)

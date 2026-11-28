@@ -54,6 +54,9 @@ public final class ZoomEngine {
   private var pendingRezoom: [Int32: (app: AppIdentity, since: Date)] = [:]
   /// Set while displays change or the session is paused. No zoom is applied.
   private var paused = false
+  /// Sizes below which a window refused to shrink, per axis (zero: unknown).
+  /// Hints only: they save a second display creation, never decide a fit.
+  private var sizeHints: [WindowID: CGSize] = [:]
   /// The windows moved so far in the step in progress. A failed step moves
   /// only these back, so "no window was moved" stays literally true.
   private var touched: Set<WindowID> = []
@@ -334,6 +337,11 @@ public final class ZoomEngine {
       return Member(info: window, onScreen: place.onScreen, display: place.display, pre: place.pre)
     }
 
+    // A real display carries one level per free corner, and one corner stays
+    // spare for the moment a step needs two displays. A further percentage is
+    // refused before anything moves.
+    if let failure = capacityFailure(for: members, app: app, percent: requested) { return .failure(failure) }
+
     // 5. Journal first: the real frame of each new window, and every window's
     // placement before this step.
     let created: Set<WindowID>
@@ -360,6 +368,12 @@ public final class ZoomEngine {
     var actual: [WindowID: CGRect] = [:]
     var attempt = 0
     touched = []
+    // A window that refused to shrink before will refuse again: start at the
+    // percentage that fits it. This is a hint only; the frames read back below decide.
+    if let hinted = hintedFit(members, percent: requested), hinted > previous, hinted >= ZoomSteps.all[1] {
+      percent = hinted
+      attempt = 1
+    }
     placing: while true {
       attempt += 1
       switch place(&members, app: app, percent: percent) {
@@ -372,6 +386,14 @@ public final class ZoomEngine {
         // The fitted percentage is worth a second pass only when it is a gain,
         // and never below the first step: a 103% zoom is blur without benefit.
         if attempt == 1 && fitted > previous && fitted >= ZoomSteps.all[1] {
+          // Back to where they were first, so that the display of the failed
+          // attempt can go before the fitted one is made: one step never needs
+          // more than two displays.
+          if moveBack(members, app: app) > 0 {
+            let failure = MSFailure(.unexpected, what: Strings.Failures.unexpected("windows could not be moved back after a refused size"))
+            return .failure(finishFailedStep(members, app: app, failure: failure))
+          }
+          removeEmptyLevels()
           percent = fitted
           continue placing
         }
@@ -488,6 +510,8 @@ public final class ZoomEngine {
         levels[key] = record
         journal.levels.append(record)
         records[display.id] = record
+      } catch DisplayPortError.noFreeCorner {
+        return .failed(tooManyLevels(app, percent: percent, display: display))
       } catch {
         return .failed(MSFailure(.virtualDisplayUnavailable, what: Strings.Failures.displayUnavailable(app, percent: percent, detail: describe(error))))
       }
@@ -502,8 +526,14 @@ public final class ZoomEngine {
       guard let record = records[member.display.id] else { continue }
       let target = record.geometry.toVirtual(member.onScreen)
       do {
-        actual[member.info.id] = try ports.windows.setFrame(target, window: member.info.id, pid: app.pid)
+        let taken = try ports.windows.setFrame(target, window: member.info.id, pid: app.pid)
+        actual[member.info.id] = taken
         touched.insert(member.info.id)
+        // The window stopped shrinking here: remember that size as a hint.
+        if taken.width > target.width + 0.5 || taken.height > target.height + 0.5 {
+          sizeHints[member.info.id] = CGSize(
+            width: taken.width > target.width + 0.5 ? taken.width : 0, height: taken.height > target.height + 0.5 ? taken.height : 0)
+        }
       } catch WindowPortError.windowGone {
         gone.insert(member.info.id)
       } catch {
@@ -568,28 +598,37 @@ public final class ZoomEngine {
   /// - Returns: The number of windows that could not be returned. Their
   ///   entries stay in the journal as unresolved (decision R22).
   private func rollback(_ members: [Member], app: AppIdentity) -> Int {
-    var stuck = 0
+    let stuck = moveBack(members, app: app)
     for member in members {
-      guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
-      guard touched.contains(member.info.id) else {
-        // This window never moved in the step: only forget the step.
-        if member.pre.percent == ZoomSteps.base {
-          journal.entries.remove(at: index)
-        } else {
-          journal.entries[index].preStep = nil
-        }
-        continue
+      guard let index = entryIndex(pid: app.pid, window: member.info.id), journal.entries[index].state != .unresolved else { continue }
+      if member.pre.percent == ZoomSteps.base {
+        // The window was never zoomed: nothing to remember about it.
+        journal.entries.remove(at: index)
+      } else {
+        journal.entries[index].preStep = nil
       }
+    }
+    covered = []
+    heldReveals[app.pid] = nil
+    ports.presentation.uncover()
+    removeEmptyLevels()
+    saveJournal()
+    publish()
+    return stuck
+  }
+
+  /// Moves every window that was touched in this step back to its placement
+  /// before the step, and reads each back.
+  ///
+  /// - Returns: The number of windows that did not arrive. Their entries are
+  ///   marked unresolved.
+  private func moveBack(_ members: [Member], app: AppIdentity) -> Int {
+    var stuck = 0
+    for member in members where touched.contains(member.info.id) {
+      guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
       do {
         let actual = try ports.windows.setFrame(member.pre.frame, window: member.info.id, pid: app.pid)
-        if RestorePlanner.framesMatch(actual, member.pre.frame) {
-          if member.pre.percent == ZoomSteps.base {
-            // The window was never zoomed: nothing to remember about it.
-            journal.entries.remove(at: index)
-          } else {
-            journal.entries[index].preStep = nil
-          }
-        } else {
+        if !RestorePlanner.framesMatch(actual, member.pre.frame) {
           stuck += 1
           journal.entries[index].state = .unresolved
           journal.entries[index].stateSince = ports.clock.now
@@ -602,12 +641,7 @@ public final class ZoomEngine {
         journal.entries[index].stateSince = ports.clock.now
       }
     }
-    covered = []
-    heldReveals[app.pid] = nil
-    ports.presentation.uncover()
-    removeEmptyLevels()
-    saveJournal()
-    publish()
+    if stuck == 0 { touched = [] }
     return stuck
   }
 
@@ -998,6 +1032,58 @@ public final class ZoomEngine {
   }
 
   // MARK: Helpers
+
+  /// The levels of a display that stay in use when this app leaves them.
+  private func levelsKept(on display: RealDisplay, without app: AppIdentity, moving windows: Set<WindowID>) -> [Int] {
+    levels.keys.filter { $0.realDisplayID == display.id }.map(\.percent).filter { percent in
+      journal.entries.contains {
+        $0.state != .record && $0.realDisplayID == display.id && $0.percent == percent
+          && !($0.pid == app.pid && windows.contains($0.windowNumber))
+      }
+    }
+  }
+
+  /// Refuses a step that would need more levels than a display has room for.
+  ///
+  /// - Returns: MS2006, or `nil` when there is room.
+  private func capacityFailure(for members: [Member], app: AppIdentity, percent: Int) -> MSFailure? {
+    let moving = Set(members.map(\.info.id))
+    var seen: Set<UInt32> = []
+    for display in members.map(\.display) where seen.insert(display.id).inserted {
+      // A level that already exists costs nothing more.
+      if levels[LevelKey(realDisplayID: display.id, percent: percent)] != nil { continue }
+      let kept = levelsKept(on: display, without: app, moving: moving)
+      let room = max(1, ports.displays.levelCapacity(on: display) - 1)
+      if kept.count + 1 > room { return tooManyLevels(app, percent: percent, display: display, kept: kept, room: room) }
+    }
+    return nil
+  }
+
+  private func tooManyLevels(_ app: AppIdentity, percent: Int, display: RealDisplay, kept: [Int]? = nil, room: Int? = nil) -> MSFailure {
+    let inUse = kept ?? levels.keys.filter { $0.realDisplayID == display.id }.map(\.percent)
+    let space = room ?? max(1, ports.displays.levelCapacity(on: display) - 1)
+    return MSFailure(
+      .tooManyLevels, what: Strings.Failures.tooManyLevels(app, percent: percent, inUse: inUse, room: space),
+      fix: inUse.max().map { Strings.Failures.useLevelInUse(app.bundleID, percent: $0) })
+  }
+
+  /// The percentage the remembered minimum sizes allow, when they rule out
+  /// the requested one.
+  private func hintedFit(_ members: [Member], percent: Int) -> Int? {
+    var fitted = percent
+    for member in members {
+      guard let hint = sizeHints[member.info.id] else { continue }
+      let virtual = LevelGeometry.virtualUsableSize(forRealUsable: member.display.usable.size, percent: percent)
+      let wide = hint.width > virtual.width
+      let tall = hint.height > virtual.height
+      guard wide || tall else { continue }
+      fitted = min(
+        fitted,
+        FitPlanner.largestPercent(
+          minimumSize: hint, bindsWidth: wide, bindsHeight: tall, realUsable: member.display.usable.size, atMost: percent))
+    }
+    return fitted < percent ? fitted : nil
+  }
 
   /// Where a window is on screen, on which real display, and its placement.
   private func locate(_ window: WindowInfo, displays: [RealDisplay]) -> (onScreen: CGRect, display: RealDisplay, pre: Placement) {

@@ -1,0 +1,166 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import MultiScaleCore
+
+/// Watches the system and tells the engine what happened: apps that come and
+/// go, windows that open, desktops, displays, sleep and the session.
+///
+/// It only translates. What to do about an event is the engine's decision.
+final class SystemObserver {
+  private let runtime: AgentRuntime
+  private var tick: Timer?
+  /// Accessibility observers of the zoomed apps, by process.
+  private var windowObservers: [Int32: AXObserver] = [:]
+  /// The real displays as last seen, to tell a real change from the tool's own.
+  private var displaySignature = ""
+  private var settle: DispatchWorkItem?
+  private var paused = false
+
+  /// How long the displays must be quiet before zoom is applied again (decision R11).
+  static let settleTime: TimeInterval = 0.5
+
+  init(runtime: AgentRuntime) {
+    self.runtime = runtime
+  }
+
+  /// Starts watching. Called once, on the main thread.
+  func start() {
+    let workspace = NSWorkspace.shared.notificationCenter
+    workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+      guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+      self?.runtime.send(.appActivated(pid: app.processIdentifier))
+    }
+    workspace.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
+      guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+        let identity = WorkspaceApps.identity(app)
+      else { return }
+      self?.runtime.send(.appLaunched(identity))
+    }
+    workspace.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+      guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+      self?.runtime.send(.appTerminated(pid: app.processIdentifier))
+    }
+    workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+      self?.runtime.send(.desktopChanged)
+    }
+
+    // Sleep, another user's session, logout: windows go back first (decision R12).
+    for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willPowerOffNotification] {
+      workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.pause() }
+    }
+    for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+      workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.resumeAfterSettling() }
+    }
+    let distributed = DistributedNotificationCenter.default()
+    distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+      self?.pause()
+    }
+    distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
+      self?.resumeAfterSettling()
+    }
+
+    // Displays: any reconfiguration is looked at, but only a change of the
+    // real displays counts. The tool's own virtual displays come and go all the time.
+    displaySignature = Self.signatureOfRealDisplays()
+    NotificationCenter.default.addObserver(
+      forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.displaysMayHaveChanged() }
+  }
+
+  /// Follows the zoom state: the periodic check runs only while something is
+  /// zoomed, and each zoomed app's windows are observed.
+  ///
+  /// - Parameter snapshot: The new state. Called on the engine queue.
+  func update(_ snapshot: ZoomSnapshot) {
+    let pids = Set(snapshot.apps.map(\.app.pid))
+    let needsTick = !snapshot.apps.isEmpty || snapshot.hasUnresolvedWindows
+    // Creating an observer talks to the app, so it happens here, off the main thread.
+    let known = Set(windowObservers.keys)
+    for pid in pids.subtracting(known) { observeWindows(of: pid) }
+    for pid in known.subtracting(pids) { stopObservingWindows(of: pid) }
+    DispatchQueue.main.async { [weak self] in self?.setTick(needsTick) }
+  }
+
+  // MARK: Displays and session
+
+  private func pause() {
+    settle?.cancel()
+    paused = true
+    runtime.send(.sessionWillPause)
+  }
+
+  private func resumeAfterSettling() {
+    guard paused else { return }
+    settle?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.paused = false
+      self.displaySignature = Self.signatureOfRealDisplays()
+      self.runtime.send(.sessionResumed)
+    }
+    settle = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleTime, execute: work)
+  }
+
+  private func displaysMayHaveChanged() {
+    let signature = Self.signatureOfRealDisplays()
+    // The tool's own display appeared or went away: the real ones are as before.
+    guard signature != displaySignature else { return }
+    displaySignature = signature
+    guard !paused else { return }
+    runtime.send(.displaysChanging)
+    // "Settled" means no further real change for half a second.
+    settle?.cancel()
+    let work = DispatchWorkItem { [weak self] in self?.runtime.send(.displaysSettled) }
+    settle = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleTime, execute: work)
+  }
+
+  /// A description of the real displays that changes whenever one of them is
+  /// added, removed, moved, resized, or gets a different usable area.
+  private static func signatureOfRealDisplays() -> String {
+    NSScreen.screens.compactMap { screen -> String? in
+      guard let id = DisplayAdapter.displayID(of: screen), DisplayAdapter.isReal(id) else { return nil }
+      return "\(id):\(screen.frame):\(screen.visibleFrame)"
+    }.sorted().joined(separator: "|")
+  }
+
+  // MARK: Periodic check
+
+  private func setTick(_ needed: Bool) {
+    if needed, tick == nil {
+      // Every two seconds while a level exists (decision R9).
+      tick = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.runtime.send(.tick) }
+    } else if !needed {
+      tick?.invalidate()
+      tick = nil
+    }
+  }
+
+  // MARK: Windows of zoomed apps
+
+  private func observeWindows(of pid: Int32) {
+    var observer: AXObserver?
+    let callback: AXObserverCallback = { _, element, _, context in
+      guard let context else { return }
+      var pid: pid_t = 0
+      AXUIElementGetPid(element, &pid)
+      Unmanaged<SystemObserver>.fromOpaque(context).takeUnretainedValue().runtime.send(.windowsChanged(pid: pid))
+    }
+    guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
+    let context = Unmanaged.passUnretained(self).toOpaque()
+    for notification in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification] {
+      AXObserverAddNotification(observer, app, notification as CFString, context)
+    }
+    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+    windowObservers[pid] = observer
+  }
+
+  private func stopObservingWindows(of pid: Int32) {
+    guard let observer = windowObservers.removeValue(forKey: pid) else { return }
+    CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+  }
+}

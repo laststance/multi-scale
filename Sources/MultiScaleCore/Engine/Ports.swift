@@ -58,6 +58,8 @@ public protocol WindowPort: AnyObject {
 public enum DisplayPortError: Error, Equatable {
   /// The private API is missing or refused, or the keeper could not be reached.
   case unavailable(String)
+  /// Every corner a virtual display could hang from is taken.
+  case noFreeCorner
 }
 
 /// Real displays, and the virtual display of each level.
@@ -76,6 +78,12 @@ public protocol DisplayPort: AnyObject {
   /// Removes a level's display. The engine calls this only after every
   /// window has left the display.
   func removeLevel(virtualDisplayID: UInt32)
+
+  /// How many virtual displays a real display can carry at once: one per
+  /// corner that is free and has no hot-corner action. One of them is always
+  /// kept spare, because moving an app from one level to another needs both
+  /// displays for a moment.
+  func levelCapacity(on display: RealDisplay) -> Int
 
   /// Moves windows of other apps that still sit on a level's display to the
   /// matching place on the real display. Best effort; called before removal.
