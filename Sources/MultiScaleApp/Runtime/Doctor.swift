@@ -50,7 +50,9 @@ enum Doctor {
       checks.append(
         DoctorCheck(
           name: "Agent", ok: false, detail: "not running, so its permissions cannot be checked from here",
-          fix: MSCode.agentNotRunning.defaultFix, code: MSCode.agentNotRunning.rawValue))
+          // A build in a checkout is not an app that `open -a` could find.
+          fix: AppLocation.bundlePath == nil ? Strings.Failures.startDevelopmentAgent : MSCode.agentNotRunning.defaultFix,
+          code: MSCode.agentNotRunning.rawValue))
     }
 
     let privateClasses = ["CGVirtualDisplay", "CGVirtualDisplayDescriptor", "CGVirtualDisplaySettings", "CGVirtualDisplayMode"]

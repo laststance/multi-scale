@@ -404,6 +404,20 @@ struct ErrorContractTests {
       ])
   }
 
+  @Test("A failure as JSON carries the link to its code's entry, as the terminal does")
+  func anEncodedFailureCarriesItsLink() throws {
+    // Arrange
+    let failure = MSFailure(.agentNotRunning, what: "the multi-scale agent is not running")
+
+    // Act
+    let encoded = String(decoding: try JSONEncoder().encode(failure), as: UTF8.self)
+    let decoded = try JSONDecoder().decode(MSFailure.self, from: Data(encoded.utf8))
+
+    // Assert
+    #expect(encoded.contains("\"docs\":\"https:\\/\\/github.com\\/laststance\\/multi-scale\\/blob\\/main\\/docs\\/errors.md#ms4001\""))
+    #expect(decoded == failure)
+  }
+
   @Test("A failure that travels to the command line carries no window title")
   func anEncodedFailureCarriesNoWindowTitle() throws {
     // Arrange

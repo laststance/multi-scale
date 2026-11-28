@@ -160,7 +160,33 @@ public struct MSFailure: Error, Equatable, Codable, Sendable {
   public var restore: RestoreReport?
 
   private enum CodingKeys: String, CodingKey {
-    case code, what, leftChanged, fix, context, logPath
+    case code, what, leftChanged, fix, context, logPath, docs
+  }
+
+  /// Decodes a failure. The link to the code's entry is not read: it
+  /// follows from the code.
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    code = try values.decode(MSCode.self, forKey: .code)
+    what = try values.decode(String.self, forKey: .what)
+    leftChanged = try values.decode(String.self, forKey: .leftChanged)
+    fix = try values.decode(String.self, forKey: .fix)
+    context = try values.decodeIfPresent(String.self, forKey: .context)
+    logPath = try values.decodeIfPresent(String.self, forKey: .logPath)
+    restore = nil
+  }
+
+  /// Encodes a failure with the same fields the terminal shows, the link to
+  /// the code's entry included: `--json` is for scripts and must not say less.
+  public func encode(to encoder: Encoder) throws {
+    var values = encoder.container(keyedBy: CodingKeys.self)
+    try values.encode(code, forKey: .code)
+    try values.encode(what, forKey: .what)
+    try values.encode(leftChanged, forKey: .leftChanged)
+    try values.encode(fix, forKey: .fix)
+    try values.encodeIfPresent(context, forKey: .context)
+    try values.encodeIfPresent(logPath, forKey: .logPath)
+    try values.encode(code.docsURL, forKey: .docs)
   }
 
   /// Creates a failure.
