@@ -47,9 +47,13 @@ struct PermissionsContent: View {
           .foregroundStyle(.secondary)
       }
       VStack(spacing: 0) {
-        PermissionRow(permission: .accessibility, state: model.accessibility, actions: actions)
+        // One row at a time carries the screen's next step: Accessibility
+        // first, then Screen Recording.
+        PermissionRow(permission: .accessibility, state: model.accessibility, isNext: !model.accessibility.isGranted, actions: actions)
         Hairline(options: options)
-        PermissionRow(permission: .screenRecording, state: model.screenRecording, actions: actions)
+        PermissionRow(
+          permission: .screenRecording, state: model.screenRecording,
+          isNext: model.accessibility.isGranted && model.screenRecording != .granted, actions: actions)
       }
       .background(
         RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).fill(Color(nsColor: .quaternarySystemFill))
@@ -83,6 +87,9 @@ struct PermissionsContent: View {
 struct PermissionRow: View {
   let permission: Permission
   let state: PermissionState
+  /// Whether this row's button is the one next step of the window. It is
+  /// then the prominent button, and Return presses it.
+  var isNext = false
   let actions: SetupActions
 
   var body: some View {
@@ -120,8 +127,9 @@ struct PermissionRow: View {
   @ViewBuilder private var trailing: some View {
     switch state {
     case .notGranted:
-      Button(Strings.Setup.openSystemSettings) { actions.openSystemSettings(permission) }
-        .accessibilityLabel(Strings.Setup.openSystemSettingsLabel(permission.name))
+      nextStep(
+        Button(Strings.Setup.openSystemSettings) { actions.openSystemSettings(permission) }
+          .accessibilityLabel(Strings.Setup.openSystemSettingsLabel(permission.name)))
     case .stillWaiting:
       // The reset path under the row says why; a bare spinner leaves the
       // reason its full width so both rows still fit the fixed window.
@@ -140,8 +148,17 @@ struct PermissionRow: View {
         .font(.system(size: Tokens.TypeSize.body))
         .foregroundStyle(Color.green)
     case .restartNeeded:
-      Button(Strings.Setup.restart, action: actions.restart)
-        .keyboardShortcut(.defaultAction)
+      nextStep(Button(Strings.Setup.restart, action: actions.restart))
+    }
+  }
+
+  /// Makes a button the window's one prominent, default button when this row
+  /// carries the next step; otherwise it stays an ordinary button.
+  @ViewBuilder private func nextStep(_ button: some View) -> some View {
+    if isNext {
+      button.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+    } else {
+      button
     }
   }
 

@@ -66,7 +66,9 @@ enum Gallery {
   /// appearances, mid-grey for the dark ones). Translucent surfaces such as
   /// the HUD then stay legible, and their hairline shows where they end.
   /// Popovers and windows get an opaque window background in place of the
-  /// system chrome they have on screen.
+  /// system chrome they have on screen. The window is never key, so switches
+  /// and the default button draw as in a window in the background: grey
+  /// switches, and no filled default button.
   private static func render(_ shot: GalleryShot, in appearance: GalleryAppearance) -> Data? {
     let surface = shot.make()
     let framed = AnyView(
