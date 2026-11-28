@@ -36,7 +36,7 @@ The owner agreed to all six. Premise 6 was then revised after the cross-model re
 3. When zoomed in, rendering as sharp as the display's own "Larger Text" modes (slightly soft) is acceptable.
 4. Granting Accessibility and Screen Recording is acceptable, including the capture indicator in the menu bar while a window is zoomed and periodic re-authorization prompts.
 5. Depending on Apple private API (virtual displays) is acceptable. It can break on macOS updates. Distribution is a Homebrew cask plus GitHub Releases.
-6. **(Revised, agent-decided.)** Cmd +/− is taken over by default in apps whose menus have no Cmd-plus or Cmd-minus item. Three safeguards are added: a second shortcut that always works in every app (Ctrl-Cmd +/−/0), a per-app switch in both directions, and a HUD on every takeover that offers "give Cmd-plus back to this app". Reason for keeping the default: the owner's request was Cmd +/− "like Electron", so the shortcut working on first press is the core of the experience.
+6. **(Revised, agent-decided.)** Cmd +/− is taken over by default in apps whose menus have no Cmd-plus or Cmd-minus item. Three safeguards are added: a second shortcut that always works in every app (Ctrl-Cmd +/−/0), a per-app switch in both directions, and a HUD, the first time the tool takes Cmd-plus in an app, that offers "Give it back", with the same switch always in the popover. Reason for keeping the default: the owner's request was Cmd +/− "like Electron", so the shortcut working on first press is the core of the experience.
 
 ## Cross-Model Perspective
 
@@ -101,11 +101,11 @@ The test runs on pointer movement and on every mouse-down, in both directions. O
 
 1. **ZoomController.** Zoom state per app (bundle id to zoom step), the steps 100, 110, 125, 150 and 175, persistence, and the rule for when zoom is unavailable (a window in native full screen).
 2. **VirtualDisplayHost.** Creates and destroys the virtual display for a level with the integer sizes above. It asks for a placement that touches the real display only at a corner. The pointer is kept out by a fence, not by the placement: whenever the pointer is on a virtual display outside a bridge session, the event tap moves it back to the real display. The private API sits behind one protocol.
-3. **WindowMover.** Saves each window's frame, moves and resizes it onto the virtual display with the Accessibility API, and restores it. After every resize it reads the actual size back. If the app refused to get that small, the zoom step is not applied and the HUD says so. This is how the tool honors each app's minimum size.
+3. **WindowMover.** Saves each window's frame, moves and resizes it onto the virtual display with the Accessibility API, and restores it. After every resize it reads the actual size back. If the app refused to get that small, the fit rule under Interface Design applies: the picture grows if it still fits the screen, and the app's zoom stops at the largest value that fits. This is how the tool honors each app's minimum size.
 4. **Presenter.** A ScreenCaptureKit stream of the virtual display, excluding wallpaper and desktop windows, drawn into a borderless, non-activating overlay on the real display that follows the stacking and desktop rules above.
 5. **PointerBridge.** An event tap. When the entry test under Stacking passes, the tool moves the real pointer to the matching point on the virtual display and draws the cursor in the overlay using the current system cursor image. Pointer movement is scaled by 1/z so the cursor's speed on screen does not change. The pointer returns to the real display when it leaves the zoomed windows, when it presses against an edge of the virtual display, or when the entry test finds a real window on top at the cursor's on-screen position. The bridge does not release while a mouse button is down.
 6. **ShortcutRouter.** Implements premise 6. Keys are matched by the character the keyboard produces under the current input source, so the rule holds on US and JIS layouts: zoom in is Command with "+" or "=" (Shift allowed), zoom out is Command with "-", reset is Command with "0". The always-available set adds Control to each. An app owns the zoom keys when its menus have an item for Command with "+", "=" or "-"; the tool then leaves all three keys to that app. Cmd-0 is taken only when the tool is taking Cmd +/− in that app, the app has no Cmd-0 menu item, and the app is currently zoomed. The per-app override and the HUD action cover the three keys together. A taken key is swallowed.
-7. **Interface.** A HUD with the app icon, name, percentage and steps; a menu bar popover that lists zoomed apps with a stepper and reset; a first-run permission card; settings. Approved mockup (agent-selected, variant A): `docs/designs/assets/per-app-zoom-mockup-a.jpg` in the repository. The comparison board with all three variants is `~/.gstack/projects/multi-scale/designs/mockup-20261128/design-board.html`. Two changes from the mockup: the HUD is smaller and transient, and it carries the "give Cmd-plus back" action. The first-run flow (the permission card becomes a demo window) and the command-line interface are specified under Developer Experience.
+7. **Interface.** Specified under Interface Design: the zoom transition, the HUD, the menu bar popover, the setup window and its demo, Settings, the cursor, and notices. The mockups, selected by the agent and pending the owner's confirmation, are listed under Approved Mockups. The command-line interface is specified under Developer Experience.
 8. **Recovery.** A journal of original frames, written before any window moves. Each entry names a window by its process ID and window number, with its title and both frames as fallbacks, so a different process can find the window again. Windows are restored on quit, on a termination signal, and on a panic shortcut.
    - **Real display changes.** When a real display is added or removed, or changes mode or arrangement, the tool resets every level on every display, waits for the configuration to settle, and then applies each app's remembered zoom again. Changes caused by the tool's own virtual displays are recognized by display ID and ignored. A real change that arrives during a zoom operation is handled after that operation finishes.
    - **Guardian.** A small child process that needs no permissions of its own. If the tool dies without restoring (a crash or a kill), the guardian starts the tool again in a restore-only mode, through Launch Services when the tool is an app bundle, so the new instance is authorized as the tool itself. That instance restores every window from the journal and exits. The target is two seconds from the kill to restored windows, checked by gate G5. If the guardian is gone too, the next launch restores from the journal.
@@ -126,6 +126,8 @@ Each gate has a pass condition. A failed gate changes the plan; it is not worked
 
 G0 to G3 and G5 can run unattended because the terminal used for development already holds both permissions. G4 needs the owner.
 
+Results so far are in `spikes/results/README.md`: G0 on the example app (110% and 125% accepted, a 732-point minimum height caps a maximized window at 148%), G1 and G2 passed, and a first end-to-end run of the bridge delivered 30 of 30 clicks with about 11 ms of added latency.
+
 ## Open Questions
 
 1. **Pointer speed.** Scaling movement inside the event tap needs a pointer warp per event. Does that stay smooth at 120 Hz, or is a different mechanism needed? Decided by a spike.
@@ -139,7 +141,7 @@ G0 to G3 and G5 can run unattended because the terminal used for development alr
 
 For the first version, in the example app on the test machine:
 
-- Cmd-plus steps through 110, 125 and 150 percent. The window's on-screen frame stays within 2 points of the original. The content re-lays out. Reset (Cmd-0 where the tool takes it, Ctrl-Cmd-0 always) restores the original frame exactly.
+- Cmd-plus steps through 110 and 125 percent, then the largest zoom the window allows (148% for the maximized example app). The window's on-screen frame stays within 2 points of the original whenever the app can shrink enough. The content re-lays out. Reset (Cmd-0 where the tool takes it, Ctrl-Cmd-0 always) restores the original frame exactly.
 - The interaction script passes ten times in a row: search, scroll, select a row, drag-select text, open a context menu, switch to another app and back, reset.
 - With a real window overlapping the zoomed one, each click reaches the window that is visibly on top.
 - Typing works in a zoomed text field, including Japanese input with the candidate window visible in the right place.
@@ -179,6 +181,248 @@ Tomorrow morning, zoom the example app to 125% and use it for ten minutes. Write
 - Before asking for a tool you had already tried the system's own answer. Text Size was set to XL on your Mac, and you came here because it reached only Apple's apps.
 - Offered a live miniature and scale that follows context, you picked "どのウィンドウにも倍率ノブ". You kept the scope on the one thing that annoys you.
 - When you went to bed you wrote "完成させてください" and laid out the whole pipeline, from three plan reviews to the final review pass. You asked for a finished thing, not a prototype.
+
+## Interface Design
+
+Added by /plan-design-review on 2026-11-28. Every decision here was taken by the agent from the recommended option, on the owner's instruction, and is pending the owner's confirmation. Two outside voices reviewed the plan first (Codex and an independent subagent); their findings are folded in and listed at the end of this section.
+
+Three rules hold for every surface:
+
+- **The window is the interface.** The best result is that the user sees their app, larger, and nothing of ours.
+- **Native first.** System fonts, materials, colours and controls. The tool must read as part of macOS.
+- **Never leave the user wondering** where a window went or what a key did.
+
+### Surfaces
+
+```
+keypress ───────▶ ZOOM TRANSITION (the app's window, in place) ──▶ HUD (1.2 s)
+                                             └─ cannot zoom ──▶ HUD, one line
+menu bar glyph ─▶ POPOVER ──▶ SETTINGS window
+                      └────▶ Restore all windows
+first launch ───▶ SETUP window: two permissions ──▶ restart ──▶ DEMO ("Press ⌘ +")
+unclean exit ───▶ windows restored ──▶ NOTICE (4 s)
+```
+
+### 1. The zoom transition
+
+This is the product's one visual promise, so it is specified frame by frame.
+
+1. Keypress. Within one frame the overlay shows a still of the window exactly where it is. The still comes from the live picture when the app is already zoomed, and from a capture of the window when it is not.
+2. Behind the still, the window moves to its new level and re-lays out. The user never sees it leave.
+3. The still scales from the current scale to the new one over 150 ms, ease-out, anchored at the window's top-left corner and clipped to the window's frame.
+4. The first live frame at the new size replaces the still within a single frame. If it is not ready when the animation ends, the scaled still stays. Nothing blank is ever shown.
+
+- **Budget:** 250 ms from keypress to live picture when the level already exists; up to 600 ms the first time a percentage is used, because its display must be created.
+- **Rapid presses:** keys pressed during a transition merge into the last value requested. The transition retargets; it does not queue, and an in-between picture is never shown.
+- **Cannot zoom:** the still nudges 4 points and settles back over 180 ms, and the HUD says why.
+- **Reset:** the same in reverse. The real window is in place under the still before the still is removed.
+- **Reduce Motion:** no scaling. The still crossfades to the live picture over 120 ms.
+- **Acceptance:** a 120 fps screen recording of zoom in, zoom out, reset, a refusal and five rapid presses, next to a stationary window of another app. No blank frame, no frame with the window somewhere else, and the other window never changes.
+
+### 2. The HUD
+
+One job: confirm the app and its scale. Nothing lives only here.
+
+```
+┌───────────────────────────────────────────┐
+│ [icon]  Homebrew                ● ● ◉ ● ●  │   230 × 56 pt
+│         125%                               │
+└───────────────────────────────────────────┘
+```
+
+- **Content:** app icon at 32 pt; app name, 13 pt regular, secondary colour; percentage, 28 pt semibold, rounded, monospaced digits; five 6 pt step dots, the current one in the accent colour.
+- **Position:** centred on the zoomed window, 24 pt below its top edge, kept inside the screen's usable area. Drawn on the real display at 1x, above the picture.
+- **Timing:** fades in over 120 ms, holds 1.2 s after the last keypress, fades out over 200 ms. A new keypress changes the number in place and restarts the hold. It ignores the pointer and never takes focus.
+- **Variants.** Each is one line of 11 pt text in place of the dots:
+  - First time the tool takes ⌘ + in an app, once per app: a second row "⌘ + now zooms Homebrew" with a button "Give it back". This variant holds 4 s and accepts a click on its button. The same switch is always in the popover.
+  - A fitted maximum: "148% · largest for this window".
+  - Pressed again at the maximum: "Homebrew is at its largest zoom for this window".
+  - Native full screen: "Leave full screen to zoom Homebrew".
+  - Not available (MS3001): "Zoom isn't available on this macOS version. Nothing was moved."
+  - Capture ended (MS3002): "Zoom stopped: screen capture ended. Your windows are back."
+  - Hint, once per app that zooms itself, when the user presses ⌘ + there and the tool stays out: "Safari zooms itself. ⌃ ⌘ + zooms the whole app." The key is not swallowed. The hint can be turned off in Settings.
+- **VoiceOver:** every HUD posts an announcement with the same words.
+
+### 3. Menu bar item and popover
+
+- **Glyph:** a template image from the SF Symbols text-size family (`textformat.size`; `plus.magnifyingglass` if that family is unavailable). Not a bare magnifier, because Spotlight sits beside it. Three states: idle; at least one app zoomed; needs attention (a permission is missing or a restore is pending), shown with a warning badge. The tooltip says the same in words.
+- **Popover,** 320 pt wide, top to bottom:
+
+```
+┌────────────────────────────────────────────┐
+│ [icon] Safari                   [− 100% +] │  the frontmost app:
+│        Safari keeps ⌘ +. ⌃ ⌘ + zooms it.   │  what the keys do right now
+│        Take ⌘ + here                       │
+├────────────────────────────────────────────┤
+│ Zoomed apps                                │
+│ [icon] Homebrew          [− 125% +] Reset  │
+│ [icon] Activity Monitor  [− 150% +] Reset  │
+├────────────────────────────────────────────┤
+│ Restore all windows                 ⌃⌥⌘0   │
+│ Settings…                            Quit  │
+└────────────────────────────────────────────┘
+```
+
+- **Hierarchy:** first the frontmost app, because the usual question is "what will ⌘ + do here"; second the zoomed apps; third recovery and exits. "Launch at login" is in Settings only.
+- **Frontmost row, second line:** "⌘ + zooms Homebrew." or "Safari keeps ⌘ +. ⌃ ⌘ + zooms it." or "Homebrew is in full screen. Leave full screen to zoom." Under it, a text button flips who owns the key: "Take ⌘ + here" or "Give ⌘ + back". Every hint shows the shortcut that really works in that app.
+- **Stepper:** three segments, 28 pt high. Minus is disabled at 100%. Plus is disabled at the app's largest zoom, with a tooltip that says why.
+- **Reset** is a text button, not a circular arrow, which reads as "refresh".
+- Apps with a remembered zoom that are not running are listed in Settings, not here.
+
+### 4. Setup window and demo
+
+- **Window:** titled "Set up multi-scale", 520 × 340 pt, not resizable, centred.
+- **Heading,** 22 pt bold: "Zoom one app with ⌘ +". Under it, 13 pt secondary: "Two permissions make it work."
+- **Row 1, Accessibility:** "Moves the window and passes your pointer to it."
+- **Row 2, Screen Recording:** "Shows the zoomed window. Frames stay in memory on this Mac and are never saved."
+- **Note,** 11 pt secondary: "While a window is zoomed, macOS shows its capture indicator in the menu bar."
+- **Footer:** "1 of 2 granted".
+- **Row states:**
+
+| State | What the row shows |
+|---|---|
+| Not granted | Button "Open System Settings", which opens the exact pane |
+| Waiting, after the click | A spinner and "Waiting for macOS…"; the tool checks every second |
+| Granted | A green check and "Granted" |
+| Screen Recording granted, restart needed | Primary button "Restart multi-scale"; the tool relaunches and reopens this window in the same place |
+| Still waiting after 20 s | A second line: "Already enabled in System Settings? Reset it for this build:" with the command to copy (MS1003) |
+
+- **Demo.** When both are granted, the content crossfades over 250 ms to:
+  - "Press ⌘ +" with keycaps, 34 pt bold.
+  - "This window is an app like any other. Press Command-plus and everything in it gets larger. Command-minus brings it back."
+  - A sample list of three rows: Installed, Upgrades, Services.
+  - After the first zoom, the instruction becomes "That's it." and two lines appear: "Works in any app. Apps with their own ⌘ + keep it. Use ⌃ ⌘ + there." and "Zoomed text is slightly soft, like the display's Larger Text setting." One button, "Done", closes the window and resets its zoom.
+  - If the zoom fails here, the window shows the error line with its code and "Run `multi-scale doctor`".
+  - The demo can be reopened from Settings.
+
+### 5. Settings
+
+One window, a grouped form.
+
+- **General:** Launch at login. Show the zoom HUD. Show a hint in apps that zoom themselves. A button, "Show the demo".
+- **Shortcuts,** read-only in the first version: Zoom in ⌘ + and ⌃ ⌘ +. Zoom out ⌘ − and ⌃ ⌘ −. Reset ⌘ 0 and ⌃ ⌘ 0. Restore all windows ⌃ ⌥ ⌘ 0. One line states the rule for when ⌘ belongs to the app.
+- **Apps:** a table of apps with a remembered zoom or a key override: icon, name, zoom, "⌘ + belongs to" (Automatic, multi-scale, The app), Remove. When empty: "No apps yet. Zoom an app and it appears here."
+- **About:** the version, "No telemetry", and links to the repository and to "Report a problem", which includes the `doctor` output.
+
+### 6. The picture and the cursor
+
+- The picture is drawn at the window's exact frame. Nothing of ours decorates it: no border, no badge.
+- There is exactly one cursor on screen at any time. Inside the bridge the tool draws the current system cursor image at its normal size, never scaled by the zoom, with its hot spot on the mapped point. It appears in the same frame the real pointer leaves the real display and goes in the same frame the pointer returns.
+- The drawn cursor should follow the system's pointer size and colour settings. Whether it can is not yet verified.
+- **Acceptance:** a 120 fps recording of selecting text, resizing from a window edge, and crossing into a neighbouring window. The insertion point lands under the I-beam's hot spot. Never two cursors, never none.
+
+### 7. Notices
+
+- **After an unclean exit:** a HUD-style notice at the top centre of the main display for 4 s: "multi-scale quit unexpectedly. Your windows are back." No notification permission is requested.
+- **Partial restore (MS5001):** stays until dismissed: "2 of 3 windows restored. Homebrew: 'Untitled' was not found." with a button "Try again".
+- **Screen Recording taken away or asked for again while zoomed:** windows are restored first. The popover then leads with "Screen Recording is off. Zoom is paused." and a button "Fix…", and the menu bar glyph shows its warning badge.
+
+### When a window cannot shrink enough
+
+Measured on the motivating app: its window refuses to be shorter than 732 points, so a maximized window on a 1117-point display fits 125% but misses 150% by 9 points. Refusing there would leave the owner's own example stuck at 125%.
+
+**Rule (agent-decided; the engineering review validates it):** a window shrinks as far as its app allows. If it cannot shrink all the way, its picture grows instead, as long as it still fits the screen. An app's zoom stops at the largest value at which every one of its windows still fits, and the HUD shows that true percentage, for example 148%. A step is still applied to an app as one unit.
+
+So Cmd-plus always gives the next larger size until the real limit, a small fixed-size panel simply appears larger, and MS2001 is raised only when the app is already at its largest zoom.
+
+### State coverage
+
+What the user sees, per surface.
+
+| Surface | Loading | Empty | Error | Success | Partial |
+|---|---|---|---|---|---|
+| Zoom transition | The still holds; never blank | n/a | The still nudges and settles; HUD says why | The live picture replaces the still | n/a: a step is all or nothing per app |
+| HUD | n/a | n/a | One line: largest zoom, full screen, not available, capture ended | App, percentage, step dots | "148% · largest for this window" |
+| Popover | n/a | "Nothing is zoomed" and "Click an app and press ⌘ +" (or ⌃ ⌘ + when the frontmost app keeps the key) | Leads with "Screen Recording is off. Zoom is paused." and "Fix…" | Frontmost app, then zoomed apps | Plus disabled at an app's largest zoom, with the reason |
+| Setup rows | Spinner, "Waiting for macOS…" | Both rows "Open System Settings" | After 20 s: the reset path (MS1003) | Green check, "Granted" | One granted; or "Restart multi-scale" |
+| Demo | n/a | n/a | Error line with its code and the `doctor` hint | "That's it." and the two rule lines | n/a |
+| Settings, Apps | n/a | "No apps yet. Zoom an app and it appears here." | n/a | The table | n/a |
+| Notices | n/a | n/a | Partial restore, stays until dismissed | "Your windows are back.", 4 s | "2 of 3 windows restored" |
+
+### Journey
+
+| Step | The user does | The user feels | What the plan gives them |
+|---|---|---|---|
+| 1 | Sees the clip at the top of the README | Curious, a little doubtful | A real recording, and limits stated plainly |
+| 2 | Runs the install command | Impatient | One command with expected output |
+| 3 | Meets the setup window | Wary at Screen Recording | The benefit first, the reason beside each permission, "never saved" |
+| 4 | Has to restart the tool | Mildly annoyed | One button; the window comes back where it was |
+| 5 | Presses ⌘ + in the demo | The moment: "oh" | The 150 ms swell and the HUD |
+| 6 | Tries it in Terminal or Safari | Confused if nothing answers | A one-time hint HUD, and the popover's first row |
+| 7 | Uses it daily | Nothing; it disappears | Remembered zoom, a quiet HUD, no surprises |
+| 8 | The tool crashes | Fear for the window | Windows return in seconds, and a notice says so |
+
+Five seconds: the swell. Five minutes: the keys just work, and the popover answers "why not here". Five years: "my Mac is readable", and it never lost a window.
+
+### Native design tokens
+
+There is no DESIGN.md yet; these are its first contents.
+
+- **Type:** the system font (SF Pro) through system text styles. This is deliberate: a system utility must read as part of macOS. HUD percentage 28 pt semibold, rounded, monospaced digits. Body 13 pt. Secondary 11 pt. Setup heading 22 pt bold. Demo instruction 34 pt bold.
+- **Spacing:** 4, 8, 12, 16, 20, 24 pt.
+- **Corners:** HUD 14 pt continuous. Rows 8 pt. Windows and the popover use the system's.
+- **Materials:** HUD on the system HUD material with a hairline in the separator colour. The popover and windows use system materials.
+- **Colour:** semantic system colours only. Primary and secondary label, separator, the user's accent colour for the current step dot and toggles, system green for "Granted", system orange for warnings. No custom palette. Light and dark both follow the system.
+- **Motion:** zoom 150 ms ease-out. HUD in 120 ms, out 200 ms. Setup-to-demo crossfade 250 ms. With Reduce Motion, fades only.
+- **Symbols:** `checkmark.circle.fill`, `exclamationmark.triangle.fill`, `minus`, `plus`, `gearshape`, and the text-size family for the menu bar.
+- **Components:** a menu bar extra with a window-style popover; a grouped form for Settings; a three-segment stepper.
+
+### Accessibility and display rules
+
+- **Keyboard:** the popover is fully usable from the keyboard, in the order frontmost row, zoomed apps, footer. Escape closes it. The HUD is never focusable; its one action is duplicated in the popover.
+- **VoiceOver:** the menu bar item reads "multi-scale, 2 apps zoomed". Controls are labelled with their target, for example "Zoom in Homebrew" and "Reset Homebrew to 100 percent". Setup rows expose "Granted" or "Not granted" as their value. HUD text is announced.
+- **Reduce Transparency:** the HUD uses an opaque window background. **Increase Contrast:** borders use the system's stronger separator. **Reduce Motion:** as above.
+- **Appearance:** every surface is checked in Light, Dark, Increase Contrast and Reduce Transparency before release.
+- **Long names:** app names truncate in the middle and show a tooltip. The zoomed apps list scrolls after six rows.
+- **Displays:** the HUD and the picture stay on the display the window is on. The HUD is never scaled by the zoom.
+- **Language:** English in the first version, with every string in a catalog so that Japanese can follow.
+
+### Limits of the first version
+
+Each is stated in the README.
+
+- Zoomed windows at one percentage move through the stacking order together.
+- A zoomed window shows on every desktop.
+- Zoomed windows are not listed one by one in Mission Control.
+- Zoom turns off for a window that enters native full screen; the HUD says so.
+- Dragging between a zoomed window and another app's window is not supported.
+- VoiceOver's focus ring inside a zoomed window is not verified.
+
+### Outside voices
+
+Codex (gpt-6.2-astra) classified the product as app UI and raised one hard rejection: the selected mockup's setup window asked for Screen Recording before saying what the product is. The independent subagent listed fifteen gaps, led by the undesigned transition and the overloaded HUD.
+
+```
+DESIGN OUTSIDE VOICES — LITMUS SCORECARD
+  Check                                    Subagent   Codex   Consensus
+  1. Product unmistakable in first screen?  not asked  NO      NO, fixed: title and heading
+  2. One strong visual anchor?              not asked  YES     YES: the percentage
+  3. Scannable by headlines only?           not asked  NO      NO, fixed: benefit first
+  4. Each section has one job?              NO (HUD)   NO      CONFIRMED, fixed: HUD has one job
+  5. Cards actually necessary?              not asked  NO      Lists and rows only
+  6. Motion improves hierarchy?             unspecified YES    YES, now specified
+  7. Premium without decorative shadows?    not asked  YES     YES
+  Hard rejections triggered:                none       #2      Fixed in the setup window copy
+```
+
+Both voices agreed on these, all applied above: specify the transition; give the HUD one job; correct the mockup's wrong target and shortcuts; lead the popover with the frontmost app and make recovery easy to find; specify Settings; specify every setup state; one cursor with a visual acceptance test; native tokens and appearance checks.
+
+One recommendation was not taken. Codex asked that each zoomed window keep its own desktop and its own place in the stacking order. The agent kept the two first-version limits instead, because the owner works on one desktop with one zoomed app at a time, and exact stacking needs one overlay per window, which is the largest single addition to the build. It is tracked as issue #7 and is the first follow-up. The owner should confirm this choice.
+
+### What already exists
+
+- The selected mockups: `docs/designs/assets/per-app-zoom-first-run.jpg` (and `per-app-zoom-first-run-light.jpg` for the light appearance) and `docs/designs/assets/per-app-zoom-hud-popover-states.jpg`.
+- macOS conventions to reuse as they are: the system HUD material, window-style menu bar popovers, grouped forms, standard steppers and toggles.
+- Rectangle's authorization window as the model for the setup rows.
+
+### Not in scope
+
+- One overlay per window, for exact stacking and one desktop per window. Issue #7.
+- VoiceOver and other assistive visuals inside zoomed windows. Issue #8.
+- Japanese localization. Issue #9.
+- A drawn cursor that is verified against the system pointer size and colour settings. Issue #10.
+- Editable shortcuts.
+- Zooming a window that is in native full screen.
 
 ## Developer Experience
 
@@ -560,6 +804,137 @@ Synthesized from the review's findings. Each task comes from a finding above.
   - Files: `spikes/g2-capture.m`
   - Verify: the spike exits non-zero with capture blocked
 
+## Design Review Completion Summary
+
+```
++====================================================================+
+|         DESIGN PLAN REVIEW — COMPLETION SUMMARY                    |
++====================================================================+
+| System Audit         | No DESIGN.md. UI: transition, HUD, popover,  |
+|                      | setup and demo, settings, cursor, notices    |
+| Step 0               | 4/10 initial; all seven passes reviewed      |
+| Pass 1  (Info Arch)  |  4/10 →  9/10 after fixes                    |
+| Pass 2  (States)     |  2/10 →  9/10 after fixes                    |
+| Pass 3  (Journey)    |  3/10 →  8/10 after fixes                    |
+| Pass 4  (AI Slop)    |  6/10 →  9/10 after fixes                    |
+| Pass 5  (Design Sys) |  2/10 →  8/10 after fixes                    |
+| Pass 6  (Responsive) |  2/10 →  7/10 after fixes                    |
+| Pass 7  (Decisions)  | 22 resolved, 4 deferred                      |
++--------------------------------------------------------------------+
+| NOT in scope         | written (6 items)                            |
+| What already exists  | written                                      |
+| TODOS.md updates     | 4 items, filed as issues #7 to #10           |
+| Approved Mockups     | 6 generated, 2 selected by the agent         |
+| Decisions made       | 22 added to plan                             |
+| Decisions deferred   | 4 (listed below)                             |
+| Overall design score |  2/10 →  7/10                                |
++====================================================================+
+```
+
+The overall score is the lowest pass. Pass 6 stays at 7 because assistive visuals inside a zoomed window and the drawn cursor's size are not verified, and Pass 3 at 8 because the journey is still untested with a person. Classifier for Pass 4: Operate (app UI). The hard rejection Codex raised on the first mockup, a setup window that never says what the product is, is fixed by the window's title and heading.
+
+Decisions the agent made in this review, for the owner to confirm:
+
+1. The zoom transition: a still that scales for 150 ms, then the live picture in a single frame; a crossfade under Reduce Motion.
+2. Rapid presses merge into the last value requested.
+3. The HUD shows the app, the percentage and the step dots, and nothing else by default.
+4. The HUD sits at the top centre of the zoomed window, not at a fixed place on the screen.
+5. The HUD holds 1.2 seconds; the first-takeover variant holds 4 seconds.
+6. "Give it back" appears once per app in the HUD and always in the popover. This changes a detail of premise 6.
+7. A one-time hint HUD in apps that zoom themselves.
+8. The menu bar glyph comes from the text-size family and has three states.
+9. The popover leads with the frontmost app; "Launch at login" moves to Settings.
+10. Reset is a text button.
+11. The setup window says what the product does before it asks for anything.
+12. Every setup row state, including the restart and the reset path after 20 seconds.
+13. The demo's content, its success state and the line about soft text.
+14. The Settings layout; shortcuts are read-only in the first version.
+15. One cursor, drawn at system size.
+16. Notices without asking for notification permission.
+17. What happens when Screen Recording is taken away while zoomed.
+18. The fit rule: shrink, then grow, then stop at the true maximum.
+19. Zoom turns off when a window enters native full screen.
+20. Native tokens for type, spacing, corners, materials, colour and motion.
+21. Appearance follows the system, with fallbacks for Reduce Transparency and Increase Contrast.
+22. English only in the first version, with strings in a catalog.
+
+**Unresolved decisions.**
+
+- One overlay per window, for exact stacking and one desktop per window: deferred against the outside voice's advice (issue #7).
+- Assistive visuals inside zoomed windows: not verified (issue #8).
+- Japanese localization: deferred (issue #9).
+- The drawn cursor against the system pointer size and colour: not verified (issue #10).
+
+## Approved Mockups
+
+"Approved" here means selected by the agent while the owner was asleep. The owner has not seen them.
+
+| Screen/Section | Mockup Path | Direction | Notes |
+|----------------|-------------|-----------|-------|
+| Setup window and demo | `~/.gstack/projects/multi-scale/designs/first-run-20261128/variant-B.png` (in the repository: `docs/designs/assets/per-app-zoom-first-run.jpg`) | Dark, left-aligned, grouped rows, keycaps | The title and heading change to the copy in Interface Design; the control glyph in the last line must be the real one; a "Restart multi-scale" state is not drawn |
+| Setup window, light appearance | `~/.gstack/projects/multi-scale/designs/first-run-20261128/variant-C.png` (`docs/designs/assets/per-app-zoom-first-run-light.jpg`) | The same layout in Light | Reference for the light appearance only |
+| HUD and popover states | `~/.gstack/projects/multi-scale/designs/hud-popover-states-20261128/variant-A.png` (`docs/designs/assets/per-app-zoom-hud-popover-states.jpg`) | Compact pills; popover led by the frontmost app | "Launch at login" moves to Settings; "Restore all windows" shows its shortcut |
+| First composition (office hours) | `~/.gstack/projects/multi-scale/designs/mockup-20261128/variant-A.png` (`docs/designs/assets/per-app-zoom-mockup-a.jpg`) | Superseded | Its HUD names the wrong app and promises Cmd-0; do not copy its text |
+
+Comparison boards: `design-board.html` in each of those folders.
+
+## Implementation Tasks (design review)
+
+Synthesized from the review's findings. Effort ratios assume features at about 30x.
+
+- [ ] **D1 (P1, human: ~2d / CC: ~1h)** — transition — the still, the 150 ms scale, the single-frame swap, merged rapid presses, the refusal nudge and the Reduce Motion path
+  - Surfaced by: Pass 3 and both outside voices — the transition was undesigned
+  - Files: `Sources/` (Presenter, ZoomController)
+  - Verify: the 120 fps recording described under "The zoom transition"
+- [ ] **D2 (P1, human: ~1d / CC: ~30min)** — HUD — the pill, its position and timing, every one-line variant, and VoiceOver announcements
+  - Surfaced by: Pass 1 and Pass 2 — the HUD had four jobs and no states
+  - Files: `Sources/` (HUD)
+  - Verify: snapshot of each variant in Light and Dark; the first-takeover button works
+- [ ] **D3 (P1, human: ~1d / CC: ~30min)** — zoom — the fit rule: shrink, grow, stop at the true maximum, and show it
+  - Surfaced by: gate G0 on the example app — a 732-point minimum height
+  - Files: `Sources/` (ZoomController, WindowMover), `Tests/`
+  - Verify: unit tests with a window that clamps; the example app reaches 148%
+- [ ] **D4 (P1, human: ~1d / CC: ~30min)** — popover — the three-part hierarchy, the frontmost row's variants, the stepper's limits, the empty and permission states
+  - Surfaced by: Pass 1 and Pass 2
+  - Files: `Sources/` (popover)
+  - Verify: keyboard-only walk through; VoiceOver labels name their target
+- [ ] **D5 (P1, human: ~1d / CC: ~30min)** — setup — the window's copy, all row states, the restart, and the demo with its success state
+  - Surfaced by: Pass 3 and Pass 4 — the hard rejection on the first mockup
+  - Files: `Sources/` (onboarding)
+  - Verify: each row state reachable; the demo zooms on the first press
+- [ ] **D6 (P1, human: ~1d / CC: ~30min)** — cursor — one cursor at system size with its hot spot mapped, swapped in the same frame
+  - Surfaced by: Pass 6 and Codex — no visual acceptance test
+  - Files: `Sources/` (PointerBridge, Presenter)
+  - Verify: the 120 fps recording described under "The picture and the cursor"
+- [ ] **D7 (P2, human: ~4h / CC: ~20min)** — settings — General, Shortcuts, Apps, About
+  - Surfaced by: Pass 1 — Settings was unspecified
+  - Files: `Sources/` (settings)
+  - Verify: the Apps table's empty state and the three ownership values
+- [ ] **D8 (P2, human: ~3h / CC: ~15min)** — notices — unclean exit, partial restore, Screen Recording lost
+  - Surfaced by: Pass 2
+  - Files: `Sources/`
+  - Verify: gate G5 shows the notice; revoking Screen Recording restores windows first
+- [ ] **D9 (P2, human: ~2h / CC: ~10min)** — menu bar — the glyph, its three states and tooltips
+  - Surfaced by: Pass 4 — a bare magnifier collides with Spotlight
+  - Files: `Sources/`
+  - Verify: each state visible in Light and Dark menu bars
+- [ ] **D10 (P2, human: ~2h / CC: ~10min)** — hint — the one-time HUD in apps that zoom themselves, with its switch in Settings
+  - Surfaced by: Pass 3 — silence in Terminal or Safari reads as broken
+  - Files: `Sources/` (ShortcutRouter, HUD)
+  - Verify: shown once per app; the key still reaches the app
+- [ ] **D11 (P2, human: ~1h / CC: ~10min)** — zoom — turn zoom off when a window enters native full screen, and say so
+  - Surfaced by: Pass 7
+  - Files: `Sources/` (ZoomController)
+  - Verify: the window is back at its frame before it goes full screen
+- [ ] **D12 (P2, human: ~1h / CC: ~5min)** — design system — `DESIGN.md` with the native tokens
+  - Surfaced by: Pass 5 — no DESIGN.md
+  - Files: `DESIGN.md`
+  - Verify: the file matches "Native design tokens"
+- [ ] **D13 (P3, human: ~1h / CC: ~10min)** — appearance — screenshots of every surface in Light, Dark, Increase Contrast and Reduce Transparency
+  - Surfaced by: Pass 6 and Codex
+  - Files: `docs/`
+  - Verify: the screenshots are in the pull request
+
 <!-- gstack:office-hours:concerns:start -->
 ## Reviewer Concerns
 
@@ -824,13 +1199,17 @@ Verification is deterministic: a fix counts when its `applied_text` is in the cu
 | CEO Review | `/plan-ceo-review` | Scope & strategy | 0 | not run | none |
 | Outside Review | Codex CLI, plan-review phase, from `/plan-devex-review` | Independent 2nd opinion | 1 | completed, issues found | 9 findings (6 High, 3 Medium), 9 applied to the plan |
 | Eng Review | `/plan-eng-review` | Architecture & tests (required) | 0 | not run | none |
-| Design Review | `/plan-design-review` | UI/UX gaps | 0 | not run | none |
+| Design Review | `/plan-design-review` | UI/UX gaps | 1 | issues open | score: 2/10 → 7/10, 22 decisions |
 | DX Review | `/plan-devex-review` | Developer experience gaps | 1 | issues open | score: 3/10 → 7/10, TTHW: 8-10 min est. → 3-4 min est. |
 
-- **OUTSIDE COVERAGE:** Codex (gpt-6.2-astra as reported by the CLI), plan-review phase, completed. 9 findings: 6 High, 3 Medium. All were applied to the plan. One check is still owed: offline restore from a shell without the permissions.
-- **CROSS-MODEL:** The native DX review and the Codex review did not contradict each other. Codex found what the native review missed: the order of upgrade and recovery, zoom as one unit per app, journal compatibility, and that the demo could pass while the motivating app fails.
-- **NOTE:** Every decision in this review was taken by the agent from the recommended option while the owner was asleep. The owner has not confirmed them.
-- **VERDICT:** DX review done with open items. Eng review required; design review not run yet.
+- **OUTSIDE COVERAGE:** Codex (gpt-6.2-astra as reported by the CLI) completed two phases. Plan review: 9 findings, all applied. Design: 8 findings (5 High, 3 Medium) and one hard rejection; 7 applied, and one High, exact stacking and one desktop per window, was deferred to issue #7. A native subagent also reviewed design completeness (15 findings); a native review does not count as outside coverage.
+- **CROSS-MODEL:** The native design review, the native subagent and Codex agreed on the largest gaps: the undesigned transition, the overloaded HUD, and the mockup's wrong target and shortcuts. They differ on one point: Codex wants exact stacking and desktops in the first version, and the native review deferred it.
+- **NOTE:** Every decision in these reviews was taken by the agent from the recommended option while the owner was asleep. The owner has not confirmed them.
+- **VERDICT:** DX and design reviews done with open items. Eng review required.
 
 **UNRESOLVED DECISIONS:**
-- The license is not chosen (issue #6). The owner decides.
+- One overlay per window, for exact stacking and one desktop per window, deferred against the outside voice (issue #7).
+- Assistive visuals inside zoomed windows are not verified (issue #8).
+- Japanese localization is deferred (issue #9).
+- The drawn cursor is not verified against the system pointer size and colour (issue #10).
+- + 1 unresolved from prior reviews
