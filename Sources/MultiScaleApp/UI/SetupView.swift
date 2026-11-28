@@ -144,9 +144,13 @@ struct PermissionRow: View {
       }
       .accessibilityElement(children: .combine)
     case .granted:
-      Label(Strings.Setup.granted, systemImage: "checkmark.circle.fill")
-        .font(.system(size: Tokens.TypeSize.body))
-        .foregroundStyle(Color.green)
+      // Only the check is green: system green as text is too weak on a light window.
+      Label {
+        Text(Strings.Setup.granted).foregroundStyle(.secondary)
+      } icon: {
+        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
+      }
+      .font(.system(size: Tokens.TypeSize.body))
     case .restartNeeded:
       nextStep(Button(Strings.Setup.restart, action: actions.restart))
     }
