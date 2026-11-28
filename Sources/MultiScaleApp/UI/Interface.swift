@@ -660,17 +660,21 @@ final class Interface {
     if setup == nil {
       let controller = SetupWindowController()
       controller.onDone = { [weak self] finished in
-        guard let self else { return finished() }
+        guard let self else { return finished(true) }
+        // The window is on its way back: from now on no key zooms it.
+        refreshShortcuts()
         // The demo window goes back to 100% first, and only then closes: a
         // window that closes on its way back cannot be put back, and the
         // tool would stay zoomed. After that the setup is not shown again.
-        runtime.submit(.pid(getpid()), .reset) { [weak self] _ in
-          DispatchQueue.main.async {
-            finished()
-            self?.edit { $0.setupCompleted = true }
-            self?.setup = nil
+        resetDemoWindow(attemptsLeft: 2) { [weak self] back in
+          finished(back)
+          guard back else {
             self?.refreshShortcuts()
+            return
           }
+          self?.edit { $0.setupCompleted = true }
+          self?.setup = nil
+          self?.refreshShortcuts()
         }
       }
       controller.onRestart = { [weak self] in self?.relaunch() }
@@ -710,6 +714,24 @@ final class Interface {
     settingsWindow?.show()
   }
 
+  /// Puts the demo window back at 100% and says, on the main thread, whether
+  /// it is back.
+  ///
+  /// A key press that arrives during the reset is folded into it, and the
+  /// folded step can zoom the window once more. So the result is looked at,
+  /// and the reset is asked for again, at most `attemptsLeft` more times.
+  private func resetDemoWindow(attemptsLeft: Int, _ done: @escaping (Bool) -> Void) {
+    runtime.submit(.pid(getpid()), .reset) { [weak self] result in
+      DispatchQueue.main.async {
+        var back = false
+        if case .success(let outcome) = result { back = outcome.appliedPercent == ZoomSteps.base }
+        if back || attemptsLeft == 0 { return done(back) }
+        guard let self else { return done(false) }
+        self.resetDemoWindow(attemptsLeft: attemptsLeft - 1, done)
+      }
+    }
+  }
+
   /// Starts the tool again once this process has ended, so that a permission
   /// granted meanwhile takes effect. Windows are restored first.
   private func relaunch() {
@@ -720,7 +742,15 @@ final class Interface {
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     // The new process can take the lock only after this one is gone.
     process.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.1; done; \(again) >/dev/null 2>&1 &"]
-    try? process.run()
+    do {
+      try process.run()
+    } catch {
+      // Without the helper nothing would start the tool again: it stays,
+      // and the user is told to restart it by hand.
+      Log.error("the restart helper could not be started: \(error.localizedDescription)")
+      NoticePresenter.shared.show(NoticeContent(text: Strings.Notices.restartByHand, detail: nil, action: nil, isSticky: true))
+      return
+    }
     runtime.quit()
   }
 

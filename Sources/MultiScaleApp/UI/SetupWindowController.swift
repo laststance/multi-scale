@@ -12,7 +12,10 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
   /// demo. The receiver resets this window's zoom and then calls the block it
   /// is given, on the main thread: the window closes only once it is back at
   /// its real frame. A window that closes on its way back cannot be put back.
-  var onDone: (@escaping () -> Void) -> Void = { $0() }
+  ///
+  /// The block takes whether the window is back: `false` leaves the window
+  /// open, saying that it could not be put back, so that "Done" can be tried again.
+  var onDone: (@escaping (Bool) -> Void) -> Void = { $0(true) }
   /// Called when the user chooses "Restart multi-scale".
   var onRestart: () -> Void = {}
   /// Called when a permission was granted while the window was open.
@@ -28,6 +31,9 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
   /// When the user went to System Settings for a permission.
   private var askedAt: [Permission: Date] = [:]
   private var finished = false
+  /// Whether the window is on its way back to its real frame. Only the end
+  /// of that way closes it then, and no key zooms it meanwhile.
+  private var ending = false
 
   override init() {
     hosting = NSHostingView(rootView: SetupView(model: model))
@@ -46,7 +52,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
 
   /// Whether the demo is showing, which is when Command-plus zooms this window.
   var isDemo: Bool {
-    if case .demo = model.phase { return window.isVisible }
+    if case .demo = model.phase { return window.isVisible && !ending }
     return false
   }
 
@@ -84,6 +90,9 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
   }
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
+    // On its way back the window is closed by the end of that way, not by a
+    // second click on the close button.
+    if ending { return false }
     // The close button during the demo ends the demo like "Done" does: the
     // window first goes back to its real frame, then it closes.
     if !finished, case .demo = model.phase {
@@ -94,10 +103,20 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
   }
 
   /// Ends the demo: this window's zoom is reset, and then the window closes.
+  /// A window that could not be put back stays open and says so.
   private func endDemo() {
-    guard !finished else { return }
-    finished = true
-    onDone { [weak self] in self?.close() }
+    guard !finished, !ending else { return }
+    ending = true
+    onDone { [weak self] back in
+      guard let self else { return }
+      ending = false
+      if back {
+        close()
+      } else {
+        model.phase = .demo(.failed(code: MSCode.partialRestore.rawValue))
+        render()
+      }
+    }
   }
 
   func windowWillClose(_ notification: Notification) {
@@ -106,7 +125,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     // A close that asked nobody (the app is ending) still ends the demo.
     if !finished, case .demo = model.phase {
       finished = true
-      onDone {}
+      onDone { _ in }
     }
   }
 
