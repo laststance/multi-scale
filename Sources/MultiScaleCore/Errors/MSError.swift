@@ -148,6 +148,15 @@ public struct MSFailure: Error, Equatable, Codable, Sendable {
   public var context: String?
   /// The log of an unexpected failure.
   public var logPath: String?
+  /// What a restore did, when the failure put windows back. The interface
+  /// needs it to say which window is still away instead of "your windows are
+  /// back". It holds window titles, so it never leaves the process: it is not
+  /// part of the encoded failure that travels to the command line.
+  public var restore: RestoreReport?
+
+  private enum CodingKeys: String, CodingKey {
+    case code, what, leftChanged, fix, context, logPath
+  }
 
   /// Creates a failure.
   ///
@@ -158,9 +167,10 @@ public struct MSFailure: Error, Equatable, Codable, Sendable {
   ///   - fix: Defaults to the code's standard fix.
   ///   - context: Versions and sizes, when known.
   ///   - logPath: Set for unexpected failures.
+  ///   - restore: What a restore did, when the failure put windows back.
   public init(
     _ code: MSCode, what: String, leftChanged: String? = nil, fix: String? = nil, context: String? = nil,
-    logPath: String? = nil
+    logPath: String? = nil, restore: RestoreReport? = nil
   ) {
     self.code = code
     self.what = what
@@ -168,6 +178,7 @@ public struct MSFailure: Error, Equatable, Codable, Sendable {
     self.fix = fix ?? code.defaultFix
     self.context = context
     self.logPath = logPath
+    self.restore = restore
   }
 
   /// The command line's exit code.

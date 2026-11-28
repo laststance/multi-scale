@@ -364,6 +364,23 @@ struct ErrorContractTests {
       ])
   }
 
+  @Test("A failure that travels to the command line carries no window title")
+  func anEncodedFailureCarriesNoWindowTitle() throws {
+    // Arrange
+    let failure = MSFailure(
+      .captureFailed, what: "zoom Homebrew (sh.brew.app) stopped",
+      restore: RestoreReport(restored: 0, missing: [RestoreReport.Missing(appName: "Homebrew", bundleID: "sh.brew.app", title: "Salary 2026.numbers")]))
+
+    // Act
+    let encoded = String(decoding: try JSONEncoder().encode(failure), as: UTF8.self)
+    let decoded = try JSONDecoder().decode(MSFailure.self, from: Data(encoded.utf8))
+
+    // Assert
+    #expect(encoded.contains("Salary") == false)
+    #expect(decoded.restore == nil)
+    #expect(decoded.what == "zoom Homebrew (sh.brew.app) stopped")
+  }
+
   @Test("Exit codes: usage is 2, a missing precondition 3, no agent 4, a refusing app 5, anything else 1")
   func exitCodesFollowTheFailureClass() {
     // Arrange

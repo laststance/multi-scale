@@ -224,6 +224,28 @@ struct EngineSystemEventsTests {
       Issue.record("expected a failure notice")
     }
   }
+
+  @Test("When a level's capture stops and a window cannot be put back, the failure names that window instead of saying the windows are back")
+  func aStoppedCaptureNamesTheWindowThatIsStillAway() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, title: "Formulae", frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.stuckWindows = [11]
+
+    // Act
+    let notices = engine.handle(.captureFailed(LevelKey(realDisplayID: 1, percent: 125)))
+
+    // Assert
+    if case .failure(let failure)? = notices.first {
+      #expect(
+        failure.restore
+          == RestoreReport(restored: 0, missing: [RestoreReport.Missing(appName: "Homebrew", bundleID: "sh.brew.app", title: "Formulae")]))
+    } else {
+      Issue.record("expected a failure notice")
+    }
+  }
 }
 
 @Suite("Rapid key presses")

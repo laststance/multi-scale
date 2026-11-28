@@ -256,7 +256,10 @@ public final class ZoomEngine {
       let report = restore(bringForward: false) { pids.contains($0.pid) }
       publish()
       var notices: [EngineNotice] = [
-        .failure(MSFailure(.captureFailed, what: Strings.Failures.captureFailedOnLevel(percent: record.percent, detail: "the stream stopped")))
+        .failure(
+          MSFailure(
+            .captureFailed, what: Strings.Failures.captureFailedOnLevel(percent: record.percent, detail: "the stream stopped"),
+            restore: report))
       ]
       if !report.isComplete { notices.append(.restored(report, .captureFailed)) }
       return notices
@@ -469,7 +472,8 @@ public final class ZoomEngine {
         ports.presentation.uncover()
         publish()
         let left = report.isComplete ? MSCode.captureFailed.defaultLeftChanged : Strings.Failures.partialRestore(report)
-        return MSFailure(.captureFailed, what: Strings.Failures.captureFailed(held.app, detail: describe(error)), leftChanged: left)
+        return MSFailure(
+          .captureFailed, what: Strings.Failures.captureFailed(held.app, detail: describe(error)), leftChanged: left, restore: report)
       }
     }
     covered = []
@@ -590,6 +594,11 @@ public final class ZoomEngine {
     var honest = failure
     honest.leftChanged = Strings.Failures.rollbackIncomplete(app, windows: stuck) + " (\(MSCode.partialRestore.rawValue))"
     honest.fix = MSCode.partialRestore.defaultFix
+    // The interface names the windows that are still away.
+    let away = journal.entries.filter { $0.pid == app.pid && $0.state == .unresolved }
+    honest.restore = RestoreReport(
+      restored: max(0, members.count - stuck),
+      missing: away.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: $0.title) })
     return honest
   }
 
@@ -717,7 +726,7 @@ public final class ZoomEngine {
     }
     publish()
     guard report.isComplete else {
-      return .failure(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(report)))
+      return .failure(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(report), restore: report))
     }
     return .success(outcome(app, requested: ZoomSteps.base, applied: ZoomSteps.base, previous: previous))
   }

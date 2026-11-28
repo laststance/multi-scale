@@ -62,10 +62,10 @@ final class Interface {
     runtime.pointer = tap
     runtime.tapIsEnabled = { [tap] in tap.isEnabled }
     runtime.onSnapshot = { [weak self] snapshot in self?.snapshotChanged(snapshot) }
-    runtime.onReply = { [weak self] result, action in self?.replied(result, action) }
+    runtime.onReply = { [weak self] result, action, pid in self?.replied(result, action, target: pid) }
     runtime.onNotices = { [weak self] notices in self?.show(notices) }
 
-    presenter.onCaptureEnded = { [weak runtime] key in runtime?.send(.captureFailed(key)) }
+    presenter.onCaptureEnded = { [weak self] key in self?.captureEnded(key) }
     presenter.onChange = { [weak self] in self?.refreshWorldSoon() }
     tap.onCommand = { [weak self] command, plainKey in self?.run(command, plainKey: plainKey) }
     tap.onSelfZoomHint = { [weak self] in DispatchQueue.main.async { self?.showSelfZoomHint() } }
@@ -155,8 +155,33 @@ final class Interface {
     }
   }
 
+  /// A level's capture ended by itself. Called off the main thread.
+  ///
+  /// When Screen Recording was switched off, every level has lost its
+  /// picture, not only the one that reported it: all windows go back in one
+  /// restore, and the user is told once.
+  private func captureEnded(_ key: LevelKey) {
+    guard !CGPreflightScreenCaptureAccess() else {
+      runtime.send(.captureFailed(key))
+      return
+    }
+    runtime.restoreAll(retry: false) { [weak self] report in
+      // An incomplete restore is told by its own notice. Every level reports
+      // the loss, and only the first of these restores has windows to put back.
+      guard report.isComplete, report.total > 0 else { return }
+      DispatchQueue.main.async {
+        self?.hud.show(
+          HUDModel(appName: Strings.productName, icon: NSApp.applicationIconImage, percent: nil, kind: .line(Strings.HUD.captureEnded)),
+          over: nil)
+        self?.refreshStatusItem()
+      }
+    }
+  }
+
   /// Shows the HUD for the result of a zoom command. Main thread.
-  private func replied(_ result: Result<ZoomOutcome, MSFailure>, _ action: ZoomAction) {
+  ///
+  /// - Parameter target: The process the command was for, when it named one.
+  private func replied(_ result: Result<ZoomOutcome, MSFailure>, _ action: ZoomAction, target: Int32?) {
     let (snapshot, settings) = state()
     switch result {
     case .success(let outcome):
@@ -176,9 +201,13 @@ final class Interface {
         // The first time the tool takes Command-plus in this app: it says so, once, and offers the way back.
         kind = .takeover
         edit { $0.update(app.bundleID, name: app.name) { $0.takeoverNoticeShown = true } }
+        // "Give it back" returns the key and undoes the step the key just
+        // made: the user wanted the app's own Command-plus, not this zoom.
+        // A zoom the app already had stays.
+        let before = outcome.previousPercent
         giveBack = { [weak self] in
           self?.edit { $0.update(app.bundleID, name: app.name) { $0.keyOwner = .app } }
-          self?.runtime.submit(.pid(app.pid), .reset)
+          self?.runtime.submit(.pid(app.pid), before > ZoomSteps.base ? .percent(before) : .reset)
         }
       }
       hud.show(
@@ -188,14 +217,25 @@ final class Interface {
     case .failure(let failure):
       // A failed zoom of the demo window is told in the demo itself.
       if setup?.isDemo == true, NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { setup?.zoomReplied(result) }
-      showFailure(failure)
+      // The app the command was for, not whichever app happens to be in front.
+      let app = target.flatMap { NSRunningApplication(processIdentifier: $0) }.flatMap(WorkspaceApps.identity) ?? lastExternalApp
+      showFailure(failure, for: app)
     }
   }
 
-  /// Says in one line why a zoom was refused.
-  private func showFailure(_ failure: MSFailure) {
+  /// Says why a zoom was refused, or which windows a failure left away.
+  ///
+  /// - Parameter app: The app the failure is about.
+  private func showFailure(_ failure: MSFailure, for app: AppIdentity?) {
+    // Windows that are still away come first, whatever the failure was: the
+    // notice names them and stays until the user has dealt with it.
+    if let report = failure.restore, !report.isComplete {
+      NoticePresenter.shared.showRestoreNotice(report, afterCrash: false) { [weak self] retry in
+        if retry { self?.runtime.restoreAll(retry: true) }
+      }
+      return
+    }
     let snapshot = state().snapshot
-    let app = lastExternalApp
     let name = app?.name ?? Strings.productName
     let current = app.flatMap { snapshot.zoom(ofPID: $0.pid)?.appliedPercent } ?? ZoomSteps.base
     var percent: Int? = current
@@ -222,7 +262,7 @@ final class Interface {
       line = Strings.HUD.needsPermissions
       percent = nil
     case .partialRestore:
-      // Windows are still away: this stays on screen until the user has seen it.
+      // Without a report there is nothing to name: the journal could not be read.
       let content = NoticeContent(
         text: Strings.Notices.lookOnFirstDesktop, detail: nil, action: Strings.Notices.tryAgain, isSticky: true)
       NoticePresenter.shared.show(content) { [weak self] retry in
@@ -243,25 +283,27 @@ final class Interface {
 
   /// Shows what the engine did on its own. Main thread.
   private func show(_ notices: [EngineNotice]) {
-    let snapshot = state().snapshot
+    let (snapshot, settings) = state()
     for notice in notices {
       switch notice {
       case .restored(let report, let reason):
         // Words are for windows that are still away, and for a crash. A
         // complete restore that the user asked for, or that a display change
-        // caused, speaks for itself.
-        guard report.total > 0, !report.isComplete || reason == .afterCrash else { continue }
+        // caused, speaks for itself. A lost capture is told by its failure.
+        guard report.total > 0, reason != .captureFailed, !report.isComplete || reason == .afterCrash else { continue }
         NoticePresenter.shared.showRestoreNotice(report, afterCrash: reason == .afterCrash) { [weak self] retry in
           if retry { self?.runtime.restoreAll(retry: true) }
         }
       case .failure(let failure):
-        showFailure(failure)
+        showFailure(failure, for: lastExternalApp)
       case .fullScreenTurnedZoomOff(let app):
         hud.show(
           HUDModel(
             appName: app.name, icon: Self.icon(of: app.pid), percent: ZoomSteps.base, kind: .line(Strings.HUD.fullScreenTurnedOff(app.name))),
           over: Self.frontWindowFrame(of: app.pid, snapshot))
       case .rezoomed(let outcome):
+        // The same pill as after a key press, so the same switch turns it off.
+        guard settings.showHUD else { continue }
         hud.show(
           HUDModel(
             appName: outcome.app.name, icon: Self.icon(of: outcome.app.pid), percent: outcome.appliedPercent,

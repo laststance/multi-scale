@@ -26,8 +26,10 @@ final class AgentRuntime {
 
   /// Called on the main thread with what the engine wants shown.
   var onNotices: (([EngineNotice]) -> Void)?
-  /// Called on the main thread after each zoom command, for the HUD.
-  var onReply: ((Result<ZoomOutcome, MSFailure>, ZoomAction) -> Void)?
+  /// Called on the main thread after each zoom command, for the HUD. The
+  /// last value is the process the command was for, when it named one: a
+  /// refusal must be shown for that app, not for whichever app is in front.
+  var onReply: ((Result<ZoomOutcome, MSFailure>, ZoomAction, Int32?) -> Void)?
   /// Called on the engine queue whenever the zoom state changed.
   var onSnapshot: ((ZoomSnapshot) -> Void)?
   /// Whether the event tap is enabled, for `status` and the heartbeat.
@@ -193,7 +195,7 @@ final class AgentRuntime {
       }
       if case .failure(let failure) = result { Log.info("\(failure.code.rawValue): \(failure.what)") }
       completion?(result)
-      DispatchQueue.main.async { self.onReply?(result, lastAction) }
+      DispatchQueue.main.async { self.onReply?(result, lastAction, pid) }
     }
   }
 

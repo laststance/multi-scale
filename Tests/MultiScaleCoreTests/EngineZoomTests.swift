@@ -302,6 +302,46 @@ struct EngineZoomTests {
     #expect(engine.snapshot.hasUnresolvedWindows == true)
   }
 
+  @Test("A step that fails after windows moved names the window that is still away, so no notice can say the windows are back")
+  func aFailedRollbackNamesTheWindowThatIsStillAway() {
+    // Arrange: the second window is too large for any zoom, and after both
+    // windows were placed the first one stops accepting moves.
+    let world = World()
+    world.launch(homebrew, window: 11, title: "Formulae", frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 0, y: 33, width: 1700, height: 1000))
+    world.windows.minimumSizes[12] = CGSize(width: 1700, height: 1000)
+    world.windows.beforeMove = {
+      if world.windows.moves.count >= 2 { world.windows.stuckWindows = [11] }
+    }
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .zoomIn)
+
+    // Assert
+    let failure = World.failure(reply)
+    #expect(
+      failure?.restore
+        == RestoreReport(restored: 1, missing: [RestoreReport.Missing(appName: "Homebrew", bundleID: "sh.brew.app", title: "Formulae")]))
+  }
+
+  @Test("A refused zoom that put every window back carries no restore report")
+  func aCleanRefusalCarriesNoRestoreReport() {
+    // Arrange: the only window is too large for any zoom.
+    let world = World()
+    world.launch(homebrew, window: 12, frame: CGRect(x: 0, y: 33, width: 1700, height: 1000))
+    world.windows.minimumSizes[12] = CGSize(width: 1700, height: 1000)
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .zoomIn)
+
+    // Assert
+    let failure = World.failure(reply)
+    #expect(failure?.code == .appWillNotShrink)
+    #expect(failure?.restore == nil)
+  }
+
   @Test("When no still can be shown the zoom is refused and no window moves")
   func aMissingStillStopsTheStep() {
     // Arrange
@@ -336,6 +376,7 @@ struct EngineZoomTests {
     let failure = World.failure(reply)
     #expect(failure?.code == .captureFailed)
     #expect(failure?.leftChanged == "nothing; the windows were restored")
+    #expect(failure?.restore == RestoreReport(restored: 1, missing: []))
     #expect(world.windows.frame(of: 11) == fixtureFrame)
     #expect(world.journal.journal.entries.isEmpty)
     #expect(engine.snapshot.levels.isEmpty)
