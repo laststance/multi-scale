@@ -20,6 +20,10 @@ enum CommandLineClient {
     case .status(let json):
       return finish(ask(ControlRequest(command: .status)) ?? offlineStatus(), json: json)
     case .zoom(let app, let action, let json):
+      // A wrong action is a mistake of this command line. It is said at
+      // once, also when no agent runs: "start the agent" would only lead to
+      // the same mistake one step later.
+      if case .failure(let failure) = ControlParsing.action(action) { return finish(.failed(failure), json: json) }
       return finish(ask(ControlRequest(command: .zoom, app: app, action: action)) ?? notRunning(), json: json)
     case .doctor(let json):
       return finish(ask(ControlRequest(command: .doctor)) ?? offlineDoctor(), json: json)
@@ -47,6 +51,10 @@ enum CommandLineClient {
 
   /// Prints a reply as text or JSON and returns its exit code.
   private static func finish(_ reply: ControlReply, json: Bool) -> Int32 {
+    var reply = reply
+    // Every failure says which build and which macOS it came from, unless it
+    // already says more: a permission is granted to one exact build.
+    if reply.failure != nil, reply.failure?.context == nil { reply.failure?.context = context() }
     if json {
       print(CLIRenderer.json(reply))
     } else {
@@ -72,7 +80,17 @@ enum CommandLineClient {
   }
 
   private static func notRunning() -> ControlReply {
-    .failed(MSFailure(.agentNotRunning, what: Strings.Failures.agentNotRunning))
+    // An installed app is opened by its name. A build in a checkout is not
+    // an app, so `open -a` would not find it: it is started from the checkout.
+    let fix = AppLocation.bundlePath == nil ? Strings.Failures.startDevelopmentAgent : nil
+    return .failed(MSFailure(.agentNotRunning, what: Strings.Failures.agentNotRunning, fix: fix))
+  }
+
+  /// The build and the macOS version, for a failure's context line.
+  private static func context() -> String {
+    let version = ProcessInfo.processInfo.operatingSystemVersion
+    let build = AppLocation.bundlePath ?? "a development build"
+    return "multi-scale \(MultiScaleVersion.current) (\(build)), macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
   }
 
   /// What can be said about the tool's state while no agent runs.

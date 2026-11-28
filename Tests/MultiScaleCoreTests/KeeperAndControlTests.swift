@@ -203,10 +203,50 @@ struct CommandLineTests {
     }
     #expect(
       error.terminalLines() == [
-        "multi-scale: zoom needs an app and an action",
+        "multi-scale: zoom needs an app and an action (MS2000)",
         "  fix: run `multi-scale zoom frontmost in`, or `multi-scale zoom --help`",
+        "  docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2000",
       ])
     #expect(UsageError.exitCode == 2)
+  }
+
+  @Test("An unknown option is refused with the code MS2000, the fix and the link to the code's entry")
+  func anUnknownOptionCarriesItsCode() {
+    // Arrange
+    let arguments = ["status", "--yaml"]
+
+    // Act
+    let result = CLI.parse(arguments)
+
+    // Assert
+    guard case .failure(let error) = result else {
+      Issue.record("expected a usage error")
+      return
+    }
+    #expect(
+      error.terminalLines() == [
+        "multi-scale: unknown option --yaml (MS2000)",
+        "  fix: run `multi-scale --help`",
+        "  docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2000",
+      ])
+  }
+
+  @Test("A percentage that is not a step is refused before any agent is asked, with the steps in the fix")
+  func aWrongPercentageIsRefusedByTheParser() {
+    // Arrange
+    let text = "999"
+
+    // Act
+    let result = ControlParsing.action(text)
+
+    // Assert
+    guard case .failure(let failure) = result else {
+      Issue.record("expected a failure")
+      return
+    }
+    #expect(failure.code == .notAZoomStep)
+    #expect(failure.exitCode == 2)
+    #expect(failure.fix == "use one of 100, 110, 125, 150, 175, or `in`, `out` or `reset`")
   }
 
   @Test("An unknown command and an unknown option are usage errors")

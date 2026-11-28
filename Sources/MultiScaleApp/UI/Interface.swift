@@ -289,7 +289,7 @@ final class Interface {
     case .unexpected:
       line = Strings.HUD.unexpected
       percent = nil
-    case .noSuchApp, .notAZoomStep, .agentNotRunning, .buildToolTooOld:
+    case .usage, .noSuchApp, .notAZoomStep, .agentNotRunning, .buildToolTooOld:
       // Mistakes of a command line: the terminal has said it.
       return
     }

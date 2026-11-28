@@ -24,17 +24,19 @@ public struct UsageError: Error, Equatable, Sendable {
   public let message: String
   public let fix: String
 
-  public init(_ message: String, fix: String = "run `multi-scale --help`") {
+  public init(_ message: String, fix: String = MSCode.usage.defaultFix) {
     self.message = message
     self.fix = fix
   }
 
-  /// The error as lines for stderr, with the fix on the last line.
+  /// The error as lines for stderr: what was wrong with its code, the fix,
+  /// and where the code is explained. Nothing was started, so nothing is
+  /// left changed and there is no such line.
   public func terminalLines() -> [String] {
-    ["multi-scale: \(message)", "  fix: \(fix)"]
+    ["multi-scale: \(message) (\(MSCode.usage.rawValue))", "  fix: \(fix)", "  docs: \(MSCode.usage.docsURL)"]
   }
 
-  public static let exitCode: Int32 = 2
+  public static let exitCode: Int32 = MSCode.usage.exitCode
 }
 
 /// The command line: one table of commands, from which the parser, the help

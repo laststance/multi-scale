@@ -19,6 +19,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
   case accessibilityNotGranted = "MS1001"
   case screenRecordingNotGranted = "MS1002"
   case grantRefusedForThisBuild = "MS1003"
+  case usage = "MS2000"
   case appWillNotShrink = "MS2001"
   case windowInFullScreen = "MS2002"
   case noSuchApp = "MS2003"
@@ -34,10 +35,11 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
   /// The failure in a few words. The heading of its entry in `docs/errors.md`.
   public var title: String {
     switch self {
-    case .buildToolTooOld: return "Build tool too old"
+    case .buildToolTooOld: return "Build tool missing or too old"
     case .accessibilityNotGranted: return "Accessibility not granted"
     case .screenRecordingNotGranted: return "Screen Recording not granted"
     case .grantRefusedForThisBuild: return "Enabled in System Settings but refused for this build"
+    case .usage: return "Not a command line multi-scale understands"
     case .appWillNotShrink: return "The app will not shrink enough for this step"
     case .windowInFullScreen: return "The window is in native full screen"
     case .noSuchApp: return "No running app matches the name"
@@ -56,7 +58,8 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
   public var defaultFix: String {
     switch self {
     case .buildToolTooOld:
-      return "install Xcode 16 or later, run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`"
+      return
+        "update the Command Line Tools in Software Update, or install Xcode 16 or later and run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`"
     case .accessibilityNotGranted:
       return
         "run `open \"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility\"`, enable multi-scale, then rerun"
@@ -66,6 +69,8 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
     case .grantRefusedForThisBuild:
       return
         "reset the one service that was refused, `tccutil reset Accessibility \(MultiScaleVersion.bundleIdentifier)` or `tccutil reset ScreenCapture \(MultiScaleVersion.bundleIdentifier)`, then enable it again"
+    case .usage:
+      return "run `multi-scale --help`"
     case .appWillNotShrink:
       return "make the window larger, or use the largest step that fits"
     case .windowInFullScreen:
@@ -112,7 +117,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
   /// running, 5 the target app refused. 0 is success and never a failure.
   public var exitCode: Int32 {
     switch self {
-    case .noSuchApp, .notAZoomStep: return 2
+    case .usage, .noSuchApp, .notAZoomStep: return 2
     case .buildToolTooOld, .accessibilityNotGranted, .screenRecordingNotGranted, .grantRefusedForThisBuild,
       .virtualDisplayUnavailable, .captureFailed, .tooManyLevels:
       return 3

@@ -1,6 +1,6 @@
 # Errors
 
-Every failure of multi-scale has a stable code. The same failure is shown in the HUD, printed on stderr and returned in `--json`, and always carries four things: what failed with the real values, the code, what was left changed, and the fix.
+Every failure of multi-scale has a stable code. The same failure is shown in the HUD, printed on stderr and returned in `--json`, and always carries four things: what failed with the real values, the code, what was left changed, and the fix. The command line adds a `context` line with the build and the macOS version when the failure does not already carry one. A mistake in the command line itself (MS2000) is refused before anything starts, so it has no "left changed" line, and it is printed as text also with `--json`.
 
 ```
 multi-scale: zoom Homebrew (sh.brew.app) to 150% refused: the app will not shrink below 1152x732, and 150% needs 1152x723 (MS2001)
@@ -16,9 +16,10 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 
 ## MS0001
 
-**Build tool too old.** `make install` found a Swift toolchain older than it needs.
+**Build tool missing or too old.** `make install` found no Swift toolchain, or one older than Swift 6.0.
 
-- Fix: install Xcode 16 or later, run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`.
+- Fix, when none was found: run `xcode-select --install`, wait until the Command Line Tools are installed, then rerun `make install`.
+- Fix, when it is too old: update the Command Line Tools in Software Update, or install Xcode 16 or later and run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`.
 - Left changed: nothing.
 - Exit code: 3.
 
@@ -46,6 +47,14 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
   `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`.
 - Left changed: nothing.
 - Exit code: 3.
+
+## MS2000
+
+**Not a command line multi-scale understands.** An unknown command or option, a missing argument, or an argument too many. Nothing was started.
+
+- Fix: the message names it; `multi-scale --help` lists the commands and `multi-scale <command> --help` explains one.
+- Left changed: nothing.
+- Exit code: 2.
 
 ## MS2001
 
@@ -115,7 +124,7 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 
 **The agent is not running.** The command needs the menu bar agent. `multi-scale restore` is the exception: it works without it.
 
-- Fix: run `open -a multi-scale`, then try again.
+- Fix: run `open -a multi-scale`, then try again. A build in a checkout is not an installed app; there the message says `make run` instead, in another terminal.
 - Left changed: nothing.
 - Exit code: 4.
 

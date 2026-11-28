@@ -289,6 +289,8 @@ public enum Strings {
     }
     public static func unexpected(_ detail: String) -> String { "unexpected failure: \(detail)" }
     public static let agentNotRunning = "the multi-scale agent is not running"
+    /// The fix for a build that is not an installed app.
+    public static let startDevelopmentAgent = "run `make run` in the checkout, in another terminal, then rerun"
     public static func journalUnreadable(_ path: String) -> String {
       "the record of moved windows could not be read; it was kept at \(path)"
     }
