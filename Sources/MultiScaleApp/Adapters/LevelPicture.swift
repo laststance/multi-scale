@@ -29,6 +29,8 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   private var latest: IOSurfaceRef?
   private var stream: SCStream?
   private var endedOnPurpose = false
+  /// Whether ``start(content:until:)`` gave up before the capture had started.
+  private var abandoned = false
   /// How many stills are up for windows of this level.
   private var freezes = 0
 
@@ -117,18 +119,44 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     let started = DispatchSemaphore(value: 0)
     var failure: Error?
-    stream.startCapture { error in
+    var startCompleted = false
+    stream.startCapture { [self] error in
       failure = error
+      lock.lock()
+      startCompleted = true
+      let wasAbandoned = abandoned
+      lock.unlock()
       started.signal()
+      // The start was given up on before it finished. A stream cannot be
+      // stopped before it runs, so it is stopped here, once it does: left
+      // alone it would deliver frames to nobody and, when it ended, report
+      // the end of a capture that a newer picture of the same level may own.
+      if wasAbandoned, error == nil { stream.stopCapture { _ in } }
     }
     guard started.wait(timeout: .now() + max(0.05, deadline.timeIntervalSinceNow)) == .success else {
-      stream.stopCapture { _ in }
+      // Under the same lock as the completion: one of the two sees the other
+      // and stops the stream, whichever comes first.
+      lock.lock()
+      abandoned = true
+      endedOnPurpose = true
+      let completed = startCompleted
+      lock.unlock()
+      if completed { stream.stopCapture { _ in } }
       throw PresentationError.captureFailed("the capture did not start in time")
     }
     if let failure { throw PresentationError.captureFailed(failure.localizedDescription) }
     lock.lock()
     self.stream = stream
     lock.unlock()
+  }
+
+  /// Whether the capture runs. A stream that ended by itself does not come
+  /// back: its picture shows its last frame for ever, so the presenter makes
+  /// a new one instead of using it again.
+  var isRunning: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return stream != nil
   }
 
   /// Replaces the list of windows the running capture leaves out.

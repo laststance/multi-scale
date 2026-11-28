@@ -165,9 +165,20 @@ final class Presenter: PresentationPort {
     lock.unlock()
     guard let picture else { return }
     picture.stop()
-    onMain { picture.close() }
+    retire(picture)
     if none { stopFilterTimer() }
     onChange?()
+  }
+
+  /// Takes a picture's overlay off the screen and lets the picture go on the
+  /// main thread.
+  ///
+  /// A picture owns a window, and a window must be released where it was
+  /// made. The caller's own reference ends on the engine's queue, so the
+  /// last one is handed to the main thread here.
+  private func retire(_ picture: LevelPicture) {
+    onMain { picture.close() }
+    DispatchQueue.main.async { _ = picture }
   }
 
   private static func milliseconds(since start: Date) -> Int {
@@ -241,8 +252,9 @@ final class Presenter: PresentationPort {
     let existing = pictures[level.key]
     lock.unlock()
     if let existing {
-      // The same level on the same display with the same size keeps its capture.
-      if existing.virtualDisplayID == level.virtualDisplayID, existing.geometry == level.geometry { return existing }
+      // The same level on the same display with the same size keeps its
+      // capture, as long as that capture still runs.
+      if existing.virtualDisplayID == level.virtualDisplayID, existing.geometry == level.geometry, existing.isRunning { return existing }
       dismiss(level: level.key)
     }
 
@@ -252,7 +264,13 @@ final class Presenter: PresentationPort {
       Log.error("the capture of the \(level.key.percent)% level ended: \(reason)")
       self?.onCaptureEnded?(level.key)
     }
-    try picture.start(content: content, until: deadline)
+    do {
+      try picture.start(content: content, until: deadline)
+    } catch {
+      // It never showed anything, but it has a window to let go of.
+      retire(picture)
+      throw error
+    }
     lock.lock()
     pictures[level.key] = picture
     lock.unlock()
