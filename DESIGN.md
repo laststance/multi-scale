@@ -66,6 +66,7 @@ Fixed sizes in points (`Tokens.Size`):
 | `permissionGlyph` | 22 | The symbol inside a permission row's 28-point icon |
 | `demoRow`, `demoRowGlyph` | 32, 16 | One row of the demo's sample list, and its symbol |
 | `noticeIcon` | 18 | The symbol that leads a notice |
+| `controlHeight` | 22 | The height of a regular system button, for the one button the tool draws itself |
 | `settingsWidth`, `settingsHeight` | 520, 560 | The Settings window; the height is where it opens before it remembers its own |
 | `settingsZoomColumn`, `settingsOwnerColumn`, `settingsRemoveColumn` | 44, 116, 80 | The columns of the Settings table |
 
@@ -116,7 +117,7 @@ SF Symbols, as the design specifies them: `checkmark.circle.fill`, `exclamationm
 - **A grouped form** for Settings.
 - **A three-segment stepper**, 28 points high, for an app's zoom: minus, the percentage, plus.
 - **The HUD**: app icon, app name, percentage and step dots; it ignores the pointer and never takes focus.
-- **Notices** on the HUD background, at the top centre of the main display.
+- **Notices** on the HUD background, at the top centre of the first real display. A notice with buttons has the way out first and the action last. The action ("Try again") is the one control the tool draws itself, filled with the accent colour (`NoticePrimaryButtonStyle`): a notice's panel never becomes key, and a system button shows its accent only in a key window.
 - Lists and rows, not cards. Nothing of ours decorates the zoomed picture: no border, no badge.
 
 ## Appearance checks

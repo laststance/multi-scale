@@ -55,12 +55,11 @@ struct NoticeView: View {
       }
       if content.isSticky {
         Spacer(minLength: Tokens.Space.xs)
-        if let action = content.action {
-          // The panel never becomes key, so the default button would not
-          // stand out by itself: it is made prominent.
-          Button(action, action: onAction).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-        }
+        // As in every macOS dialog: the way out first, the action last.
         Button(Strings.Notices.dismiss, action: onDismiss).keyboardShortcut(.cancelAction)
+        if let action = content.action {
+          Button(action, action: onAction).buttonStyle(NoticePrimaryButtonStyle()).keyboardShortcut(.defaultAction)
+        }
       }
     }
     .padding(.horizontal, Tokens.Space.m)
@@ -68,6 +67,29 @@ struct NoticeView: View {
     .frame(maxWidth: Tokens.Size.noticeMaxWidth)
     .background(HUDBackground())
     .accessibilityElement(children: .contain)
+  }
+}
+
+/// The primary button of a notice, filled with the accent colour.
+///
+/// A notice's panel never becomes key, and a system button shows its accent
+/// only in a key window: "Try again" looked exactly like "Dismiss". This
+/// style does not depend on the window's state. Only ``NoticeView`` uses it.
+struct NoticePrimaryButtonStyle: ButtonStyle {
+  var options = DisplayOptions.current
+
+  func makeBody(configuration: Configuration) -> some View {
+    let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
+    return configuration.label
+      .font(.system(size: Tokens.TypeSize.body, weight: .medium))
+      .foregroundStyle(Color.white)
+      .padding(.horizontal, Tokens.Space.s)
+      .frame(height: Tokens.Size.controlHeight)
+      .background(shape.fill(Color.accentColor))
+      // Increase Contrast: an edge that does not depend on the accent colour.
+      .overlay(shape.strokeBorder(Color.primary, lineWidth: options.increaseContrast ? options.separatorWidth : 0))
+      .opacity(configuration.isPressed ? 0.75 : 1)
+      .contentShape(shape)
   }
 }
 

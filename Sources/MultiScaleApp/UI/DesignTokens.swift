@@ -104,6 +104,9 @@ enum Tokens {
     static let demoRowGlyph: CGFloat = 16
     /// The symbol that leads a notice.
     static let noticeIcon: CGFloat = 18
+    /// The height of a regular system button, for the one button the tool
+    /// draws itself: a notice's primary button.
+    static let controlHeight: CGFloat = 22
   }
 
   /// The menu bar item with its warning badge, in points: the canvas, the

@@ -334,7 +334,7 @@ One window, a grouped form.
 ### 7. Notices
 
 - **After an unclean exit:** a HUD-style notice at the top centre of the main display for 4 s: "multi-scale quit unexpectedly. Your windows are back." No notification permission is requested.
-- **Partial restore (MS5001):** stays until dismissed: "2 of 3 windows restored. Homebrew: 'Untitled' was not found." with a prominent button "Try again". Every failure that leaves a window away shows this notice, whatever its own code is: a refused zoom whose rollback failed, and a lost capture. No surface says "Your windows are back" while one is away. A passing notice never replaces this one.
+- **Partial restore (MS5001):** stays until dismissed: "2 of 3 windows restored. Homebrew: 'Untitled' was not found." with the buttons "Dismiss" and, filled with the accent colour, "Try again". Every failure that leaves a window away shows this notice, whatever its own code is: a refused zoom whose rollback failed, and a lost capture. No surface says "Your windows are back" while one is away. A passing notice never replaces this one.
 - **Screen Recording taken away or asked for again while zoomed:** the windows of every level are restored first, in one restore, and the user is told once. The popover then leads with "Screen Recording is off. Zoom is paused." and a button "Fix…", and the menu bar glyph shows its warning badge.
 
 ### When a window cannot shrink enough
