@@ -59,8 +59,13 @@ enum RestoreOnly {
     return .success(outcome)
   }
 
-  /// Tells the user what happened, then ends the process.
-  private static func finish(_ outcome: Result<RestoreReport, MSFailure>, afterCrash: Bool) -> Never {
+  /// Tells the user what happened; the process ends when the notice closes.
+  ///
+  /// It returns to the run loop that ``run(afterCrash:)`` started. It must
+  /// not start a run loop of its own: it is called from a block of the main
+  /// queue, and the main queue runs no further block (the timer that closes
+  /// the notice among them) until that block returns.
+  private static func finish(_ outcome: Result<RestoreReport, MSFailure>, afterCrash: Bool) {
     switch outcome {
     case .failure(let failure):
       FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
@@ -68,6 +73,7 @@ enum RestoreOnly {
       exit(failure.exitCode)
     case .success(let report):
       print(CLIRenderer.text(ControlReply(restore: report)).out.joined(separator: "\n"))
+      // A complete restore that the user asked for needs no notice: the terminal said it.
       guard afterCrash || !report.isComplete else {
         Log.flush()
         exit(0)
@@ -81,13 +87,11 @@ enum RestoreOnly {
             DispatchQueue.main.async { finish(.success(second), afterCrash: false) }
           }
         } else {
+          Log.info("restore-only: ending")
           Log.flush()
           exit(report.isComplete ? 0 : MSCode.partialRestore.exitCode)
         }
       }
-      // The notice ends the process when it closes.
-      NSApplication.shared.run()
-      exit(0)
     }
   }
 

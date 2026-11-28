@@ -1,0 +1,273 @@
+import AppKit
+import CoreImage
+import MultiScaleCore
+import QuartzCore
+import ScreenCaptureKit
+
+/// The live picture of one level: a capture of its virtual display, drawn
+/// scaled into a click-through window over the real display's usable area.
+///
+/// The presenter owns one per level. The window and its layers belong to the
+/// main thread; frames arrive on a queue of their own.
+final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
+  let key: LevelKey
+  let virtualDisplayID: UInt32
+  let geometry: LevelGeometry
+  /// The overlay. Main thread only.
+  let window: NSWindow
+
+  /// Called off the main thread when the capture ended although nobody stopped it.
+  var onEnded: ((String) -> Void)?
+
+  private let live = CALayer()
+  /// On-screen rectangles the live picture leaves blank during a transition. Main thread only.
+  private var blanked: [CGRect] = []
+  private let frames = DispatchQueue(label: "io.laststance.multi-scale.frames", qos: .userInteractive)
+  private let lock = NSLock()
+  // Guarded by `lock`.
+  private var snapshot: LevelSnapshot
+  private var latest: IOSurfaceRef?
+  private var stream: SCStream?
+  private var endedOnPurpose = false
+
+  /// Creates the overlay. Main thread only.
+  init(level: LevelSnapshot) {
+    key = level.key
+    virtualDisplayID = level.virtualDisplayID
+    geometry = level.geometry
+    snapshot = level
+
+    let frame = WindowServer.appKit(level.geometry.realUsable)
+    window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.hasShadow = false
+    // The overlay can never be in the way of a click (the model's stacking rule).
+    window.ignoresMouseEvents = true
+    window.isReleasedWhenClosed = false
+    window.animationBehavior = .none
+    // An ordinary window in the real stacking order, on every desktop of its display.
+    window.level = .normal
+    window.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+    window.setFrame(frame, display: false)
+
+    let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    view.wantsLayer = true
+    window.contentView = view
+    live.frame = view.bounds
+    live.contentsGravity = .resize
+    live.magnificationFilter = .linear
+    live.minificationFilter = .linear
+    view.layer?.addSublayer(live)
+    super.init()
+  }
+
+  /// The level as last presented.
+  var level: LevelSnapshot {
+    lock.lock()
+    defer { lock.unlock() }
+    return snapshot
+  }
+
+  /// Takes the level's new set of apps and windows.
+  func update(_ level: LevelSnapshot) {
+    lock.lock()
+    snapshot = level
+    lock.unlock()
+  }
+
+  // MARK: Capture
+
+  /// Starts the capture and waits until it runs.
+  ///
+  /// - Parameters:
+  ///   - content: A fresh list of displays and windows.
+  ///   - deadline: When to give up.
+  /// - Throws: ``PresentationError`` when the display is not listed or the
+  ///   capture does not start.
+  func start(content: SCShareableContent, until deadline: Date) throws {
+    guard let display = content.displays.first(where: { $0.displayID == virtualDisplayID }) else {
+      throw PresentationError.captureFailed("the level's display is not available for capture")
+    }
+    let configuration = SCStreamConfiguration()
+    // Only the usable area: the virtual display's own menu bar is not part of the picture.
+    configuration.sourceRect = CGRect(
+      x: geometry.virtualUsable.minX - geometry.virtualBounds.minX, y: geometry.virtualUsable.minY - geometry.virtualBounds.minY,
+      width: geometry.virtualUsable.width, height: geometry.virtualUsable.height)
+    // The display is HiDPI: two pixels per point.
+    configuration.width = Int(geometry.virtualUsable.width * 2)
+    configuration.height = Int(geometry.virtualUsable.height * 2)
+    configuration.pixelFormat = kCVPixelFormatType_32BGRA
+    // The tool draws the cursor itself, at its normal size.
+    configuration.showsCursor = false
+    configuration.queueDepth = 3
+    configuration.minimumFrameInterval = CMTime(value: 1, timescale: 120)
+    // Where no window is, the picture is transparent.
+    configuration.backgroundColor = .clear
+    configuration.colorSpaceName = CGColorSpace.sRGB
+    configuration.capturesAudio = false
+
+    let stream = SCStream(filter: filter(display: display, content: content), configuration: configuration, delegate: self)
+    do {
+      try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)
+    } catch {
+      throw PresentationError.captureFailed(error.localizedDescription)
+    }
+    let started = DispatchSemaphore(value: 0)
+    var failure: Error?
+    stream.startCapture { error in
+      failure = error
+      started.signal()
+    }
+    guard started.wait(timeout: .now() + max(0.05, deadline.timeIntervalSinceNow)) == .success else {
+      stream.stopCapture { _ in }
+      throw PresentationError.captureFailed("the capture did not start in time")
+    }
+    if let failure { throw PresentationError.captureFailed(failure.localizedDescription) }
+    lock.lock()
+    self.stream = stream
+    lock.unlock()
+  }
+
+  /// Replaces the list of windows the running capture leaves out.
+  func refreshFilter(content: SCShareableContent) {
+    lock.lock()
+    let stream = self.stream
+    lock.unlock()
+    guard let stream, let display = content.displays.first(where: { $0.displayID == virtualDisplayID }) else { return }
+    stream.updateContentFilter(filter(display: display, content: content)) { _ in }
+  }
+
+  /// Stops the capture. The overlay stays until ``close()``.
+  func stop() {
+    lock.lock()
+    endedOnPurpose = true
+    let stream = self.stream
+    self.stream = nil
+    lock.unlock()
+    stream?.stopCapture { _ in }
+  }
+
+  /// Removes the overlay. Main thread only.
+  func close() {
+    window.orderOut(nil)
+  }
+
+  private func filter(display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
+    let level = self.level
+    let excluded = content.windows.filter { window in
+      guard window.frame.intersects(geometry.virtualBounds) else { return false }
+      return PictureRule.isLeftOut(
+        layer: window.windowLayer, owner: window.owningApplication?.processID ?? 0, frame: window.frame, level: level)
+    }
+    return SCContentFilter(display: display, excludingWindows: excluded)
+  }
+
+  func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+    guard type == .screen, sampleBuffer.isValid,
+      let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+      let status = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: status) == .complete,
+      let buffer = sampleBuffer.imageBuffer, let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue()
+    else { return }
+    lock.lock()
+    latest = surface
+    lock.unlock()
+    DispatchQueue.main.async { [live] in
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      live.contents = surface
+      CATransaction.commit()
+    }
+  }
+
+  func stream(_ stream: SCStream, didStopWithError error: Error) {
+    lock.lock()
+    let onPurpose = endedOnPurpose
+    self.stream = nil
+    lock.unlock()
+    // A capture that ends by itself (permission withdrawn, display gone) is reported.
+    if !onPurpose { onEnded?(error.localizedDescription) }
+  }
+
+  // MARK: Reading the picture
+
+  /// Whether the last live frame shows something at a point of the virtual display.
+  ///
+  /// - Parameter point: In global coordinates.
+  func showsContent(at point: CGPoint) -> Bool {
+    lock.lock()
+    let surface = latest
+    lock.unlock()
+    guard let surface else { return false }
+    let width = IOSurfaceGetWidth(surface)
+    let height = IOSurfaceGetHeight(surface)
+    let usable = geometry.virtualUsable
+    let x = Int((point.x - usable.minX) * CGFloat(width) / usable.width)
+    let y = Int((point.y - usable.minY) * CGFloat(height) / usable.height)
+    guard x >= 0, y >= 0, x < width, y < height else { return false }
+    IOSurfaceLock(surface, .readOnly, nil)
+    defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+    // BGRA: the fourth byte of a pixel is its alpha.
+    let alpha = IOSurfaceGetBaseAddress(surface).load(fromByteOffset: y * IOSurfaceGetBytesPerRow(surface) + x * 4 + 3, as: UInt8.self)
+    return alpha > 0
+  }
+
+  /// A copy of what the picture shows inside a frame of the virtual display.
+  ///
+  /// - Parameters:
+  ///   - frame: In global coordinates, inside the usable area.
+  ///   - context: The context that renders the copy.
+  func still(of frame: CGRect, context: CIContext) -> CGImage? {
+    lock.lock()
+    let surface = latest
+    lock.unlock()
+    guard let surface else { return nil }
+    let width = CGFloat(IOSurfaceGetWidth(surface))
+    let height = CGFloat(IOSurfaceGetHeight(surface))
+    let usable = geometry.virtualUsable
+    let scaleX = width / usable.width
+    let scaleY = height / usable.height
+    // Core Image measures y from the bottom edge.
+    let crop = CGRect(
+      x: (frame.minX - usable.minX) * scaleX, y: height - (frame.maxY - usable.minY) * scaleY, width: frame.width * scaleX,
+      height: frame.height * scaleY
+    ).integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+    guard !crop.isEmpty, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    let image = CIImage(ioSurface: surface, options: [.colorSpace: space])
+    return context.createCGImage(image.cropped(to: crop), from: crop)
+  }
+
+  // MARK: Transitions
+
+  /// Leaves an on-screen rectangle of the live picture blank while a still
+  /// covers it, so the new picture never shows around the still. Main thread only.
+  func blank(_ rect: CGRect) {
+    blanked.append(rect)
+    applyBlanks()
+  }
+
+  /// Shows the live picture again where ``blank(_:)`` hid it. Main thread only.
+  func unblank(_ rect: CGRect) {
+    if let index = blanked.firstIndex(of: rect) { blanked.remove(at: index) }
+    applyBlanks()
+  }
+
+  private func applyBlanks() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if blanked.isEmpty {
+      live.mask = nil
+    } else {
+      // Everything except the blanked rectangles: the even-odd rule cuts them out.
+      let path = CGMutablePath()
+      path.addRect(live.bounds)
+      for rect in blanked { path.addRect(WindowServer.layerRect(rect, in: geometry.realUsable)) }
+      let mask = CAShapeLayer()
+      mask.frame = live.bounds
+      mask.fillRule = .evenOdd
+      mask.path = path
+      live.mask = mask
+    }
+    CATransaction.commit()
+  }
+}
