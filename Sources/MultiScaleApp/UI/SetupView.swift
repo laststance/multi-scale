@@ -77,8 +77,8 @@ struct PermissionsContent: View {
             ? Strings.Setup.footerRestart : Strings.Setup.footer(granted: model.grantedCount)
         )
         .monospacedDigit()
-          .font(.system(size: Tokens.TypeSize.body))
-          .foregroundStyle(.secondary)
+        .font(.system(size: Tokens.TypeSize.body))
+        .foregroundStyle(.secondary)
       }
     }
     .padding(.horizontal, Tokens.Space.xl)

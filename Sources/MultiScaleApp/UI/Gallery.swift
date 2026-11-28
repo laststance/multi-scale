@@ -250,13 +250,19 @@ enum GalleryShots {
   static var popover: [GalleryShot] {
     let safariFront = FrontmostRow(
       target: safari, name: "Safari", icon: icon(safari.id), percent: 100, detail: Strings.Popover.appKeepsKey("Safari"),
-      ownerActionTitle: Strings.Popover.takeKeyHere, canZoomIn: true, canZoomOut: false)
+      ownerActionTitle: Strings.Popover.takeKeyHere, canZoomIn: true, canZoomOut: false,
+      ownerActionLabel: Strings.Popover.takeKeyLabel("Safari"))
     let finderFront = FrontmostRow(
       target: finder, name: "Finder", icon: icon(finder.id), percent: 100, detail: Strings.Popover.toolTakesKey("Finder"),
-      ownerActionTitle: Strings.Popover.giveKeyBack, canZoomIn: true, canZoomOut: false)
+      ownerActionTitle: Strings.Popover.giveKeyBack, canZoomIn: true, canZoomOut: false,
+      ownerActionLabel: Strings.Popover.giveKeyBackLabel("Finder"))
+    // While a permission is missing no stepper works.
+    var pausedFront = finderFront
+    pausedFront.canZoomIn = false
     let homebrewFront = FrontmostRow(
       target: homebrew, name: "Homebrew", icon: icon(homebrew.id), percent: 148, detail: Strings.Popover.toolTakesKey("Homebrew"),
-      ownerActionTitle: Strings.Popover.giveKeyBack, canZoomIn: false, canZoomOut: true, zoomInHelp: Strings.Popover.largestTooltip("Homebrew"))
+      ownerActionTitle: Strings.Popover.giveKeyBack, canZoomIn: false, canZoomOut: true, zoomInHelp: Strings.Popover.largestTooltip("Homebrew"),
+      canReset: true, ownerActionLabel: Strings.Popover.giveKeyBackLabel("Homebrew"))
     let fullScreenFront = FrontmostRow(
       target: homebrew, name: "Homebrew", icon: icon(homebrew.id), percent: 100, detail: Strings.Popover.appInFullScreen("Homebrew"),
       ownerActionTitle: nil, canZoomIn: false, canZoomOut: false, zoomInHelp: Strings.HUD.fullScreen("Homebrew"))
@@ -266,7 +272,8 @@ enum GalleryShots {
     let longName = "Extraordinarily Long Application Name That Keeps Going Pro"
     let longFront = FrontmostRow(
       target: AppRef(id: "com.example.long", pid: 600), name: longName, icon: nil, percent: 110,
-      detail: Strings.Popover.toolTakesKey(longName), ownerActionTitle: Strings.Popover.giveKeyBack, canZoomIn: true, canZoomOut: true)
+      detail: Strings.Popover.toolTakesKey(longName), ownerActionTitle: Strings.Popover.giveKeyBack, canZoomIn: true, canZoomOut: true,
+      canReset: true, ownerActionLabel: Strings.Popover.giveKeyBackLabel(longName))
     let twoApps = [zoomed(homebrew, "Homebrew", 125), zoomed(activity, "Activity Monitor", 150)]
     let manyNames = ["Homebrew", "Activity Monitor", "Calendar", "Notes", "Preview", "TextEdit", "Terminal", "Mail"]
     let manyIDs = [
@@ -280,21 +287,19 @@ enum GalleryShots {
       ("success", PopoverModel(problem: nil, frontmost: safariFront, zoomedApps: twoApps)),
       ("empty", PopoverModel(problem: nil, frontmost: finderFront, zoomedApps: [])),
       ("empty-app-keeps-key", PopoverModel(problem: nil, frontmost: safariFront, zoomedApps: [], startKey: Strings.Keys.alwaysZoomIn)),
-      ("screen-recording-off", PopoverModel(problem: .screenRecordingOff, frontmost: finderFront, zoomedApps: [])),
-      ("accessibility-off", PopoverModel(problem: .accessibilityOff, frontmost: finderFront, zoomedApps: [])),
-      (
-        "largest-zoom",
-        PopoverModel(
-          problem: nil, frontmost: homebrewFront,
-          zoomedApps: [zoomed(homebrew, "Homebrew", 148, largest: true), zoomed(activity, "Activity Monitor", 175, largest: true)])
-      ),
+      ("screen-recording-off", PopoverModel(problem: .screenRecordingOff, frontmost: pausedFront, zoomedApps: [])),
+      ("accessibility-off", PopoverModel(problem: .accessibilityOff, frontmost: pausedFront, zoomedApps: [])),
+      ("windows-away", PopoverModel(problem: .windowsAway, frontmost: safariFront, zoomedApps: twoApps)),
+      // The app in front is zoomed: it has its row above and is not listed again.
+      ("largest-zoom", PopoverModel(problem: nil, frontmost: homebrewFront, zoomedApps: [zoomed(activity, "Activity Monitor", 175, largest: true)])),
+      ("frontmost-only", PopoverModel(problem: nil, frontmost: homebrewFront, zoomedApps: [])),
       ("full-screen", PopoverModel(problem: nil, frontmost: fullScreenFront, zoomedApps: [zoomed(activity, "Activity Monitor", 150)])),
       ("menus-not-read", PopoverModel(problem: nil, frontmost: unreadFront, zoomedApps: twoApps)),
       ("many-apps", PopoverModel(problem: nil, frontmost: safariFront, zoomedApps: many)),
       ("no-frontmost", PopoverModel(problem: nil, frontmost: nil, zoomedApps: twoApps)),
       (
         "long-name",
-        PopoverModel(problem: nil, frontmost: longFront, zoomedApps: [zoomed(AppRef(id: "com.example.long", pid: 600), longName, 110)])
+        PopoverModel(problem: nil, frontmost: longFront, zoomedApps: [zoomed(AppRef(id: "com.example.long2", pid: 601), longName + " Helper", 125)])
       ),
     ]
     return cases.map { state, model in

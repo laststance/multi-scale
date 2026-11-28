@@ -44,6 +44,8 @@ final class Interface {
   private var pendingCursor: BridgeOutput.Cursor?
   private var cursorScheduled = false
   private var lastZoomInWasPlain = false
+  /// Apps whose front window was in native full screen when last looked at.
+  private var fullScreenApps: Set<Int32> = []
 
   /// `MULTI_SCALE_ONLY=<bundle id>` leaves the keys of every other app alone. For live tests.
   private let onlyApp = ProcessInfo.processInfo.environment["MULTI_SCALE_ONLY"]
@@ -68,7 +70,13 @@ final class Interface {
     tap.onCommand = { [weak self] command, plainKey in self?.run(command, plainKey: plainKey) }
     tap.onSelfZoomHint = { [weak self] in DispatchQueue.main.async { self?.showSelfZoomHint() } }
     tap.onCursor = { [weak self] cursor in self?.cursorChanged(cursor) }
-    menus.onReading = { [weak self] _, _ in DispatchQueue.main.async { self?.refreshShortcuts() } }
+    menus.onReading = { [weak self] _, _ in
+      DispatchQueue.main.async {
+        self?.refreshShortcuts()
+        // An open popover says what the keys do right now.
+        self?.statusItem?.refresh()
+      }
+    }
   }
 
   /// Starts the parts that need the main run loop. Called once, after the
@@ -409,6 +417,7 @@ final class Interface {
       lastExternalApp = identity
       // Its menus are read now, in the background, never at a key press.
       menus.scan(pid: identity.pid)
+      checkFullScreen(of: identity.pid)
     }
     presenter.appActivated(pid: app.processIdentifier)
     refreshShortcuts()
@@ -457,31 +466,77 @@ final class Interface {
     }
   }
 
+  /// Looks, off the main thread, whether an app's front window is in native
+  /// full screen, where zoom is not available, and refreshes an open popover
+  /// when the answer changed.
+  private func checkFullScreen(of pid: Int32) {
+    worldQueue.async { [self] in
+      let app = AXUIElementCreateApplication(pid)
+      AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
+      var window: CFTypeRef?
+      var value: CFTypeRef?
+      var isFullScreen = false
+      if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &window) == .success, let window,
+        CFGetTypeID(window) == AXUIElementGetTypeID(),
+        AXUIElementCopyAttributeValue(window as! AXUIElement, "AXFullScreen" as CFString, &value) == .success
+      {
+        isFullScreen = value as? Bool ?? false
+      }
+      lock.lock()
+      let changed = fullScreenApps.contains(pid) != isFullScreen
+      if isFullScreen { fullScreenApps.insert(pid) } else { fullScreenApps.remove(pid) }
+      lock.unlock()
+      if changed { DispatchQueue.main.async { [self] in statusItem?.refresh() } }
+    }
+  }
+
   private func popoverModel() -> PopoverModel {
     let (snapshot, settings) = state()
     let problem: PopoverProblem? =
-      !AXIsProcessTrusted() ? .accessibilityOff : (!CGPreflightScreenCaptureAccess() ? .screenRecordingOff : nil)
+      !AXIsProcessTrusted()
+      ? .accessibilityOff
+      : (!CGPreflightScreenCaptureAccess() ? .screenRecordingOff : (snapshot.hasUnresolvedWindows ? .windowsAway : nil))
+    // While a permission is missing no zoom can start, so no stepper offers one.
+    let paused = problem?.pausesZoom == true
     var frontmost: FrontmostRow?
     var startKey = Strings.Keys.zoomIn
     if let app = lastExternalApp, NSRunningApplication(processIdentifier: app.pid)?.isTerminated == false {
+      // The answer may have changed since the app came to the front.
+      checkFullScreen(of: app.pid)
+      lock.lock()
+      let fullScreen = fullScreenApps.contains(app.pid)
+      lock.unlock()
       let zoom = snapshot.zoom(ofPID: app.pid)
       let percent = zoom?.appliedPercent ?? ZoomSteps.base
       let takes = toolTakesKeys(in: app, settings)
       let owner = settings.apps[app.bundleID]?.keyOwner ?? .automatic
-      let unread = owner == .automatic && menus.reading(for: app.pid).zoomKeys == .unknown
+      // "Reading the menus" is said only while they are being read.
+      let reading = owner == .automatic && menus.reading(for: app.pid).zoomKeys == .unknown && menus.isScanning(pid: app.pid)
       let atLargest = percent >= ZoomSteps.maximum || (zoom.map { $0.appliedPercent < $0.requestedStep } ?? false)
       if !takes { startKey = Strings.Keys.alwaysZoomIn }
+      let detail: String
+      if fullScreen {
+        detail = Strings.Popover.appInFullScreen(app.name)
+      } else if takes {
+        detail = Strings.Popover.toolTakesKey(app.name)
+      } else {
+        detail = reading ? Strings.Popover.menusNotReadYet(app.name) : Strings.Popover.appKeepsKey(app.name)
+      }
       frontmost = FrontmostRow(
-        target: AppRef(id: app.bundleID, pid: app.pid), name: app.name, icon: Self.icon(of: app.pid), percent: percent,
-        detail: takes ? Strings.Popover.toolTakesKey(app.name) : (unread ? Strings.Popover.menusNotReadYet(app.name) : Strings.Popover.appKeepsKey(app.name)),
-        ownerActionTitle: takes ? Strings.Popover.giveKeyBack : Strings.Popover.takeKeyHere, canZoomIn: !atLargest,
-        canZoomOut: percent > ZoomSteps.base, zoomInHelp: atLargest ? Strings.Popover.largestTooltip(app.name) : nil)
+        target: AppRef(id: app.bundleID, pid: app.pid), name: app.name, icon: Self.icon(of: app.pid), percent: percent, detail: detail,
+        // In full screen the keys do nothing, so there is no owner to switch.
+        ownerActionTitle: fullScreen ? nil : (takes ? Strings.Popover.giveKeyBack : Strings.Popover.takeKeyHere),
+        canZoomIn: !atLargest && !fullScreen && !paused, canZoomOut: percent > ZoomSteps.base && !paused,
+        zoomInHelp: fullScreen ? Strings.HUD.fullScreen(app.name) : (atLargest ? Strings.Popover.largestTooltip(app.name) : nil),
+        canReset: zoom != nil,
+        ownerActionLabel: takes ? Strings.Popover.giveKeyBackLabel(app.name) : Strings.Popover.takeKeyLabel(app.name))
     }
-    let rows = snapshot.apps.map { zoom -> ZoomedAppRow in
+    // The app in front has its row above; the list holds the others.
+    let rows = snapshot.apps.filter { $0.app.pid != frontmost?.target.pid }.map { zoom -> ZoomedAppRow in
       let atLargest = zoom.appliedPercent >= ZoomSteps.maximum || zoom.appliedPercent < zoom.requestedStep
       return ZoomedAppRow(
         target: AppRef(id: zoom.app.bundleID, pid: zoom.app.pid), name: zoom.app.name, icon: Self.icon(of: zoom.app.pid),
-        percent: zoom.appliedPercent, canZoomIn: !atLargest, canZoomOut: true,
+        percent: zoom.appliedPercent, canZoomIn: !atLargest && !paused, canZoomOut: !paused,
         zoomInHelp: atLargest ? Strings.Popover.largestTooltip(zoom.app.name) : nil)
     }
     return PopoverModel(problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey)
@@ -506,16 +561,24 @@ final class Interface {
       self?.showSettings()
     }
     actions.quit = { [weak self] in self?.runtime.quit() }
-    actions.fix = { [weak self] _ in
+    actions.fix = { [weak self] problem in
       self?.statusItem?.close()
-      self?.showSetup()
+      switch problem {
+      case .accessibilityOff: self?.showSetup(opening: .accessibility)
+      case .screenRecordingOff: self?.showSetup(opening: .screenRecording)
+      case .windowsAway: self?.runtime.restoreAll(retry: true)
+      }
     }
     return actions
   }
 
   // MARK: Windows
 
-  private func showSetup() {
+  /// Opens the setup window.
+  ///
+  /// - Parameter permission: A permission whose pane in System Settings is
+  ///   opened at once: "Fix…" in the popover is one click, not two.
+  private func showSetup(opening permission: Permission? = nil) {
     if setup == nil {
       let controller = SetupWindowController()
       controller.onDone = { [weak self] in
@@ -533,6 +596,7 @@ final class Interface {
       setup = controller
     }
     setup?.show()
+    if let permission { setup?.openSystemSettings(for: permission) }
     refreshShortcuts()
   }
 

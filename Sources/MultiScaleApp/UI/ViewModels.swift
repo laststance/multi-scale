@@ -66,12 +66,30 @@ struct HUDActions {
 enum PopoverProblem: Equatable {
   case screenRecordingOff
   case accessibilityOff
+  /// A window could not be put back yet. Zoom works; the window needs a restore.
+  case windowsAway
+
+  /// Whether zoom cannot work until the problem is fixed.
+  var pausesZoom: Bool { self != .windowsAway }
+
+  /// The label of the button that fixes it.
+  var actionTitle: String { self == .windowsAway ? Strings.Popover.restoreNow : Strings.Popover.fix }
+
+  /// What VoiceOver says for that button: the action with its target.
+  var actionLabel: String {
+    switch self {
+    case .screenRecordingOff: return Strings.Popover.fixLabel(Strings.Setup.screenRecordingName)
+    case .accessibilityOff: return Strings.Popover.fixLabel(Strings.Setup.accessibilityName)
+    case .windowsAway: return Strings.Popover.restoreAllWindows
+    }
+  }
 
   /// The sentence the popover leads with.
   var message: String {
     switch self {
     case .screenRecordingOff: return Strings.Popover.screenRecordingOff
     case .accessibilityOff: return Strings.Popover.accessibilityOff
+    case .windowsAway: return Strings.Popover.windowsAway
     }
   }
 }
@@ -92,6 +110,11 @@ struct FrontmostRow: Equatable {
   var canZoomOut: Bool
   /// Why plus is disabled, shown as its tooltip. `nil` when it is enabled.
   var zoomInHelp: String?
+  /// Whether the app is zoomed, so that its row offers "Reset". A zoomed app
+  /// in front has this one row; it is not listed a second time below.
+  var canReset = false
+  /// What VoiceOver says for the owner switch: the action with the app's name.
+  var ownerActionLabel: String?
 }
 
 /// One row of "Zoomed apps".
@@ -115,18 +138,20 @@ struct ZoomedAppRow: Equatable, Identifiable {
 /// Built by the runtime each time the popover opens or its snapshot changes,
 /// and by the gallery for each popover state. ``PopoverView`` draws it.
 struct PopoverModel: Equatable {
-  /// A missing permission. When set, it leads the popover.
+  /// A missing permission, or a window that is still away. When set, it leads the popover.
   var problem: PopoverProblem?
   /// The frontmost app, or `nil` when no app is in front.
   var frontmost: FrontmostRow?
-  /// The running apps that are zoomed. Empty shows "Nothing is zoomed".
+  /// The running apps that are zoomed, without the app in front: that one
+  /// has its own row above.
   var zoomedApps: [ZoomedAppRow]
   /// The key named in the empty state's "Click an app and press …":
   /// ⌘ +, or ⌃ ⌘ + when the frontmost app keeps ⌘ +.
   var startKey: String = Strings.Keys.zoomIn
 
-  /// Whether the popover shows its empty state.
-  var nothingZoomed: Bool { zoomedApps.isEmpty }
+  /// Whether the popover shows its empty state: no other app is zoomed, and
+  /// the app in front is not either.
+  var nothingZoomed: Bool { zoomedApps.isEmpty && frontmost?.canReset != true }
 }
 
 /// The actions of the popover.

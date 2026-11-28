@@ -155,7 +155,8 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
   }
 
   /// Opens the exact pane of System Settings and starts waiting for the grant.
-  private func openSystemSettings(for permission: Permission) {
+  /// Called by the row's button, and by the popover's "Fix…".
+  func openSystemSettings(for permission: Permission) {
     askedAt[permission] = Date()
     let pane: String
     switch permission {

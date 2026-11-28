@@ -37,6 +37,13 @@ final class MenuScanner {
     return readings[pid]?.reading ?? .unknown
   }
 
+  /// Whether an app's menus are being read right now.
+  func isScanning(pid: Int32) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return running.contains(pid)
+  }
+
   /// Reads an app's menus in the background unless a fresh reading exists.
   func scan(pid: Int32) {
     lock.lock()

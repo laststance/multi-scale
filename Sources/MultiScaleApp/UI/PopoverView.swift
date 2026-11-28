@@ -22,8 +22,11 @@ struct PopoverView: View {
       }
       frontmostSection
       Hairline(options: options)
-      zoomedSection
-      Hairline(options: options)
+      // When the app in front is the only zoomed one, its row above says it all.
+      if model.nothingZoomed || !model.zoomedApps.isEmpty {
+        zoomedSection
+        Hairline(options: options)
+      }
       footer
     }
     .frame(width: Tokens.Size.popoverWidth)
@@ -41,8 +44,9 @@ struct PopoverView: View {
         .font(.system(size: Tokens.TypeSize.body))
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: Tokens.Space.xs)
-      Button(Strings.Popover.fix) { actions.fix(problem) }
+      Button(problem.actionTitle) { actions.fix(problem) }
         .keyboardShortcut(.defaultAction)
+        .accessibilityLabel(problem.actionLabel)
     }
     .padding(Tokens.Space.s)
   }
@@ -59,6 +63,13 @@ struct PopoverView: View {
             ZoomStepper(
               appName: row.name, percent: row.percent, canZoomIn: row.canZoomIn, canZoomOut: row.canZoomOut, zoomInHelp: row.zoomInHelp,
               options: options, zoomIn: { actions.zoomIn(row.target) }, zoomOut: { actions.zoomOut(row.target) })
+            // A zoomed app in front is reset here; it has no second row below.
+            if row.canReset {
+              Button(Strings.Popover.reset) { actions.reset(row.target) }
+                .buttonStyle(.link)
+                .font(.system(size: Tokens.TypeSize.body))
+                .accessibilityLabel(Strings.Popover.resetLabel(row.name))
+            }
           }
           Text(row.detail)
             .font(.system(size: Tokens.TypeSize.secondary))
@@ -68,6 +79,7 @@ struct PopoverView: View {
             Button(title) { actions.toggleKeyOwner(row.target) }
               .buttonStyle(.link)
               .font(.system(size: Tokens.TypeSize.secondary))
+              .accessibilityLabel(row.ownerActionLabel ?? title)
           }
         }
       }
@@ -84,7 +96,7 @@ struct PopoverView: View {
   /// "Zoomed apps" with one row per app, or the empty state.
   private var zoomedSection: some View {
     VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
-      Text(Strings.Popover.zoomedApps)
+      Text(model.frontmost?.canReset == true ? Strings.Popover.otherZoomedApps : Strings.Popover.zoomedApps)
         .font(.system(size: Tokens.TypeSize.secondary, weight: .semibold))
         .foregroundStyle(.secondary)
         .accessibilityAddTraits(.isHeader)
@@ -117,9 +129,11 @@ struct PopoverView: View {
       Text(Strings.Popover.nothingZoomed)
         .font(.system(size: Tokens.TypeSize.body))
         .foregroundStyle(.secondary)
-      Text(Strings.Popover.howToStart(key: model.startKey))
+      // While a permission is missing the keys do nothing: the hint says so
+      // instead of telling the user to press them.
+      Text(model.problem?.pausesZoom == true ? Strings.Popover.pausedHint : Strings.Popover.howToStart(key: model.startKey))
         .font(.system(size: Tokens.TypeSize.secondary))
-        .foregroundStyle(.tertiary)
+        .foregroundStyle(.secondary)
     }
     .frame(maxWidth: .infinity)
     .padding(.vertical, Tokens.Space.m)

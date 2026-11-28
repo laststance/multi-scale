@@ -70,6 +70,14 @@ public enum Strings {
     public static let takeKeyHere = "Take \(Keys.zoomIn) here"
     public static let giveKeyBack = "Give \(Keys.zoomIn) back"
     public static let zoomedApps = "Zoomed apps"
+    /// The heading when the app in front is zoomed too and has its own row above.
+    public static let otherZoomedApps = "Other zoomed apps"
+    public static let windowsAway = "A window is still away from its place."
+    public static let restoreNow = "Restore"
+    public static func fixLabel(_ permission: String) -> String { "Fix \(permission)" }
+    public static func takeKeyLabel(_ app: String) -> String { "Take \(Keys.zoomIn) for \(app)" }
+    public static func giveKeyBackLabel(_ app: String) -> String { "Give \(Keys.zoomIn) back to \(app)" }
+    public static let pausedHint = "Zoom starts again once the permission is on."
     public static let reset = "Reset"
     public static let restoreAllWindows = "Restore all windows"
     public static let settings = "Settings…"
@@ -85,7 +93,7 @@ public enum Strings {
     // Spoken by VoiceOver.
     public static func statusTitle(zoomedApps: Int) -> String {
       switch zoomedApps {
-      case 0: return productName
+      case 0: return "\(productName), no apps zoomed"
       case 1: return "\(productName), 1 app zoomed"
       default: return "\(productName), \(zoomedApps) apps zoomed"
       }
