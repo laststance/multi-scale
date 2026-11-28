@@ -15,7 +15,11 @@ The first version, 0.1.0, built from source. Tested only on macOS 27 on Apple si
 - Virtual displays as slots: one per free corner of the screen, created together at the first zoom and removed together about two minutes after the last reset. A further zoom percentage than the slots allow is refused with MS2006.
 - Recovery: a journal written before any window moves, one restore path for every kind of restore, the keeper that holds the virtual displays and outlives the agent, restore-only mode after a crash, a heartbeat watchdog, one lock for the agent and restore-only mode.
 - The shortcut rule for ⌘ +/−/0, ⌃ ⌘ +/−/0 and ⌃ ⌥ ⌘ 0, matched by character for US and JIS layouts, with menu readings that can be unknown.
-- The pointer bridge's decisions: entry and exit, the recipient check, level to level, held buttons.
-- The command line: `status`, `zoom`, `restore`, `doctor`, `quit`, each with `--json`, stable exit codes, and the error contract with codes MS0001 to MS9001 documented in `docs/errors.md`.
+- The live picture: a ScreenCaptureKit stream of each level drawn over the real display, with a still over each window while it moves, on the way in and on the way back.
+- The event tap on a thread of its own: the zoom keys, and the pointer bridge that moves the pointer onto a zoomed window's display so that clicks, hover and typing reach it. The tool draws the cursor over the picture.
+- The pointer bridge's rules: entry and exit, a window server check before a click is sent anywhere, level to level, held buttons, and standing aside when another program moves the pointer.
+- The interface: the HUD, the menu bar item and its popover, the setup window with its demo, Settings, notices, and a gallery command that renders every state of every surface to PNG files.
+- The live gates `steps`, `keys`, `bridge` and `crash`, which drive the product with the fixture app.
+- The command line: `status`, `zoom` (by name, bundle id, `pid:<number>` or `frontmost`), `restore`, `doctor`, `quit`, each with `--json`, stable exit codes, and the error contract with codes MS0001 to MS9001 documented in `docs/errors.md`.
 - `make build | test | run | bundle | install | uninstall | gates | screenshots | lint | format | clean`. `make install` checks the tools, lets an older install put its windows back first, builds, bundles, signs ad hoc, installs to `~/Applications` and links `~/.local/bin/multi-scale`.
 - The README, `docs/how-it-works.md`, `docs/troubleshooting.md`, `docs/gates.md`, `CONTRIBUTING.md`, `DESIGN.md`, a bug report template, and CI that builds, tests and lints every pull request.
