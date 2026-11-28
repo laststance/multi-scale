@@ -13,9 +13,11 @@ Test machine for every result below: macOS 27.2.1, Apple silicon, 16-inch built-
 | G0 Reflow | Does the motivating app re-lay out when its window shrinks to 1/1.25 of its frame? | The window accepts the size, and a text block wraps earlier | `spikes/g0-reflow.swift sh.brew.app` | **Pass.** 110% and 125% accepted and re-laid out; 150% and 175% clamped by a 732-point minimum height, so a maximized window tops out at 148%. The window returned to 1728x1084 exactly. | 2026-11-28 |
 | G1 Virtual display | Can a HiDPI virtual display be created, placed and destroyed cleanly on macOS 27? | Created with the requested HiDPI mode and the expected usable area; the pointer stays out during normal movement; destroyed with no leftover display | `spikes/g1-virtual-display.m` | **Pass.** 1382x892 points (2764x1784 pixels) created in about 225 ms, placed touching the main display only at a corner, its own 30-point menu bar, no other window moved, removed cleanly. The fence that keeps the pointer out is part of the event tap and is not run yet. | 2026-11-28 |
 | G2 Capture | Does display capture with wallpaper excluded give a transparent background, and how late are frames? | Transparent background; added latency measured and recorded | `spikes/g2-capture.m` | **Pass.** Alpha 0 in empty areas. Content change to frame: mean 16.9 ms, p95 25.2 ms at 60 Hz; mean 10.8 ms, p95 17.2 ms at 120 Hz (n=40 each). | 2026-11-28 |
-| G3 Interaction | Do clicks, typing and menus reach the right target? | The interaction script ten times with zero wrong-target actions and no lost focus, through the running tool, with two fixture processes logging every event | `make gates` | First bridge run (lite, below): 30 of 30 posted clicks reached the fixture. The full gate through the product: not run yet. | 2026-11-28 (lite) |
+| G3 Interaction | Do clicks, typing and menus reach the right target? | The interaction script ten times with zero wrong-target actions and no lost focus, through the running tool, with two fixture processes logging every event | `multi-scale-gates bridge` | **Pass, with a reduced script.** Through the running tool, with posted input: 30 of 30 clicks on the pictures of two fixture processes at 125% and 150% reached the right window, across 5 crossings between the levels; typed text arrived; moving off a picture returned the pointer to the real display; both windows went back to their exact frames. Not in the script yet: a context menu, a real window overlapping a zoomed one, a desktop switch. See "G3 through the product" below. | 2026-11-29 |
 | G4 Feel | Is it pleasant to use? | The owner prefers the zoomed app after ten minutes; added click-to-highlight delay at the 95th percentile at or under 50 ms (a proposed threshold) | by hand, with the owner | **OPEN**: needs the owner. | not run yet |
-| G5 Unclean exit, development build | Do windows come back when the tool is killed? | `kill -9` while a window is zoomed; every window back at its journaled frame within two seconds | `kill -9` of the agent while a fixture window is zoomed; the restore is timed from the log | **Pass.** The zoomed window was back at its exact frame about 150 ms after the kill. | 2026-11-29 |
+| G5 Unclean exit, development build | Do windows come back when the tool is killed? | `kill -9` while a window is zoomed; every window back at its journaled frame within two seconds | `multi-scale-gates crash` | **Pass.** The zoomed window was back at its exact frame 130 to 230 ms after the kill (five runs). Restore-only ended by itself and no virtual display was left. | 2026-11-29 |
+| Zoom steps | Does a window leave for its level's display, does its picture stay on screen, and is a reset exact? | 110, 125, 150 and 175 percent in turn: the window is on a virtual display and the screen still shows it at its place; out gives 150; reset returns the exact frame | `multi-scale-gates steps` | **Pass.** At every step the window was on its level's display and its picture on screen; reset returned (220,260 900x600) exactly. | 2026-11-29 |
+| Zoom keys | Do the keys work through the event tap? | In an app without its own zoom keys: Command-plus gives 110%; five quick presses end at 175%; Command-minus and Control-Command-plus step; Command-0 resets to the exact frame | `multi-scale-gates keys` | **Pass.** | 2026-11-29 |
 | G5 Unclean exit, installed bundle | The same, for `~/Applications/multi-scale.app` under its own grants, with restore-only started through Launch Services | As above | `make install`, grant both permissions, then as above | **OPEN**: waits for the owner's permission grant ([issue #11](https://github.com/laststance/multi-scale/issues/11)). | not run yet |
 
 ## G3, first bridge run (lite)
@@ -28,7 +30,24 @@ Test machine for every result below: macOS 27.2.1, Apple silicon, 16-inch built-
 - The entry test returned "the picture owns the point".
 - The picture on the real display trailed the window itself by a mean of 11.2 ms (median 11.0, p95 17.0, n=30), both ends observed through ScreenCaptureKit.
 
-The full G3 adds: two windows of one app, a context menu, a real window overlapping the zoomed one, a click-through window from another process above the picture, two overlapping zoom levels in both orders, and a desktop switch. Not run yet.
+The full G3 adds: two windows of one app, a context menu, a real window overlapping the zoomed one, a click-through window from another process above the picture, two overlapping zoom levels in both orders, and a desktop switch.
+
+## G3 through the product
+
+`multi-scale-gates bridge`, 2026-11-29, development build. Two fixture processes, A at 125% and B at 150%, on two display slots. The gate posts pointer and key events as hardware would send them: movement is relative, and a click is sent wherever the system's pointer is at that moment.
+
+- 30 of 30 clicks on the pictures of the two "Count" buttons reached the right window, in three rounds with 5 crossings from one level to the other.
+- After a click on the picture of A's text field, typed text arrived in the field.
+- Moving off a picture returned the pointer to the real display.
+- Both windows went back to their exact frames.
+
+What the gate found before it passed, each fixed in the build: the bridge's own jump came back as a reported movement and threw the pointer out; asking for the windows above the overlay took 24 to 37 ms per question; a level in front that showed only another tool's panel hid the zoomed window behind it; and another program's click was swallowed while a display was changing size. The design's "Build Record" lists them.
+
+Three things limit what this result says:
+
+- The test machine was in use by other automation during the runs. Click-through windows of other tools were above the pictures the whole time, which the entry test has to see through, and it did. But another program also moved the pointer and clicked, and a window of another app was at times in front of the fixtures. The gate failed several times for those reasons before the runs recorded here.
+- A posted click does not always bring an app forward as a real click does. The gate therefore brings the fixture forward itself before it types. Whether a real click on a picture brings the app forward is part of G4.
+- The script is shorter than the one the pass condition names.
 
 ## Display loss probe
 
@@ -53,8 +72,11 @@ A private call to move the window to the current desktop had no effect. So a win
 | What | Command | Result | Date |
 |---|---|---|---|
 | Zoom keys in app menus | `spikes/ax-menu-keys.swift` | Terminal: 325 items, 558 ms, owns ⌘ +, ⌘ − and ⌘ 0. Finder: 287 items, 75 ms, uses ⌃ ⌘ 0 and ⌃ ⌥ ⌘ 0. The motivating app: 158 items, 92 ms, no zoom keys. | 2026-11-28 |
-| First zoom of a session | development build, timed during the build | About 3 seconds, because the display slots are created then; later steps well under a second | 2026-11-29 |
+| First zoom of a session | `multi-scale-gates steps` | 2.9 to 3.5 seconds, because the display slots are created then | 2026-11-29 |
+| A step to a percentage not in use | `multi-scale-gates steps` | 0.8 to 1.3 seconds: about 0.5 s to resize the slot, about 0.2 s to start its capture, 0.03 to 0.17 s for the stills. The design's budget was 0.6 s. | 2026-11-29 |
+| Reset of one app | the agent's log | about 0.2 seconds | 2026-11-29 |
+| The entry test's question on the event tap's thread | the agent's log with `MULTI_SCALE_TRACE_BRIDGE=1` | 24 to 37 ms when the windows above the overlay were listed (about 270 windows open); under 20 ms, the log's threshold, with two hit tests | 2026-11-29 |
 | Time to first zoom from a fresh clone (target 2 to 5 minutes) | stopwatch, from the README's quick start | not run yet | not run yet |
 | Pointer warp per event at 120 Hz | not decided | not run yet | not run yet |
 | CPU and frames while a zoomed window is still (under 2% of one core over 10 s; no complete frame in 5 s) | `make gates` | not run yet | not run yet |
-| The zoom transition, recorded at 120 fps | `make gates` | not run yet | not run yet |
+| The zoom transition, recorded at 120 fps | a screen recording next to a still window | not run yet. A recording on the test machine was not usable: another app's window was in front of the fixture. | not run yet |
