@@ -1,0 +1,115 @@
+import ApplicationServices
+import Foundation
+import MultiScaleCore
+
+/// Reads which apps have a menu item on the zoom keys.
+///
+/// Reading a menu bar through Accessibility takes 75 to 558 ms (measured), so
+/// it never happens when a key is pressed: an app's menus are read in the
+/// background when the app comes to the front, and the result is kept
+/// (decision R6). Until a reading exists the answer is "unknown", which
+/// leaves the plain keys with the app (decision R33).
+final class MenuScanner {
+  /// Called off the main thread when an app's reading arrived.
+  var onReading: ((Int32, MenuReading) -> Void)?
+
+  /// How long a reading is trusted. Menus change when an app changes its mode.
+  static let lifetime: TimeInterval = 60
+  /// A reading stops after this many menu items and counts as incomplete.
+  static let itemLimit = 5000
+  /// How deep a menu bar is followed: bar, bar item, menu, item, submenu, item.
+  static let depthLimit = 8
+
+  private struct Entry {
+    let reading: MenuReading
+    let at: Date
+  }
+
+  private let lock = NSLock()
+  private var readings: [Int32: Entry] = [:]
+  private var running: Set<Int32> = []
+  private let queue = DispatchQueue(label: "io.laststance.multi-scale.menus", qos: .utility)
+
+  /// The last reading of an app's menus, or "unknown".
+  func reading(for pid: Int32) -> MenuReading {
+    lock.lock()
+    defer { lock.unlock() }
+    return readings[pid]?.reading ?? .unknown
+  }
+
+  /// Reads an app's menus in the background unless a fresh reading exists.
+  func scan(pid: Int32) {
+    lock.lock()
+    let fresh = readings[pid].map { Date().timeIntervalSince($0.at) < Self.lifetime && $0.reading != .unknown } ?? false
+    let busy = running.contains(pid)
+    if !fresh, !busy { running.insert(pid) }
+    lock.unlock()
+    guard !fresh, !busy else { return }
+
+    queue.async { [self] in
+      let reading = Self.read(pid: pid)
+      lock.lock()
+      readings[pid] = Entry(reading: reading, at: Date())
+      running.remove(pid)
+      lock.unlock()
+      onReading?(pid, reading)
+    }
+  }
+
+  /// Forgets an app that ended.
+  func forget(pid: Int32) {
+    lock.lock()
+    readings[pid] = nil
+    lock.unlock()
+  }
+
+  /// Walks an app's menu bar and classifies its key equivalents.
+  private static func read(pid: Int32) -> MenuReading {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
+    guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else {
+      return .unknown
+    }
+    var items: [MenuItemKey] = []
+    var count = 0
+    var complete = true
+    // The cast cannot fail: the type was checked above.
+    walk(bar as! AXUIElement, depth: 0, items: &items, count: &count, complete: &complete)
+    return MenuReading.classify(items, complete: complete)
+  }
+
+  private static func walk(_ element: AXUIElement, depth: Int, items: inout [MenuItemKey], count: inout Int, complete: inout Bool) {
+    // A menu deeper than the limit, or a failed read, makes the reading incomplete.
+    guard depth <= depthLimit else {
+      complete = false
+      return
+    }
+    var value: CFTypeRef?
+    let status = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
+    guard status == .success || status == .noValue || status == .attributeUnsupported else {
+      complete = false
+      return
+    }
+    for child in (value as? [AXUIElement]) ?? [] {
+      guard count < itemLimit else {
+        complete = false
+        return
+      }
+      if attribute(child, kAXRoleAttribute) as? String == kAXMenuItemRole as String {
+        count += 1
+        // Only the zoom keys are kept; no other key equivalent is stored.
+        if let character = attribute(child, kAXMenuItemCmdCharAttribute) as? String, ["+", "=", "-", "0"].contains(character) {
+          // The mask: bit 0 Shift, bit 1 Option, bit 2 Control, bit 3 "no Command".
+          let mask = attribute(child, kAXMenuItemCmdModifiersAttribute) as? Int ?? 0
+          items.append(MenuItemKey(character: character, command: mask & 8 == 0, control: mask & 4 != 0, option: mask & 2 != 0))
+        }
+      }
+      walk(child, depth: depth + 1, items: &items, count: &count, complete: &complete)
+    }
+  }
+
+  private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+  }
+}

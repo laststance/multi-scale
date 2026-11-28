@@ -1,0 +1,480 @@
+import AppKit
+import CoreImage
+import MultiScaleCore
+import QuartzCore
+import ScreenCaptureKit
+
+/// The picture: a still over each window while it moves, and the live
+/// capture of each level drawn over the real display.
+///
+/// The engine calls it on its own queue and may be kept waiting for a bounded
+/// time. Windows and layers are touched on the main thread only; the engine's
+/// queue asks the main thread, never the other way round (decision R1).
+final class Presenter: PresentationPort {
+  /// Called off the main thread when a level's capture ended by itself.
+  var onCaptureEnded: ((LevelKey) -> Void)?
+  /// Called whenever an overlay appeared, went away or changed its place in
+  /// the stacking order, so the pointer bridge can read the levels again.
+  var onChange: (() -> Void)?
+
+  /// How long a still may take before the step is refused (decision R23).
+  static let stillLimit: TimeInterval = 1
+  /// How long the first live frame may take.
+  static let liveFrameLimit: TimeInterval = 1
+  /// How often the list of windows a capture leaves out is replaced (decision R4).
+  static let filterRefreshInterval: TimeInterval = 2
+
+  /// A window's still, as it is drawn in a cover window.
+  private struct Still {
+    /// Carries the shadow and the on-screen frame.
+    let container: CALayer
+    /// The image itself. Its scale is what a transition animates.
+    let image: CALayer
+    /// The zoom the window had when the still was taken.
+    let percent: Int
+    /// Where the still is on screen, in global coordinates.
+    var frame: CGRect
+    /// The real display the still is drawn on.
+    let displayBounds: CGRect
+  }
+
+  private let lock = NSLock()
+  /// The live pictures. Guarded by `lock`.
+  private var pictures: [LevelKey: LevelPicture] = [:]
+  /// Main thread only.
+  private var stills: [WindowID: Still] = [:]
+  /// One click-through window per real display that carries the stills. Main thread only.
+  private var coverWindows: [CGDirectDisplayID: NSWindow] = [:]
+  private let imageContext = CIContext()
+  private let background = DispatchQueue(label: "io.laststance.multi-scale.presenter", qos: .userInitiated)
+  private var filterTimer: DispatchSourceTimer?
+
+  // MARK: PresentationPort
+
+  func cover(_ windows: [CoverRequest]) throws {
+    let deadline = Date().addingTimeInterval(Self.stillLimit)
+    // A window that is still covered keeps its still: it shows the picture
+    // from before the steps that are being merged.
+    let covered: Set<WindowID> = onMain { Set(stills.keys) }
+    let wanted = windows.filter { !covered.contains($0.window) }
+    guard !wanted.isEmpty else { return }
+
+    var taken: [(request: CoverRequest, image: CGImage, percent: Int, frame: CGRect)] = []
+    var onRealDisplay: [CoverRequest] = []
+    for request in wanted {
+      // A window that is already zoomed: its still is a piece of the live picture.
+      if let picture = picture(showing: request.window) {
+        let visible = request.onScreenFrame.intersection(picture.geometry.realUsable)
+        if !visible.isEmpty, let image = picture.still(of: picture.geometry.toVirtual(visible), context: imageContext) {
+          taken.append((request, image, picture.key.percent, visible))
+          continue
+        }
+      }
+      onRealDisplay.append(request)
+    }
+    if !onRealDisplay.isEmpty {
+      let content = try shareableContent(until: deadline)
+      for (request, image) in try screenshots(of: onRealDisplay, in: content, until: deadline) {
+        taken.append((request, image, ZoomSteps.base, request.onScreenFrame))
+      }
+    }
+
+    onMain {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      for item in taken { addStill(of: item.request.window, image: item.image, percent: item.percent, frame: item.frame) }
+      CATransaction.commit()
+      CATransaction.flush()
+    }
+    // One refresh of the display: the stills are on screen before any window moves.
+    usleep(20_000)
+  }
+
+  func uncover() {
+    onMain {
+      for (window, still) in stills {
+        let now = WindowServer.window(window)?.frame
+        let backOnRealDisplay =
+          now.map { frame in
+            !allPictures().contains { $0.geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) }
+          } ?? false
+        if still.percent > ZoomSteps.base, backOnRealDisplay, let now {
+          // A reset: the picture shrinks back onto the window, which is already in place under it.
+          settle(window, onto: now, ratio: CGFloat(ZoomSteps.base) / CGFloat(still.percent), fading: true, over: nil)
+        } else {
+          // The step was refused: the still nudges and goes away.
+          nudge(window)
+        }
+      }
+    }
+  }
+
+  func present(level: LevelSnapshot, revealing: [WindowID]) throws {
+    let deadline = Date().addingTimeInterval(Self.liveFrameLimit)
+    let picture = try picture(for: level, until: deadline)
+    picture.update(level)
+    refreshFiltersSoon()
+    guard !revealing.isEmpty else {
+      onChange?()
+      return
+    }
+
+    // The stills are replaced only by a live frame that shows each window in place.
+    var frames: [WindowID: CGRect] = [:]
+    while true {
+      frames = [:]
+      for window in revealing {
+        guard let frame = WindowServer.window(window)?.frame else { continue }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let probe = CGPoint(
+          x: min(max(center.x, level.geometry.virtualUsable.minX + 2), level.geometry.virtualUsable.maxX - 2),
+          y: min(max(center.y, level.geometry.virtualUsable.minY + 2), level.geometry.virtualUsable.maxY - 2))
+        if level.geometry.virtualBounds.contains(center), picture.showsContent(at: probe) { frames[window] = frame }
+      }
+      if frames.count == revealing.count { break }
+      guard Date() < deadline else {
+        throw PresentationError.captureFailed("no live frame arrived within \(Int(Self.liveFrameLimit)) second")
+      }
+      usleep(4_000)
+    }
+
+    onMain {
+      placeInStack(picture)
+      for (window, frame) in frames {
+        guard let still = stills[window] else { continue }
+        let target = level.geometry.toReal(frame)
+        settle(window, onto: target, ratio: CGFloat(level.key.percent) / CGFloat(still.percent), fading: false, over: picture)
+      }
+    }
+    onChange?()
+  }
+
+  func dismiss(level key: LevelKey) {
+    lock.lock()
+    let picture = pictures.removeValue(forKey: key)
+    let none = pictures.isEmpty
+    lock.unlock()
+    guard let picture else { return }
+    picture.stop()
+    onMain { picture.close() }
+    if none { stopFilterTimer() }
+    onChange?()
+  }
+
+  // MARK: For the interface and the pointer bridge
+
+  /// A level's overlay, for the pointer bridge.
+  struct Overlay {
+    let level: LevelSnapshot
+    /// The overlay's window number.
+    let window: Int
+  }
+
+  /// The overlays that exist now. May be called on any thread.
+  func overlays() -> [Overlay] {
+    let all = allPictures()
+    return onMain { all.map { Overlay(level: $0.level, window: $0.window.windowNumber) } }
+  }
+
+  /// Brings the overlay of each level an app is zoomed at to the front,
+  /// because the app was activated (the model's stacking rule). Main thread only.
+  func appActivated(pid: Int32) {
+    var changed = false
+    for picture in allPictures() where picture.level.pids.contains(pid) {
+      picture.window.orderFrontRegardless()
+      changed = true
+    }
+    if changed { onChange?() }
+  }
+
+  /// Stops every capture and removes every overlay and still. Called before the agent ends.
+  func removeAll() {
+    lock.lock()
+    let all = Array(pictures.values)
+    pictures = [:]
+    lock.unlock()
+    stopFilterTimer()
+    for picture in all { picture.stop() }
+    onMain {
+      for picture in all { picture.close() }
+      for window in Array(stills.keys) { removeStill(window) }
+    }
+  }
+
+  // MARK: Live pictures
+
+  private func allPictures() -> [LevelPicture] {
+    lock.lock()
+    defer { lock.unlock() }
+    return Array(pictures.values)
+  }
+
+  private func picture(showing window: WindowID) -> LevelPicture? {
+    allPictures().first { $0.level.windows.contains(window) }
+  }
+
+  /// The picture of a level, started when it does not run yet.
+  private func picture(for level: LevelSnapshot, until deadline: Date) throws -> LevelPicture {
+    lock.lock()
+    let existing = pictures[level.key]
+    lock.unlock()
+    if let existing {
+      // The same level on the same display with the same size keeps its capture.
+      if existing.virtualDisplayID == level.virtualDisplayID, existing.geometry == level.geometry { return existing }
+      dismiss(level: level.key)
+    }
+
+    let content = try shareableContent(until: deadline)
+    let picture: LevelPicture = onMain { LevelPicture(level: level) }
+    picture.onEnded = { [weak self] reason in
+      Log.error("the capture of the \(level.key.percent)% level ended: \(reason)")
+      self?.onCaptureEnded?(level.key)
+    }
+    try picture.start(content: content, until: deadline)
+    lock.lock()
+    pictures[level.key] = picture
+    lock.unlock()
+    startFilterTimer()
+    return picture
+  }
+
+  /// Puts a level's overlay where its apps are in the stacking order.
+  private func placeInStack(_ picture: LevelPicture) {
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    if let front, picture.level.pids.contains(front) {
+      picture.window.orderFrontRegardless()
+      return
+    }
+    // The zoomed app is not in front: its picture goes right behind the front app's first window.
+    let behind = WindowServer.onScreenWindows().first { $0.owner == front && $0.layer == 0 }
+    if let behind {
+      picture.window.order(.below, relativeTo: Int(behind.id))
+    } else {
+      picture.window.orderFrontRegardless()
+    }
+  }
+
+  // MARK: The list of windows a capture leaves out
+
+  private func startFilterTimer() {
+    lock.lock()
+    defer { lock.unlock() }
+    guard filterTimer == nil else { return }
+    let timer = DispatchSource.makeTimerSource(queue: background)
+    timer.schedule(deadline: .now() + Self.filterRefreshInterval, repeating: Self.filterRefreshInterval)
+    timer.setEventHandler { [weak self] in self?.refreshFilters() }
+    timer.resume()
+    filterTimer = timer
+  }
+
+  private func stopFilterTimer() {
+    lock.lock()
+    filterTimer?.cancel()
+    filterTimer = nil
+    lock.unlock()
+  }
+
+  /// A level's apps changed: the list is replaced without waiting for the timer.
+  private func refreshFiltersSoon() {
+    background.async { [weak self] in self?.refreshFilters() }
+  }
+
+  private func refreshFilters() {
+    let all = allPictures()
+    guard !all.isEmpty, let content = try? shareableContent(until: Date().addingTimeInterval(1)) else { return }
+    for picture in all { picture.refreshFilter(content: content) }
+  }
+
+  // MARK: ScreenCaptureKit
+
+  /// The displays and on-screen windows that can be captured.
+  private func shareableContent(until deadline: Date) throws -> SCShareableContent {
+    let done = DispatchSemaphore(value: 0)
+    var result: Result<SCShareableContent, Error>?
+    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
+      if let content {
+        result = .success(content)
+      } else {
+        result = .failure(error ?? PresentationError.captureFailed("the list of windows is empty"))
+      }
+      done.signal()
+    }
+    guard done.wait(timeout: .now() + max(0.05, deadline.timeIntervalSinceNow)) == .success, let result else {
+      throw PresentationError.captureFailed("the list of windows did not arrive in time")
+    }
+    switch result {
+    case .success(let content): return content
+    case .failure(let error): throw PresentationError.captureFailed(error.localizedDescription)
+    }
+  }
+
+  /// A still of each window, taken from the window itself, all at once.
+  private func screenshots(
+    of requests: [CoverRequest], in content: SCShareableContent, until deadline: Date
+  ) throws -> [(CoverRequest, CGImage)] {
+    let group = DispatchGroup()
+    let results = NSLock()
+    var images: [WindowID: CGImage] = [:]
+    var failure: String?
+    for request in requests {
+      guard let window = content.windows.first(where: { $0.windowID == request.window }) else {
+        throw PresentationError.captureFailed("a window to cover is not on screen")
+      }
+      let filter = SCContentFilter(desktopIndependentWindow: window)
+      let configuration = SCStreamConfiguration()
+      let scale = CGFloat(filter.pointPixelScale)
+      configuration.width = Int(window.frame.width * scale)
+      configuration.height = Int(window.frame.height * scale)
+      configuration.showsCursor = false
+      // Without the shadow the image is exactly the window's frame.
+      configuration.ignoreShadowsSingleWindow = true
+      configuration.backgroundColor = .clear
+      group.enter()
+      SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, error in
+        results.lock()
+        if let image { images[request.window] = image } else { failure = error?.localizedDescription ?? "no image" }
+        results.unlock()
+        group.leave()
+      }
+    }
+    guard group.wait(timeout: .now() + max(0.05, deadline.timeIntervalSinceNow)) == .success else {
+      throw PresentationError.captureFailed("no still within \(Int(Self.stillLimit)) second")
+    }
+    results.lock()
+    defer { results.unlock() }
+    if let failure { throw PresentationError.captureFailed(failure) }
+    return requests.compactMap { request in images[request.window].map { (request, $0) } }
+  }
+
+  // MARK: Stills (main thread)
+
+  /// The click-through window that carries the stills on one real display.
+  private func coverWindow(for display: CGDirectDisplayID, bounds: CGRect) -> NSWindow {
+    if let window = coverWindows[display] { return window }
+    let frame = WindowServer.appKit(bounds)
+    let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.hasShadow = false
+    window.ignoresMouseEvents = true
+    window.isReleasedWhenClosed = false
+    window.animationBehavior = .none
+    window.level = .normal
+    window.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+    window.setFrame(frame, display: false)
+    let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    view.wantsLayer = true
+    window.contentView = view
+    coverWindows[display] = window
+    return window
+  }
+
+  private func addStill(of window: WindowID, image: CGImage, percent: Int, frame: CGRect) {
+    let center = CGPoint(x: frame.midX, y: frame.midY)
+    let screens = NSScreen.screens.compactMap { screen -> (CGDirectDisplayID, CGRect)? in
+      guard let id = DisplayAdapter.displayID(of: screen), DisplayAdapter.isReal(id) else { return nil }
+      return (id, CGDisplayBounds(id))
+    }
+    guard let (display, bounds) = screens.first(where: { $0.1.contains(center) }) ?? screens.first else { return }
+    let cover = coverWindow(for: display, bounds: bounds)
+
+    let container = CALayer()
+    container.frame = WindowServer.layerRect(frame, in: bounds)
+    // The still has no shadow of its own; this stands in for the window's.
+    container.shadowOpacity = 0.3
+    container.shadowRadius = 18
+    container.shadowOffset = CGSize(width: 0, height: -8)
+    container.shadowPath = CGPath(roundedRect: container.bounds, cornerWidth: 10, cornerHeight: 10, transform: nil)
+
+    let clip = CALayer()
+    clip.frame = container.bounds
+    clip.masksToBounds = true
+    clip.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+
+    let picture = CALayer()
+    picture.contents = image
+    picture.contentsGravity = .resize
+    // Anchored at the top-left corner: that is where a zoom grows from.
+    picture.anchorPoint = CGPoint(x: 0, y: 1)
+    picture.bounds = CGRect(origin: .zero, size: frame.size)
+    picture.position = CGPoint(x: 0, y: frame.height)
+    picture.autoresizingMask = [.layerMinYMargin, .layerMaxXMargin]
+
+    clip.addSublayer(picture)
+    container.addSublayer(clip)
+    cover.contentView?.layer?.addSublayer(container)
+    stills[window] = Still(container: container, image: picture, percent: percent, frame: frame, displayBounds: bounds)
+
+    // Right above what it covers: the window itself, or the overlay that shows it.
+    let below = self.picture(showing: window)?.window.windowNumber ?? Int(window)
+    cover.order(.above, relativeTo: below)
+  }
+
+  private func removeStill(_ window: WindowID) {
+    guard let still = stills.removeValue(forKey: window) else { return }
+    still.container.removeFromSuperlayer()
+    // A cover window without stills leaves the screen.
+    for (_, cover) in coverWindows where cover.contentView?.layer?.sublayers?.isEmpty ?? true {
+      cover.orderOut(nil)
+    }
+  }
+
+  /// Moves a still onto the frame its window has now, scaling its content, and removes it.
+  ///
+  /// - Parameters:
+  ///   - window: The window whose still it is.
+  ///   - target: The on-screen frame after the step.
+  ///   - ratio: The new zoom over the zoom the still was taken at.
+  ///   - fading: Whether the still fades while it scales. A reset fades onto
+  ///     the real window; so does a zoom-out, whose still cannot fill the frame.
+  ///   - picture: The live picture under the still, if any.
+  private func settle(_ window: WindowID, onto target: CGRect, ratio: CGFloat, fading: Bool, over picture: LevelPicture?) {
+    guard var still = stills[window] else { return }
+    let fades = fading || ratio < 1 || DisplayOptions.current.reduceMotion
+    // A growing still hides the new picture under it until it is done, so the two never mix.
+    if !fades { picture?.blank(target) }
+    still.frame = target
+    stills[window] = still
+
+    CATransaction.begin()
+    CATransaction.setAnimationDuration(DisplayOptions.current.reduceMotion ? Tokens.Motion.zoomReduced : Tokens.Motion.zoom)
+    CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+    CATransaction.setCompletionBlock { [weak self] in
+      // A newer step may have replaced this still with another one.
+      if self?.stills[window]?.container === still.container { self?.removeStill(window) }
+      if !fades { picture?.unblank(target) }
+    }
+    if DisplayOptions.current.reduceMotion {
+      // No scaling: the still only fades into what is under it.
+      still.container.opacity = 0
+    } else {
+      still.container.frame = WindowServer.layerRect(target, in: still.displayBounds)
+      still.container.shadowPath = CGPath(
+        roundedRect: CGRect(origin: .zero, size: target.size), cornerWidth: 10, cornerHeight: 10, transform: nil)
+      still.image.transform = CATransform3DMakeScale(ratio, ratio, 1)
+      if fades { still.container.opacity = 0 }
+    }
+    CATransaction.commit()
+  }
+
+  /// The refusal: the still moves 4 points aside and back, then goes away.
+  private func nudge(_ window: WindowID) {
+    guard let still = stills[window] else { return }
+    guard !DisplayOptions.current.reduceMotion else {
+      removeStill(window)
+      return
+    }
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      if self?.stills[window]?.container === still.container { self?.removeStill(window) }
+    }
+    let animation = CAKeyframeAnimation(keyPath: "position.x")
+    animation.values = [0, Tokens.Size.refusalNudge, 0]
+    animation.keyTimes = [0, 0.4, 1]
+    animation.isAdditive = true
+    animation.duration = Tokens.Motion.refusalNudge
+    animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    still.container.add(animation, forKey: "nudge")
+    CATransaction.commit()
+  }
+}

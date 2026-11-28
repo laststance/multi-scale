@@ -1,0 +1,170 @@
+import AppKit
+import MultiScaleCore
+import SwiftUI
+
+/// The setup window: the two permissions, then the demo.
+///
+/// It checks the permissions every second while it is open. When both are
+/// granted its content becomes the demo: the window is an app like any other,
+/// and the first Command-plus zooms it. Main thread only.
+final class SetupWindowController: NSObject, NSWindowDelegate {
+  /// Called when the user chooses "Done", or closes the window during the demo.
+  var onDone: () -> Void = {}
+  /// Called when the user chooses "Restart multi-scale".
+  var onRestart: () -> Void = {}
+  /// Called when a permission was granted while the window was open.
+  var onGranted: () -> Void = {}
+
+  /// After this long without a grant the row shows how to reset the grant (MS1003).
+  private static let stillWaitingAfter: TimeInterval = 20
+
+  private let window: NSWindow
+  private let hosting: NSHostingView<SetupView>
+  private var model = SetupModel(accessibility: .notGranted, screenRecording: .notGranted)
+  private var timer: Timer?
+  /// When the user went to System Settings for a permission.
+  private var askedAt: [Permission: Date] = [:]
+  private var finished = false
+
+  override init() {
+    hosting = NSHostingView(rootView: SetupView(model: model))
+    window = NSWindow(
+      contentRect: NSRect(origin: .zero, size: Tokens.Size.setupWindow), styleMask: [.titled, .closable], backing: .buffered,
+      defer: false)
+    super.init()
+    window.title = Strings.Setup.windowTitle
+    window.isReleasedWhenClosed = false
+    window.contentView = hosting
+    window.delegate = self
+    window.center()
+    // A restart reopens the window in the same place.
+    window.setFrameAutosaveName("io.laststance.multi-scale.setup")
+  }
+
+  /// Whether the demo is showing, which is when Command-plus zooms this window.
+  var isDemo: Bool {
+    if case .demo = model.phase { return window.isVisible }
+    return false
+  }
+
+  /// Opens the window and brings it forward.
+  func show() {
+    refresh()
+    timer?.invalidate()
+    timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  /// Takes the result of a zoom of this window during the demo.
+  func zoomReplied(_ result: Result<ZoomOutcome, MSFailure>) {
+    guard case .demo = model.phase else { return }
+    switch result {
+    case .success(let outcome):
+      // Zooming back to 100% returns to the instruction.
+      model.phase = .demo(outcome.appliedPercent > ZoomSteps.base ? .after : .before)
+    case .failure(let failure):
+      model.phase = .demo(.failed(code: failure.code.rawValue))
+    }
+    render()
+  }
+
+  /// Closes the window without calling ``onDone``.
+  func close() {
+    finished = true
+    timer?.invalidate()
+    timer = nil
+    window.close()
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    timer?.invalidate()
+    timer = nil
+    // Closing the window during the demo ends the demo like "Done" does.
+    if !finished, case .demo = model.phase {
+      finished = true
+      onDone()
+    }
+  }
+
+  // MARK: State
+
+  /// Reads the permissions and moves between the row states and the demo.
+  private func refresh() {
+    let accessibility = AXIsProcessTrusted()
+    let screenRecording = CGPreflightScreenCaptureAccess()
+    let before = (model.accessibility.isGranted, model.screenRecording == .granted)
+
+    model.accessibility = accessibility ? .granted : waitingState(for: .accessibility, service: "Accessibility")
+    if screenRecording {
+      model.screenRecording = .granted
+    } else if Self.screenRecordingIsAllowedButNotInEffect() {
+      // macOS applies this grant only to a process started after it.
+      model.screenRecording = .restartNeeded
+    } else {
+      model.screenRecording = waitingState(for: .screenRecording, service: "ScreenCapture")
+    }
+    if accessibility, screenRecording, model.phase == .permissions {
+      withAnimation(.easeInOut(duration: DisplayOptions.current.reduceMotion ? 0 : Tokens.Motion.setupToDemo)) {
+        model.phase = .demo(.before)
+      }
+    }
+    if (accessibility, screenRecording) != before, accessibility || screenRecording { onGranted() }
+    render()
+  }
+
+  private func waitingState(for permission: Permission, service: String) -> PermissionState {
+    guard let asked = askedAt[permission] else { return .notGranted }
+    return Date().timeIntervalSince(asked) < Self.stillWaitingAfter
+      ? .waiting : .stillWaiting(command: Strings.Setup.resetCommand(service: service))
+  }
+
+  /// Whether Screen Recording is switched on in System Settings although this
+  /// process still runs without it.
+  ///
+  /// The window server gives out the titles of other apps' windows only with
+  /// the grant, and does so at once. Only the presence of a title is looked
+  /// at; no title is read or kept.
+  private static func screenRecordingIsAllowedButNotInEffect() -> Bool {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
+    let own = getpid()
+    return list.contains { window in
+      (window[kCGWindowOwnerPID as String] as? Int32) != own && (window[kCGWindowLayer as String] as? Int) == 0
+        && window[kCGWindowName as String] != nil
+    }
+  }
+
+  private func render() {
+    var actions = SetupActions()
+    actions.openSystemSettings = { [weak self] permission in self?.openSystemSettings(for: permission) }
+    actions.restart = { [weak self] in self?.onRestart() }
+    actions.copyCommand = { command in
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(command, forType: .string)
+    }
+    actions.done = { [weak self] in
+      guard let self else { return }
+      finished = true
+      onDone()
+      close()
+    }
+    hosting.rootView = SetupView(model: model, actions: actions)
+  }
+
+  /// Opens the exact pane of System Settings and starts waiting for the grant.
+  private func openSystemSettings(for permission: Permission) {
+    askedAt[permission] = Date()
+    let pane: String
+    switch permission {
+    case .accessibility:
+      pane = "Privacy_Accessibility"
+      // Adds the app to the list, so the user only has to switch it on.
+      _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    case .screenRecording:
+      pane = "Privacy_ScreenCapture"
+      CGRequestScreenCaptureAccess()
+    }
+    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
+    refresh()
+  }
+}

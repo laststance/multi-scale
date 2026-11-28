@@ -518,6 +518,30 @@ struct EngineRestoreTests {
     #expect(engine.snapshot.apps.isEmpty)
   }
 
+  @Test("Reset covers the zoomed window with a still before it moves back, then lets the still settle")
+  func resetCoversTheWindowBeforeItMovesBack() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let coversBeforeReset = world.presentation.covers.count
+    let uncoversBeforeReset = world.presentation.uncovers
+    var coversAtFirstMoveBack: Int?
+    world.windows.beforeMove = {
+      if coversAtFirstMoveBack == nil { coversAtFirstMoveBack = world.presentation.covers.count - coversBeforeReset }
+    }
+
+    // Act
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert
+    #expect(coversAtFirstMoveBack == 1)
+    // The picture of the 125% window is where the still has to be.
+    #expect(world.presentation.covers.last == [CoverRequest(window: 11, onScreenFrame: CGRect(x: 220, y: 226, width: 900, height: 631))])
+    #expect(world.presentation.uncovers - uncoversBeforeReset == 1)
+  }
+
   @Test("A window the user moved while zoomed resets to where its picture was")
   func aMovedWindowResetsToItsPicture() {
     // Arrange: at 125% the window sits at (10176, 2184) on the virtual display.

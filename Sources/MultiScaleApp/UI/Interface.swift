@@ -1,24 +1,567 @@
 import AppKit
+import Carbon.HIToolbox
 import MultiScaleCore
 
 /// Everything of the agent that touches the screen or the input: the
-/// presenter, the event tap, the observers and the menu bar item.
+/// presenter, the event tap, the observers, the HUD, the menu bar item, and
+/// the setup and Settings windows.
 ///
 /// It is created before the engine starts, because the engine needs the
-/// presenter and the pointer bridge as ports.
+/// presenter and the pointer bridge as ports. It holds no zoom state of its
+/// own: it keeps the engine's last snapshot and prepares from it what the
+/// event tap reads without waiting (decision R1).
 final class Interface {
   private let runtime: AgentRuntime
   private let observer: SystemObserver
+  private let presenter = Presenter()
+  private let board = BridgeBoard()
+  private let tap: EventTap
+  private let menus = MenuScanner()
+  private let heartbeat: Heartbeat
+
+  /// Prepares the levels for the pointer bridge.
+  private let worldQueue = DispatchQueue(label: "io.laststance.multi-scale.world", qos: .userInitiated)
+  /// Runs while a level exists. Touched on `worldQueue` only.
+  private var worldTimer: DispatchSourceTimer?
+  /// How often the windows on the levels' displays are listed again (decision R3).
+  private static let worldInterval: TimeInterval = 0.25
+
+  // Main thread only.
+  private let cursor = DrawnCursor()
+  private let hud = HUDPresenter()
+  private var statusItem: StatusItemController?
+  private var setup: SetupWindowController?
+  private var settingsWindow: SettingsWindowController?
+  /// The app that was last in front, other than the tool itself.
+  private var lastExternalApp: AppIdentity?
+  private var tapStarted = false
+
+  private let lock = NSLock()
+  // Guarded by `lock`.
+  private var snapshot = ZoomSnapshot()
+  private var settings = Settings()
+  private var worldRefreshPending = false
+  private var pendingCursor: BridgeOutput.Cursor?
+  private var cursorScheduled = false
+  private var lastZoomInWasPlain = false
+
+  /// `MULTI_SCALE_ONLY=<bundle id>` leaves the keys of every other app alone. For live tests.
+  private let onlyApp = ProcessInfo.processInfo.environment["MULTI_SCALE_ONLY"]
+  /// `MULTI_SCALE_NO_SETUP=1` keeps the setup window closed. For live tests.
+  private let noSetup = ProcessInfo.processInfo.environment["MULTI_SCALE_NO_SETUP"] == "1"
 
   init(runtime: AgentRuntime) {
     self.runtime = runtime
     observer = SystemObserver(runtime: runtime)
-    runtime.onSnapshot = { [weak self] snapshot in self?.observer.update(snapshot) }
+    tap = EventTap(board: board)
+    heartbeat = Heartbeat(runtime: runtime, tapIsEnabled: { [tap] in tap.isEnabled })
+
+    runtime.presentation = presenter
+    runtime.pointer = tap
+    runtime.tapIsEnabled = { [tap] in tap.isEnabled }
+    runtime.onSnapshot = { [weak self] snapshot in self?.snapshotChanged(snapshot) }
+    runtime.onReply = { [weak self] result, action in self?.replied(result, action) }
+    runtime.onNotices = { [weak self] notices in self?.show(notices) }
+
+    presenter.onCaptureEnded = { [weak runtime] key in runtime?.send(.captureFailed(key)) }
+    presenter.onChange = { [weak self] in self?.refreshWorldSoon() }
+    tap.onCommand = { [weak self] command, plainKey in self?.run(command, plainKey: plainKey) }
+    tap.onSelfZoomHint = { [weak self] in DispatchQueue.main.async { self?.showSelfZoomHint() } }
+    tap.onCursor = { [weak self] cursor in self?.cursorChanged(cursor) }
+    menus.onReading = { [weak self] _, _ in DispatchQueue.main.async { self?.refreshShortcuts() } }
   }
 
   /// Starts the parts that need the main run loop. Called once, after the
   /// engine has started.
   func start() {
     observer.start()
+
+    // The keyboard layout is read here and again whenever the input source changes.
+    tap.keys.refresh()
+    DistributedNotificationCenter.default().addObserver(
+      forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main
+    ) { [weak self] _ in self?.tap.keys.refresh() }
+    startTapIfNeeded()
+
+    let item = StatusItemController()
+    item.makeModel = { [weak self] in self?.popoverModel() ?? PopoverModel(problem: nil, frontmost: nil, zoomedApps: []) }
+    item.actions = popoverActions()
+    statusItem = item
+
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+      self?.appActivated(app)
+    }
+    if let front = NSWorkspace.shared.frontmostApplication { appActivated(front) }
+
+    // The settings are the engine's; they are read on its queue.
+    runtime.engineQueue.async { [self] in
+      let current = runtime.engine.currentSettings
+      lock.lock()
+      settings = current
+      lock.unlock()
+      DispatchQueue.main.async { [self] in
+        refreshStatusItem()
+        let permitted = AXIsProcessTrusted() && CGPreflightScreenCaptureAccess()
+        if !noSetup, !current.setupCompleted || !permitted { showSetup() }
+      }
+    }
+  }
+
+  /// Creates the event tap once Accessibility allows it.
+  private func startTapIfNeeded() {
+    guard !tapStarted else { return }
+    tapStarted = tap.start()
+    if !tapStarted { Log.error("the event tap could not be created; Accessibility is not granted") }
+  }
+
+  private func state() -> (snapshot: ZoomSnapshot, settings: Settings) {
+    lock.lock()
+    defer { lock.unlock() }
+    return (snapshot, settings)
+  }
+
+  /// Changes the settings on the engine's queue. The engine publishes the change.
+  private func edit(_ change: @escaping (inout Settings) -> Void) {
+    runtime.engineQueue.async { [runtime] in runtime.engine.updateSettings(change) }
+  }
+
+  // MARK: From the engine
+
+  /// Takes the engine's new state. Called on the engine queue.
+  private func snapshotChanged(_ snapshot: ZoomSnapshot) {
+    let current = runtime.engine.currentSettings
+    lock.lock()
+    self.snapshot = snapshot
+    settings = current
+    lock.unlock()
+    observer.update(snapshot)
+    heartbeat.update(zoomed: !snapshot.apps.isEmpty)
+    refreshWorldSoon()
+    DispatchQueue.main.async { [self] in
+      refreshShortcuts()
+      refreshStatusItem()
+      settingsWindow?.refresh()
+    }
+  }
+
+  /// Shows the HUD for the result of a zoom command. Main thread.
+  private func replied(_ result: Result<ZoomOutcome, MSFailure>, _ action: ZoomAction) {
+    let (snapshot, settings) = state()
+    switch result {
+    case .success(let outcome):
+      let app = outcome.app
+      if app.pid == getpid() { setup?.zoomReplied(result) }
+      guard settings.showHUD else { return }
+      var kind: HUDModel.Kind = outcome.isFittedMaximum ? .fittedMaximum : .steps
+      var giveBack: (() -> Void)?
+      lock.lock()
+      let plainKey = lastZoomInWasPlain
+      lastZoomInWasPlain = false
+      lock.unlock()
+      let known = settings.apps[app.bundleID]
+      if plainKey, action == .zoomIn, outcome.appliedPercent > ZoomSteps.base, app.pid != getpid(), known?.takeoverNoticeShown != true,
+        (known?.keyOwner ?? .automatic) == .automatic
+      {
+        // The first time the tool takes Command-plus in this app: it says so, once, and offers the way back.
+        kind = .takeover
+        edit { $0.update(app.bundleID, name: app.name) { $0.takeoverNoticeShown = true } }
+        giveBack = { [weak self] in
+          self?.edit { $0.update(app.bundleID, name: app.name) { $0.keyOwner = .app } }
+          self?.runtime.submit(.pid(app.pid), .reset)
+        }
+      }
+      hud.show(
+        HUDModel(appName: app.name, icon: Self.icon(of: app.pid), percent: outcome.appliedPercent, kind: kind),
+        over: Self.frontWindowFrame(of: app.pid, snapshot), giveBack: giveBack)
+
+    case .failure(let failure):
+      // A failed zoom of the demo window is told in the demo itself.
+      if setup?.isDemo == true, NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { setup?.zoomReplied(result) }
+      showFailure(failure)
+    }
+  }
+
+  /// Says in one line why a zoom was refused.
+  private func showFailure(_ failure: MSFailure) {
+    let snapshot = state().snapshot
+    let app = lastExternalApp
+    let name = app?.name ?? Strings.productName
+    let current = app.flatMap { snapshot.zoom(ofPID: $0.pid)?.appliedPercent } ?? ZoomSteps.base
+    var percent: Int? = current
+    let line: String
+    switch failure.code {
+    case .appWillNotShrink:
+      line = current >= ZoomSteps.maximum ? Strings.HUD.atLargestStep(name) : Strings.HUD.atLargest(name)
+    case .windowInFullScreen:
+      line = Strings.HUD.fullScreen(name)
+    case .appDidNotAnswer:
+      line = Strings.HUD.notResponding(name)
+      percent = nil
+    case .tooManyLevels:
+      line = Strings.HUD.tooManyLevels(max(1, snapshot.levels.count))
+    case .virtualDisplayUnavailable:
+      line = Strings.HUD.notAvailable
+      percent = nil
+    case .captureFailed:
+      line = Strings.HUD.captureEnded
+      percent = nil
+    case .accessibilityNotGranted, .screenRecordingNotGranted, .grantRefusedForThisBuild:
+      line = Strings.HUD.needsPermissions
+      percent = nil
+    case .partialRestore:
+      // Windows are still away: this stays on screen until the user has seen it.
+      let content = NoticeContent(
+        text: Strings.Notices.lookOnFirstDesktop, detail: nil, action: Strings.Notices.tryAgain, isSticky: true)
+      NoticePresenter.shared.show(content) { [weak self] retry in
+        if retry { self?.runtime.restoreAll(retry: true) }
+      }
+      return
+    case .unexpected:
+      line = Strings.HUD.unexpected
+      percent = nil
+    case .noSuchApp, .notAZoomStep, .agentNotRunning, .buildToolTooOld:
+      // Mistakes of a command line: the terminal has said it.
+      return
+    }
+    hud.show(
+      HUDModel(appName: name, icon: app.flatMap { Self.icon(of: $0.pid) }, percent: percent, kind: .line(line)),
+      over: app.flatMap { Self.frontWindowFrame(of: $0.pid, snapshot) })
+  }
+
+  /// Shows what the engine did on its own. Main thread.
+  private func show(_ notices: [EngineNotice]) {
+    let snapshot = state().snapshot
+    for notice in notices {
+      switch notice {
+      case .restored(let report, let reason):
+        // A complete restore that the user asked for needs no words.
+        guard report.total > 0, !report.isComplete || reason != .userRequest else { continue }
+        NoticePresenter.shared.showRestoreNotice(report, afterCrash: reason == .afterCrash) { [weak self] retry in
+          if retry { self?.runtime.restoreAll(retry: true) }
+        }
+      case .failure(let failure):
+        showFailure(failure)
+      case .fullScreenTurnedZoomOff(let app):
+        hud.show(
+          HUDModel(
+            appName: app.name, icon: Self.icon(of: app.pid), percent: ZoomSteps.base, kind: .line(Strings.HUD.fullScreenTurnedOff(app.name))),
+          over: Self.frontWindowFrame(of: app.pid, snapshot))
+      case .rezoomed(let outcome):
+        hud.show(
+          HUDModel(
+            appName: outcome.app.name, icon: Self.icon(of: outcome.app.pid), percent: outcome.appliedPercent,
+            kind: outcome.isFittedMaximum ? .fittedMaximum : .steps),
+          over: Self.frontWindowFrame(of: outcome.app.pid, snapshot))
+      }
+    }
+  }
+
+  // MARK: From the event tap
+
+  /// Runs a key the tool took. Called on the tap's thread; it only hands over.
+  private func run(_ command: ShortcutCommand, plainKey: Bool) {
+    switch command {
+    case .zoomIn:
+      lock.lock()
+      lastZoomInWasPlain = plainKey
+      lock.unlock()
+      runtime.submit(.frontmost, .zoomIn)
+    case .zoomOut:
+      runtime.submit(.frontmost, .zoomOut)
+    case .reset:
+      runtime.submit(.frontmost, .reset)
+    case .restoreAll:
+      runtime.restoreAll(retry: true)
+    }
+  }
+
+  /// The hint in an app that keeps Command-plus for itself, once per app.
+  private func showSelfZoomHint() {
+    let (snapshot, settings) = state()
+    guard settings.showSelfZoomHint, let app = lastExternalApp, settings.apps[app.bundleID]?.selfZoomHintShown != true else { return }
+    edit { $0.update(app.bundleID, name: app.name) { $0.selfZoomHintShown = true } }
+    hud.show(
+      HUDModel(
+        appName: app.name, icon: Self.icon(of: app.pid), percent: snapshot.zoom(ofPID: app.pid)?.appliedPercent ?? ZoomSteps.base,
+        kind: .line(Strings.HUD.selfZoomHint(app.name))),
+      over: Self.frontWindowFrame(of: app.pid, snapshot))
+  }
+
+  /// Moves the drawn cursor. Called on the tap's thread for every movement,
+  /// so only the newest position reaches the main thread.
+  private func cursorChanged(_ cursor: BridgeOutput.Cursor) {
+    lock.lock()
+    pendingCursor = cursor
+    let scheduled = cursorScheduled
+    cursorScheduled = true
+    lock.unlock()
+    guard !scheduled else { return }
+    DispatchQueue.main.async { [self] in
+      lock.lock()
+      let newest = pendingCursor
+      pendingCursor = nil
+      cursorScheduled = false
+      lock.unlock()
+      if let newest { self.cursor.apply(newest) }
+    }
+  }
+
+  // MARK: What the event tap reads
+
+  /// Prepares the frontmost app's shortcut state. Main thread.
+  private func refreshShortcuts() {
+    let (snapshot, settings) = state()
+    let identity = NSWorkspace.shared.frontmostApplication.flatMap(WorkspaceApps.identity)
+    var hasApp = identity != nil
+    var owner = KeyOwner.automatic
+    var reading = MenuReading.unknown
+    if let identity {
+      if identity.pid == getpid() {
+        // The tool's own windows: only the demo window is there to be zoomed.
+        hasApp = setup?.isDemo == true
+        owner = .tool
+      } else {
+        owner = settings.apps[identity.bundleID]?.keyOwner ?? .automatic
+        reading = menus.reading(for: identity.pid)
+        if let onlyApp, onlyApp != identity.bundleID { hasApp = false }
+      }
+    }
+    board.shortcuts = ShortcutContext(
+      hasFrontmostApp: hasApp, menus: reading, owner: owner,
+      frontmostIsZoomed: identity.map { snapshot.zoom(ofPID: $0.pid) != nil } ?? false,
+      anythingZoomed: !snapshot.apps.isEmpty || snapshot.hasUnresolvedWindows)
+  }
+
+  /// Asks for the levels to be prepared again, once, however often it is called.
+  private func refreshWorldSoon() {
+    lock.lock()
+    let pending = worldRefreshPending
+    worldRefreshPending = true
+    lock.unlock()
+    guard !pending else { return }
+    worldQueue.async { [self] in
+      lock.lock()
+      worldRefreshPending = false
+      lock.unlock()
+      refreshWorld()
+    }
+  }
+
+  /// Lists the windows on each level's display and hands the result to the
+  /// pointer bridge. Runs on `worldQueue`.
+  private func refreshWorld() {
+    let (snapshot, settings) = state()
+    let overlays = presenter.overlays()
+    var levels: [BridgeLevel] = []
+    var numbers: [LevelKey: Int] = [:]
+    var leftOut: [LevelKey: Set<Int>] = [:]
+    if !overlays.isEmpty {
+      let windows = WindowServer.onScreenWindows()
+      var order: [Int: Int] = [:]
+      for (index, window) in windows.enumerated() { order[Int(window.id)] = index }
+      // Front to back, in the stacking order of the overlays.
+      for overlay in overlays.sorted(by: { (order[$0.window] ?? .max) < (order[$1.window] ?? .max) }) {
+        let level = snapshot.level(for: overlay.level.key) ?? overlay.level
+        var frames: [CGRect] = []
+        var hidden: Set<Int> = []
+        for window in windows where window.frame.intersects(level.geometry.virtualBounds) {
+          if PictureRule.isLeftOut(layer: window.layer, owner: window.owner, frame: window.frame, level: level) {
+            hidden.insert(Int(window.id))
+          } else {
+            frames.append(window.frame)
+          }
+        }
+        levels.append(BridgeLevel(key: level.key, geometry: level.geometry, contentFrames: frames))
+        numbers[level.key] = overlay.window
+        leftOut[level.key] = hidden
+      }
+    }
+    board.update(
+      world: BridgeWorld(levels: levels, covered: snapshot.covered, speedCompensation: settings.pointerSpeedCompensation),
+      overlays: numbers, leftOut: leftOut)
+
+    // Menus, popovers and sheets come and go: while a level exists the list is kept fresh.
+    if overlays.isEmpty {
+      worldTimer?.cancel()
+      worldTimer = nil
+    } else if worldTimer == nil {
+      let timer = DispatchSource.makeTimerSource(queue: worldQueue)
+      timer.schedule(deadline: .now() + Self.worldInterval, repeating: Self.worldInterval)
+      timer.setEventHandler { [weak self] in self?.refreshWorld() }
+      timer.resume()
+      worldTimer = timer
+    }
+  }
+
+  // MARK: Apps
+
+  private func appActivated(_ app: NSRunningApplication) {
+    if app.processIdentifier != getpid(), let identity = WorkspaceApps.identity(app) {
+      lastExternalApp = identity
+      // Its menus are read now, in the background, never at a key press.
+      menus.scan(pid: identity.pid)
+    }
+    presenter.appActivated(pid: app.processIdentifier)
+    refreshShortcuts()
+    statusItem?.refresh()
+  }
+
+  private static func icon(of pid: Int32) -> NSImage? {
+    NSRunningApplication(processIdentifier: pid)?.icon
+  }
+
+  /// Where an app's front window is on screen: through its level's picture
+  /// when it is zoomed.
+  private static func frontWindowFrame(of pid: Int32, _ snapshot: ZoomSnapshot) -> CGRect? {
+    guard let window = WindowServer.onScreenWindows().first(where: { $0.owner == pid && $0.layer == 0 }) else { return nil }
+    let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
+    if let level = snapshot.levels.first(where: { $0.geometry.virtualBounds.contains(center) }) {
+      return level.geometry.toReal(window.frame)
+    }
+    return window.frame
+  }
+
+  // MARK: Menu bar item
+
+  private func refreshStatusItem() {
+    let snapshot = state().snapshot
+    let state: StatusItemController.State
+    if !AXIsProcessTrusted() {
+      state = .attention(Strings.Popover.accessibilityOff)
+    } else if !CGPreflightScreenCaptureAccess() {
+      state = .attention(Strings.Popover.screenRecordingOff)
+    } else if snapshot.hasUnresolvedWindows {
+      state = .attention(Strings.Popover.restoreAllWindows)
+    } else {
+      state = snapshot.apps.isEmpty ? .idle : .zoomed(snapshot.apps.count)
+    }
+    statusItem?.update(state)
+    statusItem?.refresh()
+  }
+
+  /// Whether plain Command-plus is the tool's in an app right now.
+  private func toolTakesKeys(in app: AppIdentity, _ settings: Settings) -> Bool {
+    switch settings.apps[app.bundleID]?.keyOwner ?? .automatic {
+    case .tool: return true
+    case .app: return false
+    case .automatic: return menus.reading(for: app.pid).zoomKeys == .free
+    }
+  }
+
+  private func popoverModel() -> PopoverModel {
+    let (snapshot, settings) = state()
+    let problem: PopoverProblem? =
+      !AXIsProcessTrusted() ? .accessibilityOff : (!CGPreflightScreenCaptureAccess() ? .screenRecordingOff : nil)
+    var frontmost: FrontmostRow?
+    var startKey = Strings.Keys.zoomIn
+    if let app = lastExternalApp, NSRunningApplication(processIdentifier: app.pid)?.isTerminated == false {
+      let zoom = snapshot.zoom(ofPID: app.pid)
+      let percent = zoom?.appliedPercent ?? ZoomSteps.base
+      let takes = toolTakesKeys(in: app, settings)
+      let owner = settings.apps[app.bundleID]?.keyOwner ?? .automatic
+      let unread = owner == .automatic && menus.reading(for: app.pid).zoomKeys == .unknown
+      let atLargest = percent >= ZoomSteps.maximum || (zoom.map { $0.appliedPercent < $0.requestedStep } ?? false)
+      if !takes { startKey = Strings.Keys.alwaysZoomIn }
+      frontmost = FrontmostRow(
+        target: AppRef(id: app.bundleID, pid: app.pid), name: app.name, icon: Self.icon(of: app.pid), percent: percent,
+        detail: takes ? Strings.Popover.toolTakesKey(app.name) : (unread ? Strings.Popover.menusNotReadYet(app.name) : Strings.Popover.appKeepsKey(app.name)),
+        ownerActionTitle: takes ? Strings.Popover.giveKeyBack : Strings.Popover.takeKeyHere, canZoomIn: !atLargest,
+        canZoomOut: percent > ZoomSteps.base, zoomInHelp: atLargest ? Strings.Popover.largestTooltip(app.name) : nil)
+    }
+    let rows = snapshot.apps.map { zoom -> ZoomedAppRow in
+      let atLargest = zoom.appliedPercent >= ZoomSteps.maximum || zoom.appliedPercent < zoom.requestedStep
+      return ZoomedAppRow(
+        target: AppRef(id: zoom.app.bundleID, pid: zoom.app.pid), name: zoom.app.name, icon: Self.icon(of: zoom.app.pid),
+        percent: zoom.appliedPercent, canZoomIn: !atLargest, canZoomOut: true,
+        zoomInHelp: atLargest ? Strings.Popover.largestTooltip(zoom.app.name) : nil)
+    }
+    return PopoverModel(problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey)
+  }
+
+  private func popoverActions() -> PopoverActions {
+    var actions = PopoverActions()
+    actions.zoomIn = { [weak self] app in self?.runtime.submit(.pid(app.pid), .zoomIn) }
+    actions.zoomOut = { [weak self] app in self?.runtime.submit(.pid(app.pid), .zoomOut) }
+    actions.reset = { [weak self] app in self?.runtime.submit(.pid(app.pid), .reset) }
+    actions.toggleKeyOwner = { [weak self] target in
+      guard let self, let app = lastExternalApp, app.pid == target.pid else { return }
+      let takes = toolTakesKeys(in: app, state().settings)
+      edit { $0.update(app.bundleID, name: app.name) { $0.keyOwner = takes ? .app : .tool } }
+    }
+    actions.restoreAll = { [weak self] in
+      self?.statusItem?.close()
+      self?.runtime.restoreAll(retry: true)
+    }
+    actions.openSettings = { [weak self] in
+      self?.statusItem?.close()
+      self?.showSettings()
+    }
+    actions.quit = { [weak self] in self?.runtime.quit() }
+    actions.fix = { [weak self] _ in
+      self?.statusItem?.close()
+      self?.showSetup()
+    }
+    return actions
+  }
+
+  // MARK: Windows
+
+  private func showSetup() {
+    if setup == nil {
+      let controller = SetupWindowController()
+      controller.onDone = { [weak self] in
+        // The demo window goes back to 100% and the setup is not shown again.
+        self?.runtime.submit(.pid(getpid()), .reset)
+        self?.edit { $0.setupCompleted = true }
+        self?.setup = nil
+        self?.refreshShortcuts()
+      }
+      controller.onRestart = { [weak self] in self?.relaunch() }
+      controller.onGranted = { [weak self] in
+        self?.startTapIfNeeded()
+        self?.refreshStatusItem()
+      }
+      setup = controller
+    }
+    setup?.show()
+    refreshShortcuts()
+  }
+
+  private func showSettings() {
+    if settingsWindow == nil {
+      let controller = SettingsWindowController()
+      controller.state = { [weak self] in
+        let state = self?.state()
+        return (state?.settings ?? Settings(), state?.snapshot ?? ZoomSnapshot())
+      }
+      controller.edit = { [weak self] change in self?.edit(change) }
+      controller.onShowDemo = { [weak self] in self?.showSetup() }
+      // An app that is removed from the list goes back to 100% first.
+      controller.onRemove = { [weak self] bundleID in self?.runtime.submit(.bundleID(bundleID), .reset) }
+      settingsWindow = controller
+    }
+    settingsWindow?.show()
+  }
+
+  /// Starts the tool again once this process has ended, so that a permission
+  /// granted meanwhile takes effect. Windows are restored first.
+  private func relaunch() {
+    let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath().path
+    let again =
+      bundle.hasSuffix(".app")
+      ? "/usr/bin/open -n -a \(Self.quoted(bundle))" : "\(Self.quoted(CommandLine.arguments[0])) agent --foreground"
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    // The new process can take the lock only after this one is gone.
+    process.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.1; done; \(again) >/dev/null 2>&1 &"]
+    try? process.run()
+    runtime.quit()
+  }
+
+  private static func quoted(_ path: String) -> String {
+    "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
   }
 }

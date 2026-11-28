@@ -697,12 +697,20 @@ public final class ZoomEngine {
 
   /// Resets one app to 100%.
   private func reset(_ app: AppIdentity, previous: Int) -> Result<ZoomOutcome, MSFailure> {
-    if heldReveals.removeValue(forKey: app.pid) != nil {
-      // The stills of a held step go away with the reset.
-      covered = []
-      ports.presentation.uncover()
+    heldReveals[app.pid] = nil
+    // A still of each zoomed window covers its way back, so the window is
+    // never seen in two places. Best effort: a reset never waits for a picture.
+    let stills = journal.entries.compactMap { entry -> CoverRequest? in
+      guard entry.pid == app.pid, entry.state == .active, entry.percent > ZoomSteps.base, let zoomed = entry.zoomedFrame,
+        let record = levels[LevelKey(realDisplayID: entry.realDisplayID, percent: entry.percent)]
+      else { return nil }
+      return CoverRequest(window: entry.windowNumber, onScreenFrame: record.geometry.toReal(zoomed))
     }
+    if !stills.isEmpty { try? ports.presentation.cover(stills) }
     let report = restore(bringForward: false) { $0.pid == app.pid }
+    // The windows are in place under the stills, which now settle onto them.
+    covered = []
+    ports.presentation.uncover()
     if report.isComplete {
       apps[app.pid] = nil
       remember(app, step: ZoomSteps.base)

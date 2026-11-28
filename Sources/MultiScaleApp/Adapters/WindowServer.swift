@@ -80,7 +80,6 @@ enum PictureRule {
   static func isLeftOut(layer: Int, owner: pid_t, frame: CGRect, level: LevelSnapshot) -> Bool {
     // The desktop and the wallpaper sit below layer 0.
     if layer < 0 || menuBarLayers.contains(layer) { return true }
-    if owner == getpid() { return true }
     // A window of an app that is not zoomed here and that covers the whole
     // display is some tool's overlay, not content.
     if !level.pids.contains(owner) {
