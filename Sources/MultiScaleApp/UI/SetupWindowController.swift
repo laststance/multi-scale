@@ -104,10 +104,13 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     } else {
       model.screenRecording = waitingState(for: .screenRecording, service: "ScreenCapture")
     }
-    if accessibility, screenRecording, model.phase == .permissions {
-      withAnimation(.easeInOut(duration: DisplayOptions.current.reduceMotion ? 0 : Tokens.Motion.setupToDemo)) {
-        model.phase = .demo(.before)
-      }
+    // The phase follows the permissions in both directions: a grant that is
+    // withdrawn while the demo shows brings the rows back, because "Press
+    // ⌘ +" must never be on screen while it cannot work.
+    if accessibility, screenRecording {
+      if model.phase == .permissions { model.phase = .demo(.before) }
+    } else {
+      model.phase = .permissions
     }
     if (accessibility, screenRecording) != before, accessibility || screenRecording { onGranted() }
     render()

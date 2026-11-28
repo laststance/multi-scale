@@ -24,7 +24,9 @@ struct SetupView: View {
           .transition(.opacity)
       }
     }
-    .animation(options.reduceMotion ? nil : .easeInOut(duration: Tokens.Motion.setupToDemo), value: model.phase)
+    // A crossfade moves nothing, so it also runs with Reduce Motion. The view
+    // alone owns it; the controller only changes the phase.
+    .animation(.easeInOut(duration: Tokens.Motion.setupToDemo), value: model.phase)
     .frame(width: Tokens.Size.setupWindow.width, height: Tokens.Size.setupWindow.height)
   }
 }
