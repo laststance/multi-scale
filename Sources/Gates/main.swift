@@ -111,9 +111,11 @@ final class Harness {
   /// The fixture's bundle id: a program without a bundle is named after its executable.
   static let fixtureID = "unbundled.multi-scale-fixture"
 
-  init() throws {
+  /// - Parameter gate: The gate's name. Each gate gets a state folder of its
+  ///   own, so a keeper that has not ended yet can never meet the next gate.
+  init(gate: String) throws {
     binaries = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
-    home = URL(fileURLWithPath: "/tmp/multi-scale-gates-\(getpid())")
+    home = URL(fileURLWithPath: "/tmp/multi-scale-gates-\(getpid())-\(gate)")
     try? FileManager.default.removeItem(at: home)
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   }
@@ -191,10 +193,25 @@ final class Harness {
     for fixture in fixtures { fixture.stop() }
     fixtures = []
     agent = nil
-    // The keeper ends by itself once it holds no display; give it the moment it needs.
-    nap(0.5)
-    try? FileManager.default.removeItem(at: home)
-    try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    // The keeper ends by itself a few seconds after it holds no display. The
+    // state folder goes only after the keeper has: its socket lives there.
+    let keeper = "^" + NSRegularExpression.escapedPattern(for: binaries.appendingPathComponent("multi-scale-keeper").path)
+    if wait(upTo: 12, until: { !Self.isRunning(keeper) }) {
+      try? FileManager.default.removeItem(at: home)
+    } else {
+      print("        the keeper is still running; its state folder is kept at \(home.path)")
+    }
+  }
+
+  /// Whether a process whose command line matches a pattern runs.
+  static func isRunning(_ pattern: String) -> Bool {
+    let check = Process()
+    check.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+    check.arguments = ["-f", pattern]
+    check.standardOutput = FileHandle.nullDevice
+    guard (try? check.run()) != nil else { return false }
+    check.waitUntilExit()
+    return check.terminationStatus == 0
   }
 }
 
@@ -635,18 +652,9 @@ func gateCrash(_ harness: Harness) throws -> [String] {
   let took = Int(Date().timeIntervalSince(killed) * 1000)
 
   // Restore-only tells the user and then ends by itself; the keeper removes its displays.
-  func running(_ pattern: String) -> Bool {
-    let check = Process()
-    check.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-    check.arguments = ["-f", pattern]
-    check.standardOutput = FileHandle.nullDevice
-    guard (try? check.run()) != nil else { return false }
-    check.waitUntilExit()
-    return check.terminationStatus == 0
-  }
   // Anchored at the executable: a shell whose command line merely mentions the words must not count.
   let restoreOnly = "^" + NSRegularExpression.escapedPattern(for: harness.binaries.appendingPathComponent("multi-scale").path) + " restore-only"
-  try expect(wait(upTo: 20) { !running(restoreOnly) }, "restore-only is still running 20 seconds after the kill")
+  try expect(wait(upTo: 20) { !Harness.isRunning(restoreOnly) }, "restore-only is still running 20 seconds after the kill")
   var online: UInt32 = 0
   try expect(wait(upTo: 8) { CGGetOnlineDisplayList(0, nil, &online) == .success && online == 1 }, "\(online) displays are online after the restore")
   return ["kill -9 of the agent at 125%: window back at its exact frame after \(took) ms; restore-only ended by itself; no virtual display left"]
@@ -684,7 +692,7 @@ guard mainBounds.width >= 1700, mainBounds.height >= 900 else {
 
 var failed = 0
 for gate in chosen {
-  let harness = try Harness()
+  let harness = try Harness(gate: gate.name)
   do {
     let evidence = try gate.run(harness)
     print("PASS  \(gate.name): \(gate.title)")
@@ -701,7 +709,6 @@ for gate in chosen {
     print("FAIL  \(gate.name): \(error)")
   }
   harness.tearDown()
-  nap(1)
 }
 print(failed == 0 ? "all \(chosen.count) gates passed" : "\(failed) of \(chosen.count) gates failed")
 exit(failed == 0 ? 0 : 1)

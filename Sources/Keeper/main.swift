@@ -242,6 +242,19 @@ func startRestore(_ launch: RestoreLaunch) {
   process.standardInput = FileHandle.nullDevice
   process.standardOutput = FileHandle.nullDevice
   process.standardError = FileHandle.nullDevice
+  // A development build is the keeper's own child, so its result is known:
+  // exit code 0 means every window is back. If the restore could not reach
+  // the keeper to say so, the displays would otherwise be held for ever.
+  if launch.bundlePath == nil {
+    process.terminationHandler = { finished in
+      guard finished.terminationStatus == 0 else { return }
+      DispatchQueue.main.async {
+        guard !state.agentConnected, !state.displays.isEmpty else { return }
+        autoreleasepool { state.displays.removeAll() }
+        log("restore-only ended with every window back; removed every display")
+      }
+    }
+  }
   do {
     try process.run()
   } catch {
@@ -282,6 +295,13 @@ do {
   log("could not listen: \(error)")
   exit(1)
 }
+/// The socket file as this keeper made it. If the state folder is replaced
+/// while the keeper runs, the file at the same path belongs to a newer keeper
+/// and must be left alone.
+let ownSocket: ino_t? = {
+  var info = stat()
+  return stat(layout.keeperSocketPath, &info) == 0 ? info.st_ino : nil
+}()
 log("started")
 
 // Accept connections off the main thread; display work happens on the main queue.
@@ -307,7 +327,9 @@ timer.setEventHandler {
   // Nothing held and nobody talking: the keeper is no longer needed.
   if now - state.lastBusy > 5 {
     log("idle; ending")
-    unlink(layout.keeperSocketPath)
+    // Only this keeper's own socket file is removed.
+    var info = stat()
+    if stat(layout.keeperSocketPath, &info) == 0, info.st_ino == ownSocket { unlink(layout.keeperSocketPath) }
     _ = lock
     exit(0)
   }
