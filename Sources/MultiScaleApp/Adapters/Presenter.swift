@@ -201,10 +201,12 @@ final class Presenter: PresentationPort {
   }
 
   /// Nudges the picture of the levels an app is zoomed at: the app refused a
-  /// zoom step before anything moved, so there is no still to nudge. Main thread only.
+  /// zoom step before anything moved, so there is no still to nudge. A level
+  /// that also shows another app stays still: that app refused nothing.
+  /// Main thread only.
   func nudge(pid: Int32) {
     guard !DisplayOptions.current.reduceMotion else { return }
-    for picture in allPictures() where picture.level.pids.contains(pid) { picture.nudge() }
+    for picture in allPictures() where picture.level.pids == [pid] { picture.nudge() }
   }
 
   /// Stops every capture and removes every overlay and still. Called before the agent ends.
