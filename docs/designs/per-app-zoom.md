@@ -85,30 +85,30 @@ For a zoom factor z, the tool creates an invisible HiDPI virtual display whose u
 
 One mapping connects the two: a point on the virtual display times z is the point on the real display (measured from each display's usable area). So a window keeps its on-screen frame while its app lays out in fewer points. Menus, sheets, popovers, tooltips and input method candidate windows open on the same virtual display, so they are in the same picture at the same scale.
 
-**Sizes are integers, so the scale is measured, not assumed.** "Usable area" is the screen minus its menu bar and Dock. The virtual usable area is the real usable area divided by z, rounded to whole points on each axis. The virtual display's full size adds its own menu bar, whose height is read from the created display, not assumed (it is zero when displays do not have separate Spaces). The mapping uses the measured factor on each axis, real usable size over virtual usable size, which differs from z by less than 0.1%. Window frames are rounded to whole points. Reset restores the journaled frame exactly when the window was not moved or resized while zoomed; otherwise it restores the mapped frame.
+**Sizes are integers, so the scale is measured, not assumed.** "Usable area" is the screen minus its menu bar and Dock. The virtual usable area is the real usable area divided by z, rounded to whole points on each axis. The virtual display's full size adds its own menu bar, whose height is read from the created display, not assumed (it is zero when displays do not have separate Spaces). The mapping uses the measured factor on each axis, real usable size over virtual usable size, which differs from z by at most half a point divided by the virtual size on that axis (under 0.1% on the test display). Window frames are rounded to whole points. Reset restores the journaled frame exactly when the window was not moved or resized while zoomed; otherwise it restores the mapped frame.
 
-**Levels.** A level is one real display at one zoom step, and is one virtual display. Apps at the same level share it. A level's display exists only while a window is zoomed at that level. A window is zoomed on the real display it is on. In the first version a zoomed window cannot be dragged to another real display (reset, move, zoom again). Any change to the real displays resets every level; the rule is stated once, under Recovery.
+**Levels.** A level is one real display at one applied percentage, and is one virtual display. The percentage is a zoom step, or the fitted maximum of an app that cannot shrink to a step (see "When a window cannot shrink enough"). Apps at the same level share it. A level's display exists only while a window is zoomed at that level. A window is zoomed on the real display it is on. In the first version a zoomed window cannot be dragged to another real display (reset, move, zoom again). Any change to the real displays resets every level; the rule is stated once, under Recovery.
 
 **Stacking.** A level's overlay is one ordinary window in the real stacking order. It comes to the front when an app zoomed at that level is activated or one of its windows is clicked. A real window comes above it when that window is clicked or its app is activated, as with any window. The overlay ignores mouse events everywhere, so it can never block a click on a real window. A click reaches a zoomed window only because the pointer has already been moved onto the virtual display. Overlays of different levels are separate windows that follow the same rule. First-version limit: the zoomed windows of one level move through the stacking order together, so a real window cannot sit between two of them.
 
-**The entry test.** The picture owns a point when two things hold. First, a zoomed window's mapped frame contains the point. Second, the window that would take a click there is not above the overlay. The tool asks the window server for the frontmost window that a mouse-down at that point would hit (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`, which skips windows that ignore mouse events or are transparent there), and checks whether that window is in the list of on-screen windows above the overlay (`CGWindowListCopyWindowInfo` with `optionOnScreenAboveWindow`). Click-through overlays from other apps and the tool's own windows are never returned by the hit test, so they need no special filtering. If there is no such window, or it is below the overlay, the picture owns the point. When the overlays of two levels overlap, they are tried front to back in the real stacking order, and the first one with a zoomed window's mapped frame at the point owns it.
+**The entry test.** The picture owns a point when two things hold. First, the mapped frame of a content window contains the point. A content window is any window on the level's display other than the desktop, the wallpaper, the menu bar and other apps' full-display windows, so a zoomed app's menus, popovers, sheets and tooltips count, and so do input-method windows. Second, the window that would take a click there is not above the overlay. The tool asks the window server for the frontmost window that a mouse-down at that point would hit (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`, which skips windows that ignore mouse events or are transparent there), and checks whether that window is in the list of on-screen windows above the overlay (`CGWindowListCopyWindowInfo` with `optionOnScreenAboveWindow`). Click-through overlays from other apps and the tool's own windows are never returned by the hit test, so they need no special filtering. If there is no such window, or it is below the overlay, the picture owns the point. When the overlays of two levels overlap, they are tried front to back in the real stacking order, and the first one with a zoomed window's mapped frame at the point owns it.
 
-The test runs on pointer movement and on every mouse-down, in both directions. Outside the bridge, when the picture owns the point at mouse-down, the tool moves the pointer onto the virtual display and rewrites the event's location to the mapped point before the event is delivered. Inside the bridge, the test runs at the cursor's on-screen position on every mouse-down and at least every 50 ms of movement; when a real window owns the point, the tool returns the pointer to the real display and rewrites a pending click's location to that point, so the click goes to the window that is visibly on top.
+The test runs on pointer movement and on every mouse-down, in both directions. While a button is held, no transition happens in either direction. Outside the bridge, when the picture owns the point at mouse-down, the tool moves the pointer onto the virtual display and rewrites the event's location to the mapped point before the event is delivered. Inside the bridge, the test runs at the cursor's on-screen position on every mouse-down and at least every 50 ms of movement; when a real window owns the point, the tool returns the pointer to the real display and rewrites a pending click's location to that point, so the click goes to the window that is visibly on top.
 
 **Desktops.** In the first version a level's overlay shows on every desktop of its real display, like a window assigned to all desktops. This is chosen over binding the picture to one desktop because a zoomed app can hold keyboard focus, and its picture must never be on a desktop the user is not looking at. The overlay does not show over another app's native full screen.
 
 ### Parts
 
-1. **ZoomController.** Zoom state per app (bundle id to zoom step), the steps 100, 110, 125, 150 and 175, persistence, and the rule for when zoom is unavailable (a window in native full screen).
-2. **VirtualDisplayHost.** Creates and destroys the virtual display for a level with the integer sizes above. It asks for a placement that touches the real display only at a corner. The pointer is kept out by a fence, not by the placement: whenever the pointer is on a virtual display outside a bridge session, the event tap moves it back to the real display. The private API sits behind one protocol.
+1. **ZoomController.** Zoom state per app (bundle id to zoom step), the steps 100, 110, 125, 150 and 175, persistence, and the rule for when zoom is unavailable (a window in native full screen). It is built as one engine that owns all zoom state; the other parts read a snapshot of it (see Engineering Review). A window that a zoomed app opens later is adopted: journaled, and moved to the app's level.
+2. **VirtualDisplayHost.** Creates and destroys the virtual display for a level with the integer sizes above. It asks for a placement that touches the real display only at a corner. The pointer is kept out by a fence, not by the placement: whenever the pointer is on a virtual display outside a bridge session, the event tap moves it back to the real display. The private API sits behind one protocol. The displays themselves are created and held by the keeper process described under Recovery. The corner is the first one that has no hot-corner action, because the pointer lands there if a display ever goes away.
 3. **WindowMover.** Saves each window's frame, moves and resizes it onto the virtual display with the Accessibility API, and restores it. After every resize it reads the actual size back. If the app refused to get that small, the fit rule under Interface Design applies: the picture grows if it still fits the screen, and the app's zoom stops at the largest value that fits. This is how the tool honors each app's minimum size.
-4. **Presenter.** A ScreenCaptureKit stream of the virtual display, excluding wallpaper and desktop windows, drawn into a borderless, non-activating overlay on the real display that follows the stacking and desktop rules above.
-5. **PointerBridge.** An event tap. When the entry test under Stacking passes, the tool moves the real pointer to the matching point on the virtual display and draws the cursor in the overlay using the current system cursor image. Pointer movement is scaled by 1/z so the cursor's speed on screen does not change. The pointer returns to the real display when it leaves the zoomed windows, when it presses against an edge of the virtual display, or when the entry test finds a real window on top at the cursor's on-screen position. The bridge does not release while a mouse button is down.
-6. **ShortcutRouter.** Implements premise 6. Keys are matched by the character the keyboard produces under the current input source, so the rule holds on US and JIS layouts: zoom in is Command with "+" or "=" (Shift allowed), zoom out is Command with "-", reset is Command with "0". The always-available set adds Control to each. An app owns the zoom keys when its menus have an item for Command with "+", "=" or "-"; the tool then leaves all three keys to that app. Cmd-0 is taken only when the tool is taking Cmd +/− in that app, the app has no Cmd-0 menu item, and the app is currently zoomed. The per-app override and the HUD action cover the three keys together. A taken key is swallowed.
+4. **Presenter.** A ScreenCaptureKit stream of the virtual display, cropped to its usable area and drawn into a borderless, non-activating overlay on the real display that follows the stacking and desktop rules above. The stream leaves out the wallpaper, the desktop, the menu bar and any window that is not a zoomed app's and covers the whole virtual display; the list is replaced on the running stream every 2 seconds and when a level's apps change.
+5. **PointerBridge.** An event tap on its own thread, which makes no Accessibility call. When the entry test under Stacking passes, the tool moves the real pointer to the matching point on the virtual display and draws the cursor in the overlay using the current system cursor image. Pointer movement is scaled by 1/z so the cursor's speed on screen does not change. The pointer returns to the real display when no content window is under it, when it presses against an edge of the virtual display or enters its menu bar strip, when the entry test finds a real window on top at the cursor's on-screen position, or when the level goes away. No transition happens in either direction while a mouse button is held.
+6. **ShortcutRouter.** Implements premise 6. Keys are matched by the character the keyboard produces under the current input source, so the rule holds on US and JIS layouts: zoom in is Command with "+" or "=" (Shift allowed), zoom out is Command with "-", reset is Command with "0". The always-available set adds Control to each. Of that set, zoom in and zoom out are always taken; Control-Command-0 is taken only when the frontmost app is zoomed, and the panic shortcut Control-Option-Command-0 only when a window is zoomed or a restore is pending, because Finder uses both combinations. An app owns the zoom keys when its menus have an item for Command with "+", "=" or "-"; the tool then leaves all three keys to that app. Menus are read in the background when an app becomes active (measured: 75 to 558 ms), and until a reading exists the keys go to the app. Cmd-0 is taken only when the tool is taking Cmd +/− in that app, the app has no Cmd-0 menu item, and the app is currently zoomed. The per-app override and the HUD action cover the three keys together. A taken key is swallowed.
 7. **Interface.** Specified under Interface Design: the zoom transition, the HUD, the menu bar popover, the setup window and its demo, Settings, the cursor, and notices. The mockups, selected by the agent and pending the owner's confirmation, are listed under Approved Mockups. The command-line interface is specified under Developer Experience.
-8. **Recovery.** A journal of original frames, written before any window moves. Each entry names a window by its process ID and window number, with its title and both frames as fallbacks, so a different process can find the window again. Windows are restored on quit, on a termination signal, and on a panic shortcut.
-   - **Real display changes.** When a real display is added or removed, or changes mode or arrangement, the tool resets every level on every display, waits for the configuration to settle, and then applies each app's remembered zoom again. Changes caused by the tool's own virtual displays are recognized by display ID and ignored. A real change that arrives during a zoom operation is handled after that operation finishes.
-   - **Guardian.** A small child process that needs no permissions of its own. If the tool dies without restoring (a crash or a kill), the guardian starts the tool again in a restore-only mode, through Launch Services when the tool is an app bundle, so the new instance is authorized as the tool itself. That instance restores every window from the journal and exits. The target is two seconds from the kill to restored windows, checked by gate G5. If the guardian is gone too, the next launch restores from the journal.
+8. **Recovery.** A journal of original frames, written before any window moves. Each entry names a window by its process ID and window number, with its title and both frames as fallbacks, so a different process can find the window again. It also holds the real display's identifier with the frame relative to that display, and the window's placement before the step in progress, which is where a failed step returns to. Windows are restored on quit, on a termination signal, and on a panic shortcut. Every restore, an ordinary reset included, reads the journal, so the path used after a crash is the path used every day. A window is found by its window number (through the private `_AXUIElementGetWindow`), then by title, then by size, and only in a process that still has the journaled bundle id.
+   - **Real display changes.** When a real display is added or removed, or changes mode or arrangement, the tool resets every level on every display, waits for the configuration to settle (no callback about a real display for 500 ms), and then applies each app's remembered zoom again, each window on the real display it is then on. The same reset runs before sleep, when the screen locks and when another user's session takes over. Changes caused by the tool's own virtual displays are recognized by display ID and ignored. A real change that arrives during a zoom operation is handled after that operation finishes.
+   - **Guardian (the keeper).** A separate small executable, `multi-scale-keeper`, that needs no permissions of its own. It creates and holds every virtual display, so the displays outlive a crash of the tool. A measurement during the engineering review showed why: when a display goes away, macOS puts its windows on the first desktop and Accessibility can no longer reach them. If the tool dies without restoring (a crash or a kill), the keeper starts the tool again in a restore-only mode, through Launch Services when the tool is an app bundle, so the new instance is authorized as the tool itself; a build that is not an app bundle is started directly. That instance restores every window from the journal while the displays still exist, returns the pointer to its mapped place, asks the keeper to remove the displays, and exits. The target is two seconds from the kill to restored windows, checked by gate G5. While a window is zoomed the tool sends the keeper a heartbeat every second, and only when its main thread, its engine and its event tap all work; after 10 seconds of silence the keeper kills the tool, so a hang is recovered like a crash. If the keeper itself dies, the windows are stranded on the first desktop: the next start reports them (MS5001), and "Try again" brings each app forward and restores it.
    - **Apps that quit while zoomed.** An app saves its window frames when it quits, so a zoomed app saves shrunken frames. The tool watches app termination and launch, and the journal keeps the app's last real frames after it quits. When the app launches again, the tool matches its windows to the journal by title and then by order, sets each to its real frame, and zooms again from there. If the tool was not running at that launch, the same correction runs when the tool next starts.
 
 ### Gates before the build is trusted
@@ -120,9 +120,9 @@ Each gate has a pass condition. A failed gate changes the plan; it is not worked
 | G0 Reflow | Does the example app re-lay out when its window shrinks to 1/1.25 of its frame? | The window accepts the size, and a text block wraps earlier | Zoom range is limited per app; report the limit |
 | G1 Virtual display | Can a HiDPI virtual display be created, placed, and destroyed cleanly on macOS 27? | Created with the requested HiDPI mode and the expected usable area; the fence keeps the pointer out during normal movement; destroyed with no leftover display | Fall back to parking the window off-screen (SpinWin's method), or stop |
 | G2 Capture | Does display capture with wallpaper excluded give a transparent background, and how late are frames? | Transparent background; added latency measured and recorded | Per-window capture with our own compositing |
-| G3 Interaction | Do clicks, typing and menus reach the right target? | Codex's script ten times with zero wrong-target actions and no lost focus, including two windows of one app, a context menu, a real window overlapping the zoomed one (each click reaches the window that is visibly on top), a click-through window from another process above the picture (clicks still reach the zoomed window), two overlapping zoom levels in both orders, and a desktop switch | For a stacking or pass-through failure, switch to one overlay window per zoomed window, so the window server's own stacking decides. For a routing failure, evaluate event posting. If neither is correct, stop |
+| G3 Interaction | Do clicks, typing and menus reach the right target? | Codex's script ten times with zero wrong-target actions and no lost focus, including two windows of one app, a context menu, a real window overlapping the zoomed one (each click reaches the window that is visibly on top), a click-through window from another process above the picture (clicks still reach the zoomed window), two overlapping zoom levels in both orders, and a desktop switch. Input is posted at real-display coordinates through the running tool, and two fixture processes with a log each show which one received every event; a missed event fails the gate | For a stacking or pass-through failure, switch to one overlay window per zoomed window, so the window server's own stacking decides. For a routing failure, evaluate event posting. If neither is correct, stop |
 | G4 Feel | Is it pleasant to use? | The owner prefers the zoomed app after ten minutes; added click-to-highlight delay at the 95th percentile is at or under 50 ms (a proposed threshold, not yet measured on this Mac) | Tune the capture pipeline; if still over, reconsider the approach |
-| G5 Unclean exit | Do windows come back when the tool is killed? | `kill -9` while a window is zoomed; every window is back at its journaled frame within two seconds | Restore on the next launch only, and the success criterion is changed to say so |
+| G5 Unclean exit | Do windows come back when the tool is killed? | `kill -9` while a window is zoomed; every window is back at its journaled frame within two seconds. Recorded twice: for the development build under the terminal's grants, and for an installed bundle under its own grants, which waits for the owner | Restore on the next launch only, and the success criterion is changed to say so |
 
 G0 to G3 and G5 can run unattended because the terminal used for development already holds both permissions. G4 needs the owner.
 
@@ -131,17 +131,17 @@ Results so far are in `spikes/results/README.md`: G0 on the example app (110% an
 ## Open Questions
 
 1. **Pointer speed.** Scaling movement inside the event tap needs a pointer warp per event. Does that stay smooth at 120 Hz, or is a different mechanism needed? Decided by a spike.
-2. **Transparent capture.** Does ScreenCaptureKit return alpha for a display capture whose wallpaper windows are excluded, on macOS 27? Gate G2.
+2. **Transparent capture.** Does ScreenCaptureKit return alpha for a display capture whose wallpaper windows are excluded, on macOS 27? Answered by gate G2: yes.
 3. **Re-authorization prompts.** How often does macOS 27 ask again for Screen Recording for an app without the persistent capture entitlement?
 4. **Sharpness.** Is plain bilinear upscaling comparable to the display's "Larger Text" mode, or is a sharper filter needed?
-5. **Minimum macOS version.** Only macOS 27 can be tested on the owner's Mac.
+5. **Minimum macOS version.** Only macOS 27 can be tested on the owner's Mac. Decided by the engineering review: the build accepts macOS 14 and later, and says that only macOS 27 is tested.
 6. **Signed releases.** A notarized build needs a Developer ID certificate and notarization credentials. Only the owner can provide them.
 
 ## Success Criteria
 
 For the first version, in the example app on the test machine:
 
-- Cmd-plus steps through 110 and 125 percent, then the largest zoom the window allows (148% for the maximized example app). The window's on-screen frame stays within 2 points of the original whenever the app can shrink enough. The content re-lays out. Reset (Cmd-0 where the tool takes it, Ctrl-Cmd-0 always) restores the original frame exactly.
+- Cmd-plus steps through 110 and 125 percent, then the largest zoom the window allows (148% for the maximized example app). The window's on-screen frame stays within 2 points of the original whenever the app can shrink enough. The content re-lays out. Reset (Cmd-0 where the tool takes it, Ctrl-Cmd-0 whenever the app is zoomed) restores the original frame exactly.
 - The interaction script passes ten times in a row: search, scroll, select a row, drag-select text, open a context menu, switch to another app and back, reset.
 - With a real window overlapping the zoomed one, each click reaches the window that is visibly on top.
 - Typing works in a zoomed text field, including Japanese input with the candidate window visible in the right place.
@@ -149,7 +149,7 @@ For the first version, in the example app on the test machine:
 - No other app's window moves or changes size.
 - Quitting the tool while a window is zoomed returns every window to its original frame. Killing it does the same within two seconds, through the guardian.
 - The zoom is remembered per app across relaunches of the app and of the tool, and a relaunched app's windows start from their real frames, not the shrunken ones.
-- Added input-to-visible latency is measured and reported with how it was measured. Nothing is drawn or captured while the zoomed window is idle.
+- Added input-to-visible latency is measured and reported with how it was measured. While a zoomed window is still, no complete frame arrives in 5 seconds and the tool uses under 2% of one core over 10 seconds.
 
 ## Distribution Plan
 
@@ -160,14 +160,19 @@ For the first version, in the example app on the test machine:
 
 ## Next Steps
 
-1. Run gates G0, G1 and G2 as scripted spikes. Record the results in the repository. G0 runs against the motivating app itself, before any onboarding work, and its result is recorded separately from the demo's timing.
-2. Build the core with its system adapters behind protocols: ZoomController, VirtualDisplayHost, WindowMover, Presenter, PointerBridge.
-3. ShortcutRouter and the HUD.
-4. Recovery: journal, restore on quit and on relaunch, panic shortcut.
-5. Menu bar popover, permission card, settings.
-6. A fixture app that logs the events it receives, and the automated interaction script for gate G3, with latency measurement.
-7. Packaging from source, README, CI.
-8. The developer experience tasks T1 to T10 under Implementation Tasks (DX review).
+The order was set by the engineering review, so that the journal exists before any window is moved.
+
+1. Done: gates G0, G1 and G2 as scripted spikes, recorded in `spikes/results/README.md`. G0 ran against the motivating app itself.
+2. The package and the pure core with its tests: geometry and the fit rule, the journal and the one restore path, the engine against fakes, the shortcut policy, the bridge logic, the error table, the command line.
+3. The fixture app and the gate runner. Until gate G5 passes in step 5, live runs touch only the fixture app.
+4. The system adapters and the runtime: virtual display, windows, capture and overlay, the event tap on its own thread, the control socket.
+5. Recovery, live: the keeper that holds the displays and watches the heartbeat, restore-only mode, termination signals, the panic shortcut. Gate G5 for the development build.
+6. Gate G3 with latency measurement, then the transition and the cursor with their recordings.
+7. The interface: HUD, menu bar popover, setup window and demo, settings, notices, the gallery.
+8. Packaging from source (`make install`), README, documents, CI.
+9. The task lists of the three plan reviews: T1 to T17, D1 to D13 and E1 to E20. Each gate's command and pass condition is kept in `docs/gates.md`.
+
+The first milestone is one fixture window at 125% that survives a kill of the tool (steps 2 to 5).
 
 Later, in this order: zoom out into a live interactive miniature; scale that follows the display; Approach C for adopting apps.
 
@@ -300,7 +305,7 @@ One job: confirm the app and its scale. Nothing lives only here.
 One window, a grouped form.
 
 - **General:** Launch at login. Show the zoom HUD. Show a hint in apps that zoom themselves. A button, "Show the demo".
-- **Shortcuts,** read-only in the first version: Zoom in ⌘ + and ⌃ ⌘ +. Zoom out ⌘ − and ⌃ ⌘ −. Reset ⌘ 0 and ⌃ ⌘ 0. Restore all windows ⌃ ⌥ ⌘ 0. One line states the rule for when ⌘ belongs to the app.
+- **Shortcuts,** read-only in the first version: Zoom in ⌘ + and ⌃ ⌘ +. Zoom out ⌘ − and ⌃ ⌘ −. Reset ⌘ 0 and ⌃ ⌘ 0. Restore all windows ⌃ ⌥ ⌘ 0. One line states the rule for when ⌘ belongs to the app, and one that the two reset shortcuts are taken only while something is zoomed.
 - **Apps:** a table of apps with a remembered zoom or a key override: icon, name, zoom, "⌘ + belongs to" (Automatic, multi-scale, The app), Remove. When empty: "No apps yet. Zoom an app and it appears here."
 - **About:** the version, "No telemetry", and links to the repository and to "Report a problem", which includes the `doctor` output.
 
@@ -386,6 +391,7 @@ Each is stated in the README.
 - Zoomed windows are not listed one by one in Mission Control.
 - Zoom turns off for a window that enters native full screen; the HUD says so.
 - Dragging between a zoomed window and another app's window is not supported.
+- Tested on one display, with "Displays have separate Spaces" on. Other arrangements are untested.
 - VoiceOver's focus ring inside a zoomed window is not verified.
 
 ### Outside voices
@@ -551,6 +557,7 @@ Every failure, in the HUD, on stderr and in `--json`, carries: what failed with 
 | MS2002 | The window is in native full screen | Leave full screen, then zoom | nothing |
 | MS2003 | No running app matches the name | The closest running app is named; or use `frontmost` | nothing |
 | MS2004 | Not a zoom step | The allowed steps are listed | nothing |
+| MS2005 | The app did not answer within the time limit | Wait until the app responds, then zoom again | nothing; every window is where it was |
 | MS3001 | A virtual display could not be created on this macOS | Run `multi-scale doctor --json` and open an issue with its output (link printed) | nothing; no window was moved |
 | MS3002 | The capture stream failed | Check Screen Recording, then zoom again | windows restored |
 | MS4001 | The agent is not running | `open -a multi-scale`, then rerun | nothing |
@@ -629,7 +636,7 @@ Semantic versions from 0.1.0. `CHANGELOG.md` in the Keep a Changelog form. Upgra
 
 ### Developer environment
 
-`make build | test | run | install | uninstall | gates | lint | clean`. `swift test` needs no permissions: logic is tested against fakes. `make gates` runs the live gates against the bundled fixture app only and refuses with MS1001 or MS1002 when a permission is missing. GitHub Actions builds, lints and runs unit tests on every pull request.
+`make build | test | run | install | uninstall | gates | screenshots | lint | clean`. `swift test` needs no permissions: logic is tested against fakes. `make gates` runs the live gates against the bundled fixture app only and refuses with MS1001 or MS1002 when a permission is missing. GitHub Actions builds, lints and runs unit tests on every pull request.
 
 ### Community
 
@@ -1192,24 +1199,1979 @@ issues verified: 2 of 2
 Verification is deterministic: a fix counts when its `applied_text` is in the current design and absent from the round-3 snapshot. It confirms applied edits, never a review verdict; no reviewer was launched past the cap.
 <!-- gstack:office-hours:concerns:end -->
 
+## Engineering Review
+
+Added by /plan-eng-review on 2026-11-28. Target: this document, as it stood at commit `89aaadf`; line numbers below refer to that commit. Every choice was taken by the agent from the recommended option, on the owner's instruction to take recommended options while asleep, and is pending the owner's confirmation. Nothing was built during the review. The measurements come from the committed spikes and from two short probes run today.
+
+### Step 0: Scope challenge
+
+**What already exists**
+
+| Sub-problem | What solves it | Reuse or build |
+|---|---|---|
+| An invisible display | private `CGVirtualDisplay`, declared in `spikes/g1-virtual-display.m` | reuse the declarations, in one C header |
+| A live picture | ScreenCaptureKit display stream, configured in `spikes/g2-capture.m` | reuse the configuration |
+| Moving another app's window | Accessibility size, position, size, in `spikes/g3-bridge.m` and `spikes/g0-reflow.swift` | reuse the sequence |
+| Passing the pointer | warp, then re-associate, in `spikes/g3-bridge.m` | reuse; the decision logic is new |
+| The window number of an Accessibility window | private `_AXUIElementGetWindow` | declare beside the display classes |
+| A still of one window | `SCScreenshotManager` (macOS 14) | built in |
+| Launch at login | `SMAppService.mainApp` (macOS 13) | built in |
+| Tests and lint | Swift Testing and `swift format`, both in the installed Swift 6.4.2 toolchain | built in |
+| A fixture app | `spikes/fixture.m` | port to a package target |
+| Arguments, JSON, logging | Foundation and `os.Logger` | built in; no packages |
+
+**Complexity.** About 40 source files and 6 stateful classes [estimated]. That trips the complexity gate, so the arrangement was challenged (D1). No feature is cut: every part was accepted by the design and DX reviews, and what makes the first version trustworthy is the order of the build, not a smaller list.
+
+**Search check.** Four patterns were researched through Aside (read-only, generic queries). The answers are untrusted and are cited, not followed.
+
+| Pattern | What the search says | Decision |
+|---|---|---|
+| Event tap | The callback runs on the run loop its source is added to, so a dedicated thread is supported. A filtering tap needs Accessibility; a listen-only keyboard tap needs Input Monitoring. Handle both "disabled" events and keep the callback free of synchronous work. Sources: developer.apple.com/documentation/coregraphics/cgevent/tapcreate(tap:place:options:eventsofinterest:callback:userinfo:), github.com/doom-fish/cgevents-rs | **[Layer 1]** one filtering session tap on its own thread; Accessibility is enough (R1) |
+| Recovery after a kill | The standard is a launch agent registered with `SMAppService.agent` and `KeepAlive`. A child watchdog has its own lifecycle. Ad-hoc builds lose grants on every rebuild, and one report has launchd refusing a rebuilt ad-hoc agent on macOS 27.0.1. Sources: developer.apple.com/documentation/servicemanagement/smappservice, github.com/Ylianst/MeshAgent/issues/451 | **[Layer 3]** keep the child guardian for the source build, because the standard path depends on a stable signature. Move to a launch agent with signed releases (issue #1) |
+| CLI to agent | XPC over a named Mach service needs a launchd registration. A Unix domain socket is the light alternative: define framing, limits and timeouts, check the peer's user, remove a stale file only after verifying it, keep the path under 104 bytes. Sources: developer.apple.com/documentation/xpc, developer.apple.com/forums/thread/817602 | **[Layer 1]** Unix domain socket (R19) |
+| Capture | A display filter can exclude windows or include applications, and can be replaced on a running stream. The queue depth defaults to 3 and should not exceed 8. Only complete frames carry a picture; idle means nothing changed. The indicator cannot be suppressed. Sources: developer.apple.com/documentation/screencapturekit/sccontentfilter, developer.apple.com/documentation/screencapturekit/scstreamconfiguration/queuedepth | **[Layer 1]** an exclude list replaced in place (R4); queue depth 3 |
+
+**TODOS cross-reference.** There is no `TODOS.md`; follow-up work lives in GitHub issues #1 to #10. None blocks this plan. Three new follow-ups are filed from this review (see Final planning decisions).
+
+**Completeness.** The complete version is chosen wherever the extra cost is agent minutes: adoption of later windows, the watchdog, the privacy rules, the gallery.
+
+**Distribution.** This pull request ships a source build only: `swift build -c release` for the host architecture (Apple silicon is the only one tested), an app bundle assembled by the Makefile, an ad-hoc signature. No publish workflow, because a signed release needs the owner's credentials (issue #1). CI builds and runs unit tests on a macOS runner.
+
+**Premise table**
+
+| # | Claim the plan rests on | Receipt | Verdict |
+|---|---|---|---|
+| 1 | A HiDPI virtual display can be created, placed and removed on macOS 27.2.1 | `spikes/results/README.md:20` | verified, live run |
+| 2 | A display capture has alpha 0 where nothing is drawn | `spikes/results/README.md:24` | verified, live run |
+| 3 | Another app's window moves to the virtual display and returns to its exact frame | `spikes/results/README.md:28` | verified, live run |
+| 4 | Clicks posted at the pointer's place on the virtual display reach the window, 30 of 30 | `spikes/results/README.md:28` | verified for posted clicks; not for a hand on the mouse |
+| 5 | The entry test picks the right owner | `spikes/results/README.md:28` | verified for one case; overlapping windows unverified until G3 |
+| 6 | The motivating app has no ⌘ + menu item, so plain ⌘ + zooms it | `spikes/ax-menu-keys.swift`, run today: `sh.brew.app: items=158 scan=92ms zoom-key items=0` | verified, live probe |
+| 7 | ⌃ ⌘ + / − / 0 and ⌃ ⌥ ⌘ 0 are free in every app | same probe: Finder has `ctrl+cmd+"0"  View > Use Stacks` and `ctrl+opt+cmd+"0"  View > Sort By > None` | **false** (R5) |
+| 8 | Menus can be read at the moment a key is pressed | same probe: 75 ms (Finder), 92 ms, 558 ms (Terminal, 325 items) | **false** (R6) |
+| 9 | The stream is idle while the window is still | `spikes/results/README.md:24` | unverified for the planned filter: the spike changed two things at once (task T17) |
+| 10 | The guardian's relaunch through Launch Services is authorized as the tool | `docs/designs/per-app-zoom.md:111` | unverified; needs an installed build with its own grants |
+| 11 | When the tool dies, the window server moves windows off the vanished display | probe today with the committed spikes: after `kill -9` of the display's owner the fixture window was on desktop 4 of 17 (current: 5), 720x505, off screen, and Accessibility listed no window | **false** as assumed: the window leaves the current desktop and Accessibility's reach (R20) |
+| 12 | `multi-scale restore` works from a shell that holds no permission | `docs/designs/per-app-zoom.md:649` | unverified |
+| 13 | One pointer warp per event stays smooth at 120 Hz | `docs/designs/per-app-zoom.md:133` | unverified; open question 1 |
+| 14 | The drawn cursor follows the system pointer size and colour | `docs/designs/per-app-zoom.md:311` | unverified; issue #10 |
+| 15 | The measured factor "differs from z by less than 0.1%" | `docs/designs/per-app-zoom.md:88` | **false** in general (0.124% for 1280x800 at 175%, concern R3-8); corrected in the text |
+| 16 | The quick start's "Xcode 27.2, Swift 6.4" | `swift --version` and `xcodebuild -version`, run today: Swift 6.4.2, Xcode 27.2 | verified |
+| 17 | `make install` builds in 74 s | `docs/designs/per-app-zoom.md:494` | unverified; no build exists |
+| 18 | A filtering tap for keys needs Accessibility only | search result above | unverified on this Mac; `doctor` checks tap creation |
+| 19 | 250 ms from keypress to live picture, 600 ms the first time | `docs/designs/per-app-zoom.md:215` | unverified; display creation alone took about 225 ms |
+| 20 | The motivating app's minimum height is 732 points, so a maximized window tops out at 148% | `spikes/results/README.md:13` | verified, live run |
+| 21 | An input method's candidate window appears in the picture at the right place | `docs/designs/per-app-zoom.md:147` | unverified |
+| 22 | "Displays have separate Spaces" is on, the Dock hides itself, the bottom-right hot corner sleeps the display | `defaults read com.apple.spaces spans-displays` = 0, `com.apple.dock autohide` = 1, `wvous-br-corner` = 10, run today | verified on this Mac; other settings untested |
+
+unverified=9 (rows 9, 10, 12, 13, 14, 17, 18, 19 and 21). Four claims were false (7, 8, 11 and 15) and are corrected by this review.
+
+**Reality rows**
+
+```
+REALITY: premise-table finding 22 claims, 4 false and corrected, unverified=9 docs/designs/per-app-zoom.md:107
+REALITY: already-done pass nothing on origin/main under Sources, Package.swift or Makefile; only the design and the spikes exist spikes/results/README.md:1
+REALITY: surface-check pass open -n -g -a --args, swift format lint -r -s, tccutil reset SERVICE [BUNDLE_ID], swift build -c, swift test --enable-swift-testing all checked against --help today docs/designs/per-app-zoom.md:549
+REALITY: binding-decisions finding the decision log is empty; the plan's premises and 22 design decisions bind; one is reopened with new evidence (the always-available keys, R5) docs/designs/per-app-zoom.md:39
+REALITY: numbers finding 74 s is [estimated] docs/designs/per-app-zoom.md:494; 250 ms is [estimated] docs/designs/per-app-zoom.md:215; 600 ms is [estimated] docs/designs/per-app-zoom.md:215; 225 ms is [measured] spikes/results/README.md:20; 11.2 ms is [measured] spikes/results/README.md:28
+REALITY: deferred-asks pass no linked issue; issues #1 to #10 are follow-ups this plan already defers docs/designs/per-app-zoom.md:667
+REALITY: pr-count pass one pull request, as the owner's pipeline orders; cost: one large review (about 10,000 lines, estimated) instead of several small ones docs/designs/per-app-zoom.md:161
+REALITY: units pass points for frames, pixels for capture (2 pixels a point), milliseconds for latency; the 2-point and 50 ms thresholds keep their units docs/designs/per-app-zoom.md:144
+REALITY: perf-table pass machine, n, mean and p95 are recorded for capture (n=40) and the bridge (n=30); there is no base to compare against spikes/results/README.md:24
+REALITY: prior-art pass adopt the private display declarations as DeskPad publishes them (already in the spike); diverge from SpinWin's off-screen parking because menus would open at 1x docs/designs/per-app-zoom.md:663
+REALITY: contract-assumptions finding three macOS settings are assumed and only one value of each is tested (premise 22) docs/designs/per-app-zoom.md:28
+REALITY: dependency-fallback pass without signing credentials the source build ships; without the owner awake, gate G4 stays open docs/designs/per-app-zoom.md:157
+REALITY: obligation-tiers pass must ship: tasks marked P1; same branch: P2; follow-up issues: P3 and the three filed below docs/designs/per-app-zoom.md:734
+```
+
+### Scope record
+
+D1 — Arrangement of the code. Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review. Two arrangements keep the same feature list, contracts and fixes. **Original arrangement:** eight peer parts, each behind its own protocol and each holding its own state (about 45 files, 14 stateful classes, estimated). **Smaller arrangement:** one pure library with a single owner of zoom state, and an app target that holds the system adapters, the runtime and the interface (about 40 files, 6 stateful classes, estimated). Recommendation: the smaller arrangement, because one owner removes the three copies of "where does this window belong". Pending remedies not decided here: R1 to R19.
+
+`feature answers: none asked (no cut or deferral was proposed); structure: B, the smaller arrangement (D1, auto-decided from the recommendation under the owner's standing instruction of 2026-11-28); accepted scope: the feature list of this document unchanged, built as the library MultiScaleCore with the single state owner ZoomEngine, plus an app target; pending remedies: R1 to R19, resolved in the Decision ledger`
+
+Scope Challenge result: **scope accepted as-is**. The smaller arrangement keeps every feature.
+
+### Section 1: Architecture
+
+**Two shapes before one.**
+
+*Shape 1, the plan's.* Eight peers behind protocols: ZoomController, VirtualDisplayHost, WindowMover, Presenter, PointerBridge, ShortcutRouter, Interface, Recovery. A caller has to run them in order (create the display, move the window, start the capture, tell the bridge), so the stages of one zoom step are public, and the answer to "where does this window belong" lives in three places.
+
+*Shape 2, chosen.* A functional core with a thin shell.
+
+```swift
+// MultiScaleCore: no AppKit. Everything here runs in `swift test`.
+public final class ZoomEngine {                       // the only owner of zoom state
+  public func apply(_ command: ZoomCommand) -> ZoomReply        // in, out, reset, percent
+  public func handle(_ event: SystemEvent)                      // windows, apps, displays, session
+  public func restoreAll(reason: RestoreReason) -> RestoreReport
+  public private(set) var snapshot: ZoomSnapshot                // immutable; readers get copies
+}
+protocol DisplayPort    { /* real displays; create and destroy a level's display */ }
+protocol WindowPort     { /* list an app's windows; set a frame and return the actual one */ }
+protocol TransitionPort { /* cover windows with stills; reveal a level */ }
+```
+
+The engine hides the fit rule, the lifetime of levels, the order "journal before move", rollback, adoption of later windows and the reset on display changes behind three calls. Presenter and bridge only read the snapshot. Shape 2 hides more behind less, so it is the pick.
+
+**The eight red flags, screened on the chosen shape.**
+
+| Flag | Where | Fix |
+|---|---|---|
+| 1 Shallow module | none found | — |
+| 2 Information leakage | the mapping between the two displays is needed by the mover, the presenter and the bridge | one `LevelGeometry` value; all three take it from the snapshot |
+| 3 Temporal decomposition | shape 1's mover, presenter, bridge pipeline | the engine owns the order |
+| 4 Pass-through | the control channel could forward engine types unchanged | wire types are parsed into commands at the socket; replies are rendered from one reply type |
+| 5 Split ownership | zoom state in ZoomController, WindowMover and Recovery | `ZoomEngine` is the only writer; the journal is the only record of real frames |
+| 6 Two ways to do one task | restore from live state, and restore from the journal | one restore path, always from the journal (R2); keys, popover, CLI and demo all call `apply` |
+| 7 Importable internals | the private display classes; logic inside adapters | the declarations live in one C target that only the app imports; a test fails when a Core file imports a system UI framework |
+| 8 Hand-synced lists | zoom steps (state, HUD dots, MS2004), error codes and `docs/errors.md`, CLI commands and `--help` | one definition each; the HUD, the error text and the help are derived, and the existing test compares the codes with the document |
+
+**Component map** (as accepted; the keeper comes from R20)
+
+```
+              multi-scale: one executable with three modes       multi-scale-keeper
+ shell or agent ──argv──▶ cli client | agent | restore-only      (a second, tiny executable)
+
+ AGENT MODE
+ ┌────────────── MultiScaleCore (pure Swift, no AppKit, unit tested) ─────────────────┐
+ │  ZoomEngine: the only owner of zoom state                                           │
+ │    ├─ LevelGeometry, FitPlanner      sizes, mapping, the fit rule                   │
+ │    ├─ Journal, RestorePlanner        write-ahead record, the one restore path       │
+ │    └─ publishes ZoomSnapshot ─────────────────────────────┐                         │
+ │  ShortcutPolicy   BridgeLogic   TransitionModel           │  ErrorCatalog  Strings  │
+ │  ControlProtocol and CLI (argv to command, text and JSON) │  KeeperProtocol         │
+ └────────┬────────────────────────────┬────────────────────┼─────────────────────────┘
+     ports (protocols)                 │ decisions          │ read-only snapshot
+ ┌────────▼─────────────┐   ┌──────────▼──────────────┐   ┌─▼─────────────────────────┐
+ │ engine queue, serial │   │ tap thread              │   │ main thread               │
+ │  WindowAdapter (AX,  │   │  EventTapAdapter        │   │  overlays, cursor layer   │
+ │   1 s per call)      │   │   keys to ShortcutPolicy│   │  HUD, popover, setup,     │
+ │  MenuScanner         │   │   pointer to BridgeLogic│   │  settings, notices        │
+ │  KeeperClient        │   │  no Accessibility call  │   │  capture frames to the    │
+ └────────┬─────────────┘   └───────────┬─────────────┘   │   overlay's layer         │
+          │ create, place, remove       │ armed, heartbeat,└───────────────────────────┘
+          │ a display                   │ disarmed, clean
+ ┌────────▼─────────────────────────────▼───┐        ┌────────────┐  control socket,
+ │ multi-scale-keeper                       │        │ cli client │─ same user only ─▶ agent
+ │  holds every virtual display; outlives   │        └────────────┘
+ │  the agent; ends a silent agent          │── the agent ended uncleanly ──▶ restore-only
+ └──────────────────────────────────────────┘
+```
+
+**One zoom step** (as accepted; the rollback comes from R22, the cover rule from R23)
+
+```
+key, popover or CLI ─▶ ZoomEngine.apply(app, step)                     engine queue
+  1 resolve the app and the next step      ── none, not a step ─▶ MS2003, MS2004
+  2 preconditions                          ── permission, full screen ─▶ MS1001, MS1002, MS2002
+  3 list the app's windows                 ── no answer in 1 s ─▶ MS2005, nothing moved
+  4 plan with FitPlanner (pure)               target percent and virtual frames, per window
+  5 journal, flushed: the real frame of each new window, and every window's placement
+    before this step                       ── write fails ─▶ MS9001, nothing moved
+  6 cover each window with a still and wait until it is on screen
+                                           ── no still within 1 s ─▶ MS3002, nothing moved
+    from here until 11, mouse-downs inside the covered windows are swallowed
+  7 make sure the level's display exists   ── the keeper cannot create it ─▶ MS3001; when
+                                              windows were already placed in this step: ROLLBACK
+  8 place every window and read it back    ── no answer in 1 s ─▶ ROLLBACK, MS2005
+  9 is every window's actual frame inside the usable area?
+       no ─▶ is the fitted percent above the percent before this step?
+               yes ─▶ back to 7 once, at the fitted percent
+               no  ─▶ ROLLBACK, MS2001
+ 10 commit: state, journal, snapshot; the bridge now uses the new geometry
+ 11 reveal: when the first live frame at the new size is on screen, the still scales and is
+    replaced, and clicks are let through again; only then is an emptied old level removed
+                                           ── no live frame within 1 s ─▶ restore the app, MS3002
+
+ ROLLBACK: every window returns to its placement before this step and is read back.
+   all match   ─▶ uncover; the error says nothing was left changed
+   some do not ─▶ those entries stay in the journal as unresolved; MS5001 names them
+```
+
+**The pointer bridge** (as accepted; the recipient check comes from R24, level to level from R27)
+
+```
+              ┌── a real window is on top at the cursor, or nothing the picture shows is under
+              │   the pointer, or the pointer presses an edge or enters the menu bar strip
+              ▼                                                                           │
+        ┌───────────┐  the picture owns the point and no button is held ┌────────────────┐│
+        │  OUTSIDE  │ ────────────────────────────────────────────────▶ │ INSIDE level L ├┘
+        │ pointer on│   warp to the mapped point; on a mouse-down the   │ pointer on L's │──┐ another level owns
+        │ the real  │   event's location is rewritten first             │ display; the   │  │ the cursor's place:
+        │ display   │ ◀──────────────────────────────────────────────── │ tool draws the │◀─┘ move straight to it
+        └───────────┘   warp back; a pending click is rewritten         │ cursor         │
+              ▲                                                         └────────────────┘
+              └── the pointer is found on a virtual display outside a session (the fence)
+
+ Every mouse-down inside: the owner is worked out again across all levels, front to back, and
+   the window server is asked which window would receive the click.
+     a window the picture does not show ─▶ the click is swallowed
+     a covered window (a transition is running) ─▶ the click is swallowed
+ A held button: no transition in any direction. A level whose removal is due waits for the
+   release, at most 5 s; then the tool posts the release itself and leaves.
+```
+
+**Recovery** (as accepted; the keeper comes from R20, the lock from R25, the heartbeat rule from R26)
+
+```
+ agent ── connection ──▶ multi-scale-keeper   holds every virtual display and outlives the agent
+   create, place, remove      a display is removed only on request, and only when it is empty
+   A  armed, before the first window is moved      the keeper expects a byte every second
+   H  heartbeat: sent only when the main thread and the engine queue answered within 5 s
+      and the event tap is enabled       10 s of silence while armed ─▶ SIGKILL the agent
+   D  disarmed: nothing is zoomed
+   C  clean exit                         ─▶ the keeper exits once it holds no display
+   the connection ends without C         ─▶ restore-only is started: through Launch Services
+                                            for an app bundle, directly for a development build
+
+ agent and restore-only: take the one lock file first. No lock ─▶ touch neither socket nor journal.
+ restore, always from the journal: for each entry: does the process still have that bundle id?
+   ─▶ find the window (number, then title, then size)
+   ─▶ set the real frame, or the same relative place on a surviving display when its display is gone
+   ─▶ read it back ─▶ drop the entry
+   ─▶ return the pointer to its mapped place ─▶ ask the keeper to remove the emptied displays
+   All restored ─▶ a notice for 4 s.   Some missing ─▶ MS5001; "Try again" brings each app forward.
+
+ If the keeper itself dies, its displays vanish: macOS puts their windows on the first desktop
+   and Accessibility no longer lists them (measured). The next start reports them with MS5001.
+```
+
+**Findings**
+
+- `[CRITICAL] (confidence: 8/10) docs/designs/per-app-zoom.md:106 — "5. **PointerBridge.** An event tap."` No thread and no time limit are given. A tap that shares a thread with Accessibility calls stalls every click and key on the Mac while one app fails to answer; reading one menu bar took 75 to 558 ms today. Remedy R1.
+- `[CRITICAL] (confidence: 8/10) docs/designs/per-app-zoom.md:102, :104, :109 — "Zoom state per app", "Saves each window's frame", "A journal of original frames"`: three parts each keep a copy of where a window belongs, and restore exists twice. Remedy D1 and R2.
+- `[CRITICAL] (confidence: 9/10) docs/designs/per-app-zoom.md:106 — "The pointer returns to the real display when it leaves the zoomed windows"`, with :94 "a zoomed window's mapped frame contains the point". A menu, popover or sheet that reaches past its window's frame is outside "the zoomed windows", so the pointer would leave the bridge halfway down a long menu. Remedy R3.
+- `[CRITICAL] (confidence: 9/10) docs/designs/per-app-zoom.md:107 — "The always-available set adds Control to each."` Finder uses Control-Command-0 and Control-Option-Command-0 (premise 7). Taken always, the tool removes two Finder shortcuts while nothing is zoomed. Remedy R5.
+- `[CRITICAL] (confidence: 8/10) docs/designs/per-app-zoom.md:107 — "An app owns the zoom keys when its menus have an item for Command with "+", "=" or "-""`. Reading the menus takes 75 to 558 ms (premise 8), too long for the moment a key is pressed. Remedy R6.
+- `[CRITICAL] (confidence: 8/10) docs/designs/per-app-zoom.md:102 — "Zoom state per app (bundle id to zoom step)"`. Nothing says what happens to a window the app opens after it was zoomed. It would be missing from the journal, so a reset or a crash leaves it shrunken. Remedy R9.
+- `[CRITICAL] (confidence: 7/10) docs/designs/per-app-zoom.md:105 — "excluding wallpaper and desktop windows"`. Other apps' full-display windows on the virtual display stay in the picture, and with them the stream is never idle. Remedy R4.
+- `[INFORMATIONAL] (confidence: 7/10) docs/designs/per-app-zoom.md:111 — "If the tool dies without restoring (a crash or a kill)"`. A tool that hangs does not die. With the pointer on the invisible display and the tap stopped, the user has no pointer and no panic shortcut. Remedy R7.
+- `[INFORMATIONAL] (confidence: 8/10) docs/designs/per-app-zoom.md:109, :583 — "with its title and both frames as fallbacks", "logs in ~/Library/Logs/multi-scale/"`. Titles go to disk and the tap sees every key, and no rule covers file modes, logs or printed paths. Remedy R8.
+- `[INFORMATIONAL] (confidence: 8/10) docs/designs/per-app-zoom.md:324 — "the largest value at which every one of its windows still fits"`, against :90 "A level is one real display at one zoom step". 148% is not a step, and an app's minimum size is unknown until a resize is tried. Remedy R10.
+- `[INFORMATIONAL] (confidence: 7/10) docs/designs/per-app-zoom.md:110 — "waits for the configuration to settle"` has no definition (concern R3-6). Remedy R11.
+- `[INFORMATIONAL] (confidence: 6/10) docs/designs/per-app-zoom.md:110 — "When a real display is added or removed, or changes mode or arrangement"`. Medium confidence, verify this is actually an issue: sleep, a locked screen and fast user switching may not arrive as display changes, and each stops capture or hides the display the windows are on. Remedy R12.
+- `[INFORMATIONAL] (confidence: 9/10) docs/designs/per-app-zoom.md:137 — "5. **Minimum macOS version.** Only macOS 27 can be tested on the owner's Mac."` The build needs a deployment target. Remedy R13.
+- `[INFORMATIONAL] (confidence: 8/10) docs/designs/per-app-zoom.md:536 — "When the agent is running it asks the agent."` The channel is not chosen. Remedy R19.
+
+One realistic production failure per new path, and whether the plan handles it, is under Failure modes.
+
+Dispositions: all fourteen accepted. D1 (arrangement), D2 (R1), D3 (R2), D4 (R3), D5 (R4), D6 (R5), D7 (R6), D8 (R7), D9 (R8), D10 (R9), D11 (R10), D12 (R11), D13 (R12), D14 (R13), D20 (R19).
+
+### Section 2: Code quality
+
+- `[INFORMATIONAL] (confidence: 8/10) docs/designs/per-app-zoom.md:88 — "The mapping uses the measured factor on each axis"`. The mover, the presenter and the bridge each need the mapping, and three copies of a rounding rule drift apart. One `LevelGeometry` value, part of D1.
+- `[INFORMATIONAL] (confidence: 8/10) docs/designs/per-app-zoom.md:102, :233, :553 — "the steps 100, 110, 125, 150 and 175", "five 6 pt step dots", "The allowed steps are listed"`. The same list in three places. One definition; the HUD and the error text read it. Part of D1.
+- `[INFORMATIONAL] (confidence: 8/10) docs/designs/per-app-zoom.md:632 — "`swift test` needs no permissions: logic is tested against fakes."` Nothing stops logic from growing inside the adapters, where no test reaches. The Core target imports no system UI framework, and a test enforces it. Part of D1.
+- `[INFORMATIONAL] (confidence: 9/10) docs/designs/per-app-zoom.md:378 — "with every string in a catalog so that Japanese can follow"`. The mechanism is not named, and `.xcstrings` files are not compiled by `swift build`. Remedy R15.
+- `[INFORMATIONAL] (confidence: 7/10) docs/designs/per-app-zoom.md:156 — "`git clone`, one build command, one run command"`. No rule about third-party packages. A package fetch makes the first build depend on the network. Remedy R14.
+- `[INFORMATIONAL] (confidence: 9/10) docs/designs/per-app-zoom.md:88 — "which differs from z by less than 0.1%"`. False in general (premise 15). A factual correction with no change in behaviour, applied to the text: the bound is half a point divided by the virtual size on each axis.
+- `[INFORMATIONAL] (confidence: 8/10) docs/designs/per-app-zoom.md:544 — the error table`. Missing edge cases: an app that does not answer an Accessibility call (new code MS2005, with R1), a journal that cannot be read (kept aside and reported, with R2), a socket path over 103 bytes (with R19). Tap creation refused maps to MS1001.
+- `[INFORMATIONAL] (confidence: 7/10) docs/designs/per-app-zoom.md:933 — "screenshots of every surface in Light, Dark, Increase Contrast and Reduce Transparency"`. Taken by hand they need the owner's system settings changed. Remedy R17.
+
+Shared-code opportunities: none. There is no existing first-party source besides the spikes, which are throwaway, so there are no two callers to prove.
+
+Dispositions: all eight accepted. Five need no separate answer (they are part of D1, or factual, or ride with R1, R2 and R19); D15 (R14), D16 (R15), D18 (R17).
+
+### Section 3: Tests
+
+**Framework.** Nothing is detected: no `Package.swift`, no test files. The user's global testing rules apply (behaviour-named tests, Arrange, Act, Assert, hard-coded expected values). The framework is settled by R16.
+
+**Regression rule.** Nothing exists yet, so no existing behaviour is at risk and no regression contract is needed. The spikes are reference code and are not changed.
+
+**Coverage map.** Every path is planned, none is built.
+
+```
+CODE PATHS (planned)                                            USER FLOWS (planned)
+[+] Core/Geometry                                               [+] First zoom
+  ├── LevelGeometry                                               ├── [GAP] [→E2E] ⌘ + in the fixture: frame within 2 pt, text wraps earlier
+  │   ├── [GAP] integer sizes, measured factor per axis           ├── [GAP] [→E2E] 110, 125, fitted maximum, then refused (clamping fixture)
+  │   ├── [GAP] menu bar height zero and non-zero                 └── [GAP] [→E2E] reset restores the exact frame
+  │   └── [GAP] real to virtual and back within 1 pt            [+] Interaction (gate G3, ten runs)
+  └── FitPlanner                                                  ├── [GAP] [→E2E] click, type, scroll and context menu reach the fixture
+      ├── [GAP] fits at the requested step                        ├── [GAP] [→E2E] a real window on top takes the click
+      ├── [GAP] a clamped window grows and still fits             ├── [GAP] [→E2E] a click-through window above does not block
+      ├── [GAP] fitted maximum: 732 pt minimum gives 148%         ├── [GAP] [→E2E] a menu past the window's edge keeps the pointer
+      └── [GAP] already at the maximum: MS2001                    └── [GAP] [→E2E] two levels overlapping, both orders
+[+] Core/Engine, with fakes for the ports                       [+] Keys
+  ├── [GAP] two windows, the second refuses: all roll back        ├── [GAP] an app with ⌘ + in its menu keeps the key; the hint shows once
+  ├── [GAP] the journal is written before the first move          ├── [GAP] ⌃ ⌘ 0 passes through when the app is not zoomed
+  ├── [GAP] an app that does not answer: MS2005, nothing moved    └── [GAP] [→E2E] ⌃ ⌥ ⌘ 0 restores everything
+  ├── [GAP] display creation fails: MS3001, nothing moved       [+] Recovery (gate G5)
+  ├── [GAP] the same percentage twice leaves the same state       ├── [GAP] [→E2E] kill -9 while zoomed: frames back within 2 s
+  ├── [GAP] a window opened later is adopted                      ├── [GAP] [→E2E] quit while zoomed: frames back
+  ├── [GAP] a closed window is dropped; an empty level ends       ├── [GAP] [→E2E] `multi-scale restore` with the agent stopped
+  ├── [GAP] displays change: reset, settle 500 ms, zoom again     └── [GAP] an app quits zoomed and relaunches: real frames first
+  ├── [GAP] sleep, lock, user switch: reset                     [+] Transition (video, 120 frames a second)
+  └── [GAP] app quit and relaunch: tombstone, size guard          ├── [GAP] [→E2E] no blank frame; the neighbour window never changes
+[+] Core/Recovery                                                 └── [GAP] [→E2E] five rapid presses end at the last value
+  ├── [GAP] journal with a newer schema and unknown fields      [+] Errors the user sees
+  ├── [GAP] an unreadable journal is kept aside and reported      ├── [GAP] every code renders what, fix, left changed, docs
+  ├── [GAP] match by number, then title, then size                ├── [GAP] exit codes 0 to 5, one per failure class
+  ├── [GAP] a process with another bundle id is not touched       └── [GAP] a missing permission names its pane (MS1001, MS1002)
+  └── [GAP] guardian bytes: A, H, D, C, silence, end of file
+[+] Core/Shortcuts
+  ├── [GAP] US and JIS characters give zoom in, out, reset
+  ├── [GAP] a menu owns the key: pass, hint once
+  ├── [GAP] menus not read yet: pass
+  ├── [GAP] overrides both ways; the ⌘ 0, ⌃ ⌘ 0 and ⌃ ⌥ ⌘ 0 rules
+  └── [GAP] no Command held: untouched, never decoded
+[+] Core/Bridge
+  ├── [GAP] enter on hover and on a mouse-down (location rewritten)
+  ├── [GAP] exit: real window on top, no content, edge, menu bar, level gone
+  ├── [GAP] no transition while a button is down
+  ├── [GAP] two levels: the front one wins
+  └── [GAP] speed: deltas divided by z accumulate without drift
+[+] Core/Transition
+  └── [GAP] rapid presses merge; refusal nudge; Reduce Motion
+[+] Core/Errors, Control, CLI
+  ├── [GAP] every code has a fix line and an anchor in docs/errors.md
+  ├── [GAP] argv to command; text and JSON output; home folder shown as ~
+  └── [GAP] no Core file imports AppKit, ApplicationServices or ScreenCaptureKit
+[+] App adapters, live only
+  ├── [GAP] [→E2E] virtual display: create, place, destroy (G1)
+  ├── [GAP] [→E2E] capture: alpha, latency, idle with foreign windows excluded (G2)
+  └── [GAP] [→E2E] the menu scan finds ⌘ + in the fixture's "owns keys" mode
+
+COVERAGE: 0/59 paths tested (0%)  |  Code paths: 0/39 (0%)  |  User flows: 0/20 (0%)
+QUALITY: none yet  |  GAPS: 59 (17 E2E through the live gates, 0 eval)
+```
+
+Legend: [GAP] no test yet | [→E2E] needs a live gate against the fixture app.
+
+Every gap is planned as a test: 42 unit tests in `swift test`, which run in CI, and 17 live checks in `make gates`, which run only on a Mac with both permissions and only against the fixture app. The live checks drive the product through its own command line and read the fixture's event log, so no production seam exists only for tests.
+
+LLM and eval scope: none. The plan touches no prompt.
+
+The value cards are in the Test Plan artifact, `~/.gstack/projects/multi-scale/ryotamurakami-feat-per-app-zoom-eng-review-test-plan-*.md`.
+
+Tests made obsolete by this plan: none.
+
+Dispositions: 59 gaps accepted as planned tests; the framework is D17 (R16).
+
+### Section 4: Performance
+
+- `[INFORMATIONAL] (confidence: 7/10) docs/designs/per-app-zoom.md:96 — "The test runs on pointer movement and on every mouse-down"`. Each question to the window server is a round trip to another process; its cost on this Mac is unknown (not measured). A mouse sends 120 to 1,000 events a second. The bound is part of R1: a pure check on every event, and at most one window-server question per 8 ms of movement plus one per mouse-down.
+- `[INFORMATIONAL] (confidence: 8/10) docs/designs/per-app-zoom.md:105 — "A ScreenCaptureKit stream of the virtual display"`. One frame of the 125% display is 2764 x 1784 x 4 bytes = 19.7 MB [derived from `spikes/results/README.md:20`]. The spike's queue of 5 holds up to 99 MB per level; the default of 3 holds 59 MB. Use 3, take the frame interval from the real display's refresh rate, and raise the queue only if G2 shows dropped frames. The number of levels is not bounded: remedy R18.
+- `[INFORMATIONAL] (confidence: 7/10) docs/designs/per-app-zoom.md:215 — "up to 600 ms the first time a percentage is used"`. Creating a display took about 225 ms [measured, `spikes/results/README.md:20`], and a fitted maximum can need two displays, one to learn the minimum size and one at the fitted percentage. R10 caches the minimum size so that this happens once per app per session. The budget stays a target; the transition gate reports the measured time.
+
+No database, no unbounded query, no cache without a bound: the snapshot is replaced, not grown, and the menu cache holds one entry per running app.
+
+Dispositions: all three accepted. The first rides with D2 (R1), the second is D19 (R18), the third rides with D11 (R10).
+
+### A probe after the four sections: what happens when a display goes away
+
+Premise 11 was the last assumption the recovery design rested on, so it was measured while the outside voice ran, with the committed spikes and the fixture app only. The process that owned a 125% virtual display was ended with `kill -9` while the fixture's window was on it.
+
+| Observed | Before | On the virtual display | After the kill |
+|---|---|---|---|
+| Window frame | (220,225 900x632) | (1904,1301 720x505) | (220,225 720x505): the old position, the shrunken size |
+| On screen, per the window server | yes | yes | **no** |
+| Windows the app reports through Accessibility | 1 | 1 | **0** |
+| Desktop holding the window | 5, the current one | the virtual display's | **4, the first of the owner's 17** |
+| Pointer | (608,884) | (1984,1409), on the virtual display | **(1727,1116), the real display's bottom-right corner** |
+
+A private call that moves a window to the current desktop had no effect. So a window on a display that vanishes is not "moved to a real display" in any useful sense: it leaves the current desktop and Accessibility's reach, and the restore-only mode could not have found it. The pointer lands on the corner where the two displays touched, which on this Mac is the hot corner that puts the display to sleep.
+
+- `[CRITICAL] (confidence: 9/10) docs/designs/per-app-zoom.md:111 — "If the tool dies without restoring (a crash or a kill), the guardian starts the tool again in a restore-only mode"`. By then the displays are gone and the windows cannot be reached. Remedy R20: a separate small process holds the displays.
+- `[INFORMATIONAL] (confidence: 8/10) docs/designs/per-app-zoom.md:103 — "It asks for a placement that touches the real display only at a corner."` Which corner matters: the pointer lands there when a display goes away. Remedy R21.
+
+Dispositions: both accepted, D21 (R20) and D22 (R21). The Architecture count is now 16.
+
+### Outside voice (Codex, gpt-6.2-astra)
+
+Codex read the plan and the review after the four sections, with the repository open, and returned thirteen findings: four Critical, eight High, one Medium. None contradicts an earlier decision; each tightens one. All thirteen were accepted by the agent.
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | Critical | A failed step can leave windows moved while saying nothing changed: the second display creation can fail after windows were placed, and a rollback is never read back | Applied, R22: rollback goes to the placement before the step, is read back, and reports what it could not undo |
+| 2 | Critical | A still can show one layout while clicks go to another; a late still was skipped | Applied, R23: no window moves before its still is on screen; clicks on covered windows are swallowed until the live frame shows |
+| 3 | Critical | Leaving a window out of the capture does not stop it from receiving the click | Applied, R24: before a click is delivered, the window server is asked who would receive it; a window the picture does not show gets nothing |
+| 4 | Critical | Two launches can both believe they own recovery, through the socket's stale-file rule | Applied, R25: one lock file, taken first by the agent and by restore-only mode |
+| 5 | High | The heartbeat can continue while the engine or the tap is dead | Applied, R26: the heartbeat needs the main thread, the engine queue and an enabled tap |
+| 6 | High | The bridge cannot go from one level straight to another, and a reset during a drag contradicts itself | Applied, R27: the owner is worked out on every mouse-down; a level waits for the release before it goes away |
+| 7 | High | A closed window's entry is dropped before the app's quit is known; two "Untitled" windows match the same record | Applied, R28: a 3 s wait before dropping; size is always corrected, position only for a unique match |
+| 8 | High | Restoring to journaled coordinates fails when that monitor is gone | Applied, R29: the journal holds the display and a display-relative frame, with a fallback on a surviving display |
+| 9 | High | One window's minimum size is treated as the app's | Applied, R30: per window, as a hint; every actual frame is checked; growth keeps the top-left corner |
+| 10 | High | The spike's G3 never goes through the tap, and one log cannot say who got the event | Applied, R31: input at real-display coordinates, two fixture processes, a miss fails the gate |
+| 11 | High | G5 from the terminal says nothing about an installed bundle; an upgrade after a crash can replace the build that holds the grant | Applied, R32: two G5 records; `make install` restores outstanding windows first |
+| 12 | High | A menu reading that failed looks like "no ⌘ + item" | Applied, R33: a third result, unknown, which leaves the key to the app |
+| 13 | Medium | Next Steps names tasks E1 to E17 that were not in the repository | Applied, R34: the tasks are listed below, and `docs/gates.md` carries the gates |
+
+**Cross-model tension.** There is no disagreement to settle. Codex's first, fourth and fifth findings and the native probe point the same way: recovery was specified for the happy shape of a failure. The largest change of the review did not come from either reading of the text but from the measurement above.
+
+### Final planning decisions
+
+Three follow-ups came out of the review. The owner's rule sends follow-up work to the issue tracker, so each was filed as a GitHub issue; nothing is written to a `TODOS.md`.
+
+| Follow-up | Why it cannot be done now | Decision |
+|---|---|---|
+| Verify recovery for an installed bundle under its own grants: gate G5, `multi-scale restore` from a shell that holds no permission, the relaunch through Launch Services | the installed build has no grants until the owner gives them | R35: issue #11 |
+| Verify with a second display, and with "Displays have separate Spaces" off | one display and one setting are available tonight | R36: issue #12 |
+| Run the keeper under launchd once releases are signed | launchd can refuse a rebuilt ad-hoc agent | R37: issue #13, which depends on issue #1 |
+
+### NOT in scope
+
+- Running the keeper as a launch agent. It needs a stable signature (issue #1).
+- A signed release, a cask, a universal binary. The source build targets the host architecture.
+- One overlay per window (issue #7). The engineering view agrees with the design review: one overlay per level also carries menus, popovers and sheets, which per-window overlays would have to rebuild.
+- A limit on the number of levels (R18).
+- Bringing a stranded window back to the current desktop. macOS gives no supported way; the tool reports it and restores it once its app is in front.
+- Showing the zoomed app's menu bar at its zoom. The real menu bar stays at 1x.
+- Editable shortcuts, a second language, verification with assistive visuals (issues #8 to #10).
+
+### Failure modes
+
+| Path | A realistic failure | Test | Handling | What the user sees |
+|---|---|---|---|---|
+| Zoom step | the app refuses the size | unit: fit planner, engine | fitted percentage, or MS2001 | the HUD with the true percentage |
+| Zoom step | the app does not answer | unit: engine with a timing-out port | rollback, MS2005 | a HUD line; nothing moved |
+| Zoom step | the display cannot be created | unit: engine with a failing port | MS3001, or rollback | a HUD line; nothing moved |
+| Rollback | a window cannot be returned | unit: readback mismatch | the entry stays, MS5001 | a notice naming the window |
+| Transition | no still, or no live frame | unit: transition model; live: recording | MS3002, the app is restored | a HUD line; the window at 100% |
+| Bridge | a real window is on top | live: G3 with two fixtures | the owner is worked out on every mouse-down | the visible window gets the click |
+| Bridge | an unseen window would take the click | unit: recipient check; live: G3 | the click is swallowed | nothing, instead of a wrong click |
+| Capture | the stream stops | unit: engine on a capture failure | windows restored, MS3002 | the popover's "Screen Recording is off" |
+| Agent crash | `kill -9` | live: G5 | the keeper keeps the displays; restore-only | windows back within 2 s, a notice |
+| Agent hang | main thread, engine or tap stops | unit: heartbeat rules; live: a stopped agent | the keeper kills it after 10 s | the same as a crash |
+| Keeper death | `kill -9` of the keeper | live: recorded, not a pass or fail gate | MS5001 with "Try again" | a notice; windows wait on the first desktop |
+| Display change | a monitor is unplugged while zoomed | unit: display events | reset, settle, fallback place | windows on the remaining display |
+| App quits zoomed | it saved shrunken frames | unit: records and correction | size corrected at relaunch | the window opens at its real size |
+| Two launches | both start at once | unit: lock; live: start twice | the second cannot take the lock | the second exits |
+| Journal | the file cannot be read | unit | kept aside, MS5001 | a notice |
+
+Critical gaps (no test, no handling, and silent): none. Keeper death is handled and visible, but it is the one failure after which a window is not where the user left it.
+
+### Worktree parallelization
+
+| Step | Modules touched | Depends on |
+|---|---|---|
+| A. Core: geometry, fit, journal, engine, policies, tests | `Sources/MultiScaleCore`, `Tests` | — |
+| B. Keeper | `Sources/Keeper` | the keeper protocol from A |
+| C. Fixture app and gate runner | `Sources/FixtureApp`, `Sources/Gates` | the control protocol from A |
+| D. Interface | `Sources/MultiScaleApp/UI` | the snapshot and strings from A |
+| E. Build, documents, CI | `Makefile`, `docs`, `.github`, `README.md` | the command table from A |
+| F. System adapters and runtime | `Sources/MultiScaleApp/Adapters`, `Runtime` | A and B |
+
+**Parallel lanes.** Lane 1: A, then F. Lanes 2 to 5: B, C, D and E, which share no module with each other. **Execution order.** A's interfaces first. Then B, C, D and E in parallel. Then F. Then the live gates. **Conflict flags.** `Package.swift` is touched by A, B and C, and `Strings.swift` by A and D: these two files are edited in lane 1 only.
+
+### Suppressed findings
+
+Low confidence, recorded and not acted on:
+
+- (4/10) While a zoomed app is active, its menu bar is the virtual display's, so the real display's menu bar may look dimmed. Not observed yet.
+- (4/10) The Dock may move to the virtual display if the pointer rests on its bottom edge. The bridge leaves at an edge on the first event, which should prevent it.
+- (3/10) Launch at login through `SMAppService` may behave differently for an ad-hoc build. It is implemented and left off; it cannot be verified without adding a login item on the owner's Mac.
+
+### Completion summary
+
+- Step 0: Scope Challenge — scope accepted as-is
+- Reality rows: 13/13 applicable rows emitted (`PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=9 verdict=complete`), 9 unverified premises
+- Architecture Review: 16 issues found
+- Code Quality Review: 8 issues found
+- Test Review: diagram produced, 59 gaps identified
+- Performance Review: 3 issues found
+- NOT in scope: written
+- What already exists: written (Step 0)
+- TODOS.md updates: 3 items proposed, filed as GitHub issues instead
+- Failure modes: 0 critical gaps flagged
+- Unresolved decisions: 0 in this review; every answer is an auto-decision that waits for the owner
+- Outside voice: Codex (gpt-6.2-astra), completed, 13 findings, all applied
+- Parallelization: 6 steps in 5 lanes, 4 parallel / 2 sequential
+- Lake Score: 0/15. Fifteen answers were scored for completeness; each took the most complete option offered, scored 9/10, because every one leaves a live check owed.
+
+## Decision ledger
+
+Each record was saved and read back before it was answered. Every answer is an auto-decision from the recommendation, authorized by the owner's standing instruction of 2026-11-28 ("質問はレコメンドでお願いします"), and waits for the owner's confirmation.
+
+### R1: Where the input tap and the Accessibility calls run
+Finding: Architecture 1 and Performance 1, CRITICAL, 8/10, `docs/designs/per-app-zoom.md:106`, native review
+Plan baseline: "5. **PointerBridge.** An event tap." No thread, timeout or budget is stated (original proposal).
+Runtime evidence: one menu bar read took 75, 92 and 558 ms (`spikes/ax-menu-keys.swift`, today). The cost of a window-server question is unknown.
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| Thread of the event tap | unspecified | its own thread | unspecified |
+| Accessibility calls | unspecified | on the engine queue, 1 s limit per call | unspecified |
+| An app that does not answer | unspecified | the step is rolled back and reported as MS2005 | unspecified |
+| Work inside the tap | unspecified | no Accessibility call; one pure check per event; at most one window-server question per 8 ms of movement and one per mouse-down | unspecified |
+| Main thread | unspecified | never waits for the engine queue or the tap | unspecified |
+
+Question D2:
+D2 — Where the input tap and the Accessibility calls run
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review of the per-app zoom plan.
+ELI10: The tool sits between your mouse and every app. If it stops to ask a slow app a question while holding your click, your whole Mac feels frozen. So the part that passes clicks along needs its own lane, and questions to apps need a time limit.
+Stakes if we pick wrong: one unresponsive app freezes the pointer and the keyboard for every app until a 6 second system timeout ends.
+Recommendation: A because a frozen pointer is the one failure worse than a missing window, and separate lanes cost almost nothing to build now.
+Completeness: A=9/10, B=5/10
+Pros / cons: listed with each option.
+Net: a little more structure now against a system-wide stall later.
+Header: Tap threading
+Options:
+A) Separate lanes with limits (recommended)
+  ✅ A slow or hung app can no longer stall clicks and keys for the whole Mac.
+  ✅ The tap keeps working while the interface draws or the engine waits on an app.
+  ❌ Three lanes need a clear rule for shared data: the tap reads an immutable snapshot only.
+  (human: ~1 day / CC: ~20 min)
+B) Leave it to the build
+  ✅ Nothing to specify now, and the simplest first version runs on one thread.
+  ✅ No snapshot hand-off to design before the first window is zoomed.
+  ❌ The first hung app stalls every click on the Mac, and the fix is a rewrite.
+  (human: ~0 / CC: ~0)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: the event tap runs on its own thread and makes no Accessibility call; Accessibility calls run on the serial engine queue with a 1 second limit each; an app that does not answer rolls the step back with the new code MS2005; the tap does one pure check per event and at most one window-server question per 8 ms of movement plus one per mouse-down; the main thread never waits on either.
+History: none
+
+### R2: One restore path
+Finding: Architecture 2, CRITICAL, 8/10, `docs/designs/per-app-zoom.md:109`, native review, with recorded concerns R3-4 and R3-11
+Plan baseline: "Windows are restored on quit, on a termination signal, and on a panic shortcut", plus a restore-only mode that reads the journal (original proposal: two implementations implied).
+Runtime evidence: none; nothing is built.
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| Restore while the agent runs | from live state (implied) | from the journal | from live state |
+| Restore after a crash | from the journal | from the journal | from the journal |
+| Finding a window | process ID and window number, title and frames as fallbacks | window number through the private `_AXUIElementGetWindow`, then title, then size; the process must still have the journaled bundle id | as current |
+| Late correction of an app that quit while zoomed | by title, then order | the same, and only for a window whose size still equals the journaled shrunken size; entries are dropped once applied or no longer matching | by title, then order |
+| A journal that cannot be read | unspecified | kept aside under a dated name and reported with MS5001 | unspecified |
+
+Question D3:
+D3 — How many ways a window gets put back
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: Putting windows back is the tool's safety net. If the everyday reset and the after-a-crash reset are two different pieces of code, the crash one is used once a year and is the one with the bug. If every reset reads the same written record, the safety net is exercised every day.
+Stakes if we pick wrong: the rarely used crash path fails on the day it is needed and a window stays shrunken.
+Recommendation: A because the path that must work after a crash is then the same code that runs on every ordinary reset.
+Completeness: A=9/10, B=6/10
+Pros / cons: listed with each option.
+Net: one path that is always tested against a slightly slower ordinary reset.
+Header: Restore path
+Options:
+A) Always from the journal (recommended)
+  ✅ The crash path is the everyday path, so it is tested by every reset.
+  ✅ One record of real frames means the journal and the screen cannot disagree.
+  ❌ Every reset reads a small file first, which adds a few milliseconds.
+  (human: ~4h / CC: ~15 min)
+B) Live state while running, journal after a crash
+  ✅ An ordinary reset touches no file and is marginally faster.
+  ✅ It matches the plan's wording without any change to the text.
+  ❌ Two implementations of the one thing that must never fail, one of them rarely run.
+  (human: ~6h / CC: ~20 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: every restore reads the journal, in the running agent and in restore-only mode; a window is found by window number through `_AXUIElementGetWindow`, then by title, then by size, and only in a process that still has the journaled bundle id; the late correction applies only when the window's size still equals the journaled shrunken size; an unreadable journal is kept aside and reported with MS5001.
+History: none
+
+### R3: What counts as inside the picture
+Finding: Architecture 3, CRITICAL, 9/10, `docs/designs/per-app-zoom.md:106` and `:94`, native review
+Plan baseline: "The pointer returns to the real display when it leaves the zoomed windows", and the entry test's "a zoomed window's mapped frame contains the point" (agent-approved in office hours).
+Runtime evidence: the spike tested one window with no menu open (`spikes/results/README.md:28`).
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| What belongs to the picture | the zoomed windows' frames | every window on the level's display except desktop, wallpaper, menu bar and other apps' full-display windows: menus, popovers, sheets, tooltips and input-method windows count | the zoomed windows' frames |
+| Leaving | leaves the zoomed windows, presses an edge, or a real window is on top | no such window under the pointer, an edge, the menu bar strip (the pointer goes to the real menu bar), a real window on top, or the level goes away | as current |
+| A held button | the bridge does not release | no transition in either direction | the bridge does not release |
+| Keeping the list fresh | n/a | read 4 times a second while a level exists, and when a bridge session ends | n/a |
+
+Question D4:
+D4 — What the pointer treats as part of a zoomed window
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: A zoomed window is more than its rectangle: its menus and popovers stick out past the edges. If the tool only knows the rectangle, the pointer jumps back to the normal screen the moment you move down a long menu, and the menu item you wanted can't be clicked.
+Stakes if we pick wrong: menus and popovers that reach past the window's edge cannot be used in a zoomed app.
+Recommendation: A because a menu the pointer cannot reach breaks the promise that the picture behaves like the window.
+Completeness: A=9/10, B=5/10
+Pros / cons: listed with each option.
+Net: a small window list kept fresh against menus that work.
+Header: Picture bounds
+Options:
+A) Everything the app shows there (recommended)
+  ✅ Long menus, popovers, sheets and tooltips stay usable past the window's edge.
+  ✅ Dragging from outside can never be captured halfway, because no transition happens with a button down.
+  ❌ A list of windows on the virtual display must be read a few times a second.
+  (human: ~1 day / CC: ~20 min)
+B) Main windows only
+  ✅ The test needs only the frames the engine already knows.
+  ✅ No extra reads of the window list while a level exists.
+  ❌ Any menu taller than the space below its window drops the pointer out of the picture.
+  (human: ~4h / CC: ~10 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: the picture's content is every window on the level's display except desktop, wallpaper, menu bar and other apps' full-display windows; the pointer leaves when no such window is under it, at an edge, in the menu bar strip, when a real window is on top, or when the level goes away; no transition in either direction while a button is down; the list is read 4 times a second while a level exists and at the end of each session.
+History: none
+
+### R4: The capture filter and what idle means
+Finding: Architecture 7, CRITICAL, 7/10, `docs/designs/per-app-zoom.md:105`, native review, with recorded concerns R3-9 and R3-16 and task T17
+Plan baseline: "A ScreenCaptureKit stream of the virtual display, excluding wallpaper and desktop windows" and "Nothing is drawn or captured while the zoomed window is idle" (agent-approved in office hours).
+Runtime evidence: with other apps' full-display windows kept, the cropped stream still delivered about 64 frames a second; with only the spike's own window kept, 2 frames and 115 idle notices in a second (`spikes/results/README.md:24`). The two changes were not measured apart.
+Comparison grid:
+
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| Filter | exclude wallpaper and desktop | exclude list: wallpaper, desktop, menu bar, and every window that is not a zoomed app's and covers the whole virtual display; replaced every 2 s and when a level's apps change; everything else on that display is shown | include list: the zoomed apps plus input-method processes | exclude wallpaper and desktop |
+| A new, unknown window on that display | shown | shown until the next refresh decides | not shown unless its app is listed | shown |
+| Idle | "nothing is drawn or captured" | with a still window, no complete frame in 5 s and under 2% of one core over 10 s | the same measure | the current wording |
+
+Question D5:
+D5 — Which windows go into the picture, and how idle is measured
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The tool films an invisible screen and shows the film. Other tools park see-through windows on every screen, and they would be filmed too, which keeps the camera busy all day. The choice is between "film everything except known clutter" and "film only the apps on a guest list". With a guest list, a window nobody thought of, like the Japanese input candidates, is simply invisible.
+Stakes if we pick wrong: either the tool burns power all day, or a window the user needs is missing from the picture.
+Recommendation: A because its mistakes show too much for two seconds, while a guest list's mistakes hide something the user needs.
+Completeness: A=9/10, B=7/10, C=4/10
+Pros / cons: listed with each option.
+Net: a failure that is visible and brief against a failure that is invisible.
+Header: Capture filter
+Options:
+A) Show everything except known clutter (recommended)
+  ✅ Menus, sheets and input-method candidates appear without being listed anywhere.
+  ✅ Full-display see-through windows are dropped, so a still window costs nothing.
+  ❌ A new clutter window can be filmed for up to two seconds before it is excluded.
+  (human: ~1 day / CC: ~20 min)
+B) Film only listed apps
+  ✅ Nothing unexpected can ever enter the picture, by construction.
+  ✅ The stream is idle from the first frame with no refresh timer.
+  ❌ An input method or helper that is not on the list is invisible exactly when it is needed.
+  (human: ~1 day / CC: ~20 min)
+C) Keep the spike's filter
+  ✅ It is the configuration that was measured in the spike, with no new code.
+  ✅ No window list has to be kept up to date at all.
+  ❌ The stream never goes idle on a Mac with any full-display overlay tool running.
+  (human: ~0 / CC: ~0)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: the capture excludes wallpaper, desktop and menu bar windows and every window that is not a zoomed app's and covers the whole virtual display; the list is replaced on the running stream every 2 seconds and when a level's apps change; idle is measured as no complete frame in 5 seconds for a still window and under 2% of one core over 10 seconds; the capture spike measures the crop and the filter apart (task T17).
+History: none
+
+### R5: Reset keys act only when there is something to reset
+Finding: Architecture 4, CRITICAL, 9/10, `docs/designs/per-app-zoom.md:107`, native review
+Plan baseline: premise 6, revised by the agent and pending the owner: "a second shortcut that always works in every app (Ctrl-Cmd +/−/0)", and the panic shortcut Control-Option-Command-0 (agent-approved in office hours and in the DX review). Reopened because of contradictory evidence.
+Runtime evidence: Finder's menus hold `ctrl+cmd+"0"  View > Use Stacks` and `ctrl+opt+cmd+"0"  View > Sort By > None` (`spikes/ax-menu-keys.swift`, today).
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| ⌃ ⌘ + and ⌃ ⌘ − | always taken | always taken | always taken |
+| ⌃ ⌘ 0 | always taken | taken only when the frontmost app is zoomed | always taken |
+| ⌃ ⌥ ⌘ 0 | always taken | taken only when a window is zoomed or a restore is pending | always taken |
+
+Question D6:
+D6 — When the tool takes the two reset shortcuts
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The plan said the Control versions of the zoom keys always belong to the tool. Finder already uses two of them. If the tool swallows them even when nothing is zoomed, two Finder shortcuts silently stop working for no benefit. A reset key only needs to belong to the tool while there is something to reset.
+Stakes if we pick wrong: two Finder shortcuts stop working for every user, even one who never zooms Finder.
+Recommendation: A because a reset with nothing to reset does nothing, so taking the key then only breaks the app's own shortcut.
+Completeness: A=9/10, B=6/10
+Pros / cons: listed with each option.
+Net: one extra condition against two broken Finder shortcuts.
+Header: Reset keys
+Options:
+A) Only when there is something to reset (recommended)
+  ✅ Finder keeps "Use Stacks" and "Sort By None" whenever it is not zoomed.
+  ✅ The panic shortcut still always works in the only situation where it matters.
+  ❌ The rule is one sentence longer to explain in Settings and in the README.
+  (human: ~1h / CC: ~5 min)
+B) Always, as written
+  ✅ The rule is the shortest possible: these keys are always the tool's.
+  ✅ It matches the text the DX and design reviews already accepted.
+  ❌ Two Finder shortcuts are swallowed for nothing whenever Finder is frontmost.
+  (human: ~0 / CC: ~0)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: Control-Command-plus and Control-Command-minus are always taken; Control-Command-0 is taken only when the frontmost app is zoomed; Control-Option-Command-0 is taken only when a window is zoomed or a restore is pending; otherwise each key goes to the app. Settings and the README state the rule.
+History: premise 6's "always works in every app" covered all three Control keys; narrowed for the two reset keys on the Finder evidence.
+
+### R6: When an app's menus are read
+Finding: Architecture 5, CRITICAL, 8/10, `docs/designs/per-app-zoom.md:107`, native review
+Plan baseline: "An app owns the zoom keys when its menus have an item for Command with "+", "=" or "-"" (agent-approved in office hours); when the menus are read is not stated.
+Runtime evidence: 75 ms for Finder (287 items), 92 ms for the motivating app (158 items), 558 ms for Terminal (325 items) (`spikes/ax-menu-keys.swift`, today).
+Comparison grid:
+
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| When | unspecified | in the background when an app becomes active; kept per process; read again on activation when older than 5 minutes; 2 s limit | at the keypress, in the tap | at the keypress, with the key held back and replayed |
+| A key pressed before the reading is done | unspecified | ⌘ + goes to the app; ⌃ ⌘ + works | waits up to 558 ms or more inside the tap | delayed, then replayed |
+
+Question D7:
+D7 — When the tool finds out whether an app has its own ⌘ +
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: To know whether ⌘ + belongs to an app, the tool reads the app's menus. That took up to half a second in a test. Doing it at the moment you press the key would freeze the key for half a second. Doing it quietly when you switch to the app means the answer is ready before you press anything.
+Stakes if we pick wrong: every first ⌘ + in an app hangs for up to half a second, or the system switches the tap off for being slow.
+Recommendation: A because the answer is needed fast and can be prepared early, and the safe guess while it is unknown is to leave the key to the app.
+Completeness: A=9/10, B=3/10, C=6/10
+Pros / cons: listed with each option.
+Net: a brief window where ⌘ + is the app's against a key that sticks.
+Header: Menu reading
+Options:
+A) Ahead of time, in the background (recommended)
+  ✅ A keypress never waits: the answer is a lookup in a small table.
+  ✅ While the answer is unknown the key goes to the app, which cannot break anything.
+  ❌ In the first moments after switching to a new app, ⌘ + is not yet the tool's.
+  (human: ~4h / CC: ~15 min)
+B) At the keypress
+  ✅ The answer is always current, read at the moment it is used.
+  ✅ No table to keep and nothing to refresh on a timer.
+  ❌ Half a second inside the tap is enough for macOS to disable the tap.
+  (human: ~2h / CC: ~10 min)
+C) Hold the key and replay it
+  ✅ The first press in a new app already gets the right owner.
+  ✅ The tap itself returns at once, so the system does not disable it.
+  ❌ A replayed key can arrive after later keys, which reorders typing.
+  (human: ~1 day / CC: ~20 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: menus are read on the engine queue when an app becomes active, with a 2 second limit, kept per process and read again on activation when older than 5 minutes; until a reading exists, Command-plus, Command-minus and Command-0 go to the app and the Control keys work.
+History: none
+
+### R7: A watchdog for a tool that hangs
+Finding: Architecture 8, INFORMATIONAL, 7/10, `docs/designs/per-app-zoom.md:111`, native review
+Plan baseline: "If the tool dies without restoring (a crash or a kill), the guardian starts the tool again in a restore-only mode" (agent-approved in office hours). A hang is not covered.
+Runtime evidence: none; nothing is built.
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| A crash or a kill | guardian restores | guardian restores | guardian restores |
+| A hang | not handled | while a level exists the tap thread sends a byte every second, and only if the main thread answered in the last 5 s; after 10 s of silence the guardian kills the agent and the normal restore runs | not handled |
+| Switch | n/a | `MULTI_SCALE_NO_WATCHDOG=1` turns it off, for debugging | n/a |
+
+Question D8:
+D8 — What happens when the tool freezes instead of crashing
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The safety net catches the tool when it dies. If it freezes instead, nothing catches it, and your pointer can be stuck on a screen you cannot see. A helper that listens for a regular "I'm alive" signal can end the frozen tool, and then the ordinary safety net does the rest.
+Stakes if we pick wrong: after a freeze the pointer is invisible and the panic shortcut does not answer, until the user kills the tool blind.
+Recommendation: A because it turns the one unhandled failure into the failure that is already handled.
+Completeness: A=9/10, B=7/10
+Pros / cons: listed with each option.
+Net: a rare false alarm that restores windows against a rare freeze with no way out.
+Header: Hang watchdog
+Options:
+A) Heartbeat and kill after 10 s (recommended)
+  ✅ A freeze ends in ten seconds with every window back where it was.
+  ✅ It reuses the crash path, so there is no second recovery to test.
+  ❌ A Mac stalled for ten seconds could trigger it, restoring windows unasked.
+  (human: ~4h / CC: ~15 min)
+B) Crash and kill only
+  ✅ No timer and no risk of a false alarm ending a healthy tool.
+  ✅ It is the guardian exactly as the earlier reviews accepted it.
+  ❌ A frozen tool can leave the pointer on a display nobody can see.
+  (human: ~0 / CC: ~0)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: while a level exists, the tap thread sends a heartbeat every second if the main thread answered within the last 5 seconds; after 10 seconds without one the guardian kills the agent and starts restore-only; the environment variable `MULTI_SCALE_NO_WATCHDOG=1` turns the watchdog off.
+History: none
+
+### R8: Privacy rules for the journal, the logs and the keys
+Finding: Architecture 9, INFORMATIONAL, 8/10, `docs/designs/per-app-zoom.md:109` and `:583`, native review
+Plan baseline: the journal holds "its title and both frames as fallbacks"; "logs in `~/Library/Logs/multi-scale/`" (agent-approved). No rule on file modes, log content or printed paths.
+Runtime evidence: none; nothing is built.
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| Journal file | unspecified | mode 0600 in a 0700 folder; an entry is removed when its window is restored | unspecified |
+| Logs | unspecified | bundle ids, sizes and codes; never a window title, never a key | unspecified |
+| Keys in the tap | unspecified | an event without Command is passed on before it is decoded; nothing about a key is stored | unspecified |
+| Printed paths | unspecified | the home folder is shown as `~` in `status`, `doctor` and errors | unspecified |
+
+Question D9:
+D9 — What the tool is allowed to write down
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: To do its job the tool sees your keys and your window titles. Titles can be document names, and `doctor` output gets pasted into public bug reports. A few written rules, each with a test, keep that information from leaking by accident.
+Stakes if we pick wrong: a window title or a home folder name ends up in a log or a public issue.
+Recommendation: A because the rules are cheap to keep from the first line of code and expensive to prove afterwards.
+Completeness: A=9/10, B=5/10
+Pros / cons: listed with each option.
+Net: four small rules now against an audit later.
+Header: Privacy rules
+Options:
+A) Write the rules down and test them (recommended)
+  ✅ The README can state exactly what is stored, and a test backs each sentence.
+  ✅ `doctor` output is safe to paste into a public issue without editing.
+  ❌ Logs without titles are a little less convenient when debugging a wrong window.
+  (human: ~3h / CC: ~10 min)
+B) Leave it unspecified
+  ✅ Nothing to write or test before the first zoom works.
+  ✅ Debug logs can include whatever is most convenient at the time.
+  ❌ The first careless log line puts a document title on disk or in a bug report.
+  (human: ~0 / CC: ~0)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: the journal is mode 0600 in a 0700 folder and an entry is removed when its window is restored; logs carry bundle ids, sizes and codes and never a window title or a key; an event without Command leaves the tap before it is decoded and nothing about keys is stored; `status`, `doctor` and errors show the home folder as `~`. Each rule has a test where a test can reach it.
+History: none
+
+### R9: Windows a zoomed app opens later
+Finding: Architecture 6, CRITICAL, 8/10, `docs/designs/per-app-zoom.md:102`, native review
+Plan baseline: "Zoom state per app (bundle id to zoom step)" and "A zoom step is applied to an app as one unit" (agent-approved). Later windows are not mentioned.
+Runtime evidence: none; nothing is built.
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| A window opened after the zoom | unspecified | adopted: journaled, and moved to the level when it opened on the real display | left alone |
+| When the tool looks | n/a | on a window-created notification, when the app becomes active, on a desktop switch, and every 2 s while a level exists | at the next zoom step only |
+| A window that closed | at reset | its entry is dropped at once; a level with no window left is destroyed | at reset |
+| A zoomed window that enters native full screen | zoom turns off for it (design decision 19) | the same, detected by the same check | the same, mechanism unspecified |
+
+Question D10:
+D10 — What happens to a window you open after zooming an app
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: You zoom an app and then open its settings window. If the tool does not notice, that window is not written in the safety record, so a reset or a crash leaves it small and in the wrong place. The tool should notice new windows and take them in.
+Stakes if we pick wrong: any window opened after the zoom is left shrunken after a reset or a crash.
+Recommendation: A because opening a second window is ordinary use, and the safety record must cover every window the tool moves or the app places on the invisible display.
+Completeness: A=9/10, B=5/10
+Pros / cons: listed with each option.
+Net: a small periodic check against windows the safety net does not know.
+Header: Later windows
+Options:
+A) Adopt them (recommended)
+  ✅ Every window on the invisible display is in the record, so reset and crash recovery cover it.
+  ✅ A new window that opens at normal size is brought to the app's zoom without a keypress.
+  ❌ A check every two seconds runs while anything is zoomed.
+  (human: ~1 day / CC: ~20 min)
+B) Leave them alone
+  ✅ The engine handles only the windows that existed at the keypress.
+  ✅ No notifications to subscribe to and no periodic check.
+  ❌ A settings window opened later is missing from the record and stays small after a reset.
+  (human: ~0 / CC: ~0)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: a window opened by a zoomed app is adopted (journaled, and moved to the level when it opened on the real display); the tool checks on a window-created notification, on app activation, on a desktop switch and every 2 seconds while a level exists; a closed window's entry is dropped at once and an empty level is destroyed; entry into native full screen is detected by the same check.
+History: none
+
+### R10: How the fit rule is built
+Finding: Architecture 10 and Performance 3, INFORMATIONAL, 8/10, `docs/designs/per-app-zoom.md:324` and `:90`, native review; the plan asks this review to validate the rule
+Plan baseline: design decision 18, "The fit rule: shrink, then grow, then stop at the true maximum" (agent-approved in the design review); "A level is one real display at one zoom step".
+Runtime evidence: the motivating app accepts 1382x867 and clamps its height at 732 points, which gives 148% for a maximized window (`spikes/results/README.md:13`).
+Comparison grid:
+
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| What a level is | a display and a zoom step | a display and the applied whole percentage; a fitted maximum is its own level | a display and a zoom step | a display and a zoom step |
+| A step the window cannot shrink to | the fit rule, mechanism unstated | apply the largest percentage at which every window still fits the screen | refuse the step | apply the step and let the window run past the screen |
+| How the minimum size is known | unstated | read back after the resize on the virtual display; kept per app for the session | not needed | not needed |
+| What is remembered | "zoom step" | the step that was asked for; the fitted value is worked out again each time | the applied step | the applied step |
+| The motivating app, maximized | 110, 125, 148 | 110, 125, 148 | 110, 125 | 110, 125, 150 with 14 points cut off |
+
+Question D11:
+D11 — How "the largest zoom that fits" is built
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The owner's own example app cannot get short enough for 150%, so the design gives it the most that fits: 148%. To build that, 148% has to be a real zoom level of its own, and the tool has to learn how small the app is willing to get by trying once, out of sight.
+Stakes if we pick wrong: the owner's example app stops at 125%, or its bottom edge disappears off the screen.
+Recommendation: A because it is the only option that gives the motivating app more than 125% with nothing cut off, which is what the design review decided.
+Completeness: A=9/10, B=6/10, C=3/10
+Pros / cons: listed with each option.
+Net: levels at odd percentages against a stuck or clipped example app.
+Header: Fit rule
+Options:
+A) A fitted level of its own (recommended)
+  ✅ The motivating app reaches 148% with every pixel of its window visible.
+  ✅ The minimum size is learned once, off screen, and reused for the session.
+  ❌ Levels can exist at any percentage, so two apps may need two displays more often.
+  (human: ~1 day / CC: ~30 min)
+B) Steps only, refuse what does not fit
+  ✅ Only five kinds of level can ever exist, which is the simplest model.
+  ✅ No learning of minimum sizes and no second display creation.
+  ❌ The owner's own example stays at 125%, against design decision 18.
+  (human: ~4h / CC: ~15 min)
+C) Steps only, allow the overflow
+  ✅ Every step always works, with no refusal message to design.
+  ✅ No fitting arithmetic beyond the plain division.
+  ❌ The bottom 14 points of the example app, where its controls sit, are cut off.
+  (human: ~2h / CC: ~10 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: a level is a real display and an applied whole percentage, and a fitted maximum is its own level; a step that does not fit is replaced by the largest percentage at which every window of the app fits the screen, or refused with MS2001 when that is not above the current one; the minimum size is read back after the resize on the virtual display and kept per app for the session; the remembered value is the step that was asked for.
+History: none
+
+### R11: What "settle" means
+Finding: Architecture 11, INFORMATIONAL, 7/10, `docs/designs/per-app-zoom.md:110`, native review, with recorded concern R3-6
+Plan baseline: "the tool resets every level on every display, waits for the configuration to settle, and then applies each app's remembered zoom again" (agent-approved in office hours).
+Runtime evidence: none.
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| Settle | undefined | no callback about a real display for 500 ms | a fixed wait of 2 s |
+| Where a window is zoomed again | unstated | on the real display it is then on | on the real display it is then on |
+
+Question D12:
+D12 — When the tool decides the displays have stopped changing
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: Plugging in a monitor makes macOS announce several changes in a row. The tool puts windows back first, then has to wait until the changes stop before zooming again. "Wait until it stops" needs a number.
+Stakes if we pick wrong: the tool zooms again in the middle of a burst and windows land on a display that is about to move.
+Recommendation: A because waiting for quiet adapts to short and long bursts, and a fixed wait is either too long or too short.
+Completeness: A=9/10, B=6/10
+Pros / cons: listed with each option.
+Net: a quiet period that adapts against a fixed delay that guesses.
+Header: Settle time
+Options:
+A) Quiet for 500 ms (recommended)
+  ✅ A single change is followed by a re-zoom after half a second.
+  ✅ A long burst simply extends the wait, with no race against the last change.
+  ❌ A display that flickers forever would postpone the re-zoom forever.
+  (human: ~1h / CC: ~5 min)
+B) A fixed 2 s
+  ✅ The simplest rule to implement and to explain in one line.
+  ✅ The re-zoom always happens, even on a display that keeps changing.
+  ❌ It is too slow for one change and can still be too short for a long burst.
+  (human: ~1h / CC: ~5 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: the configuration has settled when no callback about a real display arrived for 500 ms; each window is then zoomed again on the real display it is on.
+History: none
+
+### R12: Sleep, a locked screen and user switching
+Finding: Architecture 12, INFORMATIONAL, 6/10, `docs/designs/per-app-zoom.md:110`, native review
+Plan baseline: "When a real display is added or removed, or changes mode or arrangement, the tool resets every level" (agent-approved). Session events are not mentioned.
+Runtime evidence: none; whether sleep arrives as a display change on this Mac is unknown.
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| Before sleep, on lock, when another user's session takes over | unspecified | restore every window | nothing; rely on display callbacks |
+| On wake or return | unspecified | apply the remembered zoom again after the settle time | whatever the display callbacks cause |
+
+Question D13:
+D13 — What the tool does when the Mac sleeps or the screen locks
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: When the Mac sleeps or another user logs in, the tool cannot film the invisible screen any more. Putting windows back before that happens means they are always in a sane place if anything goes wrong on wake.
+Stakes if we pick wrong: after a wake or a user switch, a zoomed window shows a frozen picture or is not where the user left it.
+Recommendation: A because restoring first is the conservative move and costs one re-zoom on wake.
+Completeness: A=9/10, B=5/10
+Pros / cons: listed with each option.
+Net: a re-zoom on every wake against an unknown state after sleep.
+Header: Sleep and lock
+Options:
+A) Restore before, zoom again after (recommended)
+  ✅ Windows are at their real frames through sleep, lock and a user switch.
+  ✅ Wake uses the same reset-and-reapply path as a display change.
+  ❌ Every wake shows a short re-zoom of the zoomed apps.
+  (human: ~3h / CC: ~10 min)
+B) Rely on display callbacks
+  ✅ No extra notifications to subscribe to or test.
+  ✅ A sleep that changes nothing costs nothing on wake.
+  ❌ If sleep does not arrive as a display change, the picture can be stale or gone on wake.
+  (human: ~0 / CC: ~0)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: every window is restored before sleep, when the screen locks and when the session stops being the active one; the remembered zoom is applied again on wake or return, after the settle time.
+History: none
+
+### R13: The oldest macOS the build accepts
+Finding: Architecture 13, INFORMATIONAL, 9/10, `docs/designs/per-app-zoom.md:137`, native review
+Plan baseline: open question 5, "Minimum macOS version. Only macOS 27 can be tested on the owner's Mac."
+Runtime evidence: this Mac runs macOS 27.2.1; the newest API the plan needs is `SCScreenshotManager`, macOS 14.
+Comparison grid:
+
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| Deployment target | open | macOS 14 | macOS 27 | macOS 15 |
+| What the tool says on an untested version | unstated | `doctor` and the README say only macOS 27 is tested; MS3001 reports a private API that differs | it does not build or launch | as A |
+
+Question D14:
+D14 — The oldest macOS the build accepts
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: Only one macOS version can be tested. The build still has to name the oldest version it will run on. Naming the oldest version the code needs lets other developers try it, as long as the tool is honest that only one version was tested.
+Stakes if we pick wrong: either developers on last year's macOS cannot even try the tool, or they assume it was tested for them.
+Recommendation: A because the code needs nothing newer than macOS 14, and `doctor` can state what was tested.
+Note: options differ in kind, not coverage — no completeness score.
+Pros / cons: listed with each option.
+Net: reach with an honest label against a guarantee that covers one version.
+Header: Minimum macOS
+Options:
+A) macOS 14, labelled untested below 27 (recommended)
+  ✅ Developers on macOS 14 to 26 can build and try it, and report what breaks.
+  ✅ The floor is a fact about the code: the newest API it calls.
+  ❌ Versions 14 to 26 may fail in ways no test here has seen.
+  (human: ~1h / CC: ~5 min)
+B) macOS 27 only
+  ✅ Every supported version is a tested version, with no caveat to write.
+  ✅ Bug reports can only come from the configuration that was measured.
+  ❌ Anyone not yet on macOS 27 cannot run the tool at all.
+  (human: ~0 / CC: ~0)
+C) macOS 15
+  ✅ A newer floor leaves room for newer capture API later without a break.
+  ✅ It still admits developers who are one or two versions behind.
+  ❌ The number is a guess: nothing in the code needs macOS 15.
+  (human: ~1h / CC: ~5 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: the deployment target is macOS 14; `doctor` and the README state that only macOS 27 on Apple silicon is tested; a private API that differs is reported as MS3001 with no window moved. Open question 5 is closed.
+History: none
+
+### R14: Third-party packages
+Finding: Code quality 5, INFORMATIONAL, 7/10, `docs/designs/per-app-zoom.md:156`, native review
+Plan baseline: "`git clone`, one build command, one run command" (owner-approved audience and distribution). Packages are not mentioned.
+Runtime evidence: the toolchain ships Swift Testing and `swift format` (`swift format --version` 6.4.4, today).
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| Third-party packages | unspecified | none; arguments are parsed by a small table in the Core library | swift-argument-parser for the command line |
+| First build | unspecified | no network needed after the clone | fetches a package |
+
+Question D15:
+D15 — Whether the build pulls in outside code
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The tool asks for powerful permissions, so every piece of outside code is a piece someone has to trust. The command line has six commands. Parsing them takes little code, and with no packages the first build needs no network and has nothing to audit.
+Stakes if we pick wrong: a tool that can see the screen and the keys depends on code its users did not choose.
+Recommendation: A because six commands do not justify a dependency in a tool that holds these permissions.
+Note: options differ in kind, not coverage — no completeness score.
+Pros / cons: listed with each option.
+Net: about 150 lines of parsing against a dependency to trust.
+Header: Dependencies
+Options:
+A) No packages (recommended)
+  ✅ The first build needs no network and its time is predictable.
+  ✅ Everything that runs with the permissions is in this repository.
+  ❌ Help text and argument errors are written and tested by hand.
+  (human: ~3h / CC: ~10 min)
+B) swift-argument-parser
+  ✅ Help, validation and completion scripts come for free.
+  ✅ It is the standard choice and familiar to Swift contributors.
+  ❌ The first `make install` fetches and builds outside code before anything works.
+  (human: ~1h / CC: ~5 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: the package has no third-party dependency; the command line is parsed by a table in the Core library, and the help text is generated from the same table.
+History: none
+
+### R15: Where the strings live
+Finding: Code quality 4, INFORMATIONAL, 9/10, `docs/designs/per-app-zoom.md:378`, native review
+Plan baseline: "English in the first version, with every string in a catalog so that Japanese can follow" (design decision 22, agent-approved).
+Runtime evidence: `swift build` does not compile `.xcstrings` catalogs (in-distribution knowledge, not probed).
+Comparison grid:
+
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| The catalog | "a catalog", unnamed | one Swift file, `Strings.swift`, in the Core library | `.strings` files in a package resource bundle | an `.xcstrings` catalog |
+| Build | `swift build` | `swift build` | `swift build`, plus copying the resource bundle into the app | needs the Xcode build system |
+
+Question D16:
+D16 — Where the tool's text is kept
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The design wants every sentence the tool shows in one place, so a Japanese version can follow. One Swift file is the simplest such place for an English-only first version, and tests can read it.
+Stakes if we pick wrong: text scatters across view files and the Japanese version starts with a hunt.
+Recommendation: A because it keeps the one-place rule with no build machinery, and issue #9 can move the file's contents into resources.
+Note: options differ in kind, not coverage — no completeness score.
+Pros / cons: listed with each option.
+Net: the simplest single place now against translation tooling before it is needed.
+Header: Strings
+Options:
+A) One Swift file (recommended)
+  ✅ Every user-visible sentence is in one file that tests can read.
+  ✅ No resource bundle to copy into the app by hand.
+  ❌ A translator needs the file converted to resources first (issue #9).
+  (human: ~1h / CC: ~5 min)
+B) `.strings` resources
+  ✅ The standard format, ready for a second language on day one.
+  ✅ `String(localized:)` works without a later migration.
+  ❌ The hand-built app bundle must carry the package's resource bundle correctly.
+  (human: ~3h / CC: ~15 min)
+C) An `.xcstrings` catalog
+  ✅ The current Apple format with tooling for translators.
+  ✅ Xcode extracts strings from the code automatically.
+  ❌ It needs the Xcode build system, which the one-command source build avoids.
+  (human: ~4h / CC: ~20 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: every user-visible string lives in `Strings.swift` in the Core library; views and errors take their text from it.
+History: none
+
+### R16: The test framework
+Finding: Tests, framework detection, INFORMATIONAL, 9/10, `docs/designs/per-app-zoom.md:632`, native review
+Plan baseline: "`swift test` needs no permissions: logic is tested against fakes" (agent-approved in the DX review). The framework is not named.
+Runtime evidence: `swift test --help` lists `--enable-swift-testing`; the Testing frameworks are present in Xcode 27.2 (today).
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| Framework | unnamed | Swift Testing: `@Test("behaviour")` and `#expect` | XCTest |
+
+Question D17:
+D17 — Which test framework the unit tests use
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: Swift ships two test frameworks. The newer one lets each test carry a plain-English name of the behaviour it protects, which is how the owner wants tests named.
+Stakes if we pick wrong: test names read as method names instead of behaviours, against the owner's testing rules.
+Recommendation: A because its named tests match the owner's rule that a test's name says which behaviour breaks.
+Note: options differ in kind, not coverage — no completeness score.
+Pros / cons: listed with each option.
+Net: readable behaviour names against the older, more widely known API.
+Header: Test framework
+Options:
+A) Swift Testing (recommended)
+  ✅ A test is named by a sentence, so a failure names the broken behaviour.
+  ✅ It ships with the installed toolchain and runs in `swift test`.
+  ❌ Contributors who only know XCTest meet a newer API.
+  (human: ~0 / CC: ~0)
+B) XCTest
+  ✅ The framework every Swift developer has used for years.
+  ✅ Works with any older toolchain a contributor might have.
+  ❌ Behaviour has to be squeezed into a method name.
+  (human: ~0 / CC: ~0)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: unit tests use Swift Testing with behaviour-named tests, Arrange, Act and Assert comments and hard-coded expected values.
+History: none
+
+### R17: A gallery command for appearance screenshots
+Finding: Code quality 8, INFORMATIONAL, 7/10, `docs/designs/per-app-zoom.md:933`, native review
+Plan baseline: task D13, "screenshots of every surface in Light, Dark, Increase Contrast and Reduce Transparency" (agent-approved in the design review), taken by hand.
+Runtime evidence: none.
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| How the screenshots are made | by hand | `multi-scale gallery <folder>` draws every surface with fixed sample data in the four appearances and writes PNG files; `make screenshots` runs it | by hand |
+| System settings | changed by hand for two of the four | never touched | changed by hand |
+
+Question D18:
+D18 — How the screenshots of every surface are made
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The design asks for a picture of every screen in four looks. Two of those looks are system-wide accessibility switches. A small command that draws each screen in each look gets the pictures without touching anyone's settings, and can be rerun after any change.
+Stakes if we pick wrong: the pictures are made once by flipping system switches, and never again.
+Recommendation: A because it makes the appearance check repeatable and keeps the owner's system settings untouched.
+Completeness: A=9/10, B=6/10
+Pros / cons: listed with each option.
+Net: one small command against a manual chore that changes system settings.
+Header: Gallery
+Options:
+A) A gallery command (recommended)
+  ✅ All four appearances are rendered without changing a single system setting.
+  ✅ The design review and the pull request get the same pictures from one command.
+  ❌ A developer-only command has to be kept working as the views change.
+  (human: ~4h / CC: ~15 min)
+B) By hand
+  ✅ No extra code in the product for a documentation task.
+  ✅ The pictures show the real surfaces in their real places on screen.
+  ❌ Increase Contrast and Reduce Transparency must be switched on system-wide to take them.
+  (human: ~2h each time / CC: not possible without changing settings)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: `multi-scale gallery <folder>` renders every surface with fixed sample data in Light, Dark, Increase Contrast and Reduce Transparency without changing system settings; `make screenshots` runs it; the command is documented in `CONTRIBUTING.md` and not in the user help.
+History: none
+
+### R18: A limit on the number of levels
+Finding: Performance 2, INFORMATIONAL, 8/10, `docs/designs/per-app-zoom.md:105`, native review
+Plan baseline: "A level's display exists only while a window is zoomed at that level" (agent-approved). No limit.
+Runtime evidence: one frame of the 125% display is 19.7 MB (derived from `spikes/results/README.md:20`); creating a display took about 225 ms.
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| Number of levels | unbounded | unbounded | at most 3 per real display; a fourth is refused with a new code |
+| What the user is told | nothing | `status` and `doctor` list every level with its picture memory; the README says about 60 MB per level | the refusal message |
+
+Question D19:
+D19 — Whether to limit how many zoom levels exist at once
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: Each different zoom percentage in use needs its own invisible screen and about 60 MB for its picture. Someone who zooms many apps to many different sizes uses more memory. The tool can cap that, or simply show it.
+Stakes if we pick wrong: either a refusal nobody expects at the fourth percentage, or memory use nobody can see.
+Recommendation: A because five steps keep the number small in practice, and a refusal is worse than a visible number.
+Note: options differ in kind, not coverage — no completeness score.
+Pros / cons: listed with each option.
+Net: visible memory use against a hard stop.
+Header: Level limit
+Options:
+A) No limit, show the cost (recommended)
+  ✅ Zooming never fails for a reason unrelated to the app in front.
+  ✅ `status` shows where the memory goes, level by level.
+  ❌ A user with six apps at six sizes holds six pictures in memory.
+  (human: ~1h / CC: ~5 min)
+B) At most three per display
+  ✅ Memory for pictures has a known ceiling of about 180 MB per display.
+  ✅ The window server never carries more than three extra displays per screen.
+  ❌ The fourth percentage is refused, which needs a new error and an explanation.
+  (human: ~3h / CC: ~10 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: no limit on levels; `status` and `doctor` list each level with its picture memory; the README states the cost per level; the stream uses a queue of 3 frames and the real display's refresh rate.
+History: none
+
+### R19: The channel between the command line and the agent
+Finding: Architecture 14, INFORMATIONAL, 8/10, `docs/designs/per-app-zoom.md:536`, native review
+Plan baseline: "The command-line tool is a thin client and needs no permissions of its own. When the agent is running it asks the agent." (agent-approved in the DX review). The channel is not named.
+Runtime evidence: none.
+Comparison grid:
+
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| Channel | unnamed | a Unix domain socket in `~/Library/Application Support/multi-scale/` | an XPC Mach service | a CFMessagePort |
+| Who may connect | unstated | the same user only: folder 0700, socket 0600, and the peer's user is checked | needs a launchd registration; peers checked by code signature | any process of the same login session that knows the name |
+| Protocol | unstated | one JSON request and one JSON reply per connection, 64 KB limit, 5 s limit | typed messages | data blobs |
+| A stale socket file, a long path | unstated | replaced only after a connect to it fails; a path over 103 bytes falls back to `/tmp/multi-scale-<uid>/` | n/a | n/a |
+| What a request may do | status, zoom, restore, doctor, quit | the same; never capture, never input | the same | the same |
+
+Question D20:
+D20 — How the command-line tool talks to the running agent
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: `multi-scale status` has to ask the running tool a question. The usual macOS way needs the tool registered with the system as a background service, which a from-source build cannot do reliably. A private socket file that only the same user can open does the job with plain files.
+Stakes if we pick wrong: the command line needs a system registration that breaks on every rebuild, or accepts requests from a process it should not trust.
+Recommendation: A because it works for an unsigned source build and is protected by file permissions plus a check of the caller's user.
+Note: options differ in kind, not coverage — no completeness score.
+Pros / cons: listed with each option.
+Net: plain files and a user check against a system registration.
+Header: Control channel
+Options:
+A) A Unix domain socket (recommended)
+  ✅ Works for an ad-hoc source build with no registration and no prompt.
+  ✅ Only the same user can connect, and a request can only zoom or restore.
+  ❌ Framing, limits and stale-file handling are ours to write and test.
+  (human: ~1 day / CC: ~20 min)
+B) An XPC Mach service
+  ✅ The standard macOS channel, with callers checked by code signature.
+  ✅ launchd starts the service on demand and cleans up after it.
+  ❌ It needs a launchd registration, and rebuilt ad-hoc agents can be refused.
+  (human: ~2 days / CC: ~40 min)
+C) A CFMessagePort
+  ✅ A named port with request and reply in a few lines of code.
+  ✅ No file to clean up and no path length to worry about.
+  ❌ It has no check of who is calling beyond the login session.
+  (human: ~4h / CC: ~15 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: a Unix domain socket in `~/Library/Application Support/multi-scale/` (folder 0700, socket 0600), with the peer's user checked; one JSON request and one JSON reply per connection, limited to 64 KB and 5 seconds; a stale socket file is replaced only after a connect to it fails; a path over 103 bytes falls back to `/tmp/multi-scale-<uid>/`; a request can only ask for status, zoom, restore, doctor or quit.
+History: none
+
+### R20: Who holds the virtual displays
+Finding: Architecture 15, CRITICAL, 9/10, `docs/designs/per-app-zoom.md:111`, native review, from the probe above
+Plan baseline: "Guardian. A small child process that needs no permissions of its own. If the tool dies without restoring (a crash or a kill), the guardian starts the tool again in a restore-only mode" (agent-approved in office hours). Reopened on contradictory evidence.
+Runtime evidence: after `kill -9` of the display's owner the fixture window was on desktop 4 of 17 while desktop 5 was current, 720x505, off screen, and Accessibility listed no window; a private call to move it to the current desktop had no effect; the pointer landed on (1727,1116) (probe today, committed spikes).
+Comparison grid:
+
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| Who creates and holds the displays | the agent | a separate small executable, `multi-scale-keeper`, which is also the guardian | the agent | the agent, until a longer probe |
+| After the agent is killed | the displays vanish; windows go to the first desktop, out of Accessibility's reach | the displays stay; restore-only moves the windows back, returns the pointer to its mapped place, then asks the keeper to remove the displays | as current; a notice tells the user to bring each app forward and restore again | undecided |
+| When a display is removed | when its level empties | only on request and only when no window is left on it; another app's window found there is first moved to the matching place on the real display | when its level empties | undecided |
+| If the keeper dies too | n/a | MS5001 names the windows; "Try again" brings each app forward, which switches to its desktop, then restores | n/a | undecided |
+| `killall multi-scale` | ends everything | leaves the keeper, which has its own name | ends everything | undecided |
+
+Question D21:
+D21 — Which process holds the invisible displays
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The plan assumed that if the tool crashes, macOS hands the windows back to the real screen and a helper fixes their size. A test showed otherwise: the windows are thrown onto your first desktop and become unreachable for the helper. If a tiny separate program holds the invisible screens, a crash of the big program leaves them standing, and the windows can be walked back safely.
+Stakes if we pick wrong: after any crash, a zoomed window disappears from the desktop the user is on and stays small.
+Recommendation: A because the measured behaviour makes the planned recovery impossible, and a process with almost no code is the one least likely to die.
+Completeness: A=9/10, B=4/10, C=5/10
+Pros / cons: listed with each option.
+Net: one more small executable against a recovery that cannot work as planned.
+Header: Display keeper
+Options:
+A) A keeper process holds them (recommended)
+  ✅ A crash, a kill or a hang of the agent leaves every window reachable and restorable.
+  ✅ The pointer is returned to where the user saw it instead of landing in a screen corner.
+  ❌ A second executable and a small protocol between the two must be built and tested.
+  (human: ~2 days / CC: ~40 min)
+B) Keep them in the agent
+  ✅ One process and no protocol, exactly as the earlier reviews accepted.
+  ✅ Nothing can be left behind by a helper that outlives the agent.
+  ❌ Every crash strands windows on the first desktop, where the tool cannot reach them.
+  (human: ~0 / CC: ~0)
+C) Probe longer before choosing
+  ✅ More cases would be measured: several windows, other apps, a second display.
+  ✅ The choice would rest on more than one run with one fixture.
+  ❌ The build would start on a recovery design already shown not to work.
+  (human: ~4h / CC: ~30 min)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: a separate executable, `multi-scale-keeper`, creates, places and holds every virtual display and needs no permission; it is also the guardian (heartbeat watch, start of restore-only); a display is removed only on request and only when no window is left on it, and another app's window found there is first moved to the matching place on the real display; restore runs while the displays exist and returns the pointer to its mapped place; if the keeper itself dies, the stranded windows are reported with MS5001 and "Try again" brings each app forward before restoring.
+History: the Guardian started restore-only after the displays had vanished; replaced because restore cannot reach the windows then.
+
+### R21: Which corner a virtual display touches
+Finding: Architecture 16, INFORMATIONAL, 8/10, `docs/designs/per-app-zoom.md:103`, native review, from the probe above
+Plan baseline: "It asks for a placement that touches the real display only at a corner." The spikes used the bottom-right corner.
+Runtime evidence: the pointer landed on (1727,1116) when the display went away; `wvous-br-corner` is 10 (put the display to sleep) and the other three corners have no action (read today).
+Comparison grid:
+
+| Choice | Current | A | B |
+|---|---|---|---|
+| Corner | bottom-right | the first corner with no hot-corner action, in the order bottom-right, bottom-left, top-right, top-left; bottom-right when all four have one | bottom-right |
+
+Question D22:
+D22 — Which corner the invisible display hangs from
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: If an invisible display ever goes away with the pointer on it, macOS drops the pointer on the corner where the two screens met. On this Mac that corner is set to put the display to sleep. Hanging the invisible display from a corner that does nothing avoids that.
+Stakes if we pick wrong: a rare failure ends with the screen going dark.
+Recommendation: A because the corner is free to choose and one of them is harmless on this Mac.
+Completeness: A=9/10, B=6/10
+Pros / cons: listed with each option.
+Net: a four-line rule against a dark screen after a failure.
+Header: Display corner
+Options:
+A) A corner with no hot-corner action (recommended)
+  ✅ A pointer dropped by a vanished display lands where nothing is triggered.
+  ✅ The rule reads the user's own hot-corner settings, so it fits every Mac.
+  ❌ The placement differs between Macs, which makes bug reports slightly harder to compare.
+  (human: ~1h / CC: ~5 min)
+B) Always bottom-right
+  ✅ The same arrangement on every Mac, as measured in the spikes.
+  ✅ No settings to read before a display is placed.
+  ❌ On this Mac the pointer lands on the corner that sleeps the display.
+  (human: ~0 / CC: ~0)
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: a virtual display touches the real display at the first corner that has no hot-corner action, tried in the order bottom-right, bottom-left, top-right, top-left; bottom-right when all four have one.
+History: none
+
+### Records for the outside voice
+
+Each outside finding offers the same four choices: A) apply the change, B) keep the current value, C) investigate first, D) defer this change only. The grids show what each choice leaves in place. The briefs are short because the answers are auto-decisions; the reasoning is in the outside-voice table above.
+
+### R22: A failed step reports what it really left
+Finding: outside voice 1, Critical, 9/10, the zoom sequence in this review, Codex
+Plan baseline: step 7's "creation fails ─▶ MS3001, uncover, nothing moved" and the DX review's "If any window refuses, every window returns to the step it had before."
+Runtime evidence: none; nothing is built.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| What the journal holds per window | the real frame | the real frame, and the placement before the current step | the real frame | unchanged while investigated | unchanged |
+| Where a failed step returns to | "the step it had before", from live state | the journaled placement before the step | as current | unchanged | unchanged |
+| When "nothing was left changed" is said | always | only after every window was read back at that placement; otherwise the entries stay as unresolved and MS5001 names them | always | unchanged | unchanged |
+| A display that cannot be created after windows were placed | the early MS3001 exit | a rollback | the early exit | unchanged | unchanged |
+
+Question D23:
+D23 — What the tool says after a step fails
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: When a zoom step fails halfway, the tool promises "nothing changed". That is only true if it puts every window back and checks. Stakes if we pick wrong: the tool says nothing changed while a window sits on an invisible display. Recommendation: A because an error message that can be wrong about where a window is defeats the error contract. Note: options differ in kind, not coverage — no completeness score. Net: one more journal field and a readback against a false "all clear".
+Header: Honest rollback
+Options:
+A) Apply (recommended)
+  ✅ "Nothing was left changed" becomes a checked fact, not a hope.
+  ✅ A reset still returns to 100% while a refused step returns to the previous percentage.
+  ❌ Each failed step costs one more Accessibility read per window.
+B) Keep the current value
+  ✅ No change to the journal's shape or to the sequence.
+  ✅ The common failure, before any move, is already reported correctly.
+  ❌ A failure after the first window moved can be reported as "nothing changed".
+C) Investigate first
+  ✅ A probe could show how often a rollback fails on real apps.
+  ✅ The journal's shape would be chosen with data.
+  ❌ The engine would be built before its failure path is specified.
+D) Defer
+  ✅ The first build stays smaller by one field and one check.
+  ✅ It could ride with a later journal revision.
+  ❌ The error contract ships with a claim it cannot keep.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: the journal holds each window's real frame and its placement before the current step; a failed step returns every window to that placement and reads it back; the reply says nothing was left changed only when every readback matched; otherwise the entries stay as unresolved and MS5001 names them; a display that cannot be created after windows were placed is handled as a rollback.
+History: none
+
+### R23: No window moves before its still, and no click lands on a still
+Finding: outside voice 2, Critical, 8/10, the zoom sequence in this review, Codex
+Plan baseline: "6 cover each window with a still … a late still is skipped" (this review) and the design review's "Nothing blank is ever shown."
+Runtime evidence: none.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| A still that is not ready | the window moves anyway | the window waits; after 1 s the step fails with MS3002 and nothing moves | moves anyway | unchanged | unchanged |
+| Clicks on a covered window | delivered to the live window | swallowed from the cover until the first live frame at the new size is on screen | delivered | unchanged | unchanged |
+| The old level | removed at commit | removed after the reveal | removed at commit | unchanged | unchanged |
+| No live frame within 1 s of the commit | unstated | the app is restored and MS3002 is reported | unstated | unchanged | unchanged |
+
+Question D24:
+D24 — What a click does while a window is changing size
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: For a quarter of a second the user looks at a frozen picture while the real window re-arranges itself. A click then would hit a button the user cannot see. Stakes if we pick wrong: a click during the swell presses something other than what is under the cursor. Recommendation: A because the bridge's whole promise is that a click goes to what is visibly there. Note: options differ in kind, not coverage — no completeness score. Net: a quarter second in which clicks do nothing against clicks that can hit the wrong control.
+Header: Transition clicks
+Options:
+A) Apply (recommended)
+  ✅ A click can never reach a control the user has not seen yet.
+  ✅ A zoom with no still is refused cleanly instead of flashing a blank area.
+  ❌ Clicks inside the window are ignored for the length of the transition.
+B) Keep the current value
+  ✅ No click is ever dropped, even in the middle of a transition.
+  ✅ A slow screenshot never blocks a zoom.
+  ❌ A click on the still goes to whatever the new layout put there.
+C) Investigate first
+  ✅ A recording could show how long the window is really covered.
+  ✅ The limit of 1 s would be chosen from measurements.
+  ❌ The transition would be built without its input rule.
+D) Defer
+  ✅ The transition could ship first and gain the rule later.
+  ✅ Less to coordinate between the engine and the tap now.
+  ❌ Wrong-target clicks are exactly what gate G3 forbids.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: a window is not moved until its still is on screen, and when no still exists after 1 second the step fails with MS3002 and nothing moves; mouse-downs inside covered windows are swallowed from the cover until the first live frame at the new size is on screen; the old level is removed after the reveal; when no live frame arrives within 1 second of the commit the app is restored and MS3002 is reported.
+History: this review's "a late still is skipped" is withdrawn.
+
+### R24: A click goes only to a window the picture shows
+Finding: outside voice 3, Critical, 8/10, R4 and the entry test, Codex
+Plan baseline: R3 and R4 of this review: the picture's content and the capture's exclude list are defined separately.
+Runtime evidence: 30 of 30 posted clicks reached the fixture with another tool's full-display windows on the virtual display, so those windows pass clicks through (`spikes/results/README.md:28`). A full-display window that takes clicks was not tested.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| Before a click inside the bridge is delivered | nothing is checked | the window server is asked who would receive it; it is delivered only when that window is on the level's display and not on the capture's exclude list; otherwise it is swallowed | nothing | unchanged | unchanged |
+| Another app's small window on the level's display | shown and usable | shown and usable, stated as intended: launcher panels and input-method windows open there | shown and usable | unchanged | unchanged |
+
+Question D25:
+D25 — Who may receive a click inside a zoomed picture
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The picture hides some windows that sit on the invisible display. Hiding a window does not stop it from catching a click. Stakes if we pick wrong: a click on a visible button is taken by a window the user cannot see. Recommendation: A because "what you see is what gets the click" needs one rule shared by the picture and the pointer. Note: options differ in kind, not coverage — no completeness score. Net: one question to the window server per click against an invisible click target.
+Header: Click recipient
+Options:
+A) Apply (recommended)
+  ✅ The picture and the pointer agree about which windows exist.
+  ✅ It uses the one window-server question per mouse-down that R1 already allows.
+  ❌ A click that would hit a hidden window does nothing, with no explanation on screen.
+B) Keep the current value
+  ✅ No extra work on the path of a click.
+  ✅ The measured case, click-through overlays, already works.
+  ❌ A hidden window that accepts clicks silently takes them.
+C) Investigate first
+  ✅ A fixture that accepts clicks full-display would measure the real behaviour.
+  ✅ The rule could be narrowed to what the measurement shows.
+  ❌ The bridge would be built without its delivery rule.
+D) Defer
+  ✅ The first build's bridge stays a little simpler.
+  ✅ The case is rare on a Mac without overlay tools.
+  ❌ The owner's Mac runs such a tool on every display.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: on every mouse-down inside the bridge the window server is asked which window would receive it; the click is delivered only when that window is on the level's display and not on the capture's exclude list, and is swallowed otherwise; other apps' small windows that open on the level's display are shown and usable by design.
+History: none
+
+### R25: One lock for the agent and for restore-only mode
+Finding: outside voice 4, Critical, 9/10, R19 and the recovery sequence, Codex
+Plan baseline: R19's "a stale socket file is replaced only after a connect to it fails" and "lock the journal" for restore-only mode only.
+Runtime evidence: none.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| What makes a process the owner | a failed connect to the socket | one lock file, taken before the socket or the journal is touched and held for the process's life | a failed connect | unchanged | unchanged |
+| A process that cannot take the lock | may replace the socket | touches neither socket nor journal: the command line talks to the holder; a restore-only start exits, because the holder restores at its own start | may replace the socket | unchanged | unchanged |
+
+Question D26:
+D26 — How the tool knows it is the only one running
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: Two copies of the tool moving the same windows would fight. "I could not connect to the other one" does not prove the other one is gone. A lock file does. Stakes if we pick wrong: two processes rewrite the journal and move the same windows. Recommendation: A because a lock is the standard proof of single ownership and costs a few lines. Note: options differ in kind, not coverage — no completeness score. Net: a lock file against a race at startup.
+Header: Single owner
+Options:
+A) Apply (recommended)
+  ✅ Exactly one process can ever touch the journal and the socket.
+  ✅ A crash releases the lock by itself, so no stale lock can block a start.
+  ❌ One more file in the tool's folder to explain in the troubleshooting page.
+B) Keep the current value
+  ✅ No lock to take, and the socket rule is already written.
+  ✅ It works whenever the two starts are a moment apart.
+  ❌ Two starts at the same moment can both become the owner.
+C) Investigate first
+  ✅ The size of the window between bind and listen could be measured.
+  ✅ A narrower fix might be found.
+  ❌ Recovery code would be written on an ownership rule known to race.
+D) Defer
+  ✅ The control channel could ship as specified in R19.
+  ✅ The race needs two launches within milliseconds.
+  ❌ The guardian and a user relaunch can produce exactly that.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: the agent and restore-only mode take the same exclusive lock file before touching the socket file or the journal and hold it for their lifetime; a process without the lock changes nothing: the command line talks to the holder, and a restore-only start exits.
+History: R19's stale-file rule now applies only to the lock holder.
+
+### R26: What a heartbeat proves
+Finding: outside voice 5, High, 8/10, R7, Codex
+Plan baseline: R7: "the tap thread sends a heartbeat every second if the main thread answered within the last 5 seconds".
+Runtime evidence: none.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| A heartbeat is sent when | the main thread answered within 5 s | the main thread and the engine queue answered within 5 s and the event tap is enabled (it is re-enabled when found disabled) | the main thread answered | unchanged | unchanged |
+| Armed | while a level exists | before the first window is moved | while a level exists | unchanged | unchanged |
+| Tests | one | one per failure: main silent, engine silent, tap disabled | one | unchanged | unchanged |
+
+Question D27:
+D27 — What the "I'm alive" signal has to prove
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The helper ends the tool when it stops saying "I'm alive". The signal must only be sent when every part needed for a restore still works. Stakes if we pick wrong: the tool looks alive while the part that restores windows is dead. Recommendation: A because the watchdog is only worth having if its signal means recovery is possible. Note: options differ in kind, not coverage — no completeness score. Net: two more conditions against a watchdog that can be fooled.
+Header: Heartbeat
+Options:
+A) Apply (recommended)
+  ✅ A dead engine or a disabled tap stops the heartbeat, so the keeper acts.
+  ✅ Arming before the first move closes the gap at the start of a zoom.
+  ❌ An engine blocked for more than 5 s on slow apps could trigger a restore.
+B) Keep the current value
+  ✅ Only the main thread can cause a kill, which keeps false alarms rare.
+  ✅ It is the rule already written in R7.
+  ❌ The engine can be dead for hours while heartbeats continue.
+C) Investigate first
+  ✅ The longest legitimate engine operation could be measured first.
+  ✅ The 5 s limit would be chosen from data.
+  ❌ The watchdog would ship knowing it can be fooled.
+D) Defer
+  ✅ The first watchdog stays as simple as possible.
+  ✅ It could be tightened once real hangs are seen.
+  ❌ The hang it misses is the one that blocks the panic shortcut.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: a heartbeat is sent only when the main thread and the engine queue each answered within 5 seconds and the event tap is enabled; the watchdog is armed before the first window is moved; each failure has its own unit test.
+History: R7's single condition is extended.
+
+### R27: From one level straight to another, and drags
+Finding: outside voice 6, High, 8/10, the bridge diagram in this review, Codex
+Plan baseline: R3's "no transition in either direction while a button is down" and "or when the level goes away".
+Runtime evidence: none.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| Pointer inside level A, level B now on top at the cursor | stays on A | on every mouse-down and at least every 50 ms of movement the owner is worked out across all levels, front to back; the pointer moves straight to B | stays on A | unchanged | unchanged |
+| A level due for removal while a button is held on it | contradiction | the removal waits for the release, at most 5 s; then the tool posts the release itself and leaves | contradiction | unchanged | unchanged |
+
+Question D28:
+D28 — Moving between two zoomed pictures, and resets during a drag
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: With two zoomed apps, one can come to the front while the pointer rests inside the other. The next click must go to the one that is visibly in front. And a reset pressed in the middle of a drag must wait for the mouse button. Stakes if we pick wrong: a click reaches the app behind the one the user sees. Recommendation: A because both cases have a visible answer that the two-state bridge could not give. Note: options differ in kind, not coverage — no completeness score. Net: two more rules against two contradictions.
+Header: Level changes
+Options:
+A) Apply (recommended)
+  ✅ With two zoomed apps, the one in front always gets the click.
+  ✅ A reset during a drag ends the drag cleanly instead of pulling the display away.
+  ❌ A drag held for more than 5 s through a reset is ended by the tool.
+B) Keep the current value
+  ✅ The bridge keeps two states, which is easier to test.
+  ✅ With one zoomed app, which is the owner's usual case, nothing differs.
+  ❌ The two-level case in gate G3 would fail in one of its two orders.
+C) Investigate first
+  ✅ The two-level case could be tried in the gate before the rule is fixed.
+  ✅ The 5 s limit could be chosen from use.
+  ❌ Gate G3 already requires both orders to pass.
+D) Defer
+  ✅ The first build could support one level at a time.
+  ✅ Less bridge logic to write before the first zoom.
+  ❌ Two apps at two percentages is ordinary use, not an edge.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: on every mouse-down and at least every 50 ms of movement the owner at the cursor's on-screen place is worked out across all levels, front to back, and the pointer moves straight to a different owning level; a level is not removed while a button is held in a session on it: the removal waits for the release for at most 5 seconds, after which the tool posts the release and leaves.
+History: none
+
+### R28: Closed windows, quitting apps and look-alike windows
+Finding: outside voice 7, High, 8/10, R9 and R2, Codex
+Plan baseline: R9's "a closed window's entry is dropped at once" and R2's correction "by title, then order".
+Runtime evidence: none.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| An entry whose window disappeared | dropped at once | kept for 3 s; if its app ends in that time it becomes the record for the relaunch correction, otherwise it is dropped | dropped at once | unchanged | unchanged |
+| Windows that match a record by title and shrunken size | corrected by title, then order | the size is corrected for each; the position only when the match is unique | corrected by title, then order | unchanged | unchanged |
+
+Question D29:
+D29 — Telling a closed window from a quitting app
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: When an app quits, its windows close first. If the tool forgets a window the moment it closes, it has nothing left to fix the window's size when the app comes back. And two windows called "Untitled" cannot be told apart, so only their size, which is the same, should be fixed. Stakes if we pick wrong: windows come back a little smaller after every relaunch, or a document takes another's place. Recommendation: A because it keeps the evidence for the common case and never guesses a position. Note: options differ in kind, not coverage — no completeness score. Net: a 3 second wait against lost records and swapped windows.
+Header: Relaunch records
+Options:
+A) Apply (recommended)
+  ✅ A quitting app's windows keep their records for the relaunch.
+  ✅ Look-alike windows get the right size without any guess about position.
+  ❌ A closed window stays in the journal for 3 seconds longer.
+B) Keep the current value
+  ✅ The journal holds only windows that exist right now.
+  ✅ No timer and no second kind of entry.
+  ❌ An app that quits while zoomed comes back with shrunken windows.
+C) Investigate first
+  ✅ The order of close and quit notices could be measured on real apps.
+  ✅ The 3 s could be shortened with data.
+  ❌ The relaunch correction would be built on an order that is not guaranteed.
+D) Defer
+  ✅ The first build could leave relaunch correction out entirely.
+  ✅ It matters only for apps that quit while zoomed.
+  ❌ The success criteria require real frames after a relaunch.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: an entry whose window disappeared is kept for 3 seconds; if its app ends within that time the entry becomes the record for the relaunch correction, otherwise it is dropped; on relaunch the size is corrected for every window that matches a record by title and shrunken size, and the position only when the match is unique.
+History: R9's "dropped at once" becomes "dropped after 3 seconds".
+
+### R29: Restoring when the original display is gone
+Finding: outside voice 8, High, 8/10, the display-change rule, Codex
+Plan baseline: the journal holds "both frames" in global coordinates; R11 covers where a window is zoomed again, not where it is restored.
+Runtime evidence: none; one display is available.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| What the journal holds about place | global frames | the real display's identifier and the frame relative to its usable area, with the global frame | global frames | unchanged | unchanged |
+| The display is gone at restore | the global frame is set, possibly off screen | the window is placed on the display it is then on, at the same relative place, clamped inside the usable area | off screen | unchanged | unchanged |
+| When such a restore is complete | exact frame | the size matches and the window is wholly on a real display | never | unchanged | unchanged |
+
+Question D30:
+D30 — Where a window goes when its monitor was unplugged
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The tool remembers where a window was. If that monitor is no longer there, "where it was" is off screen. Stakes if we pick wrong: a restored window is placed where no screen is, and the restore is reported as partial forever. Recommendation: A because unplugging a monitor is ordinary, and a visible place is always better than an exact invisible one. Note: options differ in kind, not coverage — no completeness score. Net: two more journal fields against a window restored to nowhere.
+Header: Missing display
+Options:
+A) Apply (recommended)
+  ✅ A window always comes back somewhere the user can see.
+  ✅ A restore on a changed set of displays can finish instead of staying partial.
+  ❌ The exact old position is lost when its display is gone.
+B) Keep the current value
+  ✅ The journal stays as small as planned.
+  ✅ With one display, which is all that can be tested tonight, nothing differs.
+  ❌ A laptop undocked while zoomed gets windows placed off screen.
+C) Investigate first
+  ✅ A second display would let the fallback be measured.
+  ✅ The clamping rule could follow what macOS itself does.
+  ❌ No second display is available during this build.
+D) Defer
+  ✅ It could ship with the multi-display verification (R36).
+  ✅ The first build targets one display anyway.
+  ❌ Undocking is a single-display user's most common display change.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: the journal holds the real display's identifier and the frame relative to that display's usable area, beside the global frame; when that display is gone the window is restored on the display it is then on, at the same relative place, clamped inside the usable area; that restore is complete when the size matches and the window is wholly on a real display.
+History: none
+
+### R30: The fit rule looks at every window's actual frame
+Finding: outside voice 9, High, 8/10, R10, Codex
+Plan baseline: R10's "the minimum size is read back after the resize on the virtual display and kept per app for the session".
+Runtime evidence: one window of the motivating app clamps at 732 points (`spikes/results/README.md:13`). Its other windows were not measured.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| Minimum sizes | kept per app | kept per window, as a hint that saves a second display creation, never as proof | per app | unchanged | unchanged |
+| What decides that a step fits | the cached minimum | every window's actual frame, read back in that step | the cached minimum | unchanged | unchanged |
+| A window that had to grow | unstated | keeps its top-left corner; shifted left or up only as far as needed to stay inside the usable area | unstated | unchanged | unchanged |
+
+Question D31:
+D31 — Whose minimum size the fit rule trusts
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: One window refusing to get shorter than 732 points says nothing about the app's other windows. The tool should check each window as it places it, and say where a window goes when it has to grow. Stakes if we pick wrong: a settings panel hangs off the screen edge although the numbers said it fit. Recommendation: A because only the frame a window actually took proves that it is on screen. Note: options differ in kind, not coverage — no completeness score. Net: a readback per window against a guess per app.
+Header: Per-window fit
+Options:
+A) Apply (recommended)
+  ✅ Every window is proven on screen by its own frame after each step.
+  ✅ A grown window has a stated place: its corner stays unless it would leave the screen.
+  ❌ Remembered minimums are only hints, so a surprise can still cost a second display.
+B) Keep the current value
+  ✅ One number per app keeps the planner's input small.
+  ✅ It is right for apps with a single kind of window.
+  ❌ A panel with its own limits can end up partly off screen.
+C) Investigate first
+  ✅ The motivating app's other windows could be measured first.
+  ✅ The shift rule could copy what real apps tolerate.
+  ❌ The engine reads frames back anyway, so the data arrives during the build.
+D) Defer
+  ✅ The planner could start with the per-app number.
+  ✅ Most apps have one main window.
+  ❌ The check it skips is the one that keeps windows on screen.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: minimum sizes are remembered per window and used only as hints; a step fits when every window's actual frame, read back in that step, is inside the usable area; a window that had to grow keeps its top-left corner and is shifted left or up only as far as needed.
+History: R10's "kept per app" becomes "kept per window, as a hint".
+
+### R31: Gate G3 goes through the product
+Finding: outside voice 10, High, 9/10, `spikes/g3-bridge.m:251` and the gate strategy, Codex
+Plan baseline: gate G3's script (agent-approved), and this review's "the live checks drive the product through its own command line and read the fixture's event log".
+Runtime evidence: the spike warps to the virtual button and posts clicks at virtual coordinates; it returns zero even when it prints missed clicks (`spikes/g3-bridge.m`).
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| Where G3 posts input | unstated; the spike posts at virtual coordinates | at real-display coordinates, so the product's tap does the entry test, the warp and the rewrite | unstated | unchanged | unchanged |
+| Who proves the recipient | one fixture log | two fixture processes with a log each: the zoomed one and a real window | one log | unchanged | unchanged |
+| A missed or wrong-target event | printed | fails the gate with a non-zero exit | printed | unchanged | unchanged |
+| First milestone | the core, then the adapters | one fixture window at 125% that survives a kill of the agent | as current | unchanged | unchanged |
+
+Question D32:
+D32 — What gate G3 has to exercise
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: The spike proved that a click sent straight to the invisible display arrives. The product's hard part is the step before: a click sent to the picture on the real screen. The gate has to send clicks there, and two test apps have to say which of them got each one. Stakes if we pick wrong: the gate passes while the product sends clicks to the wrong window. Recommendation: A because a gate that skips the tap proves the spike again, not the product. Note: options differ in kind, not coverage — no completeness score. Net: a stricter gate against a green light that means nothing.
+Header: Gate G3
+Options:
+A) Apply (recommended)
+  ✅ The gate fails for the failure it exists to catch: a wrong-target click.
+  ✅ Two logs name the recipient of every event without guessing.
+  ❌ The gate needs the whole product running before it can pass.
+B) Keep the current value
+  ✅ The spike's method is known to run on this Mac today.
+  ✅ It needs only the fixture and the virtual display.
+  ❌ It never touches the entry test or the event rewriting.
+C) Investigate first
+  ✅ Posted events at real coordinates could be tried against the tap first.
+  ✅ The gate's shape would follow what the tap really sees.
+  ❌ That trial is the gate itself, so nothing is saved.
+D) Defer
+  ✅ The build could reach a visible zoom sooner.
+  ✅ The strict gate could arrive with the interface work.
+  ❌ Interaction is the product's core claim and would ship untested.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: gate G3 posts its input at real-display coordinates through the running product; two fixture processes, each with its own log, show which received every event; a missed or wrong-target event fails the gate with a non-zero exit; the first build milestone is one fixture window at 125% that survives a kill of the agent.
+History: none
+
+### R32: Two records for gate G5, and a guard in `make install`
+Finding: outside voice 11, High, 9/10, the build order and the upgrade rule, Codex
+Plan baseline: "G0 to G3 and G5 can run unattended because the terminal used for development already holds both permissions" and the DX review's "`make install` never replaces a running build".
+Runtime evidence: binaries started from the development terminal inherit its grants (learned earlier in this session); an installed bundle has none.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| G5's record | one | two: the development build under the terminal's grants, and an installed bundle under its own; the second stays open until the owner grants the permissions | one | unchanged | unchanged |
+| `make install` with unrestored windows in the journal and no agent running | replaces the build | first starts the installed build's restore; stops with the reason when windows remain | replaces the build | unchanged | unchanged |
+
+Question D33:
+D33 — What gate G5 proves tonight, and what an upgrade must check
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: Tonight's crash test runs the tool from the terminal, which already has the permissions. The installed app has none yet, so its crash recovery is not proven by that test. And installing a new build wipes the old build's permission, so windows must be restored first. Stakes if we pick wrong: the README claims a recovery that was only tested in a different setup, or an upgrade strands windows. Recommendation: A because the claim has to name what was tested, and the guard is a few lines. Note: options differ in kind, not coverage — no completeness score. Net: an honest open item against an overclaim.
+Header: Gate G5
+Options:
+A) Apply (recommended)
+  ✅ The documents say exactly which recovery was tested and which waits for the owner.
+  ✅ An upgrade after a crash cannot replace the only build allowed to restore.
+  ❌ One gate stays open in the pull request until the owner grants permissions.
+B) Keep the current value
+  ✅ One G5 result is simpler to read in `docs/gates.md`.
+  ✅ The terminal run exercises the same code.
+  ❌ The installed bundle's relaunch and grants are never exercised.
+C) Investigate first
+  ✅ A way to grant an ad-hoc bundle from the terminal might exist.
+  ✅ The second record could then be closed tonight.
+  ❌ Granting permissions on the owner's behalf is not the agent's to do.
+D) Defer
+  ✅ The distinction could be added when the owner tests.
+  ✅ Nothing changes in the code path itself.
+  ❌ The pull request would describe the gate as passed without the caveat.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: gate G5 is recorded twice, for the development build under the terminal's grants and for an installed bundle under its own; the second stays open until the owner grants the permissions; `make install` refuses to replace a build while the journal holds unrestored windows: it asks the running agent or starts the installed build's restore, and stops with the reason when windows remain.
+History: none
+
+### R33: A menu reading can be unknown
+Finding: outside voice 12, High, 9/10, `spikes/ax-menu-keys.swift:32` and R6, Codex
+Plan baseline: R6: "kept per process and read again on activation when older than 5 minutes; until a reading exists, the keys go to the app".
+Runtime evidence: the probe turns a failed read into an empty list and reports zero hits (`spikes/ax-menu-keys.swift`).
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| Results of a reading | owns the keys, or does not | owns the keys, does not, or unknown: any failed read, timeout or limit | two | unchanged | unchanged |
+| Unknown | counted as "does not own" | the keys go to the app; read again at the next activation, not kept for 5 minutes | "does not own" | unchanged | unchanged |
+
+Question D34:
+D34 — What the tool does when it could not read an app's menus
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: If reading an app's menus fails halfway, "found no ⌘ + item" is not the same as "there is none". Taking the key on that basis could steal a shortcut the app really has. Stakes if we pick wrong: the tool takes ⌘ + from an app that owns it. Recommendation: A because the safe answer to "I don't know" is to leave the key with the app. Note: options differ in kind, not coverage — no completeness score. Net: a third answer against a stolen shortcut.
+Header: Menu unknown
+Options:
+A) Apply (recommended)
+  ✅ A key is taken only after a complete reading found no item for it.
+  ✅ A failed reading is retried soon instead of being trusted for 5 minutes.
+  ❌ In an app whose menus cannot be read, only ⌃ ⌘ + zooms.
+B) Keep the current value
+  ✅ Two results are simpler to store and to show in the popover.
+  ✅ Menu reads succeeded for every app in today's probe.
+  ❌ One failed read hands the app's own shortcut to the tool.
+C) Investigate first
+  ✅ Failed reads could be counted across more apps first.
+  ✅ The retry rule could be tuned with data.
+  ❌ The safe default is known without any data.
+D) Defer
+  ✅ The policy could ship with two results.
+  ✅ The third could be added if a failure is ever seen.
+  ❌ The first sighting would be a user's lost shortcut.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: a menu reading is "owns the keys", "does not own them" or "unknown"; any failed read, timeout or limit makes it unknown; unknown leaves the keys to the app and is read again at the next activation.
+History: R6's two results become three.
+
+### R34: The engineering tasks live in the repository
+Finding: outside voice 13, Medium, 9/10, Next Steps, Codex
+Plan baseline: Next Steps step 9 names "E1 to E17"; the test plan artifact is outside the repository.
+Runtime evidence: the task list had not been written when the outside voice read the plan.
+Comparison grid:
+
+| Choice | Current | A | B | C | D |
+|---|---|---|---|---|---|
+| Where the tasks and gates are | named, not listed | tasks E1 to E20 in this document; every gate with its command and pass condition in `docs/gates.md` | named, not listed | unchanged | unchanged |
+
+Question D35:
+D35 — Where the build's checklist lives
+Project/branch/task: multi-scale, `feat/per-app-zoom`, engineering review.
+ELI10: A plan that says "do tasks E1 to E17" has to contain them. Stakes if we pick wrong: nobody can check from the repository whether the build is finished. Recommendation: A because the list was due as this review's output anyway. Note: options differ in kind, not coverage — no completeness score. Net: no cost; the list exists.
+Header: Task list
+Options:
+A) Apply (recommended)
+  ✅ The build's completion can be checked from a fresh checkout.
+  ✅ Each task names the finding it comes from and how to verify it.
+  ❌ The design document grows by one more section.
+B) Keep the current value
+  ✅ The document stays shorter.
+  ✅ The tasks would still exist in the agent's state folder.
+  ❌ A reader of the repository cannot see them.
+C) Investigate first
+  ✅ Nothing to investigate; this option is listed for completeness of the menu.
+  ✅ It would cost nothing but time.
+  ❌ It delays a list that is already written.
+D) Defer
+  ✅ The list could move to issues later.
+  ✅ The document would not change now.
+  ❌ Next Steps would keep pointing at nothing.
+
+State: approved
+Actual answer: A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28)
+Accepted scope: tasks E1 to E20 are listed under "Implementation Tasks (eng review)" in this document, and `docs/gates.md` lists every gate with its command and pass condition.
+History: none
+
+### R35, R36, R37: Follow-ups
+
+Finding: Final planning decisions, native review. Each was its own choice between A) file it (the owner's rule replaces `TODOS.md` with the issue tracker), B) skip it, C) build it now in this pull request.
+
+| ID | Follow-up | Why now is not possible | Question | Actual answer | Accepted scope |
+|---|---|---|---|---|---|
+| R35 | **What:** verify recovery for an installed bundle under its own grants (gate G5, `multi-scale restore` from a shell with no permission, the relaunch through Launch Services). **Why:** tonight's gate uses the terminal's grants. **Pros:** closes the last unproven recovery path. **Cons:** needs the owner at the Mac for two permission prompts. **Context:** `docs/gates.md` will hold the open record; start with `make install`, grant both permissions, run `make gates G5_BUNDLE=1`. **Depends on:** the owner. | C is impossible: the agent cannot grant permissions | D36 | A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28) | issue #11 is filed and will be linked from the pull request |
+| R36 | **What:** verify with a second display and with "Displays have separate Spaces" off. **Why:** levels, placement and restore have display-dependent paths that only unit tests cover. **Pros:** removes two "untested" lines from the README. **Cons:** needs hardware and a settings change. **Context:** the display-change tests in the core name the cases. **Depends on:** a second display. | C is impossible: one display is attached | D37 | A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28) | issue #12 is filed and will be linked from the pull request |
+| R37 | **What:** run the keeper as a launch agent registered with `SMAppService`. **Why:** launchd would restart it and it would survive logout edge cases. **Pros:** the standard macOS supervision. **Cons:** launchd can refuse a rebuilt ad-hoc agent, so it needs signed builds. **Context:** search check, recovery row. **Depends on:** issue #1. | C would make the source build fragile | D38 | A, auto-decided from the recommendation (owner's standing instruction, 2026-11-28) | issue #13 is filed, depending on issue #1 |
+
+State: approved, all three.
+
+Approval readiness: PASS. Checked D1 (arrangement) and R1 to R37 (D2 to D38): each accepted remedy cites its own auto-decision, authorized by the owner's standing instruction of 2026-11-28. No regression contract is needed, because no behaviour exists yet. The owner's confirmation is pending for every one of them.
+
+## Implementation Tasks (eng review)
+
+Synthesized from this review's findings. Each task derives from a finding above. Effort ratios assume features at about 30x and tests at about 50x. The gates and their pass conditions are kept in `docs/gates.md`.
+
+- [ ] **E1 (P1, human: ~4h / CC: ~15min)** — package — one pure library, the app, the keeper, the fixture and the gate runner as package targets; no third-party package; macOS 14
+  - Surfaced by: Scope record D1; R13; R14 — the arrangement, the deployment target and the dependency rule
+  - Files: `Package.swift`, `Sources/CPrivateAPI`, `Sources/MultiScaleCore`, `Sources/MultiScaleApp`, `Sources/Keeper`, `Sources/FixtureApp`, `Sources/Gates`
+  - Verify: `swift build` and `swift test`; the test "no Core file imports a system UI framework" passes
+- [ ] **E2 (P1, human: ~1d / CC: ~30min)** — core — `LevelGeometry` and `FitPlanner`: integer sizes, measured factors, fitted levels, per-window frames, growth that keeps the top-left corner
+  - Surfaced by: R10, R30, Code quality 1 — the fit rule and the single mapping
+  - Files: `Sources/MultiScaleCore/Geometry`, `Tests/MultiScaleCoreTests`
+  - Verify: `swift test`; a 732-point minimum on a 1084-point usable height gives 148%
+- [ ] **E3 (P1, human: ~3d / CC: ~1.5h)** — core — `ZoomEngine`: the only owner of zoom state; apply with verified rollback; the journal with real frame, pre-step placement and display-relative frame; one restore path
+  - Surfaced by: R2, R22, R29, Architecture 2 — split ownership and the honest rollback
+  - Files: `Sources/MultiScaleCore/Engine`, `Sources/MultiScaleCore/Recovery`, `Tests/MultiScaleCoreTests`
+  - Verify: `swift test`; two windows where the second refuses; a rollback whose readback fails reports MS5001
+- [ ] **E4 (P1, human: ~1d / CC: ~30min)** — core — reconcile: adopt later windows, the 3-second wait, relaunch records, the size and position rules, native full screen
+  - Surfaced by: R9, R28 — later windows and quitting apps
+  - Files: `Sources/MultiScaleCore/Engine`, `Tests/MultiScaleCoreTests`
+  - Verify: `swift test`; two "Untitled" windows get their size back and keep their places
+- [ ] **E5 (P1, human: ~1d / CC: ~30min)** — runtime — the tap on its own thread, the serial engine queue, a 1-second limit on Accessibility calls, MS2005
+  - Surfaced by: R1 — a slow app must not stall input
+  - Files: `Sources/MultiScaleApp/Runtime`, `Sources/MultiScaleApp/Adapters`
+  - Verify: live, with the fixture stopped by a signal: a zoom of it ends with MS2005 within 2 seconds while the pointer keeps moving
+- [ ] **E6 (P1, human: ~3d / CC: ~1.5h)** — bridge — `BridgeLogic`: content windows, the recipient check, level to level, held buttons, deferred removal, the menu bar strip, the fence, speed compensation
+  - Surfaced by: R3, R24, R27, Performance 1 — the pointer rules
+  - Files: `Sources/MultiScaleCore/Bridge`, `Sources/MultiScaleApp/Adapters`, `Tests/MultiScaleCoreTests`
+  - Verify: `swift test`; gate G3
+- [ ] **E7 (P1, human: ~1d / CC: ~30min)** — capture — the exclude list replaced on the running stream, the crop, a queue of 3 frames, the idle measure; the spike measures crop and filter apart
+  - Surfaced by: R4, R18, task T17 — the capture filter
+  - Files: `Sources/MultiScaleApp/Adapters`, `spikes/g2-capture.m`
+  - Verify: gate G2: no complete frame in 5 seconds for a still window with a full-display overlay present; under 2% of one core
+- [ ] **E8 (P1, human: ~1d / CC: ~30min)** — shortcuts — `ShortcutPolicy`: the reset keys only when they act; menu readings with three results, read in the background
+  - Surfaced by: R5, R6, R33 — Finder's shortcuts and slow menu reads
+  - Files: `Sources/MultiScaleCore/Shortcuts`, `Sources/MultiScaleApp/Adapters`, `Tests/MultiScaleCoreTests`
+  - Verify: `swift test`; live: the fixture's "owns keys" mode keeps ⌘ +
+- [ ] **E9 (P1, human: ~2d / CC: ~1h)** — keeper — `multi-scale-keeper`: holds the displays, chooses the corner, removes a display only when empty, watches the heartbeat, starts restore-only
+  - Surfaced by: R20, R21, R7, R26 — the display-loss probe and the watchdog
+  - Files: `Sources/Keeper`, `Sources/MultiScaleCore/Recovery`, `Tests/MultiScaleCoreTests`
+  - Verify: gate G5 (development build): `kill -9` of the agent, frames back within 2 seconds; a stopped agent is ended after 10 seconds
+- [ ] **E10 (P1, human: ~1d / CC: ~30min)** — control — the lock file, then the socket: same user only, one request per connection, limits, the fallback path
+  - Surfaced by: R19, R25 — the channel and single ownership
+  - Files: `Sources/MultiScaleCore/Control`, `Sources/MultiScaleApp/Runtime`, `Tests/MultiScaleCoreTests`
+  - Verify: `swift test`; live: a second start exits, `multi-scale status --json` parses
+- [ ] **E11 (P1, human: ~3h / CC: ~10min)** — privacy — journal and folder modes, logs without titles or keys, `~` in printed paths, no decoding without Command
+  - Surfaced by: R8 — what the tool may write down
+  - Files: `Sources/MultiScaleCore`, `Sources/MultiScaleApp`, `Tests/MultiScaleCoreTests`
+  - Verify: `swift test`; `multi-scale doctor --json` contains no home folder name
+- [ ] **E12 (P2, human: ~1d / CC: ~30min)** — engine — display changes with a 500 ms settle; restore before sleep, lock, user switch and logout; the fallback place
+  - Surfaced by: R11, R12, R29 — display and session events
+  - Files: `Sources/MultiScaleCore/Engine`, `Sources/MultiScaleApp/Adapters`, `Tests/MultiScaleCoreTests`
+  - Verify: `swift test` with display and session events
+- [ ] **E13 (P1, human: ~2d / CC: ~1h)** — transition — the still as a precondition, swallowed clicks on covered windows, the reveal before the old level goes, merged rapid presses
+  - Surfaced by: R23, design task D1 — the transition's input rule
+  - Files: `Sources/MultiScaleCore/Transition`, `Sources/MultiScaleApp/UI`, `Tests/MultiScaleCoreTests`
+  - Verify: `swift test`; the 120 frames a second recording
+- [ ] **E14 (P2, human: ~3h / CC: ~10min)** — sources of truth — `Strings.swift`; the zoom steps, the error table and the command table each defined once
+  - Surfaced by: R15, Code quality 2 and 4 — the string catalog and the hand-synced lists
+  - Files: `Sources/MultiScaleCore/Strings`, `Sources/MultiScaleCore/Errors`, `Sources/MultiScaleCore/Control`
+  - Verify: `swift test`: every code has a fix line and an anchor in `docs/errors.md`
+- [ ] **E15 (P1, human: ~3d / CC: ~1.5h)** — tests — the 42 unit tests of the coverage map, in Swift Testing, named by behaviour
+  - Surfaced by: R16, Section 3 — every planned path
+  - Files: `Tests/MultiScaleCoreTests`
+  - Verify: `swift test` in CI
+- [ ] **E16 (P1, human: ~3d / CC: ~1.5h)** — gates — the fixture's modes and `multi-scale-gates`: G1, G2, G3 at real-display coordinates with two fixtures, G5 for the development build, the transition and cursor recordings; `docs/gates.md`
+  - Surfaced by: R31, R32, Section 3 — the 17 live checks
+  - Files: `Sources/FixtureApp`, `Sources/Gates`, `Makefile`, `docs/gates.md`
+  - Verify: `make gates` exits 0, and exits non-zero on a missed event
+- [ ] **E17 (P2, human: ~4h / CC: ~15min)** — tooling — `multi-scale gallery <folder>` and `make screenshots`
+  - Surfaced by: R17 — appearance screenshots without touching system settings
+  - Files: `Sources/MultiScaleApp/UI`, `Makefile`, `CONTRIBUTING.md`
+  - Verify: the folder holds every surface in four appearances
+- [ ] **E18 (P1, human: ~2h / CC: ~10min)** — install — `make install` restores outstanding windows through the installed build before replacing it
+  - Surfaced by: R32 — an upgrade after a crash
+  - Files: `Makefile`, `scripts/`
+  - Verify: with an entry in the journal and no agent, `make install` stops with the reason
+- [ ] **E19 (P2, human: ~2h / CC: ~10min)** — errors and documents — MS2005; MS5001's text for stranded windows; the troubleshooting entry "Look on your first desktop"
+  - Surfaced by: R1, R20, Code quality 7 — the missing edge cases
+  - Files: `Sources/MultiScaleCore/Errors`, `docs/errors.md`, `docs/troubleshooting.md`
+  - Verify: `swift test`; the entry is the second item under "If a window goes missing"
+- [ ] **E20 (P2, human: ~2h / CC: ~10min)** — status and doctor — every level with its picture memory, the "tested on macOS 27" line, the tap's state
+  - Surfaced by: R13, R18, R26 — what the tool reports about itself
+  - Files: `Sources/MultiScaleCore/Control`, `Sources/MultiScaleApp/Runtime`
+  - Verify: `multi-scale status --json` lists a level while the fixture is zoomed
+
 ## GSTACK REVIEW REPORT
 
 | Review | Trigger | Why | Runs | Status | Findings |
 |--------|---------|-----|------|--------|----------|
 | CEO Review | `/plan-ceo-review` | Scope & strategy | 0 | not run | none |
-| Outside Review | Codex CLI, plan-review phase, from `/plan-devex-review` | Independent 2nd opinion | 1 | completed, issues found | 9 findings (6 High, 3 Medium), 9 applied to the plan |
-| Eng Review | `/plan-eng-review` | Architecture & tests (required) | 0 | not run | none |
-| Design Review | `/plan-design-review` | UI/UX gaps | 1 | issues open | score: 2/10 → 7/10, 22 decisions |
-| DX Review | `/plan-devex-review` | Developer experience gaps | 1 | issues open | score: 3/10 → 7/10, TTHW: 8-10 min est. → 3-4 min est. |
+| Outside Review | Codex CLI, plan-review phase, from `/plan-devex-review` and from `/plan-eng-review` | Independent 2nd opinion | 2 | completed, issues found | 22 findings (9 in the DX phase, 13 in the engineering phase), all applied to the plan |
+| Eng Review | `/plan-eng-review` | Architecture & tests (required) | 1 | ISSUES OPEN | 86 issues, 0 critical gaps |
+| Design Review | `/plan-design-review` | UI/UX gaps | 1 | ISSUES OPEN | score: 2/10 → 7/10, 22 decisions |
+| DX Review | `/plan-devex-review` | Developer experience gaps | 1 | ISSUES OPEN | score: 3/10 → 7/10, TTHW: 8-10 min est. → 3-4 min est. |
 
-- **OUTSIDE COVERAGE:** Codex (gpt-6.2-astra as reported by the CLI) completed two phases. Plan review: 9 findings, all applied. Design: 8 findings (5 High, 3 Medium) and one hard rejection; 7 applied, and one High, exact stacking and one desktop per window, was deferred to issue #7. A native subagent also reviewed design completeness (15 findings); a native review does not count as outside coverage.
-- **CROSS-MODEL:** The native design review, the native subagent and Codex agreed on the largest gaps: the undesigned transition, the overloaded HUD, and the mockup's wrong target and shortcuts. They differ on one point: Codex wants exact stacking and desktops in the first version, and the native review deferred it.
-- **NOTE:** Every decision in these reviews was taken by the agent from the recommended option while the owner was asleep. The owner has not confirmed them.
-- **VERDICT:** DX and design reviews done with open items. Eng review required.
+- **OUTSIDE COVERAGE:** Codex (gpt-6.2-astra as reported by the CLI) completed three phases. Plan review from the DX review: 9 findings, all applied. Design: 8 findings and one hard rejection; 7 applied, and one High, exact stacking and one desktop per window, was deferred to issue #7. Plan review from the engineering review: 13 findings (4 Critical, 8 High, 1 Medium), all applied as decisions R22 to R34. A native subagent also reviewed design completeness; a native review does not count as outside coverage.
+- **CROSS-MODEL:** In the engineering phase the native review and Codex do not disagree. Codex's findings on rollback, single ownership and the heartbeat, and the native probe of a vanishing display, all say the same thing: recovery had been specified only for the tidy kind of failure. In the design phase they differ on one point: Codex wants exact stacking and desktops in the first version, and the native review deferred it.
+- **NOTE:** Every decision in these reviews was taken by the agent from the recommended option while the owner was asleep. The owner has not confirmed them. In the engineering review, "issues open" means mapped work: all 86 findings (16 architecture, 8 code quality, 3 performance, 59 test gaps) are accepted and carried by tasks E1 to E20.
+- **VERDICT:** No review is CLEAR. ENG, DESIGN and DX each ran with issues open, and the engineering review's findings are all accepted and mapped to tasks. Eng review required.
 
 **UNRESOLVED DECISIONS:**
-- One overlay per window, for exact stacking and one desktop per window, deferred against the outside voice (issue #7).
-- Assistive visuals inside zoomed windows are not verified (issue #8).
-- Japanese localization is deferred (issue #9).
-- The drawn cursor is not verified against the system pointer size and colour (issue #10).
-- + 1 unresolved from prior reviews
+- + 5 unresolved from prior reviews (the license, issue #6; and issues #7 to #10)
