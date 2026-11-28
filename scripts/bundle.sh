@@ -44,8 +44,13 @@ fi
 
 # The bundle's version must be the version the tool reports, or `--version`
 # and Finder's Get Info would disagree.
-plist_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist_source")"
-tool_version="$("$release_dir/multi-scale" --version | awk '{print $2}')"
+# Each lookup says so when it fails: under `set -e` a failed command
+# substitution would otherwise end the script without a word.
+plist_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist_source" 2>/dev/null)" ||
+  fail "Resources/Info.plist has no CFBundleShortVersionString that can be read" "restore it with \`git checkout -- Resources/Info.plist\`"
+tool_output="$("$release_dir/multi-scale" --version 2>/dev/null)" ||
+  fail ".build/release/multi-scale --version did not run" "run \`make build\` and look at its output, then \`make bundle\`"
+tool_version="$(printf '%s\n' "$tool_output" | awk '{print $2}')"
 if [[ "$plist_version" != "$tool_version" ]]; then
   fail "Resources/Info.plist says version $plist_version, the tool says $tool_version" \
     "set CFBundleShortVersionString in Resources/Info.plist to $tool_version"

@@ -103,6 +103,11 @@ final class AgentRuntime {
       if let failure = engine.startupFailure {
         Log.error(failure.what)
         report([.failure(failure)])
+        // The record could not be read, so nobody knows which windows are
+        // away. Those on the tool's displays come back onto the screen now,
+        // before the displays are let go further down.
+        let moved = DisplayAdapter.evacuateAllVirtualDisplays()
+        Log.info("brought \(moved) windows back from the tool's displays, without their record")
       }
       let leftovers = engine.currentJournal.outstanding.count
       let keeperRunning = KeeperClient.isRunning(layout: layout)

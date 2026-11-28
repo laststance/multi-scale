@@ -8,6 +8,12 @@ import MultiScaleCore
 /// needs Accessibility only. It uses the same engine and the same restore
 /// path as an ordinary reset; it just has no picture and no event tap.
 enum RestoreOnly {
+  /// The exit code when another process owns the journal and this run did
+  /// nothing. Not 0: the keeper reads 0 as "every window is back" and lets
+  /// its displays go, and the other process may be an agent whose windows
+  /// are on them.
+  static let lockBusyExitCode: Int32 = 75
+
   /// Runs the restore and ends the process.
   ///
   /// - Parameter afterCrash: Whether the agent ended unexpectedly, which
@@ -16,7 +22,7 @@ enum RestoreOnly {
     let layout = PathLayout.current
     // The same lock as the agent's: a running agent owns the journal and
     // restores at its own start, so this process has nothing to do.
-    guard let lock = FileLock(url: layout.agentLockURL) else { exit(0) }
+    guard let lock = FileLock(url: layout.agentLockURL) else { exit(lockBusyExitCode) }
 
     let application = NSApplication.shared
     application.setActivationPolicy(.accessory)
@@ -50,7 +56,17 @@ enum RestoreOnly {
         apps: WorkspaceApps(), windows: AccessibilityWindows(), displays: DisplayAdapter(keeper: keeper),
         presentation: NullPresentation(), pointer: pointer, permissions: SystemPermissions(), journal: journal,
         settings: FileSettingsStore(url: layout.settingsURL)))
-    if let failure = engine.startupFailure { return .failure(failure) }
+    if let failure = engine.startupFailure {
+      // The record could not be read, so nobody knows which windows are
+      // away. Those on the tool's displays come back onto the screen, and
+      // only then do the displays go: a display that goes with a window on
+      // it sends that window to the first desktop.
+      let moved = DisplayAdapter.evacuateAllVirtualDisplays()
+      Log.info("restore-only: brought \(moved) windows back from the tool's displays, without their record")
+      _ = try? keeper.request(.removeAllDisplays)
+      keeper.disconnect()
+      return .failure(failure)
+    }
     let outcome = engine.restoreAll(reason: afterCrash ? .afterCrash : .userRequest)
     // With every window back, displays that are still held are of no use.
     if engine.currentJournal.outstanding.isEmpty { _ = try? keeper.request(.removeAllDisplays) }
@@ -68,10 +84,18 @@ enum RestoreOnly {
   private static func finish(_ outcome: Result<RestoreReport, MSFailure>, afterCrash: Bool) {
     switch outcome {
     case .failure(let failure):
+      leaveResult(.failed(failure))
       FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
+      Log.error("restore-only: \(failure.code.rawValue): \(failure.what)")
       Log.flush()
-      exit(failure.exitCode)
+      // Started by the keeper after a crash, nobody reads this process's
+      // output: the user is told on screen, and the process ends with the notice.
+      guard afterCrash else { exit(failure.exitCode) }
+      let content = NoticeContent(
+        text: Strings.Notices.restoreFailed, detail: Strings.Notices.restoreFailedDetail(failure.code), action: nil, isSticky: true)
+      NoticePresenter.shared.show(content) { _ in exit(failure.exitCode) }
     case .success(let report):
+      leaveResult(reply(for: report))
       print(CLIRenderer.text(ControlReply(restore: report)).out.joined(separator: "\n"))
       // A complete restore that the user asked for needs no notice: the terminal said it.
       guard afterCrash || !report.isComplete else {
@@ -107,7 +131,26 @@ enum RestoreOnly {
         presentation: NullPresentation(), pointer: RestoringPointer(levels: []), permissions: SystemPermissions(),
         journal: FileJournalStore(url: layout.journalURL), settings: FileSettingsStore(url: layout.settingsURL)))
     let outcome = engine.retryUnresolved()
+    // With every window back, displays that are still held are of no use.
+    if engine.currentJournal.outstanding.isEmpty { _ = try? keeper.request(.removeAllDisplays) }
     keeper.disconnect()
     return outcome
+  }
+
+  /// A restore's report as the reply the command line prints: a failure with
+  /// MS5001 when a window is still away.
+  private static func reply(for report: RestoreReport) -> ControlReply {
+    guard !report.isComplete else { return ControlReply(restore: report) }
+    var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(report)))
+    reply.restore = report
+    return reply
+  }
+
+  /// Leaves this run's result where `multi-scale restore` reads it.
+  ///
+  /// That command starts this run through Launch Services, where it sees
+  /// neither the exit code nor the output. The file holds no window title.
+  private static func leaveResult(_ reply: ControlReply) {
+    try? AtomicFile.write(Data(CLIRenderer.json(reply).utf8), to: PathLayout.current.restoreResultURL)
   }
 }

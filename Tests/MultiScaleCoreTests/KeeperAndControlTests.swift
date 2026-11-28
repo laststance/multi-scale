@@ -536,6 +536,29 @@ struct FilesAndSocketsTests {
     #expect(mode == 0o600)
   }
 
+  @Test("Reading a journal that cannot be read changes nothing, so the second reader sees the damage too")
+  func readingADamagedJournalHasNoSideEffect() throws {
+    // Arrange
+    let folder = temporaryFolder()
+    let url = folder.appendingPathComponent("journal.json")
+    try Data("{ this is not a journal".utf8).write(to: url)
+    let store = FileJournalStore(url: url)
+
+    // Act
+    var failures: [JournalError] = []
+    for _ in 1...2 {
+      do {
+        _ = try store.load()
+      } catch let error as JournalError {
+        failures.append(error)
+      }
+    }
+
+    // Assert
+    #expect(failures == [.unreadable(path: url.path), .unreadable(path: url.path)])
+    #expect(try String(contentsOf: url, encoding: .utf8) == "{ this is not a journal")
+  }
+
   @Test("A journal that cannot be read is kept aside for a person to look at, not deleted")
   func anUnreadableJournalIsKept() throws {
     // Arrange
@@ -545,24 +568,21 @@ struct FilesAndSocketsTests {
     let store = FileJournalStore(url: url)
 
     // Act
-    var keptAt: String?
-    do {
-      _ = try store.load()
-    } catch JournalError.unreadable(let path) {
-      keptAt = path
-    }
+    let keptAt = store.quarantine()
 
     // Assert
     let kept = try #require(keptAt)
     #expect(try String(contentsOfFile: kept, encoding: .utf8) == "{ this is not a journal")
     #expect(FileManager.default.fileExists(atPath: url.path) == false)
+    #expect(try store.load() == Journal())
   }
 
-  @Test("An engine that finds an unreadable journal says where it kept it")
+  @Test("An engine that finds an unreadable journal moves it aside once and says where it kept it")
   func theEngineReportsAnUnreadableJournal() {
     // Arrange
     let world = World()
-    world.journal.loadError = JournalError.unreadable(keptAt: "/tmp/journal.unreadable-1.json")
+    world.journal.loadError = JournalError.unreadable(path: "/tmp/journal.json")
+    world.journal.quarantinedTo = "/tmp/journal.unreadable-1.json"
 
     // Act
     let engine = world.makeEngine()
@@ -570,6 +590,26 @@ struct FilesAndSocketsTests {
     // Assert
     #expect(engine.startupFailure?.code == .partialRestore)
     #expect(engine.startupFailure?.what == "the record of moved windows could not be read; it was kept at /tmp/journal.unreadable-1.json")
+    #expect(
+      engine.startupFailure?.leftChanged
+        == "windows that were zoomed are brought back onto the screen at their zoomed size; their real sizes were in the record")
+    #expect(world.journal.quarantines == 1)
+  }
+
+  @Test("A restore report that travels to the command line carries no window title")
+  func anEncodedRestoreReportCarriesNoWindowTitle() throws {
+    // Arrange
+    let report = RestoreReport(
+      restored: 2, missing: [RestoreReport.Missing(appName: "Numbers", bundleID: "com.apple.iWork.Numbers", title: "Salary 2026.numbers")])
+    let reply = ControlReply(exitCode: 1, restore: report)
+
+    // Act
+    let encoded = CLIRenderer.json(reply)
+    let decoded = try JSONDecoder().decode(ControlReply.self, from: Data(encoded.utf8))
+
+    // Assert
+    #expect(encoded.contains("Salary") == false)
+    #expect(decoded.restore == RestoreReport(restored: 2, missing: [RestoreReport.Missing(appName: "Numbers", bundleID: "com.apple.iWork.Numbers", title: "")]))
   }
 
   @Test("Only one process can hold the lock; it is free again when the holder lets go")

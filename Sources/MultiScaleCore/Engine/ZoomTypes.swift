@@ -205,6 +205,26 @@ public struct RestoreReport: Equatable, Codable, Sendable {
       self.bundleID = bundleID
       self.title = title
     }
+
+    // The title is left out of every encoded form: a report travels over the
+    // control socket and is printed by `restore --json`, and a window title
+    // must never get that far. The on-screen notice reads the value in memory.
+    private enum CodingKeys: String, CodingKey {
+      case appName, bundleID
+    }
+
+    public init(from decoder: Decoder) throws {
+      let values = try decoder.container(keyedBy: CodingKeys.self)
+      appName = try values.decode(String.self, forKey: .appName)
+      bundleID = try values.decode(String.self, forKey: .bundleID)
+      title = ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var values = encoder.container(keyedBy: CodingKeys.self)
+      try values.encode(appName, forKey: .appName)
+      try values.encode(bundleID, forKey: .bundleID)
+    }
   }
 
   public var restored: Int

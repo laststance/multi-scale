@@ -89,9 +89,14 @@ public final class ZoomEngine {
     self.ports = ports
     do {
       journal = try ports.journal.load()
-    } catch JournalError.unreadable(let keptAt) {
+    } catch JournalError.unreadable(let path) {
       journal = Journal()
-      startupFailure = MSFailure(.partialRestore, what: Strings.Failures.journalUnreadable(keptAt))
+      // This engine owns the journal: it moves the damaged file aside, so
+      // that the next record can be written, and says where it is.
+      let kept = ports.journal.quarantine() ?? path
+      startupFailure = MSFailure(
+        .partialRestore, what: Strings.Failures.journalUnreadable(kept), leftChanged: Strings.Failures.journalUnreadableLeft,
+        fix: Strings.Failures.journalUnreadableFix)
     } catch {
       journal = Journal()
       startupFailure = MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)"))

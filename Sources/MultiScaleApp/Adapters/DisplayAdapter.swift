@@ -476,34 +476,64 @@ final class DisplayAdapter: DisplayPort {
   /// just restored is already on the real display and must not be touched.
   private static func moveBack(window: CGWindowID, pid: pid_t, level: LevelRecord) {
     // A window of the tool's own is moved on the main thread.
-    try? AccessibilityWindows.ownWindows(pid) { moveBackNow(window: window, pid: pid, level: level) }
+    _ = try? AccessibilityWindows.ownWindows(pid) {
+      move(window: window, pid: pid) { frame in
+        // Already off this display: nothing to do.
+        level.geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) ? level.geometry.toReal(frame).origin : nil
+      }
+    }
   }
 
-  private static func moveBackNow(window: CGWindowID, pid: pid_t, level: LevelRecord) {
+  /// Moves one window to the origin `target` gives for its frame, as its app
+  /// reports that frame right now. `target` answers `nil` for a window that
+  /// is to stay where it is.
+  ///
+  /// - Returns: Whether the app accepted the move.
+  private static func move(window: CGWindowID, pid: pid_t, to target: (CGRect) -> CGPoint?) -> Bool {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
     var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return }
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return false }
     for element in (value as? [AXUIElement]) ?? [] {
       var number: CGWindowID = 0
       guard _AXUIElementGetWindow(element, &number) == .success, number == window else { continue }
-      var positionValue: CFTypeRef?
-      var sizeValue: CFTypeRef?
-      guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue) == .success,
-        AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success,
-        let positionValue, let sizeValue
-      else { return }
-      var origin = CGPoint.zero
-      var size = CGSize.zero
-      AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin)
-      AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-      let frame = CGRect(origin: origin, size: size)
-      // Already off this display: nothing to do.
-      guard level.geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return }
-      var target = level.geometry.toReal(frame).origin
-      if let position = AXValueCreate(.cgPoint, &target) {
-        AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position)
-      }
+      guard let frame = AccessibilityWindows.frame(of: element), var origin = target(frame), let position = AXValueCreate(.cgPoint, &origin)
+      else { return false }
+      return AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position) == .success
     }
+    return false
+  }
+
+  /// Brings every window that sits on one of the tool's displays onto the
+  /// main real display, at the same place relative to its display's corner.
+  ///
+  /// The last resort when the record of moved windows cannot be read. Nobody
+  /// knows any more which window belongs where, but a window on a display
+  /// nobody can see helps nobody, and removing that display would send the
+  /// window to the first desktop. Sizes stay as they are: the real sizes were
+  /// in the record. Called by the agent at its start and by restore-only
+  /// mode, both before they let the displays go.
+  ///
+  /// - Returns: How many windows were moved.
+  @discardableResult
+  static func evacuateAllVirtualDisplays() -> Int {
+    let homes = onlineDisplayIDs().filter(isVirtual).map { CGDisplayBounds($0) }
+    guard !homes.isEmpty else { return 0 }
+    // The display with the menu bar at the origin: never one of the tool's own.
+    let real = CGDisplayBounds(CGMainDisplayID())
+    var moved = 0
+    for window in WindowServer.onScreenWindows() where window.layer == 0 {
+      guard let home = homes.first(where: { $0.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) }) else { continue }
+      let done = try? AccessibilityWindows.ownWindows(window.owner) {
+        move(window: window.id, pid: window.owner) { frame in
+          // Below the menu bar, and with enough of the title bar on the screen to take hold of.
+          let x = min(max(real.minX, real.minX + frame.minX - home.minX), real.maxX - 80)
+          let y = min(max(real.minY + 40, real.minY + frame.minY - home.minY), real.maxY - 80)
+          return CGPoint(x: x, y: y)
+        }
+      }
+      if done == true { moved += 1 }
+    }
+    return moved
   }
 }

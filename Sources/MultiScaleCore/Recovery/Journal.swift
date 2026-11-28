@@ -182,8 +182,9 @@ public struct Journal: Equatable, Codable, Sendable {
 
 /// Failures of the journal file.
 public enum JournalError: Error, Equatable {
-  /// The file exists but cannot be decoded. It was moved aside, not deleted.
-  case unreadable(keptAt: String)
+  /// The file exists but cannot be decoded. It is still where it was:
+  /// reading never changes anything on disk.
+  case unreadable(path: String)
 }
 
 /// Where the journal is kept. The engine talks to this protocol so that unit
@@ -191,8 +192,20 @@ public enum JournalError: Error, Equatable {
 public protocol JournalStore: AnyObject {
   /// Reads the journal. A missing file is an empty journal.
   ///
-  /// - Throws: ``JournalError/unreadable(keptAt:)`` when the file is damaged.
+  /// Reading has no side effect, so every caller that finds the journal
+  /// damaged gets the same error, however many have looked before.
+  ///
+  /// - Throws: ``JournalError/unreadable(path:)`` when the file is damaged.
   func load() throws -> Journal
+
+  /// Moves a damaged journal aside, so that a new one can be written, and
+  /// keeps it for a person to look at.
+  ///
+  /// Only the owner of the journal calls it, once: the engine at its start,
+  /// which holds the agent's lock.
+  ///
+  /// - Returns: Where the file is now, or `nil` when it could not be moved.
+  func quarantine() -> String?
 
   /// Replaces the journal on disk and flushes it.
   func save(_ journal: Journal) throws
@@ -217,11 +230,22 @@ public final class FileJournalStore: JournalStore {
       decoder.dateDecodingStrategy = .iso8601
       return try decoder.decode(Journal.self, from: data)
     } catch {
-      // Keep the damaged file for a person to look at; never delete evidence.
-      let stamp = Int(Date().timeIntervalSince1970)
-      let kept = url.deletingLastPathComponent().appendingPathComponent("journal.unreadable-\(stamp).json")
-      try? FileManager.default.moveItem(at: url, to: kept)
-      throw JournalError.unreadable(keptAt: kept.path)
+      throw JournalError.unreadable(path: url.path)
+    }
+  }
+
+  public func quarantine() -> String? {
+    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    // Never delete evidence. The name is unique, so two damaged journals in
+    // the same second do not take each other's place.
+    let stamp = Int(Date().timeIntervalSince1970)
+    let name = "journal.unreadable-\(stamp)-\(UUID().uuidString.prefix(8)).json"
+    let kept = url.deletingLastPathComponent().appendingPathComponent(name)
+    do {
+      try FileManager.default.moveItem(at: url, to: kept)
+      return kept.path
+    } catch {
+      return nil
     }
   }
 

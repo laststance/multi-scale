@@ -56,8 +56,14 @@ set -e
 if ((build_code != 0)); then
   echo "failed"
   tail -n 20 "$log" >&2
+  # Step 2 has asked a running installed build to stop. It is still installed.
+  if [[ -d "$target" ]]; then
+    left="the installed app was not replaced, but it was asked to quit; open it again with \`open ~/Applications/multi-scale.app\`"
+  else
+    left="nothing"
+  fi
   fail "\`swift build -c release\` exited $build_code; the last lines are above, the whole output is in build/install-build.log" \
-    "nothing; the installed app was not replaced" \
+    "$left" \
     "fix the first error in the log, or run \`make build\` to see the whole output, then rerun \`make install\`"
 fi
 echo "done in $((SECONDS - started))s"
@@ -80,6 +86,13 @@ if [[ -e "$link" && ! -L "$link" ]]; then
   fail "~/.local/bin/multi-scale exists and is not a link made by \`make install\`" \
     "the app is installed; the command-line link was not made" \
     "move ~/.local/bin/multi-scale away, then rerun \`make install\`"
+fi
+# A link is ours only when it points into this app. Another tool's link, or a
+# link to another install, is left alone.
+if [[ -L "$link" && "$(readlink "$link")" != "$target/"* ]]; then
+  fail "~/.local/bin/multi-scale is a link to $(readlink "$link"), which \`make install\` did not make" \
+    "the app is installed; the command-line link was not changed" \
+    "remove ~/.local/bin/multi-scale if you no longer need it, then rerun \`make install\`"
 fi
 ln -sfn "$target/Contents/MacOS/multi-scale" "$link"
 echo "==> Command-line tool: ~/.local/bin/multi-scale"

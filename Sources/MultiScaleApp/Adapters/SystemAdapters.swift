@@ -185,17 +185,24 @@ final class AccessibilityWindows: WindowPort {
     }
   }
 
-  private static func frame(of element: AXUIElement) -> CGRect? {
+  /// A window's frame as its app reports it, or `nil` when the app does not
+  /// answer or answers with something that is not a point and a size.
+  ///
+  /// The values come from the other app's own Accessibility code, so their
+  /// type is checked before it is relied on: an app built with another
+  /// toolkit can hand over a number or a string. Also used by the display
+  /// adapter when it moves a stray window.
+  static func frame(of element: AXUIElement) -> CGRect? {
     var position: CFTypeRef?
     var size: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,
       AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success,
-      let position, let size
+      let position, let size, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
     else { return nil }
     var point = CGPoint.zero
     var extent = CGSize.zero
-    AXValueGetValue(position as! AXValue, .cgPoint, &point)
-    AXValueGetValue(size as! AXValue, .cgSize, &extent)
+    // The casts cannot fail any more: both values are AXValue.
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
     return CGRect(origin: point, size: extent)
   }
 

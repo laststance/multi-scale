@@ -34,6 +34,13 @@ public struct PathLayout: Equatable, Sendable {
   /// The lock that makes one process the owner of the journal and the socket.
   public var agentLockURL: URL { stateDirectory.appendingPathComponent("agent.lock") }
 
+  /// What the last restore-only run did, as an encoded ``ControlReply``.
+  ///
+  /// `multi-scale restore` starts that run through Launch Services, where it
+  /// cannot read the run's exit code or its output, so the run leaves its
+  /// result here and the command line reads it. It holds no window title.
+  public var restoreResultURL: URL { stateDirectory.appendingPathComponent("restore-result.json") }
+
   /// The lock that keeps a single keeper.
   public var keeperLockURL: URL { stateDirectory.appendingPathComponent("keeper.lock") }
 

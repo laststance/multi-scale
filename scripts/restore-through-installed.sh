@@ -14,12 +14,17 @@
 #   installed at ~/Applications/multi-scale.app.
 #
 # Exit codes: 0 every window is home (or nothing is installed), 1 windows are
-# still away or the state could not be read; the message says what and how to
-# fix it, with the fix on the last line.
+# still away, the restore itself failed, or the state could not be read; the
+# message says what and how to fix it, with the fix on the last line.
+#
+# MULTI_SCALE_HOME is taken out of the environment: the installed app was
+# opened through Launch Services and uses the default state folder, whatever
+# folder a developer's shell points `make run` at.
 #
 # MULTI_SCALE_INSTALL_FORCE=1 turns the stop into a warning. Use it only when
 # the installed build cannot run at all.
 set -euo pipefail
+unset MULTI_SCALE_HOME
 
 readonly caller="${1:-make install}"
 readonly app="$HOME/Applications/multi-scale.app"
@@ -60,9 +65,20 @@ set -e
 # 2. Restore from the journal. Without an agent this starts the installed app
 #    in restore-only mode through Launch Services, under its own grant.
 set +e
-"$exe" restore >/dev/null 2>&1
+restore_output="$("$exe" restore 2>&1)"
 restore_code=$?
 set -e
+# The first line of what restore said, for the message when it failed.
+restore_said="$(printf '%s\n' "$restore_output" | head -n 1)"
+
+# A restore that failed is a stop of its own, before anything is counted: a
+# record that could not be read would count as "0 windows away".
+if ((restore_code != 0)); then
+  echo "failed"
+  stop "the installed build's restore failed with exit code $restore_code: ${restore_said:-no message}" \
+    "windows may still be zoomed or on an invisible display; the installed app was not $verb" \
+    "run \`$shown_exe restore\` and follow its fix line, then rerun \`$caller\`"
+fi
 
 # 3. Read what is left. The agent can take a moment to exit after `quit`, so
 #    wait up to 5 seconds for status to report it stopped.

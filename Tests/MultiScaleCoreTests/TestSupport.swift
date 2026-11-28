@@ -166,10 +166,17 @@ final class MemoryJournal: JournalStore {
   var saves = 0
   var failSaves = false
   var loadError: Error?
+  /// Where a damaged journal was moved to, and how often that was asked for.
+  var quarantinedTo: String?
+  var quarantines = 0
 
   func load() throws -> Journal {
     if let loadError { throw loadError }
     return journal
+  }
+  func quarantine() -> String? {
+    quarantines += 1
+    return quarantinedTo
   }
   func save(_ journal: Journal) throws {
     if failSaves { throw CocoaError(.fileWriteNoPermission) }

@@ -223,6 +223,10 @@ public enum Strings {
       let named = title.isEmpty ? "a window" : "'\(title)'"
       return "\(restored) of \(total) windows restored. \(app): \(named) was not found."
     }
+    public static let restoreFailed = "multi-scale ended unexpectedly and could not put your windows back."
+    public static func restoreFailedDetail(_ code: MSCode) -> String {
+      "\(code.title) (\(code.rawValue)). Run `multi-scale restore` in a terminal to see the fix."
+    }
     public static let tryAgain = "Try again"
     public static let lookOnFirstDesktop = "A window that is still missing may be on your first desktop."
     public static let dismiss = "Dismiss"
@@ -298,5 +302,17 @@ public enum Strings {
     public static func journalUnreadable(_ path: String) -> String {
       "the record of moved windows could not be read; it was kept at \(path)"
     }
+    /// What an unreadable record leaves: nobody knows the windows' real sizes.
+    public static let journalUnreadableLeft =
+      "windows that were zoomed are brought back onto the screen at their zoomed size; their real sizes were in the record"
+    public static let journalUnreadableFix =
+      "resize those windows by hand; if one is missing, look on your first desktop, and attach the kept file to an issue"
+    /// The client could not read the record, and it is not the one to move it.
+    public static func journalUnreadableInPlace(_ path: String) -> String {
+      "the record of moved windows at \(path) could not be read"
+    }
+    public static let agentDidNotAnswer = "the multi-scale agent took the request and did not answer within 60 seconds"
+    public static let agentDidNotAnswerFix =
+      "run `multi-scale status` in a moment; if the agent stays silent, quit it from its menu bar item and run `multi-scale restore`"
   }
 }

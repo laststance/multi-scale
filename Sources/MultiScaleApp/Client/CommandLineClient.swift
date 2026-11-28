@@ -18,19 +18,19 @@ enum CommandLineClient {
     case .help(let topic):
       return help(topic)
     case .status(let json):
-      return finish(ask(ControlRequest(command: .status)) ?? offlineStatus(), json: json)
+      return finish(ask(ControlRequest(command: .status), offline: offlineStatus), json: json)
     case .zoom(let app, let action, let json):
       // A wrong action is a mistake of this command line. It is said at
       // once, also when no agent runs: "start the agent" would only lead to
       // the same mistake one step later.
       if case .failure(let failure) = ControlParsing.action(action) { return finish(.failed(failure), json: json) }
-      return finish(ask(ControlRequest(command: .zoom, app: app, action: action)) ?? notRunning(), json: json)
+      return finish(ask(ControlRequest(command: .zoom, app: app, action: action), offline: notRunning), json: json)
     case .doctor(let json):
-      return finish(ask(ControlRequest(command: .doctor)) ?? offlineDoctor(), json: json)
+      return finish(ask(ControlRequest(command: .doctor), offline: offlineDoctor), json: json)
     case .quit(let json):
-      return finish(ask(ControlRequest(command: .quit)) ?? notRunning(), json: json)
+      return finish(ask(ControlRequest(command: .quit), offline: notRunning), json: json)
     case .restore(let json):
-      return finish(ask(ControlRequest(command: .restore)) ?? offlineRestore(), json: json)
+      return finish(ask(ControlRequest(command: .restore), offline: offlineRestore), json: json)
     case .agent, .restoreOnly, .gallery:
       // Handled by main before the client is reached.
       return 1
@@ -39,14 +39,27 @@ enum CommandLineClient {
 
   /// Sends one request to the agent.
   ///
-  /// - Returns: The reply, or `nil` when no agent listens.
-  private static func ask(_ request: ControlRequest) -> ControlReply? {
-    guard let connection = try? UnixSocket.connect(to: PathLayout.current.agentSocketPath, timeout: 5) else { return nil }
+  /// "Nobody listens" and "an agent took the request and did not answer" are
+  /// two things. Only the first may fall back to what can be done without an
+  /// agent: the second means that an agent is at work, with the journal in
+  /// its hands, and a second process must not start on the same windows.
+  ///
+  /// - Parameters:
+  ///   - request: What to ask.
+  ///   - offline: What to answer when no agent listens.
+  /// - Returns: The agent's reply, the offline answer, or MS9001 when an
+  ///   agent took the request and no reply could be read.
+  private static func ask(_ request: ControlRequest, offline: () -> ControlReply) -> ControlReply {
+    guard let connection = try? UnixSocket.connect(to: PathLayout.current.agentSocketPath, timeout: 5) else { return offline() }
     defer { close(connection) }
-    guard (try? UnixSocket.send(request, on: connection)) != nil else { return nil }
+    guard (try? UnixSocket.send(request, on: connection)) != nil else { return offline() }
     // A zoom or a restore can take longer than the connect limit.
     UnixSocket.setTimeout(60, on: connection)
-    return try? UnixSocket.receive(ControlReply.self, from: connection)
+    if let reply = try? UnixSocket.receive(ControlReply.self, from: connection) { return reply }
+    return .failed(
+      MSFailure(
+        .unexpected, what: Strings.Failures.agentDidNotAnswer, leftChanged: "unknown; the agent may still be at work",
+        fix: Strings.Failures.agentDidNotAnswerFix))
   }
 
   /// Prints a reply as text or JSON and returns its exit code.
@@ -95,7 +108,19 @@ enum CommandLineClient {
 
   /// What can be said about the tool's state while no agent runs.
   private static func offlineStatus() -> ControlReply {
-    let journal = (try? FileJournalStore(url: PathLayout.current.journalURL).load()) ?? Journal()
+    let journal: Journal
+    do {
+      journal = try FileJournalStore(url: PathLayout.current.journalURL).load()
+    } catch JournalError.unreadable(let path) {
+      // "0 windows away" would be a guess. This command only reads, so the
+      // file stays where it is for `multi-scale restore`.
+      return .failed(
+        MSFailure(
+          .partialRestore, what: Strings.Failures.journalUnreadableInPlace(path), leftChanged: "unknown; the record cannot be read",
+          fix: "run `multi-scale restore`, which brings back every window it finds on the tool's displays"))
+    } catch {
+      return .failed(MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)")))
+    }
     let status = StatusReport(
       agentRunning: false, windowsAwayFromHome: journal.outstanding.count,
       windowsWaitingForRestore: journal.entries.filter { $0.state == .unresolved }.count)
@@ -110,17 +135,23 @@ enum CommandLineClient {
   /// Restores without an agent: starts the app in restore-only mode and
   /// reads the journal afterwards to say what happened.
   private static func offlineRestore() -> ControlReply {
-    let store = FileJournalStore(url: PathLayout.current.journalURL)
-    let before: Journal
+    let layout = PathLayout.current
+    let store = FileJournalStore(url: layout.journalURL)
+    var before = Journal()
+    var unreadable = false
     do {
       before = try store.load()
-    } catch JournalError.unreadable(let keptAt) {
-      return .failed(MSFailure(.partialRestore, what: Strings.Failures.journalUnreadable(keptAt)))
+    } catch JournalError.unreadable {
+      // Restore-only owns the journal: it moves the file aside and brings
+      // back what it finds on the tool's displays. It still has to run.
+      unreadable = true
     } catch {
       return .failed(MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)")))
     }
-    guard !before.outstanding.isEmpty else { return ControlReply(restore: RestoreReport()) }
+    guard unreadable || !before.outstanding.isEmpty else { return ControlReply(restore: RestoreReport()) }
 
+    // The run leaves its result in a file; an older one must not be read for it.
+    try? FileManager.default.removeItem(at: layout.restoreResultURL)
     let process = Process()
     if let bundlePath = AppLocation.bundlePath {
       // Through Launch Services, so that the app's own grant applies, also
@@ -140,9 +171,15 @@ enum CommandLineClient {
       return .failed(MSFailure(.unexpected, what: Strings.Failures.unexpected("restore-only could not be started: \(error.localizedDescription)")))
     }
 
+    // What the run itself said: the real failure and its fix, for example
+    // Accessibility that is not granted to the app.
+    if let data = try? Data(contentsOf: layout.restoreResultURL), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) {
+      return reply
+    }
+    // It left no result (it found the lock taken, or it was stopped): the journal says what is left.
     let after = (try? store.load()) ?? Journal()
     let missing = after.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") }
-    let report = RestoreReport(restored: before.outstanding.count - missing.count, missing: missing)
+    let report = RestoreReport(restored: max(0, before.outstanding.count - missing.count), missing: missing)
     if report.isComplete { return ControlReply(restore: report) }
     var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(report)))
     reply.restore = report
