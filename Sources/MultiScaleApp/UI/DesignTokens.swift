@@ -64,6 +64,8 @@ enum Tokens {
     static let popoverWidth: CGFloat = 320
     static let setupWindow = CGSize(width: 520, height: 340)
     static let stepDot: CGFloat = 6
+    /// How much larger the current step dot is drawn: 8 points instead of 6.
+    static let stepDotCurrentScale: CGFloat = 4.0 / 3.0
     static let hudIcon: CGFloat = 32
     static let stepperHeight: CGFloat = 28
     /// The width of the stepper's minus and plus segments.

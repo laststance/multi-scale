@@ -226,6 +226,7 @@ enum GalleryShots {
       ("fitted-maximum", 148, .fittedMaximum, brew),
       ("takeover", 125, .takeover, brew),
       ("at-largest", 148, .line(Strings.HUD.atLargest(brew)), brew),
+      ("window-too-large", 100, .line(Strings.HUD.windowTooLarge(brew)), brew),
       ("at-largest-step", 175, .line(Strings.HUD.atLargestStep(brew)), brew),
       ("full-screen", nil, .line(Strings.HUD.fullScreen(brew)), brew),
       ("full-screen-turned-off", nil, .line(Strings.HUD.fullScreenTurnedOff(brew)), brew),

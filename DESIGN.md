@@ -57,6 +57,7 @@ Fixed sizes in points (`Tokens.Size`):
 | `popoverWidth` | 320 | The menu bar popover |
 | `setupWindow` | 520 × 340 | The setup window, not resizable |
 | `stepDot` | 6 | Each of the HUD's five step dots |
+| `stepDotCurrentScale` | 4/3 | The current step dot is drawn at 8 points: size as well as colour, for the Graphite accent |
 | `hudIcon` | 32 | The app icon in the HUD |
 | `stepperHeight` | 28 | The three-segment stepper |
 | `hudOffsetFromWindowTop` | 24 | The HUD sits this far below the zoomed window's top edge |

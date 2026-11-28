@@ -153,6 +153,9 @@ struct StepDots: View {
         Circle()
           .fill(index == current ? Color.accentColor : Color(nsColor: .tertiaryLabelColor))
           .frame(width: Tokens.Size.stepDot, height: Tokens.Size.stepDot)
+          // Size as well as colour: with the Graphite accent the current dot
+          // is grey like the others. Scaling keeps the row's layout.
+          .scaleEffect(index == current ? Tokens.Size.stepDotCurrentScale : 1)
       }
     }
     .accessibilityHidden(true)

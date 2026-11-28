@@ -27,7 +27,6 @@ public enum Strings {
 
   public enum HUD {
     public static func percent(_ value: Int) -> String { "\(value)%" }
-    public static func fittedMaximum(_ value: Int) -> String { "\(value)% · largest for this window" }
     /// The HUD's line under the large percentage, which already shows the number.
     public static let fittedMaximumLine = "Largest for this window"
     /// What VoiceOver says for a HUD: the app, the percentage and the line, as shown.
@@ -42,6 +41,8 @@ public enum Strings {
     }
     public static func giveItBackLabel(_ app: String) -> String { "Give \(Keys.zoomIn) back to \(app)" }
     public static func atLargest(_ app: String) -> String { "\(app) is at its largest zoom for this window" }
+    /// The app is not zoomed and its window leaves no room for the first step.
+    public static func windowTooLarge(_ app: String) -> String { "Make \(app)'s window smaller to zoom it" }
     public static func atLargestStep(_ app: String) -> String { "\(app) is at the largest zoom" }
     public static func fullScreen(_ app: String) -> String { "Leave full screen to zoom \(app)" }
     public static let notAvailable = "Zoom isn't available on this macOS version. Nothing was moved."
