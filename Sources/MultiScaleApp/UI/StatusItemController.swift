@@ -7,7 +7,7 @@ import SwiftUI
 /// The glyph has three states: idle, at least one app zoomed, and needs
 /// attention. The popover answers "what will Command-plus do here", lists the
 /// zoomed apps, and holds the way back: "Restore all windows". Main thread only.
-final class StatusItemController: NSObject {
+final class StatusItemController: NSObject, NSPopoverDelegate {
   /// What the glyph says.
   enum State: Equatable {
     case idle
@@ -24,9 +24,13 @@ final class StatusItemController: NSObject {
   private let popover = NSPopover()
   private let hosting = NSHostingController(rootView: AnyView(EmptyView()))
   private var state = State.idle
+  /// An invisible window in the real display's menu bar, for a popover whose
+  /// item was pressed on one of the tool's own displays.
+  private var anchorWindow: NSWindow?
 
   override init() {
     super.init()
+    popover.delegate = self
     popover.behavior = .transient
     popover.animates = !DisplayOptions.current.reduceMotion
     hosting.sizingOptions = .preferredContentSize
@@ -63,8 +67,52 @@ final class StatusItemController: NSObject {
     hosting.rootView = AnyView(PopoverView(model: makeModel(), actions: actions))
     // The popover takes the keyboard: every control in it works without the mouse.
     NSApp.activate(ignoringOtherApps: true)
-    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    let anchor = realDisplayAnchor(for: button) ?? button
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     popover.contentViewController?.view.window?.makeKey()
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    anchorWindow?.orderOut(nil)
+  }
+
+  /// A view under the same item in the real display's menu bar, when the item
+  /// that was pressed is the one on a display of the tool's own.
+  ///
+  /// While a zoomed app is in front, the active menu bar is the one of the
+  /// display its windows are on. A click lands on the real display's item,
+  /// but the keyboard and VoiceOver press the item of the active menu bar:
+  /// the popover would open where only the picture shows it, at the zoomed
+  /// size. Called by ``toggle()``.
+  ///
+  /// - Returns: `nil` when the pressed item is on a real display.
+  private func realDisplayAnchor(for button: NSStatusBarButton) -> NSView? {
+    guard let pressed = button.window, let screen = pressed.screen, let id = DisplayAdapter.displayID(of: screen), DisplayAdapter.isVirtual(id),
+      let real = DisplayAdapter.realScreens.first
+    else { return nil }
+    // An item keeps its distance from the right edge in every menu bar.
+    let fromRight = screen.frame.maxX - pressed.frame.maxX
+    let frame = NSRect(
+      x: real.frame.maxX - fromRight - pressed.frame.width, y: real.frame.maxY - pressed.frame.height, width: pressed.frame.width,
+      height: pressed.frame.height)
+    let window = anchorWindow ?? Self.makeAnchorWindow()
+    anchorWindow = window
+    window.setFrame(frame, display: false)
+    window.orderFrontRegardless()
+    return window.contentView
+  }
+
+  private static func makeAnchorWindow() -> NSWindow {
+    let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.hasShadow = false
+    window.ignoresMouseEvents = true
+    window.isReleasedWhenClosed = false
+    window.level = .statusBar
+    window.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+    window.contentView = NSView()
+    return window
   }
 
   private func apply(_ state: State) {

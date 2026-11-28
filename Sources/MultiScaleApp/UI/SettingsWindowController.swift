@@ -47,6 +47,9 @@ final class SettingsWindowController: NSObject {
   /// Opens the window and brings it forward.
   func show() {
     render()
+    // Opened while a zoomed app is in front, the window would be centred on
+    // that app's display.
+    if !window.isVisible { DisplayAdapter.keepOnRealScreen(window) }
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
   }

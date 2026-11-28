@@ -85,8 +85,7 @@ final class HUDPresenter {
   private static func place(_ size: CGSize, over frame: CGRect?) -> CGRect {
     let primaryHeight = WindowServer.primaryHeight
     // Only real displays: the tool's own displays are screens too, and nobody can see a HUD there.
-    let screens = NSScreen.screens.filter { screen in DisplayAdapter.displayID(of: screen).map(DisplayAdapter.isReal) ?? false }
-      .map { DisplayAdapter.topLeft($0.visibleFrame, primaryHeight: primaryHeight) }
+    let screens = DisplayAdapter.realScreens.map { DisplayAdapter.topLeft($0.visibleFrame, primaryHeight: primaryHeight) }
     // The display that shows most of the window; the main one without a window.
     func shared(_ usable: CGRect) -> CGFloat {
       guard let frame else { return 0 }

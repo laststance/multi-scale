@@ -138,7 +138,9 @@ final class NoticePresenter {
     // A notice without buttons must never be in the way of a click.
     panel.ignoresMouseEvents = !content.isSticky
     panel.contentView = hosting
-    if let screen = NSScreen.main ?? NSScreen.screens.first {
+    // Never the main screen as such: while a zoomed app is in front, that is
+    // one of the tool's own displays, where nobody would see the notice.
+    if let screen = DisplayAdapter.realScreens.first ?? NSScreen.screens.first {
       let visible = screen.visibleFrame
       panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - Tokens.Space.xl))
     }
