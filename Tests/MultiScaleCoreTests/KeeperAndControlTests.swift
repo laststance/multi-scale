@@ -146,6 +146,49 @@ struct KeeperProtocolTests {
     #expect(origins.isEmpty)
   }
 
+  @Test("After a crash the keeper of an installed app starts that app, through Launch Services")
+  func theKeeperOfAnAppStartsThatApp() {
+    // Arrange
+    let keeper = "/Users/someone/Applications/multi-scale.app/Contents/MacOS/multi-scale-keeper"
+
+    // Act
+    let target = RestoreTarget.beside(keeperAt: keeper)
+
+    // Assert: macOS checks the app itself before its permissions apply.
+    #expect(target == .bundle("/Users/someone/Applications/multi-scale.app"))
+  }
+
+  @Test("After a crash the keeper of a development build starts the tool beside it, also from a folder that only looks like an app")
+  func theKeeperOfADevelopmentBuildStartsItsSibling() {
+    // Arrange
+    let build = "/Users/someone/src/multi-scale/.build/arm64-apple-macosx/debug/multi-scale-keeper"
+    let lookAlike = "/Users/someone/tools.app/bin/multi-scale-keeper"
+
+    // Act
+    let fromTheBuild = RestoreTarget.beside(keeperAt: build)
+    let fromTheLookAlike = RestoreTarget.beside(keeperAt: lookAlike)
+
+    // Assert
+    #expect(fromTheBuild == .executable("/Users/someone/src/multi-scale/.build/arm64-apple-macosx/debug/multi-scale"))
+    #expect(fromTheLookAlike == .executable("/Users/someone/tools.app/bin/multi-scale"))
+  }
+
+  @Test("A hello cannot name a program for the keeper to start: it carries none, and one that is sent anyway is not read")
+  func aHelloNamesNoProgram() throws {
+    // Arrange: what an agent sends, and what a process that wants its own program started could send.
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let withAProgram = #"{"hello":{"pid":4242,"restore":{"executablePath":"/Users/someone/Downloads/other"},"role":"agent"}}"#
+
+    // Act
+    let sent = String(decoding: try encoder.encode(KeeperRequest.hello(role: .agent, pid: 4242)), as: UTF8.self)
+    let read = try JSONDecoder().decode(KeeperRequest.self, from: Data(withAProgram.utf8))
+
+    // Assert: a program the keeper started would run under the tool's Accessibility and Screen Recording.
+    #expect(sent == #"{"hello":{"pid":4242,"role":"agent"}}"#)
+    #expect(read == .hello(role: .agent, pid: 4242))
+  }
+
   @Test("A request to the keeper survives the trip through one line of JSON")
   func requestsRoundTripAsJSON() throws {
     // Arrange
@@ -226,7 +269,7 @@ struct KeeperProtocolTests {
     let agents = AgentConnections()
     let stranger = KeeperPeer()
     let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
-    let hello = KeeperRequest.hello(role: .restore, pid: 4242, restore: nil)
+    let hello = KeeperRequest.hello(role: .restore, pid: 4242)
 
     // Act
     let removeAsStranger = KeeperPolicy.refusal(of: .removeAllDisplays, from: stranger, agents: agents)
@@ -805,11 +848,11 @@ struct FilesAndSocketsTests {
   @Test("The keeper refuses an agent whose process number would make its watchdog end a group of processes, or every one")
   func theKeeperRefusesAnAgentNumberThatIsNoProcess() {
     // Arrange: 0 and negative numbers name process groups to kill(2), down to every process of the user; 1 is launchd.
-    let everything = KeeperRequest.hello(role: .agent, pid: -1, restore: nil)
-    let ownGroup = KeeperRequest.hello(role: .agent, pid: 0, restore: nil)
-    let launchd = KeeperRequest.hello(role: .agent, pid: 1, restore: nil)
-    let agent = KeeperRequest.hello(role: .agent, pid: 4242, restore: nil)
-    let restore = KeeperRequest.hello(role: .restore, pid: 0, restore: nil)
+    let everything = KeeperRequest.hello(role: .agent, pid: -1)
+    let ownGroup = KeeperRequest.hello(role: .agent, pid: 0)
+    let launchd = KeeperRequest.hello(role: .agent, pid: 1)
+    let agent = KeeperRequest.hello(role: .agent, pid: 4242)
+    let restore = KeeperRequest.hello(role: .restore, pid: 0)
 
     // Act
     let problems = [everything, ownGroup, launchd, agent, restore].map { KeeperPolicy.problem(with: $0) }

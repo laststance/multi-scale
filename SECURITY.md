@@ -14,6 +14,7 @@ Say which version you run (`multi-scale --version`), your macOS version, and how
 - **Screen Recording** shows the zoomed window. Frames stay in memory and are never saved or sent.
 - **No telemetry.** The tool makes no network connection.
 - The control socket and the journal are in a folder with mode 0700; the journal has mode 0600 and holds window titles until its windows are restored. Logs hold bundle ids, sizes and error codes, never titles.
+- The two sockets take connections from the same user only. A process of that user can ask the tool to zoom, restore or quit, and can ask the keeper for displays. It cannot make either of them start a program: after a crash the keeper starts the tool it sits beside, found from its own place on disk, so no other program runs under the tool's permissions.
 
 The details are in [docs/how-it-works.md](docs/how-it-works.md).
 

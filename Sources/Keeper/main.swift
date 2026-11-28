@@ -29,7 +29,6 @@ final class KeeperState {
   var displays: [UInt32: Held] = [:]
   var watchdog = Watchdog()
   var agentPID: Int32?
-  var restoreLaunch: RestoreLaunch?
   var agentConnected = false
   var agentSaidGoodbye = false
   /// Which connection speaks for the agent. An agent that lost its
@@ -129,7 +128,7 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
     return .failed(refusal)
   }
   switch request {
-  case .hello(let role, let pid, let restore):
+  case .hello(let role, let pid):
     if role == .agent {
       // The number a silent agent is ended by must be the number of the
       // process that is really at the other end, not one a message claims.
@@ -139,7 +138,6 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
       }
       connection.agentConnection = state.agents.register()
       state.agentPID = pid
-      state.restoreLaunch = restore
       state.agentConnected = true
       state.agentSaidGoodbye = false
       state.watchdog.disarm()
@@ -252,36 +250,42 @@ func agentDidDisconnect(connection: Int) {
     return
   }
   log("agent \(pid) ended without restoring; starting restore-only")
-  guard let launch = state.restoreLaunch else { return }
-  startRestore(launch)
+  startRestore()
 }
+
+/// This keeper's own executable, with symbolic links resolved.
+let ownExecutablePath = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().path
 
 /// Starts the tool in restore-only mode.
 ///
-/// An app bundle is started through Launch Services, so that the new instance
-/// is authorized as the app itself. A development build is started directly.
-func startRestore(_ launch: RestoreLaunch) {
+/// What is started is the tool this keeper sits beside, found from the
+/// keeper's own place on disk: never a program a connection named, which
+/// would run under the tool's permissions (see ``RestoreTarget``). An app
+/// bundle is started through Launch Services, so that the new instance is
+/// authorized as the app itself. A development build is started directly.
+/// The state folder is this keeper's own, the one the agent started it with.
+func startRestore() {
   let process = Process()
-  if let bundle = launch.bundlePath {
+  let target = RestoreTarget.beside(keeperAt: ownExecutablePath)
+  switch target {
+  case .bundle(let bundle):
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     // Launch Services does not pass this process's environment on to the app:
     // a state folder of the agent's own has to be named to `open` itself.
-    let folder = launch.stateDirectory.map { ["--env", "MULTI_SCALE_HOME=\($0)"] } ?? []
+    let home = ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+    let folder = home.map { ["--env", "MULTI_SCALE_HOME=\($0)"] } ?? []
     process.arguments = ["-n"] + folder + ["-a", bundle, "--args", "restore-only", "--after-crash"]
-  } else {
-    process.executableURL = URL(fileURLWithPath: launch.executablePath)
+  case .executable(let path):
+    process.executableURL = URL(fileURLWithPath: path)
     process.arguments = ["restore-only", "--after-crash"]
   }
-  var environment = ProcessInfo.processInfo.environment
-  if let directory = launch.stateDirectory { environment["MULTI_SCALE_HOME"] = directory }
-  process.environment = environment
   process.standardInput = FileHandle.nullDevice
   process.standardOutput = FileHandle.nullDevice
   process.standardError = FileHandle.nullDevice
   // A development build is the keeper's own child, so its result is known:
   // exit code 0 means every window is back. If the restore could not reach
   // the keeper to say so, the displays would otherwise be held for ever.
-  if launch.bundlePath == nil {
+  if case .executable = target {
     process.terminationHandler = { finished in
       guard finished.terminationStatus == 0 else { return }
       DispatchQueue.main.async {

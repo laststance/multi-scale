@@ -85,26 +85,51 @@ public enum KeeperRole: String, Codable, Sendable {
   case restore
 }
 
-/// How to start restore-only mode after the agent ended uncleanly.
-public struct RestoreLaunch: Codable, Equatable, Sendable {
-  /// The tool's executable.
-  public var executablePath: String
-  /// The app bundle, when the tool runs from one. It is then started through
-  /// Launch Services, so that it is authorized as the app itself.
-  public var bundlePath: String?
-  /// The state folder, passed on so that a test setup stays self-contained.
-  public var stateDirectory: String?
+/// What the keeper starts as restore-only mode after the agent ended uncleanly.
+///
+/// The keeper works this out from where it is itself on disk, and from
+/// nothing a connection says. The tool holds Accessibility and Screen
+/// Recording, and macOS counts a program that the keeper starts directly as
+/// the tool's own: it runs under the same grants. A path taken from a message
+/// would lend those grants to whatever program a process of the same user
+/// named, which is exactly what the grants are there to prevent. So a hello
+/// carries no program, and the keeper starts the tool it sits beside.
+public enum RestoreTarget: Equatable, Sendable {
+  /// The app bundle the keeper lives in. It is started through Launch
+  /// Services, so macOS checks the app itself before its grants apply.
+  case bundle(String)
+  /// The tool's executable beside the keeper, started directly: a development build.
+  case executable(String)
 
-  public init(executablePath: String, bundlePath: String?, stateDirectory: String?) {
-    self.executablePath = executablePath
-    self.bundlePath = bundlePath
-    self.stateDirectory = stateDirectory
+  /// The name of the tool's executable. It sits beside the keeper's, in an
+  /// app bundle as well as in a build folder.
+  public static let toolName = "multi-scale"
+
+  /// The target for a keeper at a given place.
+  ///
+  /// - Parameter keeperPath: The keeper's own executable, with symbolic links resolved.
+  ///
+  /// ```swift
+  /// RestoreTarget.beside(keeperAt: "/Users/me/Applications/multi-scale.app/Contents/MacOS/multi-scale-keeper")
+  /// // .bundle("/Users/me/Applications/multi-scale.app")
+  /// ```
+  public static func beside(keeperAt keeperPath: String) -> RestoreTarget {
+    let folder = URL(fileURLWithPath: keeperPath).deletingLastPathComponent()
+    let contents = folder.deletingLastPathComponent()
+    let bundle = contents.deletingLastPathComponent()
+    // An app keeps its executables in <name>.app/Contents/MacOS.
+    if folder.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents", bundle.pathExtension == "app" {
+      return .bundle(bundle.path)
+    }
+    return .executable(folder.appendingPathComponent(toolName).path)
   }
 }
 
 /// A message to the keeper. One JSON document per line.
 public enum KeeperRequest: Codable, Equatable, Sendable {
-  case hello(role: KeeperRole, pid: Int32, restore: RestoreLaunch?)
+  /// Says who is calling. It names no program and no folder: what the keeper
+  /// starts after a crash is its own decision (see ``RestoreTarget``).
+  case hello(role: KeeperRole, pid: Int32)
   case createDisplay(DisplaySpec)
   /// Creates several displays and places them in one configuration change,
   /// which is much faster than one change per display.
@@ -228,7 +253,7 @@ public enum KeeperPolicy {
       return nil
     }
     switch request {
-    case .hello(let role, let pid, _):
+    case .hello(let role, let pid):
       // The keeper ends a silent agent with a signal to this number. Zero
       // and negative numbers name groups of processes, down to every process
       // of the user, and 1 is launchd: none of them is an agent.
@@ -280,8 +305,11 @@ public enum KeeperPolicy {
   /// agent looking alive. Everything else, the displays, needs a hello first.
   ///
   /// The other end is always a process of the same user (the socket checks
-  /// that), so this is no defence against that user. It keeps a confused or
-  /// outdated client from changing what it does not own.
+  /// that), so for the displays and the watch this is no defence against
+  /// that user, who could end the keeper with a signal just as well. It keeps
+  /// a confused or outdated client from changing what it does not own. What
+  /// a process of the same user must never get from the keeper is the tool's
+  /// permissions: see ``RestoreTarget``.
   ///
   /// - Parameters:
   ///   - request: The request.

@@ -83,10 +83,9 @@ final class KeeperClient {
     guard let descriptor else { throw KeeperClientError.notStarted }
     connection = descriptor
 
-    let launch = RestoreLaunch(
-      executablePath: AppLocation.executableURL.path, bundlePath: AppLocation.bundlePath,
-      stateDirectory: ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"])
-    let greeting = try exchange(.hello(role: role, pid: getpid(), restore: role == .agent ? launch : nil))
+    // The hello names nobody's program: after a crash the keeper starts the
+    // tool it sits beside, in the state folder it was started with.
+    let greeting = try exchange(.hello(role: role, pid: getpid()))
     if case .failed(let reason) = greeting {
       // The keeper does not know this process: it would neither watch it nor
       // restore after it, and it answers nothing else on this connection. An

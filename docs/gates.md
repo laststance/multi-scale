@@ -24,7 +24,7 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 ## The live gates in the virtual machine
 
-2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again: the window was back 167 ms after the kill, and `status` answered 4.4 s into the hang.
+2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times.
 
 | Gate | Result in the virtual machine |
 |---|---|
@@ -111,13 +111,14 @@ The tool itself brought the window back onto the real display at its zoomed size
 
 ## The ship review's fixes, seen live
 
-2026-11-29, virtual machine, development builds. Each flow ran first with the build from before the fixes (commit `c2bbac8`) and then with the fixes, with the same script (`vm-pass2.sh`, kept with the other scripts of the day outside the repository).
+2026-11-29, virtual machine, development builds. Each flow ran first with the build from before the fixes (commit `c2bbac8`) and then with the fixes, with the same script (`vm-pass2.sh` and `vm-keeper-probe.sh`, kept with the other scripts of the day outside the repository).
 
 | Flow | Before | After |
 |---|---|---|
 | TextEdit zoomed to 125%, every window closed (the app stays zoomed, its level goes), then Command-N | The new window was on the level's display, the level was back with one window, and the tool had no window on the real display: the document could be seen nowhere | The same, and the level's picture is on the real display (an ordinary window of the tool, 1920x972 at 0,30) |
 | The fixture zoomed to 125%, `multi-scale quit`, then the tool started again with no command given | Five seconds later the fixture stood at its real frame, and `status` listed no zoomed app | Five seconds later the fixture was on its level's display at 720x480, and `status` listed it at 125% |
 | `multi-scale quit` with the fixture at 125% | (not compared) | "restored 1 of 1 windows", exit 0; two seconds later the window at (220,260 900x600), the agent gone, none of the tool's displays left; the keeper's log has one clean end, no unclean one and no refused request; the keeper ended by itself |
+| With the fixture zoomed, a second process says hello to the keeper as "the agent" under its own process number, names a script of its own as the program to start after a crash, and hangs up (`vm-keeper-probe.sh`) | The keeper ran the script, as its own child | The script did not run. The keeper started the tool beside it in restore-only mode, which found the agent alive and ended; the agent and its zoomed window were untouched |
 | `make install`, `make install` again over the installed app, `make uninstall` | (not compared) | Each ended with exit 0. After each install `~/Applications` held `multi-scale.app` and nothing else; after the uninstall it was empty, and no process was left |
 
 The six gates passed with the same build; see "The live gates in the virtual machine" above.
