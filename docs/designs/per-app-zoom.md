@@ -1559,7 +1559,7 @@ Every gap is planned as a test: 42 unit tests in `swift test`, which run in CI, 
 
 LLM and eval scope: none. The plan touches no prompt.
 
-The value cards are in the Test Plan artifact, `~/.gstack/projects/multi-scale/ryotamurakami-feat-per-app-zoom-eng-review-test-plan-*.md`.
+The value cards are in the Test Plan artifact of the engineering review, which is kept outside the repository (in the owner's local review state, under `~/.gstack/projects/multi-scale/`).
 
 Tests made obsolete by this plan: none.
 
@@ -3311,7 +3311,7 @@ Not seen live, and left with [issue #22](https://github.com/laststance/multi-sca
 
 ### Switches for development
 
-`MULTI_SCALE_HOME` (an isolated state folder), `MULTI_SCALE_NO_SETUP=1` (no setup window), `MULTI_SCALE_ONLY=<bundle id>` (the keys act in one app only), `MULTI_SCALE_TRACE_BRIDGE=1` (the bridge's decisions go to the log, with coordinates), `MULTI_SCALE_NO_WATCHDOG=1` (the keeper does not end a silent agent).
+`MULTI_SCALE_HOME` (an isolated state folder), `MULTI_SCALE_NO_SETUP=1` (no setup window), `MULTI_SCALE_ONLY=<bundle id>` (the keys act in one app only), `MULTI_SCALE_TRACE_FRAMES=1` (every five seconds the log counts each capture's frames), `MULTI_SCALE_TRACE_BRIDGE=1` (the bridge's decisions go to the log, with coordinates), `MULTI_SCALE_NO_WATCHDOG=1` (the keeper does not end a silent agent).
 
 ## GSTACK REVIEW REPORT
 

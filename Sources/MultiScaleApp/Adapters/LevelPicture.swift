@@ -35,6 +35,17 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   private var abandoned = false
   /// How many stills are up for windows of this level.
   private var freezes = 0
+  /// The windows the running capture leaves out, as last given to it.
+  private var leftOut: Set<CGWindowID> = []
+  /// `MULTI_SCALE_TRACE_FRAMES=1` logs every five seconds how many frames
+  /// arrived: with a still window there should be none with a new picture.
+  private let traceFrames = ProcessInfo.processInfo.environment["MULTI_SCALE_TRACE_FRAMES"] == "1"
+  // Touched on the `frames` queue only.
+  private var framesWithPicture = 0
+  private var framesWithout = 0
+  private var framesCountedSince = ProcessInfo.processInfo.systemUptime
+  /// What the newest frame says has changed, for the trace.
+  private var lastChanged = ""
 
   /// Creates the overlay. Main thread only.
   init(level: LevelSnapshot) {
@@ -121,7 +132,11 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     configuration.colorSpaceName = CGColorSpace.sRGB
     configuration.capturesAudio = false
 
-    let stream = SCStream(filter: filter(display: display, content: content), configuration: configuration, delegate: self)
+    let (filter, excluded) = filter(display: display, content: content)
+    lock.lock()
+    leftOut = excluded
+    lock.unlock()
+    let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
     do {
       try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)
     } catch {
@@ -175,7 +190,16 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     let stream = self.stream
     lock.unlock()
     guard let stream, let display = content.displays.first(where: { $0.displayID == virtualDisplayID }) else { return }
-    stream.updateContentFilter(filter(display: display, content: content)) { _ in }
+    let (filter, excluded) = filter(display: display, content: content)
+    // The same windows as before: the capture already leaves them out. A new
+    // filter costs a round trip to the capture and makes it send a frame,
+    // which a still window should not cause.
+    lock.lock()
+    let unchanged = excluded == leftOut
+    leftOut = excluded
+    lock.unlock()
+    if unchanged { return }
+    stream.updateContentFilter(filter) { _ in }
   }
 
   /// Stops the capture. The overlay stays until ``close()``.
@@ -199,14 +223,15 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     lock.unlock()
   }
 
-  private func filter(display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
+  /// The filter for this level's display, and the numbers of the windows it leaves out.
+  private func filter(display: SCDisplay, content: SCShareableContent) -> (filter: SCContentFilter, excluded: Set<CGWindowID>) {
     let level = self.level
     let excluded = content.windows.filter { window in
       guard window.frame.intersects(geometry.virtualBounds) else { return false }
       return PictureRule.isLeftOut(
         layer: window.windowLayer, owner: window.owningApplication?.processID ?? 0, frame: window.frame, level: level)
     }
-    return SCContentFilter(display: display, excludingWindows: excluded)
+    return (SCContentFilter(display: display, excludingWindows: excluded), Set(excluded.map(\.windowID)))
   }
 
   func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -214,7 +239,23 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
       let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
       let status = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: status) == .complete,
       let buffer = sampleBuffer.imageBuffer, let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue()
-    else { return }
+    else {
+      if traceFrames { countFrame(withPicture: false) }
+      return
+    }
+    // A capture can hand over a whole frame although nothing on the display
+    // changed (seen in a virtual machine: sixty a second for a still window).
+    // It says so itself: the frame's list of changed rectangles is empty.
+    // Such a frame is the picture that is already shown, so nothing is done
+    // with it: no new surface is held and the layer is left alone.
+    if let dirty = attachments.first?[.dirtyRects] as? [Any], dirty.isEmpty {
+      if traceFrames { countFrame(withPicture: false) }
+      return
+    }
+    if traceFrames {
+      lastChanged = Self.describe(attachments.first?[.dirtyRects])
+      countFrame(withPicture: true)
+    }
     let held = HeldSurface(surface)
     lock.lock()
     latest = held
@@ -240,6 +281,34 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     CATransaction.commit()
     // The frame on screen stays out of the pool until the next one replaces it.
     shown = held
+  }
+
+  /// Counts a frame for `MULTI_SCALE_TRACE_FRAMES` and logs the count every
+  /// five seconds. Runs on the `frames` queue.
+  private func countFrame(withPicture: Bool) {
+    if withPicture { framesWithPicture += 1 } else { framesWithout += 1 }
+    let now = ProcessInfo.processInfo.systemUptime
+    guard now - framesCountedSince >= 5 else { return }
+    let seconds = Int(now - framesCountedSince)
+    Log.info(
+      "frames of the \(key.percent)% level in \(seconds) s: \(framesWithPicture) with a new picture, \(framesWithout) without; "
+        + "the newest changed \(lastChanged)")
+    framesWithPicture = 0
+    framesWithout = 0
+    framesCountedSince = now
+  }
+
+  /// A frame's changed rectangles in a few words, for the trace: how many,
+  /// and the rectangle that holds them all, in pixels of the picture.
+  private static func describe(_ dirty: Any?) -> String {
+    guard let list = dirty as? [Any] else { return "an unknown area (no list)" }
+    let rects = list.compactMap { item -> CGRect? in
+      guard let dictionary = item as? NSDictionary else { return nil }
+      return CGRect(dictionaryRepresentation: dictionary as CFDictionary)
+    }
+    guard let first = rects.first else { return "\(list.count) areas of an unknown kind" }
+    let all = rects.dropFirst().reduce(first) { $0.union($1) }
+    return "\(rects.count) areas within (\(Int(all.minX)),\(Int(all.minY)) \(Int(all.width))x\(Int(all.height)))"
   }
 
   func stream(_ stream: SCStream, didStopWithError error: Error) {

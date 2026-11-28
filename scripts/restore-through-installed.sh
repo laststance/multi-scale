@@ -95,6 +95,25 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.5
 done
 
+# An agent that was only just starting did not hear the first quit (it had
+# no socket yet, so quit said "not running"). It is asked once more.
+if [[ "$agent_running" == "true" && "$quit_code" != "0" ]]; then
+  set +e
+  "$exe" quit >/dev/null 2>&1
+  quit_code=$?
+  set -e
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    set +e
+    status_json="$("$exe" status --json 2>/dev/null)"
+    set -e
+    agent_running="$(printf '%s' "$status_json" | plutil -extract status.agentRunning raw -o - - 2>/dev/null || echo unknown)"
+    if [[ "$agent_running" == "false" ]]; then
+      break
+    fi
+    sleep 0.5
+  done
+fi
+
 if [[ "$agent_running" == "true" ]]; then
   echo "failed"
   stop "the installed agent is still running after \`multi-scale quit\` (quit exited $quit_code)" \

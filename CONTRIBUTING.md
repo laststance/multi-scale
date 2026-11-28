@@ -76,6 +76,7 @@ A development build (`make run`, `make gates`) is not an app bundle, so it runs 
 | `MULTI_SCALE_NO_SETUP=1` | The setup window stays closed, also when the settings are new. The live gates set it. |
 | `MULTI_SCALE_ONLY=<bundle id>` | The zoom keys act in this one app and are left alone everywhere else. The live gates set it to the fixture, so a test run never takes a key in another app. |
 | `MULTI_SCALE_TRACE_BRIDGE=1` | Every mouse-down and every change of the pointer bridge's session goes to the log, with coordinates. It answers "why did my click not reach the zoomed window". Coordinates are logged only with this switch on. |
+| `MULTI_SCALE_TRACE_FRAMES=1` | Every five seconds the log says how many frames each level's capture delivered, how many of them carried a new picture, and what the newest one reported as changed. It answers "why is the tool busy while nothing moves": a still window should bring almost none, a window with a blinking insertion point brings sixty a second. |
 
 For example:
 

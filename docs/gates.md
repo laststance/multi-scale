@@ -77,6 +77,24 @@ What it showed: the periodic check asks every zoomed app, and an app that does n
 
 What it did not show: the code review expected the keeper to end the agent in this case, because a busy engine cannot answer the heartbeat's question. It did not, before or after. The heartbeat stops only when one piece of the engine's work takes longer than about 15 seconds, and here each took three. The engine now also counts every request that comes back as a sign of life, which covers that case; it was not reproduced.
 
+## A still window
+
+2026-11-29, during the ship review, development build in the virtual machine. The design asks that a zoomed window that is still costs almost nothing: no frame with a new picture in 5 seconds, and under 2% of one core over 10 seconds. The agent ran with `MULTI_SCALE_TRACE_FRAMES=1`, which logs every five seconds how many frames a level's capture delivered and what the newest one reported as changed. CPU is the agent's own CPU time over 10 seconds.
+
+| Zoomed window | Frames with a new picture | CPU of the agent |
+|---|---|---|
+| The fixture, text field in focus, before the changes below | 60 a second | 3.0% of one core |
+| Calculator, nothing moving | 0 to 2 in 5 seconds (two runs: none at all after the first 5 seconds in one; up to 2 in 5 seconds in the other) | 1.2% and 1.8% |
+| The fixture, text field in focus | 60 a second, each reporting exactly the window's rectangle as changed | 2.9% |
+
+What it showed:
+
+- **A window with a blinking insertion point is not still.** The fixture's text field keeps the capture at 60 frames a second, and every frame names the window's rectangle as changed. The fixture has no timer and no animation of its own; the insertion point of a focused text field is the one thing in it that moves. The tool mirrors it, as it must. With Calculator, which has no insertion point, the capture is quiet.
+- **The capture got a new filter every two seconds, changed or not.** Now it gets one only when the list of windows it leaves out has changed.
+- **A frame that says nothing changed is left alone.** A frame whose list of changed rectangles is empty is the picture already on screen.
+
+What is still open, in [issue #22](https://github.com/laststance/multi-scale/issues/22): with Calculator the capture still delivered up to two frames in five seconds that reported the whole picture as changed, and the cause was not found; and none of this was measured on the first machine, whose numbers the design's limits were written for.
+
 ## A damaged record of moved windows
 
 2026-11-29, during the code review, development build in the virtual machine. A fixture window at (220,260 900x600) was zoomed to 125%, so it stood on one of the tool's displays at (-1360,1294 720x480). Then `journal.json` was overwritten with text that is no journal, and the agent was killed with `kill -9`.
@@ -163,5 +181,5 @@ A private call to move the window to the current desktop had no effect. So a win
 | Time to first zoom from a fresh clone (target 2 to 5 minutes) | the README's quick start in the virtual machine, which had never seen the project and has the Command Line Tools only | `make install` 40 to 44 s (the release build is 40 to 43 s of it), the setup window on screen right after; a second `make install` 1 s. The two grants, the restart and the first Command-plus need a hand and were not timed: about two more minutes by the steps. The clone itself was not timed, because the branch was not on GitHub yet. | 2026-11-29 |
 | `make test` with the Command Line Tools only | `make test` in the virtual machine | 143 tests pass in 15 s with the build; a bare `swift test` ends in "no such module 'Testing'" there | 2026-11-29 |
 | Pointer warp per event at 120 Hz | not decided | not run yet | not run yet |
-| CPU and frames while a zoomed window is still (under 2% of one core over 10 s; no complete frame in 5 s) | `make gates` | not run yet | not run yet |
+| CPU and frames while a zoomed window is still (under 2% of one core over 10 s; no complete frame in 5 s) | the agent's log with `MULTI_SCALE_TRACE_FRAMES=1`, and the agent's CPU time over 10 s, in the virtual machine | With a window in which nothing moves (Calculator): 1.2% and 1.8% of one core in two runs; 0 to 2 frames with a new picture in 5 s. With a blinking insertion point: 60 frames a second and 2.9%. See "A still window". Not measured on the first machine. | 2026-11-29 (virtual machine) |
 | The zoom transition, recorded at 120 fps | a screen recording next to a still window | Recorded at 60 frames a second in the virtual machine; see "The zoom transition on a recording". At 120 frames a second, next to another app's window: not run yet. | 2026-11-29 (60 fps) |
