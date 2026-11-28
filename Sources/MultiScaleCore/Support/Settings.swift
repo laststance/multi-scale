@@ -1,0 +1,143 @@
+import Foundation
+
+/// Who answers Command-plus, Command-minus and Command-0 in an app.
+public enum KeyOwner: String, Codable, Sendable, CaseIterable {
+  /// The tool takes the keys unless the app's menus have their own.
+  case automatic
+  /// The tool always takes the keys in this app.
+  case tool
+  /// The app always keeps the keys; Control-Command still zooms it.
+  case app
+}
+
+/// What the tool remembers about one app, keyed by bundle id.
+public struct AppSettings: Equatable, Codable, Sendable {
+  /// The app's name when it was last seen, for the Settings table.
+  public var name: String
+  /// The step the user asked for. 100 means "not zoomed".
+  public var step: Int
+  public var keyOwner: KeyOwner
+  /// Whether "⌘ + now zooms X" was already shown for this app.
+  public var takeoverNoticeShown: Bool
+  /// Whether "X zooms itself" was already shown for this app.
+  public var selfZoomHintShown: Bool
+
+  public init(
+    name: String, step: Int = ZoomSteps.base, keyOwner: KeyOwner = .automatic, takeoverNoticeShown: Bool = false,
+    selfZoomHintShown: Bool = false
+  ) {
+    self.name = name
+    self.step = step
+    self.keyOwner = keyOwner
+    self.takeoverNoticeShown = takeoverNoticeShown
+    self.selfZoomHintShown = selfZoomHintShown
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case name, step, keyOwner, takeoverNoticeShown, selfZoomHintShown
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    name = try values.decodeIfPresent(String.self, forKey: .name) ?? ""
+    step = try values.decodeIfPresent(Int.self, forKey: .step) ?? ZoomSteps.base
+    keyOwner = try values.decodeIfPresent(KeyOwner.self, forKey: .keyOwner) ?? .automatic
+    takeoverNoticeShown = try values.decodeIfPresent(Bool.self, forKey: .takeoverNoticeShown) ?? false
+    selfZoomHintShown = try values.decodeIfPresent(Bool.self, forKey: .selfZoomHintShown) ?? false
+  }
+
+  /// Whether the entry still says anything. Empty entries are removed.
+  public var isDefault: Bool {
+    step == ZoomSteps.base && keyOwner == .automatic && !takeoverNoticeShown && !selfZoomHintShown
+  }
+}
+
+/// Everything the tool remembers between launches.
+public struct Settings: Equatable, Codable, Sendable {
+  public static let currentSchema = 1
+
+  public var schema: Int
+  /// Per app, keyed by bundle id.
+  public var apps: [String: AppSettings]
+  public var showHUD: Bool
+  /// Whether to show "X zooms itself" once per app.
+  public var showSelfZoomHint: Bool
+  /// Whether pointer movement inside a zoomed window is slowed by the zoom so
+  /// that the cursor's speed on screen does not change.
+  public var pointerSpeedCompensation: Bool
+  /// Whether the first-run demo was finished.
+  public var setupCompleted: Bool
+
+  public init(
+    apps: [String: AppSettings] = [:], showHUD: Bool = true, showSelfZoomHint: Bool = true,
+    pointerSpeedCompensation: Bool = true, setupCompleted: Bool = false
+  ) {
+    self.schema = Self.currentSchema
+    self.apps = apps
+    self.showHUD = showHUD
+    self.showSelfZoomHint = showSelfZoomHint
+    self.pointerSpeedCompensation = pointerSpeedCompensation
+    self.setupCompleted = setupCompleted
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case schema, apps, showHUD, showSelfZoomHint, pointerSpeedCompensation, setupCompleted
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    schema = try values.decodeIfPresent(Int.self, forKey: .schema) ?? 1
+    apps = try values.decodeIfPresent([String: AppSettings].self, forKey: .apps) ?? [:]
+    showHUD = try values.decodeIfPresent(Bool.self, forKey: .showHUD) ?? true
+    showSelfZoomHint = try values.decodeIfPresent(Bool.self, forKey: .showSelfZoomHint) ?? true
+    pointerSpeedCompensation = try values.decodeIfPresent(Bool.self, forKey: .pointerSpeedCompensation) ?? true
+    setupCompleted = try values.decodeIfPresent(Bool.self, forKey: .setupCompleted) ?? false
+  }
+
+  /// The remembered step of an app, 100 when none.
+  public func step(for bundleID: String) -> Int {
+    apps[bundleID]?.step ?? ZoomSteps.base
+  }
+
+  /// Changes one app's settings and drops the entry when nothing is left in it.
+  ///
+  /// - Parameters:
+  ///   - bundleID: The app.
+  ///   - name: Its current name, stored for the Settings table.
+  ///   - change: The edit to make.
+  public mutating func update(_ bundleID: String, name: String, _ change: (inout AppSettings) -> Void) {
+    var entry = apps[bundleID] ?? AppSettings(name: name)
+    if !name.isEmpty { entry.name = name }
+    change(&entry)
+    apps[bundleID] = entry.isDefault ? nil : entry
+  }
+}
+
+/// Where the settings are kept. A protocol so that unit tests use memory.
+public protocol SettingsStore: AnyObject {
+  /// Reads the settings. A missing or damaged file gives the defaults.
+  func load() -> Settings
+  func save(_ settings: Settings) throws
+}
+
+/// The settings as a JSON file with mode 0600.
+public final class FileSettingsStore: SettingsStore {
+  private let url: URL
+
+  /// - Parameter url: The settings file, normally ``PathLayout/settingsURL``.
+  public init(url: URL) {
+    self.url = url
+  }
+
+  public func load() -> Settings {
+    guard let data = try? Data(contentsOf: url), let settings = try? JSONDecoder().decode(Settings.self, from: data)
+    else { return Settings() }
+    return settings
+  }
+
+  public func save(_ settings: Settings) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try AtomicFile.write(try encoder.encode(settings), to: url)
+  }
+}

@@ -1,0 +1,1074 @@
+import CoreGraphics
+import Foundation
+
+/// The only owner of zoom state.
+///
+/// Keys, the popover, the command line and the demo all end in ``apply(_:_:)``.
+/// The engine hides the order of a zoom step (journal, cover, display, place,
+/// verify, commit, reveal), the fit rule, the rollback, the lifetime of levels
+/// and the one restore path behind a handful of calls. The presenter, the
+/// pointer bridge and the interface only read ``snapshot``.
+///
+/// The engine is not thread safe. The agent calls it from one serial queue;
+/// unit tests call it directly with fakes for the ports.
+public final class ZoomEngine {
+  /// One zoomed app.
+  private struct AppState {
+    var app: AppIdentity
+    var requestedStep: Int
+    var appliedPercent: Int
+  }
+
+  /// One window taking part in a step.
+  private struct Member {
+    let info: WindowInfo
+    /// Where the window is on screen now, on the real display.
+    let onScreen: CGRect
+    let display: RealDisplay
+    /// Where the window is before the step. A failed step returns to it.
+    let pre: Placement
+  }
+
+  /// How placing the windows of a step ended.
+  private enum Placing {
+    case placed([WindowID: CGRect])
+    case tooLarge(fitted: Int, minimum: CGSize, needed: CGSize, onScreen: CGSize)
+    case failed(MSFailure)
+  }
+
+  private let ports: EnginePorts
+  private var journal: Journal
+  private var settings: Settings
+  private var levels: [LevelKey: LevelRecord] = [:]
+  private var apps: [Int32: AppState] = [:]
+  private var covered: [CGRect] = []
+  private var revision: UInt64 = 0
+  /// Apps that were launched with a remembered zoom and have no window yet.
+  private var pendingRezoom: [Int32: (app: AppIdentity, since: Date)] = [:]
+  /// Set while displays change or the session is paused. No zoom is applied.
+  private var paused = false
+  /// The windows moved so far in the step in progress. A failed step moves
+  /// only these back, so "no window was moved" stays literally true.
+  private var touched: Set<WindowID> = []
+
+  /// The state as readers see it. Replaced after every change.
+  public private(set) var snapshot = ZoomSnapshot()
+
+  /// Called on the engine's queue after every change of ``snapshot``.
+  public var onSnapshot: ((ZoomSnapshot) -> Void)?
+
+  /// A problem found while loading the journal, for the interface to show.
+  public private(set) var startupFailure: MSFailure?
+
+  /// How long an entry waits after its window disappeared (decision R28).
+  public static let closingGrace: TimeInterval = 3
+
+  /// How long a launched app is watched for its first window.
+  public static let rezoomPatience: TimeInterval = 30
+
+  /// Creates the engine and loads the journal and the settings.
+  ///
+  /// - Parameter ports: The system, or fakes of it.
+  public init(ports: EnginePorts) {
+    self.ports = ports
+    do {
+      journal = try ports.journal.load()
+    } catch JournalError.unreadable(let keptAt) {
+      journal = Journal()
+      startupFailure = MSFailure(.partialRestore, what: Strings.Failures.journalUnreadable(keptAt))
+    } catch {
+      journal = Journal()
+      startupFailure = MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)"))
+    }
+    settings = ports.settings.load()
+    // Levels of a previous run: restore needs their geometry.
+    for record in journal.levels { levels[record.key] = record }
+    publish()
+  }
+
+  // MARK: Commands
+
+  /// Changes an app's zoom.
+  ///
+  /// - Parameters:
+  ///   - target: Which app.
+  ///   - action: In, out, reset, or a step. A step is safe to repeat.
+  /// - Returns: The new state of the app, or the failure with what it left changed.
+  ///
+  /// ```swift
+  /// let reply = engine.apply(.frontmost, .zoomIn)
+  /// ```
+  public func apply(_ target: AppTarget, _ action: ZoomAction) -> Result<ZoomOutcome, MSFailure> {
+    let app: AppIdentity
+    switch resolve(target) {
+    case .success(let resolved): app = resolved
+    case .failure(let failure): return .failure(failure)
+    }
+    let previous = apps[app.pid]?.appliedPercent ?? ZoomSteps.base
+
+    let requested: Int
+    switch action {
+    case .reset:
+      requested = ZoomSteps.base
+    case .zoomIn:
+      guard let next = ZoomSteps.next(above: previous) else {
+        return .failure(MSFailure(.appWillNotShrink, what: Strings.Failures.atLargestStep(app), leftChanged: "nothing"))
+      }
+      requested = next
+    case .zoomOut:
+      // Below 100 there is nothing: zooming out at 100 succeeds and changes nothing.
+      requested = ZoomSteps.previous(below: previous) ?? ZoomSteps.base
+    case .percent(let value):
+      guard ZoomSteps.contains(value) else {
+        return .failure(MSFailure(.notAZoomStep, what: Strings.Failures.notAStep(String(value))))
+      }
+      requested = value
+    }
+
+    if requested == ZoomSteps.base {
+      return reset(app, previous: previous)
+    }
+    // Only a named percentage is safe to repeat. "In" at a fitted maximum tries
+    // the step again, because the window may have been made larger since.
+    var repeatIsNoOp = true
+    if case .zoomIn = action { repeatIsNoOp = false }
+    return zoom(app, to: requested, repeatIsNoOp: repeatIsNoOp)
+  }
+
+  /// Finds the app a target names.
+  ///
+  /// - Returns: The app, or MS2003 naming the closest running app.
+  public func resolve(_ target: AppTarget) -> Result<AppIdentity, MSFailure> {
+    switch target {
+    case .frontmost:
+      if let app = ports.apps.frontmostApp() { return .success(app) }
+      return .failure(MSFailure(.noSuchApp, what: Strings.Failures.noFrontmostApp))
+    case .pid(let pid):
+      if let app = ports.apps.runningApps().first(where: { $0.pid == pid }) { return .success(app) }
+      return .failure(MSFailure(.noSuchApp, what: Strings.Failures.noSuchApp("pid \(pid)")))
+    case .bundleID(let id):
+      return find(id)
+    case .name(let name):
+      return find(name)
+    }
+  }
+
+  /// Puts every window back from the journal.
+  ///
+  /// - Parameter reason: Why. It decides the wording of the notice.
+  /// - Returns: How many windows are back and which are not.
+  @discardableResult
+  public func restoreAll(reason: RestoreReason) -> RestoreReport {
+    let report = restore(bringForward: false) { _ in true }
+    covered = []
+    ports.presentation.uncover()
+    publish()
+    return report
+  }
+
+  /// Tries again to restore windows that could not be put back, after
+  /// bringing each of their apps forward. A window stranded on another
+  /// desktop becomes reachable once its app is in front.
+  @discardableResult
+  public func retryUnresolved() -> RestoreReport {
+    let report = restore(bringForward: true) { $0.state == .unresolved }
+    publish()
+    return report
+  }
+
+  /// Applies the remembered zoom to every running app that has one.
+  ///
+  /// Called when the agent starts, and after displays or the session settled.
+  public func reapplyRemembered() -> [EngineNotice] {
+    guard !paused else { return [] }
+    var notices: [EngineNotice] = []
+    for app in ports.apps.runningApps() where apps[app.pid] == nil {
+      let step = settings.step(for: app.bundleID)
+      let hasRecords = journal.entries.contains { $0.bundleID == app.bundleID && $0.state == .record }
+      guard step > ZoomSteps.base || hasRecords else { continue }
+      correctAfterRelaunch(app)
+      guard step > ZoomSteps.base else { continue }
+      if case .success(let outcome) = zoom(app, to: step) { notices.append(.rezoomed(outcome)) }
+    }
+    return notices
+  }
+
+  // MARK: Events
+
+  /// Reacts to something that happened outside the engine.
+  ///
+  /// - Returns: What the interface should show, if anything.
+  public func handle(_ event: SystemEvent) -> [EngineNotice] {
+    switch event {
+    case .tick:
+      var notices = expireClosingEntries()
+      for pid in Array(apps.keys) { notices += reconcile(pid: pid) }
+      notices += servePendingRezooms()
+      return notices
+
+    case .windowsChanged(let pid), .appActivated(let pid):
+      return reconcile(pid: pid) + servePendingRezooms()
+
+    case .desktopChanged:
+      return apps.keys.flatMap { reconcile(pid: $0) }
+
+    case .appLaunched(let app):
+      let remembered = settings.step(for: app.bundleID) > ZoomSteps.base
+      let hasRecords = journal.entries.contains { $0.bundleID == app.bundleID && $0.state == .record }
+      // The app has no window yet. Wait for one before touching it.
+      if remembered || hasRecords { pendingRezoom[app.pid] = (app, ports.clock.now) }
+      return []
+
+    case .appTerminated(let pid):
+      appDidTerminate(pid: pid)
+      return []
+
+    case .displaysChanging, .sessionWillPause:
+      paused = true
+      let reason: RestoreReason = event == .displaysChanging ? .displayChange : .sessionChange
+      let report = restoreAll(reason: reason)
+      return report.total > 0 ? [.restored(report, reason)] : []
+
+    case .displaysSettled, .sessionResumed:
+      paused = false
+      return reapplyRemembered()
+
+    case .captureFailed(let key):
+      guard let record = levels[key] else { return [] }
+      let pids = Set(journal.entries.filter { $0.realDisplayID == key.realDisplayID && $0.percent == key.percent }.map(\.pid))
+      let report = restore(bringForward: false) { pids.contains($0.pid) }
+      publish()
+      var notices: [EngineNotice] = [
+        .failure(MSFailure(.captureFailed, what: Strings.Failures.captureFailedOnLevel(percent: record.percent, detail: "the stream stopped")))
+      ]
+      if !report.isComplete { notices.append(.restored(report, .captureFailed)) }
+      return notices
+    }
+  }
+
+  // MARK: Settings
+
+  /// The settings as loaded or last changed.
+  public var currentSettings: Settings { settings }
+
+  /// Changes the settings and saves them.
+  ///
+  /// - Parameter change: The edit to make.
+  public func updateSettings(_ change: (inout Settings) -> Void) {
+    change(&settings)
+    try? ports.settings.save(settings)
+    publish()
+  }
+
+  /// Whether a zoom would be refused right now because of a missing permission.
+  public func permissionFailure() -> MSFailure? {
+    if !ports.permissions.accessibilityGranted() {
+      return MSFailure(.accessibilityNotGranted, what: Strings.Failures.accessibilityMissing)
+    }
+    if !ports.permissions.screenRecordingGranted() {
+      return MSFailure(.screenRecordingNotGranted, what: Strings.Failures.screenRecordingMissing)
+    }
+    return nil
+  }
+
+  /// The journal as it stands, for `status` and for restore-only mode.
+  public var currentJournal: Journal { journal }
+
+  // MARK: Zoom
+
+  /// Applies a step above 100 to an app: the eleven steps of the plan.
+  ///
+  /// - Parameters:
+  ///   - app: The app to zoom.
+  ///   - requested: The step that was asked for.
+  ///   - repeatIsNoOp: Whether asking for the step the app already has changes nothing.
+  private func zoom(_ app: AppIdentity, to requested: Int, repeatIsNoOp: Bool = true) -> Result<ZoomOutcome, MSFailure> {
+    let previous = apps[app.pid]?.appliedPercent ?? ZoomSteps.base
+    if let failure = permissionFailure() { return .failure(failure) }
+
+    // 3. The app's windows on this desktop.
+    let all: [WindowInfo]
+    do {
+      all = try ports.windows.windows(of: app.pid)
+    } catch {
+      return .failure(windowFailure(error, app: app, percent: requested, leftChanged: nil))
+    }
+    let standard = all.filter { $0.id != 0 && $0.isStandard && !$0.isMinimized }
+    let zoomable = standard.filter { !$0.isFullScreen }
+    if zoomable.isEmpty && !standard.isEmpty {
+      return .failure(MSFailure(.windowInFullScreen, what: Strings.Failures.fullScreen(app)))
+    }
+
+    let displays = ports.displays.realDisplays()
+    if zoomable.isEmpty || displays.isEmpty {
+      // Nothing to move. The step is remembered and applies to the next window.
+      apps[app.pid] = AppState(app: app, requestedStep: requested, appliedPercent: requested)
+      remember(app, step: requested)
+      publish()
+      return .success(outcome(app, requested: requested, applied: requested, previous: previous))
+    }
+
+    // A percentage repeated: nothing moves, later windows are taken in.
+    if repeatIsNoOp, let state = apps[app.pid], state.requestedStep == requested {
+      _ = reconcile(pid: app.pid)
+      let applied = apps[app.pid]?.appliedPercent ?? state.appliedPercent
+      return .success(outcome(app, requested: requested, applied: applied, previous: previous))
+    }
+
+    var members = zoomable.map { window -> Member in
+      let place = locate(window, displays: displays)
+      return Member(info: window, onScreen: place.onScreen, display: place.display, pre: place.pre)
+    }
+
+    // 5. Journal first: the real frame of each new window, and every window's
+    // placement before this step.
+    let created: Set<WindowID>
+    do {
+      created = try writeAhead(members, app: app)
+    } catch {
+      return .failure(MSFailure(.unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(error)"), leftChanged: "nothing; no window was moved"))
+    }
+
+    // 6. No window moves before its still is on screen.
+    do {
+      try ports.presentation.cover(members.map { CoverRequest(window: $0.info.id, onScreenFrame: $0.onScreen) })
+    } catch {
+      discardStep(members, created: created)
+      return .failure(MSFailure(.captureFailed, what: Strings.Failures.captureFailed(app, detail: describe(error)), leftChanged: "nothing; no window was moved"))
+    }
+    covered = members.map(\.onScreen)
+    publish()
+
+    // 7 to 9. Place at the requested percentage; once more at the fitted one.
+    var percent = requested
+    var actual: [WindowID: CGRect] = [:]
+    var attempt = 0
+    touched = []
+    placing: while true {
+      attempt += 1
+      switch place(&members, app: app, percent: percent) {
+      case .placed(let frames):
+        actual = frames
+        break placing
+      case .failed(let failure):
+        return .failure(finishFailedStep(members, app: app, failure: failure))
+      case .tooLarge(let fitted, let minimum, let needed, let onScreen):
+        // The fitted percentage is worth a second pass only when it is a gain,
+        // and never below the first step: a 103% zoom is blur without benefit.
+        if attempt == 1 && fitted > previous && fitted >= ZoomSteps.all[1] {
+          percent = fitted
+          continue placing
+        }
+        let what = previous > ZoomSteps.base
+          ? Strings.Failures.alreadyLargest(app, requested: requested, current: previous)
+          : Strings.Failures.willNotShrink(app, percent: requested, minimum: minimum, needed: needed)
+        let smaller = ZoomSteps.all.last { $0 <= fitted && $0 > ZoomSteps.base }
+        let failure = MSFailure(
+          .appWillNotShrink, what: what, leftChanged: Strings.Failures.backAtSize(onScreen),
+          fix: smaller.map { Strings.Failures.useSmallerStep(app.bundleID, step: $0) }, context: context(for: displays))
+        return .failure(finishFailedStep(members, app: app, failure: failure))
+      }
+    }
+
+    // A window can close in the middle of a step. With none left there is nothing to commit.
+    if members.isEmpty {
+      _ = rollback(members, app: app)
+      apps[app.pid] = AppState(app: app, requestedStep: requested, appliedPercent: requested)
+      remember(app, step: requested)
+      publish()
+      return .success(outcome(app, requested: requested, applied: requested, previous: previous))
+    }
+
+    // 10. Commit.
+    let now = ports.clock.now
+    for member in members {
+      guard let index = entryIndex(pid: app.pid, window: member.info.id), let frame = actual[member.info.id] else { continue }
+      journal.entries[index].percent = percent
+      journal.entries[index].zoomedFrame = frame
+      journal.entries[index].preStep = nil
+      journal.entries[index].state = .active
+      journal.entries[index].stateSince = now
+      // The on-screen frame at this step is what an unmoved window resets to.
+      journal.entries[index].realFrame = member.onScreen
+      journal.entries[index].realDisplayID = member.display.id
+      journal.entries[index].realDisplayUUID = member.display.uuid
+      journal.entries[index].relativeFrame = relative(member.onScreen, to: member.display)
+    }
+    apps[app.pid] = AppState(app: app, requestedStep: requested, appliedPercent: percent)
+    remember(app, step: requested)
+    saveJournal()
+    publish()
+
+    // 11. Reveal: the stills are replaced once a live frame is on screen.
+    let keys = Set(members.map { LevelKey(realDisplayID: $0.display.id, percent: percent) })
+    for key in keys {
+      guard let level = snapshot.level(for: key) else { continue }
+      let windows = members.filter { $0.display.id == key.realDisplayID }.map(\.info.id)
+      do {
+        try ports.presentation.present(level: level, revealing: windows)
+      } catch {
+        // No live picture: a zoomed window nobody can see is worse than no zoom.
+        covered = []
+        let report = restore(bringForward: false) { $0.pid == app.pid }
+        ports.presentation.uncover()
+        publish()
+        let left = report.isComplete ? MSCode.captureFailed.defaultLeftChanged : Strings.Failures.partialRestore(report)
+        return .failure(MSFailure(.captureFailed, what: Strings.Failures.captureFailed(app, detail: describe(error)), leftChanged: left))
+      }
+    }
+    covered = []
+    removeEmptyLevels()
+    publish()
+    return .success(outcome(app, requested: requested, applied: percent, previous: previous))
+  }
+
+  /// Places every member on the level for `percent` and judges the frames
+  /// they took. A window that closed in the meantime is dropped from `members`.
+  private func place(_ members: inout [Member], app: AppIdentity, percent: Int) -> Placing {
+    // 7. Make sure each display's level exists.
+    var records: [UInt32: LevelRecord] = [:]
+    for display in members.map(\.display) where records[display.id] == nil {
+      let key = LevelKey(realDisplayID: display.id, percent: percent)
+      if let existing = levels[key] {
+        records[display.id] = existing
+        continue
+      }
+      do {
+        let made = try ports.displays.createLevel(on: display, percent: percent)
+        let record = LevelRecord(realDisplayID: display.id, percent: percent, virtualDisplayID: made.virtualDisplayID, geometry: made.geometry)
+        levels[key] = record
+        journal.levels.append(record)
+        records[display.id] = record
+      } catch {
+        return .failed(MSFailure(.virtualDisplayUnavailable, what: Strings.Failures.displayUnavailable(app, percent: percent, detail: describe(error))))
+      }
+    }
+    // The level is on record before a window moves onto it.
+    saveJournal()
+
+    // 8. Place every window and read it back.
+    var actual: [WindowID: CGRect] = [:]
+    var gone: Set<WindowID> = []
+    for member in members {
+      guard let record = records[member.display.id] else { continue }
+      let target = record.geometry.toVirtual(member.onScreen)
+      do {
+        actual[member.info.id] = try ports.windows.setFrame(target, window: member.info.id, pid: app.pid)
+        touched.insert(member.info.id)
+      } catch WindowPortError.windowGone {
+        gone.insert(member.info.id)
+      } catch {
+        return .failed(windowFailure(error, app: app, percent: percent, leftChanged: nil))
+      }
+    }
+    if !gone.isEmpty {
+      members.removeAll { gone.contains($0.info.id) }
+      journal.entries.removeAll { $0.pid == app.pid && gone.contains($0.windowNumber) }
+    }
+
+    // 9. Is every window's actual frame inside the usable area?
+    var fitted = percent
+    var worst: (minimum: CGSize, needed: CGSize, onScreen: CGSize)?
+    for (displayID, record) in records {
+      let onDisplay = members.filter { $0.display.id == displayID }
+      let frames = Dictionary(uniqueKeysWithValues: onDisplay.compactMap { member in actual[member.info.id].map { (member.info.id, $0) } })
+      switch FitPlanner.verdict(actual: frames, geometry: record.geometry) {
+      case .fits(let shifted):
+        // A window that had to grow keeps its corner unless it would leave the screen.
+        for (window, frame) in shifted.sorted(by: { $0.key < $1.key }) {
+          do {
+            actual[window] = try ports.windows.setFrame(frame, window: window, pid: app.pid)
+          } catch {
+            return .failed(windowFailure(error, app: app, percent: percent, leftChanged: nil))
+          }
+        }
+      case .tooLarge(let limit):
+        if limit < fitted || worst == nil {
+          let usable = record.geometry.virtualUsable
+          if let member = onDisplay.first(where: { (frames[$0.info.id]?.width ?? 0) > usable.width + 0.5 || (frames[$0.info.id]?.height ?? 0) > usable.height + 0.5 }),
+            let frame = frames[member.info.id]
+          {
+            worst = (frame.size, record.geometry.toVirtual(member.onScreen).size, member.onScreen.size)
+          }
+        }
+        fitted = min(fitted, limit)
+      }
+    }
+    if let worst {
+      return .tooLarge(fitted: fitted, minimum: worst.minimum, needed: worst.needed, onScreen: worst.onScreen)
+    }
+    return .placed(actual)
+  }
+
+  /// Ends a step that failed after the journal was written: returns every
+  /// window to where it was, and says honestly what could not be undone.
+  private func finishFailedStep(_ members: [Member], app: AppIdentity, failure: MSFailure) -> MSFailure {
+    let stuck = rollback(members, app: app)
+    guard stuck > 0 else { return failure }
+    // The rollback itself failed for some windows. They stay in the journal.
+    var honest = failure
+    honest.leftChanged = Strings.Failures.rollbackIncomplete(app, windows: stuck) + " (\(MSCode.partialRestore.rawValue))"
+    honest.fix = MSCode.partialRestore.defaultFix
+    return honest
+  }
+
+  /// Returns every member to its placement before the step and reads it back.
+  ///
+  /// - Returns: The number of windows that could not be returned. Their
+  ///   entries stay in the journal as unresolved (decision R22).
+  private func rollback(_ members: [Member], app: AppIdentity) -> Int {
+    var stuck = 0
+    for member in members {
+      guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
+      guard touched.contains(member.info.id) else {
+        // This window never moved in the step: only forget the step.
+        if member.pre.percent == ZoomSteps.base {
+          journal.entries.remove(at: index)
+        } else {
+          journal.entries[index].preStep = nil
+        }
+        continue
+      }
+      do {
+        let actual = try ports.windows.setFrame(member.pre.frame, window: member.info.id, pid: app.pid)
+        if RestorePlanner.framesMatch(actual, member.pre.frame) {
+          if member.pre.percent == ZoomSteps.base {
+            // The window was never zoomed: nothing to remember about it.
+            journal.entries.remove(at: index)
+          } else {
+            journal.entries[index].preStep = nil
+          }
+        } else {
+          stuck += 1
+          journal.entries[index].state = .unresolved
+          journal.entries[index].stateSince = ports.clock.now
+        }
+      } catch WindowPortError.windowGone {
+        journal.entries.remove(at: index)
+      } catch {
+        stuck += 1
+        journal.entries[index].state = .unresolved
+        journal.entries[index].stateSince = ports.clock.now
+      }
+    }
+    covered = []
+    ports.presentation.uncover()
+    removeEmptyLevels()
+    saveJournal()
+    publish()
+    return stuck
+  }
+
+  /// Forgets a step that failed before any window moved.
+  private func discardStep(_ members: [Member], created: Set<WindowID>) {
+    for member in members {
+      guard let index = entryIndex(pid: member.info.pid, window: member.info.id) else { continue }
+      if created.contains(member.info.id) {
+        journal.entries.remove(at: index)
+      } else {
+        journal.entries[index].preStep = nil
+      }
+    }
+    saveJournal()
+    publish()
+  }
+
+  /// Records each member's real frame (when new) and its placement before
+  /// the step, and flushes the journal.
+  ///
+  /// - Returns: The windows that got a new entry.
+  private func writeAhead(_ members: [Member], app: AppIdentity) throws -> Set<WindowID> {
+    let backup = journal
+    var created: Set<WindowID> = []
+    let now = ports.clock.now
+    for member in members {
+      if let index = entryIndex(pid: app.pid, window: member.info.id) {
+        journal.entries[index].preStep = member.pre
+        journal.entries[index].state = .active
+        journal.entries[index].title = member.info.title
+      } else {
+        created.insert(member.info.id)
+        journal.entries.append(
+          JournalEntry(
+            pid: app.pid, bundleID: app.bundleID, appName: app.name, windowNumber: member.info.id,
+            title: member.info.title, realFrame: member.onScreen, realDisplayID: member.display.id,
+            realDisplayUUID: member.display.uuid, relativeFrame: relative(member.onScreen, to: member.display),
+            percent: member.pre.percent, zoomedFrame: member.pre.percent > ZoomSteps.base ? member.pre.frame : nil,
+            preStep: member.pre, state: .active, stateSince: now))
+      }
+    }
+    do {
+      try ports.journal.save(journal)
+    } catch {
+      // Nothing may move without a record: undo the edit and report.
+      journal = backup
+      throw error
+    }
+    return created
+  }
+
+  // MARK: Reset and restore
+
+  /// Resets one app to 100%.
+  private func reset(_ app: AppIdentity, previous: Int) -> Result<ZoomOutcome, MSFailure> {
+    let report = restore(bringForward: false) { $0.pid == app.pid }
+    if report.isComplete {
+      apps[app.pid] = nil
+      remember(app, step: ZoomSteps.base)
+    }
+    publish()
+    guard report.isComplete else {
+      return .failure(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(report)))
+    }
+    return .success(outcome(app, requested: ZoomSteps.base, applied: ZoomSteps.base, previous: previous))
+  }
+
+  /// The one restore path: reads the journal, puts each window back, reads it
+  /// back, and drops the entry only then.
+  ///
+  /// - Parameters:
+  ///   - bringForward: Bring each app forward first, to reach windows that
+  ///     are stranded on another desktop.
+  ///   - selected: Which entries to restore.
+  private func restore(bringForward: Bool, where selected: (JournalEntry) -> Bool) -> RestoreReport {
+    var report = RestoreReport()
+    let displays = ports.displays.realDisplays()
+    let running = ports.apps.runningApps()
+    let chosen = journal.entries.filter { ($0.state == .active || $0.state == .unresolved || $0.state == .closing) && selected($0) }
+    let now = ports.clock.now
+
+    for pid in Set(chosen.map(\.pid)).sorted() {
+      let entries = chosen.filter { $0.pid == pid }
+      guard let first = entries.first else { continue }
+      // A process ID can be reused: the app must still be the one in the journal.
+      guard running.contains(where: { $0.pid == pid && $0.bundleID == first.bundleID }) else {
+        appDidTerminate(pid: pid)
+        continue
+      }
+      if bringForward { ports.windows.bringForward(pid: pid) }
+
+      let windows: [WindowInfo]
+      do {
+        windows = try ports.windows.windows(of: pid)
+      } catch {
+        // The app does not answer: every one of its windows stays owed.
+        for entry in entries { markUnresolved(entry, at: now, in: &report) }
+        continue
+      }
+
+      var claimed: Set<WindowID> = []
+      for entry in entries {
+        guard let window = RestorePlanner.match(entry, in: windows, claimed: claimed) else {
+          if ports.windows.exists(window: entry.windowNumber) {
+            // It exists but Accessibility does not list it: another desktop.
+            markUnresolved(entry, at: now, in: &report)
+          } else {
+            // The window was closed. Nothing to put back.
+            removeEntry(entry)
+          }
+          continue
+        }
+        claimed.insert(window.id)
+        let geometry = levels[LevelKey(realDisplayID: entry.realDisplayID, percent: entry.percent)]?.geometry
+        let goal = RestorePlanner.target(for: entry, currentFrame: window.frame, geometry: geometry, displays: displays)
+        do {
+          if window.isFullScreen { try ports.windows.leaveFullScreen(window: window.id, pid: pid) }
+          let actual = try ports.windows.setFrame(goal.frame, window: window.id, pid: pid)
+          if RestorePlanner.isRestored(actual: actual, target: goal.frame, exact: goal.exact, displays: displays) {
+            removeEntry(entry)
+            report.restored += 1
+          } else {
+            markUnresolved(entry, at: now, in: &report)
+          }
+        } catch WindowPortError.windowGone {
+          removeEntry(entry)
+        } catch {
+          markUnresolved(entry, at: now, in: &report)
+        }
+      }
+      // With no entry left the app is no longer zoomed.
+      if !journal.entries.contains(where: { $0.pid == pid && ($0.state == .active || $0.state == .unresolved) }) {
+        apps[pid] = nil
+      }
+    }
+    removeEmptyLevels()
+    saveJournal()
+    return report
+  }
+
+  private func markUnresolved(_ entry: JournalEntry, at now: Date, in report: inout RestoreReport) {
+    if let index = entryIndex(pid: entry.pid, window: entry.windowNumber) {
+      journal.entries[index].state = .unresolved
+      journal.entries[index].stateSince = now
+    }
+    report.missing.append(RestoreReport.Missing(appName: entry.appName, bundleID: entry.bundleID, title: entry.title))
+  }
+
+  private func removeEntry(_ entry: JournalEntry) {
+    journal.entries.removeAll { $0.pid == entry.pid && $0.windowNumber == entry.windowNumber && $0.state != .record }
+  }
+
+  /// Removes levels that hold no window any more.
+  ///
+  /// A display is removed only when it is empty (decision R20): the pointer
+  /// leaves first, and windows of other apps that sit there are moved back.
+  private func removeEmptyLevels() {
+    for (key, record) in levels {
+      let inUse = journal.entries.contains {
+        $0.state != .record && $0.realDisplayID == key.realDisplayID
+          && ($0.percent == key.percent || $0.preStep?.percent == key.percent)
+      }
+      if inUse { continue }
+      ports.pointer.leave(level: key)
+      ports.displays.evacuateForeignWindows(from: record)
+      ports.presentation.dismiss(level: key)
+      ports.displays.removeLevel(virtualDisplayID: record.virtualDisplayID)
+      levels[key] = nil
+      journal.levels.removeAll { $0.key == key }
+    }
+  }
+
+  // MARK: Windows that come and go
+
+  /// Brings an app's windows in line with its zoom: takes in windows it
+  /// opened later, notices closed ones, and turns zoom off for a window that
+  /// entered native full screen (decisions R9 and R28).
+  private func reconcile(pid: Int32) -> [EngineNotice] {
+    guard let state = apps[pid], !paused else { return [] }
+    guard let windows = try? ports.windows.windows(of: pid) else { return [] }
+    var notices: [EngineNotice] = []
+    let now = ports.clock.now
+    var changed = false
+
+    for index in journal.entries.indices where journal.entries[index].pid == pid {
+      let entry = journal.entries[index]
+      let listed = windows.contains { $0.id == entry.windowNumber }
+      if entry.state == .active && !listed && !ports.windows.exists(window: entry.windowNumber) {
+        // The window disappeared. Wait to learn whether the app is quitting.
+        journal.entries[index].state = .closing
+        journal.entries[index].stateSince = now
+        changed = true
+      } else if entry.state == .closing && listed {
+        journal.entries[index].state = .active
+        journal.entries[index].stateSince = now
+        changed = true
+      }
+    }
+
+    // A zoomed window that went into native full screen: zoom is turned off for it.
+    for window in windows where window.isFullScreen {
+      guard let entry = journal.entries.first(where: { $0.pid == pid && $0.windowNumber == window.id && $0.state == .active }) else { continue }
+      try? ports.windows.leaveFullScreen(window: window.id, pid: pid)
+      _ = try? ports.windows.setFrame(entry.realFrame, window: window.id, pid: pid)
+      removeEntry(entry)
+      changed = true
+      notices.append(.fullScreenTurnedZoomOff(state.app))
+    }
+
+    // Windows the app opened after it was zoomed, and windows left at an older percentage.
+    let displays = ports.displays.realDisplays()
+    for window in windows where window.isZoomable {
+      let entry = journal.entries.first { $0.pid == pid && $0.windowNumber == window.id && $0.state != .record }
+      if let entry, entry.percent == state.appliedPercent, entry.state == .active { continue }
+      if entry?.state == .unresolved { continue }
+      if settle(window, app: state, displays: displays) { changed = true }
+    }
+
+    if changed {
+      removeEmptyLevels()
+      saveJournal()
+      publish()
+    }
+    return notices
+  }
+
+  /// Moves one window onto its app's level without a transition.
+  ///
+  /// - Returns: Whether the window is now tracked at the app's percentage.
+  private func settle(_ window: WindowInfo, app state: AppState, displays: [RealDisplay]) -> Bool {
+    guard !displays.isEmpty else { return false }
+    let place = locate(window, displays: displays)
+    let key = LevelKey(realDisplayID: place.display.id, percent: state.appliedPercent)
+    let now = ports.clock.now
+
+    // The app opened the window on its own level's display: only record it.
+    if place.pre.percent == state.appliedPercent, levels[key] != nil {
+      upsertEntry(window, app: state.app, place: place, percent: state.appliedPercent, zoomedFrame: window.frame, at: now)
+      refreshPicture(of: key)
+      return true
+    }
+
+    let record: LevelRecord
+    if let existing = levels[key] {
+      record = existing
+    } else {
+      guard let made = try? ports.displays.createLevel(on: place.display, percent: state.appliedPercent) else { return false }
+      record = LevelRecord(realDisplayID: place.display.id, percent: state.appliedPercent, virtualDisplayID: made.virtualDisplayID, geometry: made.geometry)
+      levels[key] = record
+      journal.levels.append(record)
+    }
+
+    // Journal first, as for any move.
+    upsertEntry(window, app: state.app, place: place, percent: place.pre.percent, zoomedFrame: place.pre.percent > ZoomSteps.base ? place.pre.frame : nil, at: now, preStep: place.pre)
+    guard (try? ports.journal.save(journal)) != nil else {
+      journal.entries.removeAll { $0.pid == window.pid && $0.windowNumber == window.id && $0.percent == ZoomSteps.base }
+      return false
+    }
+
+    let target = record.geometry.toVirtual(place.onScreen)
+    guard var actual = try? ports.windows.setFrame(target, window: window.id, pid: window.pid) else {
+      _ = try? ports.windows.setFrame(place.pre.frame, window: window.id, pid: window.pid)
+      journal.entries.removeAll { $0.pid == window.pid && $0.windowNumber == window.id && $0.percent == ZoomSteps.base }
+      return false
+    }
+    switch FitPlanner.verdict(actual: [window.id: actual], geometry: record.geometry) {
+    case .fits(let shifted):
+      if let frame = shifted[window.id], let moved = try? ports.windows.setFrame(frame, window: window.id, pid: window.pid) {
+        actual = moved
+      }
+    case .tooLarge:
+      // This window cannot be shown at the app's zoom. It stays at 100%.
+      _ = try? ports.windows.setFrame(place.pre.frame, window: window.id, pid: window.pid)
+      journal.entries.removeAll { $0.pid == window.pid && $0.windowNumber == window.id }
+      return false
+    }
+    upsertEntry(window, app: state.app, place: place, percent: state.appliedPercent, zoomedFrame: actual, at: now)
+    refreshPicture(of: key)
+    return true
+  }
+
+  /// Tells the presenter that a level's windows changed.
+  private func refreshPicture(of key: LevelKey) {
+    publish()
+    guard let level = snapshot.level(for: key) else { return }
+    try? ports.presentation.present(level: level, revealing: [])
+  }
+
+  private func upsertEntry(
+    _ window: WindowInfo, app: AppIdentity, place: (onScreen: CGRect, display: RealDisplay, pre: Placement), percent: Int,
+    zoomedFrame: CGRect?, at now: Date, preStep: Placement? = nil
+  ) {
+    var entry = JournalEntry(
+      pid: app.pid, bundleID: app.bundleID, appName: app.name, windowNumber: window.id, title: window.title,
+      realFrame: place.onScreen, realDisplayID: place.display.id, realDisplayUUID: place.display.uuid,
+      relativeFrame: relative(place.onScreen, to: place.display), percent: percent, zoomedFrame: zoomedFrame,
+      preStep: preStep, state: .active, stateSince: now)
+    if let index = entryIndex(pid: app.pid, window: window.id) {
+      // Keep the frame the window had before it was first zoomed, when it did not move.
+      if let known = journal.entries[index].zoomedFrame, RestorePlanner.framesMatch(known, window.frame) {
+        entry.realFrame = journal.entries[index].realFrame
+        entry.relativeFrame = journal.entries[index].relativeFrame
+      }
+      journal.entries[index] = entry
+    } else {
+      journal.entries.append(entry)
+    }
+  }
+
+  /// Drops entries whose windows disappeared more than three seconds ago
+  /// while their app kept running.
+  private func expireClosingEntries() -> [EngineNotice] {
+    let now = ports.clock.now
+    let before = journal.entries.count
+    journal.entries.removeAll { $0.state == .closing && now.timeIntervalSince($0.stateSince) >= Self.closingGrace }
+    if journal.entries.count != before {
+      for (pid, _) in apps where !journal.entries.contains(where: { $0.pid == pid }) {
+        // The app is still zoomed; it simply has no window right now.
+        _ = pid
+      }
+      removeEmptyLevels()
+      saveJournal()
+      publish()
+    }
+    return []
+  }
+
+  /// An app ended. The entries of its zoomed windows become records for the
+  /// correction at its next launch.
+  private func appDidTerminate(pid: Int32) {
+    let now = ports.clock.now
+    for index in journal.entries.indices where journal.entries[index].pid == pid && journal.entries[index].state != .record {
+      if journal.entries[index].percent > ZoomSteps.base && journal.entries[index].zoomedFrame != nil {
+        journal.entries[index].state = .record
+        journal.entries[index].stateSince = now
+        journal.entries[index].preStep = nil
+      }
+    }
+    journal.entries.removeAll { $0.pid == pid && $0.state != .record }
+    apps[pid] = nil
+    pendingRezoom[pid] = nil
+    removeEmptyLevels()
+    saveJournal()
+    publish()
+  }
+
+  /// Zooms launched apps once they have a window.
+  private func servePendingRezooms() -> [EngineNotice] {
+    guard !paused else { return [] }
+    var notices: [EngineNotice] = []
+    let now = ports.clock.now
+    for (pid, pending) in pendingRezoom {
+      if now.timeIntervalSince(pending.since) > Self.rezoomPatience {
+        pendingRezoom[pid] = nil
+        continue
+      }
+      guard let windows = try? ports.windows.windows(of: pid), windows.contains(where: \.isZoomable) else { continue }
+      pendingRezoom[pid] = nil
+      correctAfterRelaunch(pending.app)
+      let step = settings.step(for: pending.app.bundleID)
+      guard step > ZoomSteps.base else { continue }
+      if case .success(let outcome) = zoom(pending.app, to: step) { notices.append(.rezoomed(outcome)) }
+    }
+    return notices
+  }
+
+  /// Gives a relaunched app's windows their real size back before it is
+  /// zoomed again, then drops the records (decisions R2 and R28).
+  private func correctAfterRelaunch(_ app: AppIdentity) {
+    let records = journal.entries.filter { $0.bundleID == app.bundleID && $0.state == .record }
+    guard !records.isEmpty else { return }
+    if let windows = try? ports.windows.windows(of: app.pid) {
+      for correction in RestorePlanner.relaunchCorrections(records: records, windows: windows.filter(\.isZoomable)) {
+        let origin = correction.origin ?? correction.window.frame.origin
+        _ = try? ports.windows.setFrame(CGRect(origin: origin, size: correction.size), window: correction.window.id, pid: app.pid)
+      }
+    }
+    // Applied or no longer matching: either way the records are spent.
+    journal.entries.removeAll { $0.bundleID == app.bundleID && $0.state == .record }
+    saveJournal()
+  }
+
+  // MARK: Helpers
+
+  /// Where a window is on screen, on which real display, and its placement.
+  private func locate(_ window: WindowInfo, displays: [RealDisplay]) -> (onScreen: CGRect, display: RealDisplay, pre: Placement) {
+    let center = RestorePlanner.center(of: window.frame)
+    let entry = journal.entries.first { $0.pid == window.pid && $0.windowNumber == window.id && $0.state != .record }
+
+    // Tracked and still on its level's display.
+    if let entry, entry.percent > ZoomSteps.base, let zoomed = entry.zoomedFrame,
+      let record = levels[LevelKey(realDisplayID: entry.realDisplayID, percent: entry.percent)],
+      record.geometry.virtualBounds.contains(center)
+    {
+      let onScreen = RestorePlanner.framesMatch(window.frame, zoomed) ? entry.realFrame : record.geometry.toReal(window.frame)
+      let display = displays.first { $0.id == entry.realDisplayID } ?? self.display(for: onScreen, in: displays)
+      return (onScreen, display, Placement(percent: entry.percent, frame: window.frame))
+    }
+    // Not tracked, but the app opened it on a level's display.
+    if let record = levels.values.first(where: { $0.geometry.virtualBounds.contains(center) }) {
+      let onScreen = record.geometry.toReal(window.frame)
+      let display = displays.first { $0.id == record.realDisplayID } ?? self.display(for: onScreen, in: displays)
+      return (onScreen, display, Placement(percent: record.percent, frame: window.frame))
+    }
+    // On a real display.
+    return (window.frame, display(for: window.frame, in: displays), Placement(percent: ZoomSteps.base, frame: window.frame))
+  }
+
+  /// The real display a frame is on: the one holding its centre, else the main one.
+  private func display(for frame: CGRect, in displays: [RealDisplay]) -> RealDisplay {
+    let center = RestorePlanner.center(of: frame)
+    return displays.first { $0.bounds.contains(center) } ?? displays.first(where: \.isMain) ?? displays[0]
+  }
+
+  private func relative(_ frame: CGRect, to display: RealDisplay) -> CGRect {
+    CGRect(x: frame.minX - display.usable.minX, y: frame.minY - display.usable.minY, width: frame.width, height: frame.height)
+  }
+
+  private func entryIndex(pid: Int32, window: WindowID) -> Int? {
+    journal.entries.firstIndex { $0.pid == pid && $0.windowNumber == window && $0.state != .record }
+  }
+
+  private func remember(_ app: AppIdentity, step: Int) {
+    settings.update(app.bundleID, name: app.name) { $0.step = step }
+    try? ports.settings.save(settings)
+  }
+
+  private func saveJournal() {
+    try? ports.journal.save(journal)
+  }
+
+  private func outcome(_ app: AppIdentity, requested: Int, applied: Int, previous: Int) -> ZoomOutcome {
+    ZoomOutcome(app: app, requestedStep: requested, appliedPercent: applied, previousPercent: previous, isFittedMaximum: applied < requested)
+  }
+
+  private func windowFailure(_ error: Error, app: AppIdentity, percent: Int, leftChanged: String?) -> MSFailure {
+    switch error {
+    case WindowPortError.notPermitted:
+      return MSFailure(.accessibilityNotGranted, what: Strings.Failures.accessibilityMissing, leftChanged: leftChanged)
+    case WindowPortError.noAnswer:
+      return MSFailure(.appDidNotAnswer, what: Strings.Failures.didNotAnswer(app, percent: percent), leftChanged: leftChanged)
+    default:
+      return MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)"), leftChanged: leftChanged)
+    }
+  }
+
+  private func describe(_ error: Error) -> String {
+    switch error {
+    case DisplayPortError.unavailable(let detail): return detail
+    case PresentationError.captureFailed(let detail): return detail
+    default: return "\(error)"
+    }
+  }
+
+  private func context(for displays: [RealDisplay]) -> String {
+    let version = ProcessInfo.processInfo.operatingSystemVersion
+    var text = "multi-scale \(MultiScaleVersion.current), macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+    if let main = displays.first(where: \.isMain) ?? displays.first {
+      text += ", display \(Int(main.bounds.width))x\(Int(main.bounds.height))"
+    }
+    return text
+  }
+
+  /// Finds a running app by bundle id or name.
+  private func find(_ query: String) -> Result<AppIdentity, MSFailure> {
+    let running = ports.apps.runningApps()
+    let wanted = query.lowercased()
+    if let exact = running.first(where: { $0.bundleID.lowercased() == wanted || $0.name.lowercased() == wanted }) {
+      return .success(exact)
+    }
+    // A unique beginning of a name is accepted; anything vaguer is not guessed.
+    let starting = running.filter { $0.name.lowercased().hasPrefix(wanted) }
+    if starting.count == 1 { return .success(starting[0]) }
+
+    let closest = running.min { distance($0.name.lowercased(), wanted) < distance($1.name.lowercased(), wanted) }
+    return .failure(MSFailure(.noSuchApp, what: Strings.Failures.noSuchApp(query), fix: closest.map(Strings.Failures.closestApp)))
+  }
+
+  /// The edit distance between two short strings, for "the closest app".
+  private func distance(_ a: String, _ b: String) -> Int {
+    let a = Array(a), b = Array(b)
+    if a.isEmpty { return b.count }
+    if b.isEmpty { return a.count }
+    var row = Array(0...b.count)
+    for i in 1...a.count {
+      var previous = row[0]
+      row[0] = i
+      for j in 1...b.count {
+        let current = row[j]
+        row[j] = a[i - 1] == b[j - 1] ? previous : min(previous, row[j], row[j - 1]) + 1
+        previous = current
+      }
+    }
+    return row[b.count]
+  }
+
+  /// Builds the snapshot from the journal and tells the readers.
+  private func publish() {
+    revision += 1
+    let levelSnapshots = levels.values.map { record -> LevelSnapshot in
+      let members = journal.entries.filter {
+        $0.state != .record && $0.state != .closing && $0.realDisplayID == record.realDisplayID && $0.percent == record.percent
+      }
+      return LevelSnapshot(
+        key: record.key, virtualDisplayID: record.virtualDisplayID, geometry: record.geometry,
+        pids: Set(members.map(\.pid)), windows: members.map(\.windowNumber).sorted())
+    }.sorted { ($0.key.realDisplayID, $0.key.percent) < ($1.key.realDisplayID, $1.key.percent) }
+    let appSnapshots = apps.values
+      .map { AppZoomSnapshot(app: $0.app, requestedStep: $0.requestedStep, appliedPercent: $0.appliedPercent) }
+      .sorted { ($0.app.name, $0.app.pid) < ($1.app.name, $1.app.pid) }
+    snapshot = ZoomSnapshot(
+      revision: revision, levels: levelSnapshots, apps: appSnapshots, covered: covered,
+      hasUnresolvedWindows: journal.entries.contains { $0.state == .unresolved })
+    onSnapshot?(snapshot)
+  }
+}

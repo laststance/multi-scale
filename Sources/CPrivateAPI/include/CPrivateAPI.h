@@ -1,0 +1,59 @@
+// Declarations of Apple private API used by multi-scale.
+//
+// Nothing here is documented by Apple and any of it can change in a macOS
+// update. Only two targets import this module: the keeper (virtual displays)
+// and the app (window numbers). `multi-scale doctor` checks at run time that
+// the classes exist and reports MS3001 when they do not.
+
+#import <ApplicationServices/ApplicationServices.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+@class CGVirtualDisplay;
+
+/// One display mode of a virtual display. With `hiDPI` set on the settings,
+/// width and height are in points and the backing store is twice as large.
+@interface CGVirtualDisplayMode : NSObject
+- (instancetype)initWithWidth:(NSUInteger)width
+                       height:(NSUInteger)height
+                  refreshRate:(CGFloat)refreshRate;
+@property(readonly, nonatomic) NSUInteger width;
+@property(readonly, nonatomic) NSUInteger height;
+@property(readonly, nonatomic) CGFloat refreshRate;
+@end
+
+/// The modes a virtual display offers, and whether it is HiDPI.
+@interface CGVirtualDisplaySettings : NSObject
+@property(retain, nonatomic) NSArray<CGVirtualDisplayMode *> *modes;
+@property(nonatomic) unsigned int hiDPI;
+@end
+
+/// Identity and limits of a virtual display. macOS remembers the arrangement
+/// of a display by its vendor, product and serial numbers.
+@interface CGVirtualDisplayDescriptor : NSObject
+@property(retain, nonatomic, nullable) dispatch_queue_t queue;
+@property(retain, nonatomic) NSString *name;
+@property(nonatomic) unsigned int maxPixelsHigh;
+@property(nonatomic) unsigned int maxPixelsWide;
+@property(nonatomic) CGSize sizeInMillimeters;
+@property(nonatomic) unsigned int serialNum;
+@property(nonatomic) unsigned int productID;
+@property(nonatomic) unsigned int vendorID;
+@property(copy, nonatomic, nullable) void (^terminationHandler)(id _Nullable, CGVirtualDisplay *_Nullable);
+@end
+
+/// A display that exists only as long as this object does.
+@interface CGVirtualDisplay : NSObject
+@property(readonly, nonatomic) unsigned int displayID;
+- (nullable instancetype)initWithDescriptor:(CGVirtualDisplayDescriptor *)descriptor;
+- (BOOL)applySettings:(CGVirtualDisplaySettings *)settings;
+@end
+
+/// The window-server number behind an Accessibility window element.
+/// Public Accessibility has no way to get it; restore needs it to find a
+/// journaled window again.
+extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *windowID);
+
+NS_ASSUME_NONNULL_END

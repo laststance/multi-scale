@@ -1,0 +1,78 @@
+import Foundation
+
+/// Where the tool keeps its files.
+///
+/// Everything lives in one folder with mode 0700 (decision R8):
+/// `~/Library/Application Support/multi-scale`. The environment variable
+/// `MULTI_SCALE_HOME` points the whole tool at another folder; the unit tests
+/// and the live gates use it so that they never touch a user's real state.
+public struct PathLayout: Equatable, Sendable {
+  /// The folder that holds the journal, the settings, the lock and the sockets.
+  public let stateDirectory: URL
+
+  /// The layout for this process, from the environment.
+  public static var current: PathLayout {
+    if let override = ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"], !override.isEmpty {
+      return PathLayout(stateDirectory: URL(fileURLWithPath: override, isDirectory: true))
+    }
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+      ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+    return PathLayout(stateDirectory: support.appendingPathComponent("multi-scale", isDirectory: true))
+  }
+
+  public init(stateDirectory: URL) {
+    self.stateDirectory = stateDirectory
+  }
+
+  /// The record of every window's real frame. See ``Journal``.
+  public var journalURL: URL { stateDirectory.appendingPathComponent("journal.json") }
+
+  /// Remembered zoom per app and shortcut ownership.
+  public var settingsURL: URL { stateDirectory.appendingPathComponent("settings.json") }
+
+  /// The lock that makes one process the owner of the journal and the socket.
+  public var agentLockURL: URL { stateDirectory.appendingPathComponent("agent.lock") }
+
+  /// The lock that keeps a single keeper.
+  public var keeperLockURL: URL { stateDirectory.appendingPathComponent("keeper.lock") }
+
+  /// Logs. Beside the state when `MULTI_SCALE_HOME` is set, otherwise in
+  /// `~/Library/Logs/multi-scale`.
+  public var logDirectory: URL {
+    if ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"] != nil {
+      return stateDirectory.appendingPathComponent("logs", isDirectory: true)
+    }
+    return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/multi-scale", isDirectory: true)
+  }
+
+  /// The socket the command line uses to talk to the agent.
+  public var agentSocketPath: String { socketPath(named: "agent.sock") }
+
+  /// The socket the agent and restore-only mode use to talk to the keeper.
+  public var keeperSocketPath: String { socketPath(named: "keeper.sock") }
+
+  /// The longest path a Unix domain socket address can hold on macOS.
+  public static let maximumSocketPathLength = 103
+
+  /// A socket path inside the state folder, or under `/tmp` when that would be
+  /// too long for a socket address.
+  ///
+  /// - Parameter name: The file name of the socket.
+  /// - Returns: A path of at most ``maximumSocketPathLength`` bytes.
+  public func socketPath(named name: String) -> String {
+    let preferred = stateDirectory.appendingPathComponent(name).path
+    if preferred.utf8.count <= Self.maximumSocketPathLength { return preferred }
+    // Too long for a socket address: fall back to a short, per-user folder.
+    return "/tmp/multi-scale-\(getuid())/\(name)"
+  }
+
+  /// Creates the state folder with mode 0700 if it does not exist.
+  ///
+  /// - Throws: The file system error when the folder cannot be created.
+  public func ensureStateDirectory() throws {
+    try FileManager.default.createDirectory(
+      at: stateDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    // An existing folder keeps its old mode unless it is set again.
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stateDirectory.path)
+  }
+}

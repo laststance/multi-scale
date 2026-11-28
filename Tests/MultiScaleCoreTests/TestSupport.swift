@@ -1,0 +1,224 @@
+import CoreGraphics
+import Foundation
+
+@testable import MultiScaleCore
+
+// Fakes for the engine's ports. They keep the state a real Mac would keep
+// (where each window is, which displays exist) so that tests can assert on
+// what the user would see, not on which calls were made.
+
+/// The test display: the owner's 16-inch built-in display at its default mode.
+let testDisplay = RealDisplay(
+  id: 1, uuid: "DISPLAY-1", bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+  usable: CGRect(x: 0, y: 33, width: 1728, height: 1084), refreshRate: 120, isMain: true)
+
+let homebrew = AppIdentity(pid: 100, bundleID: "sh.brew.app", name: "Homebrew")
+let notes = AppIdentity(pid: 200, bundleID: "com.example.notes", name: "Notes")
+
+final class FakeApps: AppPort {
+  var front: AppIdentity?
+  var running: [AppIdentity] = []
+
+  func frontmostApp() -> AppIdentity? { front }
+  func runningApps() -> [AppIdentity] { running }
+}
+
+final class FakeWindows: WindowPort {
+  /// The windows each app reports on the current desktop.
+  var windowsByPID: [Int32: [WindowInfo]] = [:]
+  /// Sizes below which a window refuses to shrink.
+  var minimumSizes: [WindowID: CGSize] = [:]
+  /// Apps that do not answer Accessibility at all.
+  var silentPIDs: Set<Int32> = []
+  /// Windows that accept a move but stay where they are.
+  var stuckWindows: Set<WindowID> = []
+  /// Windows the window server still has although Accessibility does not list them.
+  var elsewhere: Set<WindowID> = []
+  /// Every frame that was set, in order.
+  var moves: [(window: WindowID, frame: CGRect)] = []
+  var broughtForward: [Int32] = []
+  var leftFullScreen: [WindowID] = []
+  /// Runs before each move. Lets a test look at the journal at that moment.
+  var beforeMove: (() -> Void)?
+
+  func windows(of pid: Int32) throws -> [WindowInfo] {
+    if silentPIDs.contains(pid) { throw WindowPortError.noAnswer }
+    return windowsByPID[pid] ?? []
+  }
+
+  func setFrame(_ frame: CGRect, window: WindowID, pid: Int32) throws -> CGRect {
+    if silentPIDs.contains(pid) { throw WindowPortError.noAnswer }
+    beforeMove?()
+    guard let index = windowsByPID[pid]?.firstIndex(where: { $0.id == window }) else { throw WindowPortError.windowGone }
+    let old = windowsByPID[pid]![index]
+    moves.append((window, frame))
+    if stuckWindows.contains(window) { return old.frame }
+    var taken = frame
+    if let minimum = minimumSizes[window] {
+      taken.size.width = max(taken.width, minimum.width)
+      taken.size.height = max(taken.height, minimum.height)
+    }
+    windowsByPID[pid]![index] = WindowInfo(
+      id: old.id, pid: old.pid, title: old.title, frame: taken, isStandard: old.isStandard, isMinimized: old.isMinimized,
+      isFullScreen: old.isFullScreen)
+    return taken
+  }
+
+  func exists(window: WindowID) -> Bool {
+    elsewhere.contains(window) || windowsByPID.values.contains { $0.contains { $0.id == window } }
+  }
+
+  func leaveFullScreen(window: WindowID, pid: Int32) throws {
+    leftFullScreen.append(window)
+    guard let index = windowsByPID[pid]?.firstIndex(where: { $0.id == window }) else { return }
+    let old = windowsByPID[pid]![index]
+    windowsByPID[pid]![index] = WindowInfo(id: old.id, pid: old.pid, title: old.title, frame: old.frame, isFullScreen: false)
+  }
+
+  func bringForward(pid: Int32) { broughtForward.append(pid) }
+
+  /// The frame a window has right now.
+  func frame(of window: WindowID) -> CGRect? {
+    windowsByPID.values.flatMap { $0 }.first { $0.id == window }?.frame
+  }
+
+  func replace(_ window: WindowInfo) {
+    guard let index = windowsByPID[window.pid]?.firstIndex(where: { $0.id == window.id }) else {
+      windowsByPID[window.pid, default: []].append(window)
+      return
+    }
+    windowsByPID[window.pid]![index] = window
+  }
+}
+
+final class FakeDisplays: DisplayPort {
+  var displays: [RealDisplay] = [testDisplay]
+  /// Percentages for which a virtual display cannot be made.
+  var failingPercents: Set<Int> = []
+  var created: [LevelKey] = []
+  var removed: [UInt32] = []
+  var evacuated: [LevelKey] = []
+  private var nextID: UInt32 = 1000
+
+  func realDisplays() -> [RealDisplay] { displays }
+
+  func createLevel(on display: RealDisplay, percent: Int) throws -> (virtualDisplayID: UInt32, geometry: LevelGeometry) {
+    if failingPercents.contains(percent) { throw DisplayPortError.unavailable("the test refuses \(percent)%") }
+    nextID += 1
+    created.append(LevelKey(realDisplayID: display.id, percent: percent))
+    let size = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: percent)
+    // Each virtual display sits far to the right, with a 30-point menu bar of its own.
+    let origin = CGPoint(x: 10_000 * CGFloat(nextID - 1000), y: 2_000)
+    let geometry = LevelGeometry(
+      percent: percent, realBounds: display.bounds, realUsable: display.usable,
+      virtualBounds: CGRect(x: origin.x, y: origin.y, width: size.width, height: size.height + 30),
+      virtualUsable: CGRect(x: origin.x, y: origin.y + 30, width: size.width, height: size.height))
+    return (nextID, geometry)
+  }
+
+  func removeLevel(virtualDisplayID: UInt32) { removed.append(virtualDisplayID) }
+  func evacuateForeignWindows(from level: LevelRecord) { evacuated.append(level.key) }
+}
+
+final class FakePresentation: PresentationPort {
+  var coverError: Error?
+  var presentError: Error?
+  var covers: [[CoverRequest]] = []
+  var uncovers = 0
+  var presented: [LevelSnapshot] = []
+  var dismissed: [LevelKey] = []
+
+  func cover(_ windows: [CoverRequest]) throws {
+    if let coverError { throw coverError }
+    covers.append(windows)
+  }
+  func uncover() { uncovers += 1 }
+  func present(level: LevelSnapshot, revealing: [WindowID]) throws {
+    if let presentError { throw presentError }
+    presented.append(level)
+  }
+  func dismiss(level: LevelKey) { dismissed.append(level) }
+}
+
+final class FakePointer: PointerPort {
+  var left: [LevelKey] = []
+  func leave(level: LevelKey) { left.append(level) }
+}
+
+final class FakePermissions: PermissionPort {
+  var accessibility = true
+  var screenRecording = true
+  func accessibilityGranted() -> Bool { accessibility }
+  func screenRecordingGranted() -> Bool { screenRecording }
+}
+
+final class MemoryJournal: JournalStore {
+  var journal = Journal()
+  var saves = 0
+  var failSaves = false
+  var loadError: Error?
+
+  func load() throws -> Journal {
+    if let loadError { throw loadError }
+    return journal
+  }
+  func save(_ journal: Journal) throws {
+    if failSaves { throw CocoaError(.fileWriteNoPermission) }
+    self.journal = journal
+    saves += 1
+  }
+}
+
+final class MemorySettings: SettingsStore {
+  var settings = Settings()
+  func load() -> Settings { settings }
+  func save(_ settings: Settings) throws { self.settings = settings }
+}
+
+final class FakeClock: EngineClock {
+  var now = Date(timeIntervalSince1970: 1_800_000_000)
+  func advance(_ seconds: TimeInterval) { now = now.addingTimeInterval(seconds) }
+}
+
+/// A Mac with one display, as the engine sees it.
+final class World {
+  let apps = FakeApps()
+  let windows = FakeWindows()
+  let displays = FakeDisplays()
+  let presentation = FakePresentation()
+  let pointer = FakePointer()
+  let permissions = FakePermissions()
+  let journal = MemoryJournal()
+  let settings = MemorySettings()
+  let clock = FakeClock()
+
+  /// A new engine over this world, as after a launch of the tool.
+  func makeEngine() -> ZoomEngine {
+    ZoomEngine(
+      ports: EnginePorts(
+        apps: apps, windows: windows, displays: displays, presentation: presentation, pointer: pointer,
+        permissions: permissions, journal: journal, settings: settings, clock: clock))
+  }
+
+  /// Starts an app with one window and puts it in front.
+  @discardableResult
+  func launch(_ app: AppIdentity, window: WindowID, title: String = "Main", frame: CGRect) -> WindowInfo {
+    if !apps.running.contains(app) { apps.running.append(app) }
+    apps.front = app
+    let info = WindowInfo(id: window, pid: app.pid, title: title, frame: frame)
+    windows.windowsByPID[app.pid, default: []].append(info)
+    return info
+  }
+
+  /// The failure of a reply, or `nil` when it succeeded.
+  static func failure(_ reply: Result<ZoomOutcome, MSFailure>) -> MSFailure? {
+    if case .failure(let failure) = reply { return failure }
+    return nil
+  }
+
+  /// The outcome of a reply, or `nil` when it failed.
+  static func outcome(_ reply: Result<ZoomOutcome, MSFailure>) -> ZoomOutcome? {
+    if case .success(let outcome) = reply { return outcome }
+    return nil
+  }
+}

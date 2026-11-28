@@ -1,0 +1,241 @@
+import CoreGraphics
+import Foundation
+
+/// Every sentence the tool shows, in one place.
+///
+/// The first version is English only. Keeping all text here means a second
+/// language starts from one file (issue #9), and tests can read the text the
+/// user sees. Views and errors take their words from this type and contain no
+/// literals of their own.
+public enum Strings {
+  /// The tool's name as shown to people.
+  public static let productName = "multi-scale"
+
+  // MARK: Keys, as shown in text
+
+  public enum Keys {
+    public static let zoomIn = "⌘ +"
+    public static let zoomOut = "⌘ −"
+    public static let reset = "⌘ 0"
+    public static let alwaysZoomIn = "⌃ ⌘ +"
+    public static let alwaysZoomOut = "⌃ ⌘ −"
+    public static let alwaysReset = "⌃ ⌘ 0"
+    public static let restoreAll = "⌃ ⌥ ⌘ 0"
+  }
+
+  // MARK: HUD
+
+  public enum HUD {
+    public static func percent(_ value: Int) -> String { "\(value)%" }
+    public static func fittedMaximum(_ value: Int) -> String { "\(value)% · largest for this window" }
+    public static func atLargest(_ app: String) -> String { "\(app) is at its largest zoom for this window" }
+    public static func atLargestStep(_ app: String) -> String { "\(app) is at the largest zoom" }
+    public static func fullScreen(_ app: String) -> String { "Leave full screen to zoom \(app)" }
+    public static let notAvailable = "Zoom isn't available on this macOS version. Nothing was moved."
+    public static let captureEnded = "Zoom stopped: screen capture ended. Your windows are back."
+    public static func notResponding(_ app: String) -> String { "\(app) isn't responding. Nothing was moved." }
+    public static let needsPermissions = "multi-scale needs two permissions. Open it from the menu bar."
+    public static func selfZoomHint(_ app: String) -> String {
+      "\(app) zooms itself. \(Keys.alwaysZoomIn) zooms the whole app."
+    }
+    public static func takeover(_ app: String) -> String { "\(Keys.zoomIn) now zooms \(app)" }
+    public static let giveItBack = "Give it back"
+    public static func fullScreenTurnedOff(_ app: String) -> String {
+      "\(app) went full screen. Its zoom is off."
+    }
+    public static let unexpected = "Something went wrong. Your windows are back."
+    public static func partialRestore(restored: Int, total: Int) -> String {
+      "\(restored) of \(total) windows restored."
+    }
+  }
+
+  // MARK: Menu bar item and popover
+
+  public enum Popover {
+    public static func toolTakesKey(_ app: String) -> String { "\(Keys.zoomIn) zooms \(app)." }
+    public static func appKeepsKey(_ app: String) -> String {
+      "\(app) keeps \(Keys.zoomIn). \(Keys.alwaysZoomIn) zooms it."
+    }
+    public static func appInFullScreen(_ app: String) -> String {
+      "\(app) is in full screen. Leave full screen to zoom."
+    }
+    public static func menusNotReadYet(_ app: String) -> String {
+      "Reading \(app)'s menus. \(Keys.alwaysZoomIn) zooms it."
+    }
+    public static let takeKeyHere = "Take \(Keys.zoomIn) here"
+    public static let giveKeyBack = "Give \(Keys.zoomIn) back"
+    public static let zoomedApps = "Zoomed apps"
+    public static let reset = "Reset"
+    public static let restoreAllWindows = "Restore all windows"
+    public static let settings = "Settings…"
+    public static let quit = "Quit"
+    public static let nothingZoomed = "Nothing is zoomed"
+    public static func howToStart(key: String) -> String { "Click an app and press \(key)" }
+    public static let screenRecordingOff = "Screen Recording is off. Zoom is paused."
+    public static let accessibilityOff = "Accessibility is off. Zoom is paused."
+    public static let fix = "Fix…"
+    public static func largestTooltip(_ app: String) -> String { HUD.atLargest(app) }
+    public static let noFrontmostApp = "No app is in front"
+
+    // Spoken by VoiceOver.
+    public static func statusTitle(zoomedApps: Int) -> String {
+      switch zoomedApps {
+      case 0: return productName
+      case 1: return "\(productName), 1 app zoomed"
+      default: return "\(productName), \(zoomedApps) apps zoomed"
+      }
+    }
+    public static func needsAttention(_ reason: String) -> String { "\(productName) needs attention: \(reason)" }
+    public static func zoomInLabel(_ app: String) -> String { "Zoom in \(app)" }
+    public static func zoomOutLabel(_ app: String) -> String { "Zoom out \(app)" }
+    public static func resetLabel(_ app: String) -> String { "Reset \(app) to 100 percent" }
+  }
+
+  // MARK: Setup window and demo
+
+  public enum Setup {
+    public static let windowTitle = "Set up multi-scale"
+    public static let heading = "Zoom one app with \(Keys.zoomIn)"
+    public static let subheading = "Two permissions make it work."
+    public static let accessibilityName = "Accessibility"
+    public static let accessibilityReason = "Moves the window and passes your pointer to it."
+    public static let screenRecordingName = "Screen Recording"
+    public static let screenRecordingReason =
+      "Shows the zoomed window. Frames stay in memory on this Mac and are never saved."
+    public static let indicatorNote = "While a window is zoomed, macOS shows its capture indicator in the menu bar."
+    public static func footer(granted: Int) -> String { "\(granted) of 2 granted" }
+    public static let openSystemSettings = "Open System Settings"
+    public static let waiting = "Waiting for macOS…"
+    public static let granted = "Granted"
+    public static let notGranted = "Not granted"
+    public static let restart = "Restart multi-scale"
+    public static let alreadyEnabled = "Already enabled in System Settings? Reset it for this build:"
+    public static func resetCommand(service: String) -> String {
+      "tccutil reset \(service) \(MultiScaleVersion.bundleIdentifier)"
+    }
+    public static let copy = "Copy"
+
+    public static let demoInstruction = "Press \(Keys.zoomIn)"
+    public static let demoBody =
+      "This window is an app like any other. Press Command-plus and everything in it gets larger. Command-minus brings it back."
+    public static let demoRows = ["Installed", "Upgrades", "Services"]
+    public static let demoDone = "That's it."
+    public static let demoRule =
+      "Works in any app. Apps with their own \(Keys.zoomIn) keep it. Use \(Keys.alwaysZoomIn) there."
+    public static let demoSoftness = "Zoomed text is slightly soft, like the display's Larger Text setting."
+    public static let done = "Done"
+    public static func demoFailed(code: String) -> String { "Zoom failed here (\(code)). Run `multi-scale doctor`." }
+  }
+
+  // MARK: Settings
+
+  public enum SettingsText {
+    public static let windowTitle = "multi-scale Settings"
+    public static let general = "General"
+    public static let launchAtLogin = "Launch at login"
+    public static let showHUD = "Show the zoom HUD"
+    public static let showHint = "Show a hint in apps that zoom themselves"
+    public static let keepPointerSpeed = "Keep the pointer's speed inside zoomed windows"
+    public static let showDemo = "Show the demo"
+    public static let shortcuts = "Shortcuts"
+    public static let zoomIn = "Zoom in"
+    public static let zoomOut = "Zoom out"
+    public static let reset = "Reset"
+    public static let restoreAll = "Restore all windows"
+    public static let ownershipRule =
+      "\(Keys.zoomIn), \(Keys.zoomOut) and \(Keys.reset) belong to an app when its menus have their own \(Keys.zoomIn) or \(Keys.zoomOut)."
+    public static let resetRule =
+      "\(Keys.alwaysReset) and \(Keys.restoreAll) are taken only while something is zoomed."
+    public static let apps = "Apps"
+    public static let columnApp = "App"
+    public static let columnZoom = "Zoom"
+    public static let columnOwner = "\(Keys.zoomIn) belongs to"
+    public static func owner(_ owner: KeyOwner) -> String {
+      switch owner {
+      case .automatic: return "Automatic"
+      case .tool: return productName
+      case .app: return "The app"
+      }
+    }
+    public static let remove = "Remove"
+    public static let noApps = "No apps yet. Zoom an app and it appears here."
+    public static let about = "About"
+    public static func version(_ value: String) -> String { "Version \(value)" }
+    public static let noTelemetry = "No telemetry"
+    public static let repository = "Repository"
+    public static let reportProblem = "Report a problem"
+  }
+
+  // MARK: Notices
+
+  public enum Notices {
+    public static let unexpectedQuit = "multi-scale quit unexpectedly. Your windows are back."
+    public static func partialRestore(restored: Int, total: Int, app: String, title: String) -> String {
+      let named = title.isEmpty ? "a window" : "'\(title)'"
+      return "\(restored) of \(total) windows restored. \(app): \(named) was not found."
+    }
+    public static let tryAgain = "Try again"
+    public static let lookOnFirstDesktop = "A window that is still missing may be on your first desktop."
+    public static let dismiss = "Dismiss"
+  }
+
+  // MARK: Failures: what failed, with the real values
+
+  public enum Failures {
+    static func named(_ app: AppIdentity) -> String { "\(app.name) (\(app.bundleID))" }
+    static func size(_ size: CGSize) -> String { "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))" }
+
+    public static let accessibilityMissing = "zoom needs Accessibility, which is not granted to multi-scale"
+    public static let screenRecordingMissing = "zoom needs Screen Recording, which is not granted to multi-scale"
+
+    public static func willNotShrink(_ app: AppIdentity, percent: Int, minimum: CGSize, needed: CGSize) -> String {
+      "zoom \(named(app)) to \(percent)% refused: the app will not shrink below \(size(minimum)), and \(percent)% needs \(size(needed))"
+    }
+    public static func alreadyLargest(_ app: AppIdentity, requested: Int, current: Int) -> String {
+      "zoom \(named(app)) to \(requested)% refused: \(current)% is already the largest zoom its windows allow"
+    }
+    public static func atLargestStep(_ app: AppIdentity) -> String {
+      "zoom \(named(app)) refused: \(ZoomSteps.maximum)% is the largest step"
+    }
+    public static func backAtSize(_ size: CGSize) -> String {
+      "nothing; the window is back at \(Failures.size(size))"
+    }
+    public static func useSmallerStep(_ bundleID: String, step: Int) -> String {
+      "make the window larger, or run `multi-scale zoom \(bundleID) \(step)`"
+    }
+    public static func fullScreen(_ app: AppIdentity) -> String {
+      "zoom \(named(app)) refused: its window is in native full screen"
+    }
+    public static func noSuchApp(_ query: String) -> String { "no running app matches \"\(query)\"" }
+    public static func closestApp(_ app: AppIdentity) -> String {
+      "the closest running app is \(named(app)); or use `frontmost`"
+    }
+    public static let noFrontmostApp = "no app is in front"
+    public static func notAStep(_ text: String) -> String { "\(text) is not a zoom step" }
+    public static func didNotAnswer(_ app: AppIdentity, percent: Int) -> String {
+      "zoom \(named(app)) to \(percent)% stopped: the app did not answer within 1 second"
+    }
+    public static func displayUnavailable(_ app: AppIdentity, percent: Int, detail: String) -> String {
+      "zoom \(named(app)) to \(percent)% failed: a virtual display could not be created (\(detail))"
+    }
+    public static func captureFailed(_ app: AppIdentity, detail: String) -> String {
+      "zoom \(named(app)) stopped: the capture stream failed (\(detail))"
+    }
+    public static func captureFailedOnLevel(percent: Int, detail: String) -> String {
+      "zoom at \(percent)% stopped: the capture stream failed (\(detail))"
+    }
+    public static func partialRestore(_ report: RestoreReport) -> String {
+      let apps = Dictionary(grouping: report.missing, by: \.appName)
+        .map { "\($0.value.count) of \($0.key)" }.sorted().joined(separator: ", ")
+      return "restore finished for \(report.restored) of \(report.total) windows; not back yet: \(apps)"
+    }
+    public static func rollbackIncomplete(_ app: AppIdentity, windows: Int) -> String {
+      "zoom \(named(app)) failed and \(windows) of its windows could not be put back"
+    }
+    public static func unexpected(_ detail: String) -> String { "unexpected failure: \(detail)" }
+    public static let agentNotRunning = "the multi-scale agent is not running"
+    public static func journalUnreadable(_ path: String) -> String {
+      "the record of moved windows could not be read; it was kept at \(path)"
+    }
+  }
+}

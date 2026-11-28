@@ -1,0 +1,166 @@
+import CoreGraphics
+import Foundation
+
+/// The pure decisions of a restore: which window a journal entry means, where
+/// it goes back to, and whether it arrived.
+///
+/// ``ZoomEngine`` does the moving. Keeping the decisions here lets unit tests
+/// cover the cases that are hard to stage live: a display that is gone, two
+/// windows with the same title, an app that was relaunched.
+public enum RestorePlanner {
+  /// Frames within one point of each other count as equal. Apps round
+  /// frames, and the mapping between displays rounds to whole points.
+  public static let tolerance: CGFloat = 1
+
+  /// Whether two sizes are equal within the tolerance.
+  public static func sizesMatch(_ a: CGSize, _ b: CGSize) -> Bool {
+    abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance
+  }
+
+  /// Whether two frames are equal within the tolerance.
+  public static func framesMatch(_ a: CGRect, _ b: CGRect) -> Bool {
+    sizesMatch(a.size, b.size) && abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance
+  }
+
+  /// Finds the window a journal entry names.
+  ///
+  /// The window number decides. The title and then the shrunken size are
+  /// fallbacks for when the number could not be read, and only when they
+  /// point at exactly one window.
+  ///
+  /// - Parameters:
+  ///   - entry: The journal entry.
+  ///   - windows: The app's windows on the current desktop.
+  ///   - claimed: Windows already matched to other entries.
+  /// - Returns: The window, or `nil` when none or several fit.
+  public static func match(_ entry: JournalEntry, in windows: [WindowInfo], claimed: Set<WindowID> = []) -> WindowInfo? {
+    let free = windows.filter { !claimed.contains($0.id) || $0.id == 0 }
+    if entry.windowNumber != 0, let byNumber = free.first(where: { $0.id == entry.windowNumber }) {
+      return byNumber
+    }
+    // The number did not help: only windows whose number is unknown remain candidates.
+    let unnumbered = free.filter { $0.id == 0 }
+    let byTitle = unnumbered.filter { !entry.title.isEmpty && $0.title == entry.title }
+    if byTitle.count == 1 { return byTitle[0] }
+    if let zoomed = entry.zoomedFrame {
+      let pool = byTitle.isEmpty ? unnumbered : byTitle
+      let bySize = pool.filter { sizesMatch($0.frame.size, zoomed.size) }
+      if bySize.count == 1 { return bySize[0] }
+    }
+    return nil
+  }
+
+  /// Where a window should be put back, and whether that place is exact.
+  ///
+  /// - Parameters:
+  ///   - entry: The journal entry.
+  ///   - currentFrame: The window's frame right now.
+  ///   - geometry: The level the entry was zoomed on, when it is still known.
+  ///   - displays: The real displays that exist now.
+  /// - Returns: The frame to set. `exact` is `false` when the window's
+  ///   display is gone and the frame is a fallback on another display.
+  public static func target(
+    for entry: JournalEntry, currentFrame: CGRect, geometry: LevelGeometry?, displays: [RealDisplay]
+  ) -> (frame: CGRect, exact: Bool) {
+    var frame = entry.realFrame
+    // A window the user moved or resized while zoomed goes back to where its
+    // picture is now, not to where it was before the zoom.
+    if let geometry, let zoomed = entry.zoomedFrame, geometry.virtualBounds.contains(center(of: currentFrame)),
+      !framesMatch(currentFrame, zoomed)
+    {
+      frame = geometry.toReal(currentFrame)
+    }
+
+    let home = displays.first { !entry.realDisplayUUID.isEmpty && $0.uuid == entry.realDisplayUUID }
+      ?? displays.first { $0.id == entry.realDisplayID && entry.realDisplayUUID.isEmpty }
+    if home != nil { return (frame, true) }
+
+    // The display the window lived on is gone: use the display it is on now,
+    // else the main one, at the same place relative to the usable area.
+    guard let fallback = displays.first(where: { $0.bounds.contains(center(of: currentFrame)) })
+      ?? displays.first(where: \.isMain) ?? displays.first
+    else { return (frame, true) }
+    let usable = fallback.usable
+    var moved = CGRect(
+      x: usable.minX + entry.relativeFrame.minX, y: usable.minY + entry.relativeFrame.minY,
+      width: frame.width, height: frame.height)
+    // Keep the whole window on the display where the size allows it.
+    if moved.maxX > usable.maxX { moved.origin.x = usable.maxX - moved.width }
+    if moved.maxY > usable.maxY { moved.origin.y = usable.maxY - moved.height }
+    if moved.minX < usable.minX { moved.origin.x = usable.minX }
+    if moved.minY < usable.minY { moved.origin.y = usable.minY }
+    return (moved, false)
+  }
+
+  /// Whether a window is back where the restore wanted it.
+  ///
+  /// - Parameters:
+  ///   - actual: The frame read back after the move.
+  ///   - target: The frame that was set.
+  ///   - exact: Whether the position must match. For a fallback place it is
+  ///     enough that the size matches and the window is on a real display.
+  ///   - displays: The real displays that exist now.
+  public static func isRestored(actual: CGRect, target: CGRect, exact: Bool, displays: [RealDisplay]) -> Bool {
+    guard sizesMatch(actual.size, target.size) else { return false }
+    if exact { return framesMatch(actual, target) }
+    return displays.contains { $0.bounds.contains(center(of: actual)) }
+  }
+
+  /// One window of a relaunched app and the frame it should get back.
+  public struct Correction: Equatable, Sendable {
+    public let window: WindowInfo
+    /// The real size, always restored.
+    public let size: CGSize
+    /// The real position, restored only when the match is unique.
+    public let origin: CGPoint?
+  }
+
+  /// Corrections for an app that quit while zoomed and was launched again.
+  ///
+  /// The app saved its shrunken frames when it quit. A window matches a
+  /// record when it has the record's title and still has the shrunken size.
+  /// The size is corrected for every match. The position is corrected only
+  /// when exactly one window and one record match each other, because two
+  /// windows called "Untitled" cannot be told apart (decision R28).
+  ///
+  /// - Parameters:
+  ///   - records: The journal entries left by the app that quit.
+  ///   - windows: The relaunched app's windows.
+  public static func relaunchCorrections(records: [JournalEntry], windows: [WindowInfo]) -> [Correction] {
+    var corrections: [Correction] = []
+    var used: Set<Int> = []
+
+    // Records that look alike (same title, same shrunken size) form a group.
+    var groups: [[JournalEntry]] = []
+    for record in records {
+      guard let zoomed = record.zoomedFrame else { continue }
+      if let index = groups.firstIndex(where: {
+        $0[0].title == record.title && sizesMatch($0[0].zoomedFrame!.size, zoomed.size)
+      }) {
+        groups[index].append(record)
+      } else {
+        groups.append([record])
+      }
+    }
+
+    for group in groups {
+      let zoomed = group[0].zoomedFrame!
+      let candidates = windows.indices.filter {
+        !used.contains($0) && windows[$0].title == group[0].title && sizesMatch(windows[$0].frame.size, zoomed.size)
+      }
+      let unique = group.count == 1 && candidates.count == 1
+      // Pair records and windows in order; with look-alikes only the size is safe to restore.
+      for (record, index) in zip(group, candidates) {
+        used.insert(index)
+        corrections.append(
+          Correction(window: windows[index], size: record.realFrame.size, origin: unique ? record.realFrame.origin : nil))
+      }
+    }
+    return corrections
+  }
+
+  /// The centre of a frame.
+  public static func center(of frame: CGRect) -> CGPoint {
+    CGPoint(x: frame.midX, y: frame.midY)
+  }
+}
