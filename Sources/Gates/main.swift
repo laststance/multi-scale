@@ -662,6 +662,13 @@ if let unknown = arguments.first(where: { !known.contains($0) }) {
 }
 let chosen = arguments.isEmpty ? gates : gates.filter { arguments.contains($0.name) }
 
+// The fixtures are placed at fixed frames that need this much room.
+guard mainBounds.width >= 1700, mainBounds.height >= 900 else {
+  print("multi-scale-gates: the main display is \(Int(mainBounds.width)) by \(Int(mainBounds.height)) points; the gates need 1700 by 900")
+  print("  fix: choose a larger resolution for the display, then run the gates again")
+  exit(3)
+}
+
 var failed = 0
 for gate in chosen {
   let harness = try Harness()
