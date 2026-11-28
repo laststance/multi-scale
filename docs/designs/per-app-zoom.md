@@ -91,7 +91,7 @@ One mapping connects the two: a point on the virtual display times z is the poin
 
 **Stacking.** A level's overlay is one ordinary window in the real stacking order. It comes to the front when an app zoomed at that level is activated or one of its windows is clicked. A real window comes above it when that window is clicked or its app is activated, as with any window. The overlay ignores mouse events everywhere, so it can never block a click on a real window. A click reaches a zoomed window only because the pointer has already been moved onto the virtual display. Overlays of different levels are separate windows that follow the same rule. First-version limit: the zoomed windows of one level move through the stacking order together, so a real window cannot sit between two of them.
 
-**The entry test.** The picture owns a point when two things hold. First, a zoomed window's mapped frame contains the point. Second, the window that would take a click there is not above the overlay. The tool asks the window server for the frontmost window that a mouse-down at that point would hit (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`, which skips windows that ignore mouse events or are transparent there), and checks whether that window is in the list of on-screen windows above the overlay (`CGWindowListCopyWindowInfo` with `optionOnScreenAboveWindow`). Click-through overlays from other apps and the tool's own windows are never returned by the hit test, so they need no special filtering. If there is no such window, or it is below the overlay, the picture owns the point.
+**The entry test.** The picture owns a point when two things hold. First, a zoomed window's mapped frame contains the point. Second, the window that would take a click there is not above the overlay. The tool asks the window server for the frontmost window that a mouse-down at that point would hit (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`, which skips windows that ignore mouse events or are transparent there), and checks whether that window is in the list of on-screen windows above the overlay (`CGWindowListCopyWindowInfo` with `optionOnScreenAboveWindow`). Click-through overlays from other apps and the tool's own windows are never returned by the hit test, so they need no special filtering. If there is no such window, or it is below the overlay, the picture owns the point. When the overlays of two levels overlap, they are tried front to back in the real stacking order, and the first one with a zoomed window's mapped frame at the point owns it.
 
 The test runs on pointer movement and on every mouse-down, in both directions. Outside the bridge, when the picture owns the point at mouse-down, the tool moves the pointer onto the virtual display and rewrites the event's location to the mapped point before the event is delivered. Inside the bridge, the test runs at the cursor's on-screen position on every mouse-down and at least every 50 ms of movement; when a real window owns the point, the tool returns the pointer to the real display and rewrites a pending click's location to that point, so the click goes to the window that is visibly on top.
 
@@ -120,7 +120,7 @@ Each gate has a pass condition. A failed gate changes the plan; it is not worked
 | G0 Reflow | Does the example app re-lay out when its window shrinks to 1/1.25 of its frame? | The window accepts the size, and a text block wraps earlier | Zoom range is limited per app; report the limit |
 | G1 Virtual display | Can a HiDPI virtual display be created, placed, and destroyed cleanly on macOS 27? | Created with the requested HiDPI mode and the expected usable area; the fence keeps the pointer out during normal movement; destroyed with no leftover display | Fall back to parking the window off-screen (SpinWin's method), or stop |
 | G2 Capture | Does display capture with wallpaper excluded give a transparent background, and how late are frames? | Transparent background; added latency measured and recorded | Per-window capture with our own compositing |
-| G3 Interaction | Do clicks, typing and menus reach the right target? | Codex's script ten times with zero wrong-target actions and no lost focus, including two windows of one app, a context menu, a real window overlapping the zoomed one (each click reaches the window that is visibly on top), a click-through window from another process above the picture (clicks still reach the zoomed window), and a desktop switch | For a stacking or pass-through failure, switch to one overlay window per zoomed window, so the window server's own stacking decides. For a routing failure, evaluate event posting. If neither is correct, stop |
+| G3 Interaction | Do clicks, typing and menus reach the right target? | Codex's script ten times with zero wrong-target actions and no lost focus, including two windows of one app, a context menu, a real window overlapping the zoomed one (each click reaches the window that is visibly on top), a click-through window from another process above the picture (clicks still reach the zoomed window), two overlapping zoom levels in both orders, and a desktop switch | For a stacking or pass-through failure, switch to one overlay window per zoomed window, so the window server's own stacking decides. For a routing failure, evaluate event posting. If neither is correct, stop |
 | G4 Feel | Is it pleasant to use? | The owner prefers the zoomed app after ten minutes; added click-to-highlight delay at the 95th percentile is at or under 50 ms (a proposed threshold, not yet measured on this Mac) | Tune the capture pipeline; if still over, reconsider the approach |
 | G5 Unclean exit | Do windows come back when the tool is killed? | `kill -9` while a window is zoomed; every window is back at its journaled frame within two seconds | Restore on the next launch only, and the success criterion is changed to say so |
 
@@ -158,7 +158,7 @@ For the first version, in the example app on the test machine:
 
 ## Next Steps
 
-1. Run gates G0, G1 and G2 as scripted spikes. Record the results in the repository.
+1. Run gates G0, G1 and G2 as scripted spikes. Record the results in the repository. G0 runs against the motivating app itself, before any onboarding work, and its result is recorded separately from the demo's timing.
 2. Build the core with its system adapters behind protocols: ZoomController, VirtualDisplayHost, WindowMover, Presenter, PointerBridge.
 3. ShortcutRouter and the HUD.
 4. Recovery: journal, restore on quit and on relaunch, panic shortcut.
@@ -267,7 +267,7 @@ make install: Swift 6.0 or later is required, found 5.10 (MS0001)
   fix: install Xcode 16 or later, run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`
 ```
 
-A source build is ad-hoc signed, and macOS ties a permission grant to the build. After `git pull && make install` the grants must be given again. The card detects that state (granted in System Settings, refused for this build) and shows the exact fix, error MS1003.
+A source build is ad-hoc signed, and macOS ties a permission grant to the build. After `git pull && make install` the grants must be given again. The tool cannot tell an old grant from no grant, so whenever a permission is refused the card shows both paths: enable it, or, if it already looks enabled in System Settings, reset that one service (error MS1003) and enable it again.
 
 ### Command-line interface (expansion, agent-accepted)
 
@@ -288,7 +288,9 @@ Rules:
 
 - Never prompts. Every command finishes without a terminal.
 - Text for people on a terminal, `--json` for machines, same fields in both.
-- Idempotent: `zoom <app> 125` twice leaves the same state; `restore` is safe to repeat.
+- A percentage is idempotent: `zoom <app> 125` twice leaves the same state, and `restore` is safe to repeat. `in` and `out` are relative and are not safe to repeat after a lost reply, so scripts use a percentage. Every reply states the resulting step.
+- The command-line tool is a thin client and needs no permissions of its own. When the agent is running it asks the agent. When it is not, `restore` starts the installed app in its restore-only mode through Launch Services, so the app's own Accessibility grant applies. Restore needs Accessibility only.
+- A zoom step is applied to an app as one unit. Every window is placed first, and the app's remembered step changes only when all of them accepted. If any window refuses, every window returns to the step it had before. That is why MS2001 can say nothing was left changed.
 - Exit codes: 0 done, 1 unexpected failure, 2 usage, 3 a precondition is not met (permission, macOS version), 4 the agent is not running, 5 the target app refused.
 
 ### Error contract
@@ -300,7 +302,7 @@ Every failure, in the HUD, on stderr and in `--json`, carries: what failed with 
 | MS0001 | Build tool too old | Install Xcode 16 or later, select it, rerun | nothing |
 | MS1001 | Accessibility not granted | Open the Accessibility pane (the command is printed), enable multi-scale, rerun | nothing |
 | MS1002 | Screen Recording not granted | Open the Screen Recording pane, enable multi-scale, restart it | nothing |
-| MS1003 | Granted for an older build | `tccutil reset Accessibility io.laststance.multi-scale`, then grant again | nothing |
+| MS1003 | Enabled in System Settings but refused for this build | Reset the one service that was refused, `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`, then enable it again | nothing |
 | MS2001 | The app will not shrink enough for this step | Make the window larger, or use the largest step that fits (named in the message) | nothing; the window is back at its size |
 | MS2002 | The window is in native full screen | Leave full screen, then zoom | nothing |
 | MS2003 | No running app matches the name | The closest running app is named; or use `frontmost` | nothing |
@@ -350,7 +352,7 @@ STAGE          | DEVELOPER DOES                         | FRICTION FOUND        
                |                                        | lands in an app that owns the key            |
 4. Real usage  | Zooms daily apps                       | Refusals unexplained; key ownership unclear  | fixed: MS2001/MS2002 messages; popover names who owns Cmd-+
 5. Debug       | A window is missing; zoom is refused   | No recovery messaging, no status, no logs    | fixed: panic path, `doctor`, `status`, log path
-6. Upgrade     | `git pull && make install`             | Grants are lost for ad-hoc builds            | fixed: MS1003 detection, CHANGELOG, schema versions
+6. Upgrade     | `git pull && make install`             | Grants are lost for ad-hoc builds            | fixed: MS1003 guidance, CHANGELOG, a stable recovery record
 ```
 
 ### First-time developer confusion report
@@ -379,7 +381,7 @@ T+7:00  Asks: what if it crashes with my window on an invisible display?        
 
 ### Upgrade path
 
-Semantic versions from 0.1.0. `CHANGELOG.md` in the Keep a Changelog form. Upgrade is `git pull && make install`. The journal and the settings file each carry a schema number; a newer schema than the tool knows is never rewritten, and restore still runs from it. After a macOS update, `doctor` and the first zoom report MS3001 when the private API has changed, and no window is moved.
+Semantic versions from 0.1.0. `CHANGELOG.md` in the Keep a Changelog form. Upgrade is `git pull && make install`. `make install` never replaces a running build: when the agent is running it first asks it to restore every window and stop its guardian, and it stops with the reason when a restore is partial, because the old build is the one that holds the working permission grant. The journal's recovery fields (process ID, window number, title, real frame) never change meaning; later versions only add fields, and a reader ignores fields it does not know. A test restores from a journal with a higher schema number and unknown fields. After a macOS update, `doctor` and the first zoom report MS3001 when the private API has changed, and no window is moved.
 
 ### Developer environment
 
@@ -387,11 +389,29 @@ Semantic versions from 0.1.0. `CHANGELOG.md` in the Keep a Changelog form. Upgra
 
 ### Community
 
-`CONTRIBUTING.md` with the architecture map and the rule that live tests touch only the fixture app. A bug report template that asks for `multi-scale doctor --json`. The license is not chosen; see Unresolved Decisions.
+`CONTRIBUTING.md` with the architecture map and the rule that live tests touch only the fixture app. A bug report template that asks for `multi-scale doctor --json`. The license is not chosen; see Unresolved Decisions (issue #6).
 
 ### Measuring it
 
 No telemetry, and the README says so. Time to first zoom is measured with a stopwatch from a fresh clone at each release and recorded in `docs/gates.md`. `/devex-review` runs after implementation and compares against the 2 to 5 minute target.
+
+### Outside voice (Codex, gpt-6.2-astra)
+
+An independent read of this plan after the review. All nine findings were accepted by the agent; none contradicted an earlier decision.
+
+| # | Severity | Finding | Disposition |
+|---|---|---|---|
+| 1 | High | An upgrade can strand zoomed windows: the new ad-hoc build loses the grant the restore needs | Applied: `make install` restores through the old build first |
+| 2 | High | The offline `restore` was only planned for an authorized terminal | Applied: the CLI is a thin client; offline restore runs in the app. Not yet verified from a shell without the permissions |
+| 3 | High | Two overlapping zoom levels can both claim one click | Applied: overlays are tried front to back; a two-level case is in G3 |
+| 4 | High | A refused zoom can leave one app at two scales | Applied: a step is all-or-nothing per app. Open for the engineering review: windows of fixed size, such as settings panels |
+| 5 | High | An old build cannot be assumed to read a newer journal | Applied: recovery fields never change meaning; only additions |
+| 6 | High | The demo can pass while the motivating app cannot zoom | Applied: G0 on the motivating app comes first and is recorded separately |
+| 7 | Medium | MS1003 reset the wrong service and claimed a detection the tool cannot make | Applied: per-service reset, no detection claimed |
+| 8 | Medium | `zoom <app> in` is not idempotent after a lost reply | Applied: the claim is narrowed to percentages; request IDs were not added |
+| 9 | Medium | The capture spike changed two variables at once and passed with no frame | Applied to the spike notes: cropping with other apps' overlays kept is still to be measured; a run with no frame must fail |
+
+Measured after the outside voice, by `spikes/g3-bridge.m` against the fixture app on macOS 27.2.1: the fixture's window moved to a 125% virtual display with a 2 ms Accessibility call and came back to its exact frame; 30 of 30 clicks posted at the pointer's position on the virtual display reached the fixture; typed text arrived in its text field; the system cursor over the text field was the I-beam; the entry test returned "the picture owns the point"; the picture on the real display trailed the window itself by a mean of 11.2 ms (median 11.0, p95 17.0, n=30, both ends observed through ScreenCaptureKit). A screenshot of the presented window is `spikes/results/g3-presented-125.png`.
 
 ### What already exists
 
@@ -402,11 +422,11 @@ No telemetry, and the README says so. Time to first zoom is measured with a stop
 
 ### Not in scope
 
-- Signed and notarized releases with a Homebrew cask: needs the owner's signing credentials.
-- A Homebrew formula that builds from source: premature until the owner has used the first version.
-- A stable local signing identity so grants survive rebuilds: touches the keychain; documented as a known cost instead.
-- A URL scheme, Shortcuts actions, a Raycast extension.
-- A documentation site and a community channel.
+- Signed and notarized releases with a Homebrew cask: needs the owner's signing credentials. Issue #1.
+- A Homebrew formula that builds from source: premature until the owner has used the first version. Issue #2.
+- A stable local signing identity so grants survive rebuilds: touches the keychain; documented as a known cost instead. Issue #3.
+- A URL scheme, Shortcuts actions, a Raycast extension. Issue #4.
+- A documentation site and a community channel. Issue #5.
 
 ## DX Review Scorecard
 
@@ -463,6 +483,10 @@ DX IMPLEMENTATION CHECKLIST
 [ ] Open: license, community channel
 ```
 
+**Verdict.** No dimension is below 5, so there is no critical DX debt. Time to first zoom is estimated at 3 to 4 minutes and is not yet measured.
+
+**Unresolved decisions.** The license (issue #6). It was left for the owner on purpose.
+
 ## Implementation Tasks (DX review)
 
 Synthesized from the review's findings. Each task comes from a finding above.
@@ -471,7 +495,7 @@ Synthesized from the review's findings. Each task comes from a finding above.
   - Surfaced by: Getting started — commands and prerequisites were unspecified
   - Files: `Makefile`, `scripts/`
   - Verify: fresh clone, `make install`, output matches the block above
-- [ ] **T2 (P1, human: ~1d / CC: ~30min)** — onboarding — permission card with deep links, a restart button, stale-grant detection, then the demo window
+- [ ] **T2 (P1, human: ~1d / CC: ~30min)** — onboarding — permission card with deep links, a restart button, the MS1003 reset path, then the demo window
   - Surfaced by: Magical moment; journey stages 3 and 6
   - Files: `Sources/` (onboarding)
   - Verify: with both permissions granted, Cmd-plus zooms the demo window
@@ -507,6 +531,34 @@ Synthesized from the review's findings. Each task comes from a finding above.
   - Surfaced by: Measuring it
   - Files: `docs/gates.md`
   - Verify: the entry names the date, the machine and the time
+- [ ] **T11 (P1, human: ~2h / CC: ~10min)** — install — `make install` restores through the running build before replacing it, and stops on a partial restore
+  - Surfaced by: Outside voice 1 — an upgrade can strand zoomed windows
+  - Files: `Makefile`, `scripts/`
+  - Verify: zoom the fixture, run `make install`, the window is back before the bundle is replaced
+- [ ] **T12 (P1, human: ~3h / CC: ~15min)** — CLI — thin client: offline `restore` runs in the app's restore-only mode through Launch Services
+  - Surfaced by: Outside voice 2 — offline restore was only planned for an authorized terminal
+  - Files: `Sources/` (CLI, restore-only mode)
+  - Verify: gate G5; a run from a shell without the permissions is still owed
+- [ ] **T13 (P1, human: ~4h / CC: ~20min)** — zoom — a step is applied per app as one unit, with rollback to the previous step
+  - Surfaced by: Outside voice 4 — a refused zoom can leave an app at two scales
+  - Files: `Sources/` (ZoomController, WindowMover), `Tests/`
+  - Verify: unit test with two windows where the second refuses
+- [ ] **T14 (P1, human: ~2h / CC: ~10min)** — journal — recovery fields that never change meaning, and a reader that ignores unknown fields
+  - Surfaced by: Outside voice 5 — an old build cannot be assumed to read a newer journal
+  - Files: `Sources/` (journal), `Tests/`
+  - Verify: unit test restoring from a journal with a higher schema number and extra fields
+- [ ] **T15 (P1, human: ~30min / CC: ~10min)** — gates — G0 on the motivating app, recorded before onboarding work starts
+  - Surfaced by: Outside voice 6 — the demo can pass while the motivating app cannot zoom
+  - Files: `spikes/`, `docs/gates.md`
+  - Verify: `docs/gates.md` shows the accepted sizes for the motivating app
+- [ ] **T16 (P2, human: ~2h / CC: ~10min)** — bridge — overlays tried front to back in the entry test, with a two-level case in G3
+  - Surfaced by: Outside voice 3 — two overlapping zoom levels can both claim one click
+  - Files: `Sources/` (PointerBridge), gate script
+  - Verify: gate G3 with two levels in both orders
+- [ ] **T17 (P3, human: ~30min / CC: ~5min)** — spikes — the capture spike fails when no frame arrives and measures cropping and filtering separately
+  - Surfaced by: Outside voice 9
+  - Files: `spikes/g2-capture.m`
+  - Verify: the spike exits non-zero with capture blocked
 
 <!-- gstack:office-hours:concerns:start -->
 ## Reviewer Concerns
@@ -764,3 +816,21 @@ issues verified: 2 of 2
 
 Verification is deterministic: a fix counts when its `applied_text` is in the current design and absent from the round-3 snapshot. It confirms applied edits, never a review verdict; no reviewer was launched past the cap.
 <!-- gstack:office-hours:concerns:end -->
+
+## GSTACK REVIEW REPORT
+
+| Review | Trigger | Why | Runs | Status | Findings |
+|--------|---------|-----|------|--------|----------|
+| CEO Review | `/plan-ceo-review` | Scope & strategy | 0 | not run | none |
+| Outside Review | Codex CLI, plan-review phase, from `/plan-devex-review` | Independent 2nd opinion | 1 | completed, issues found | 9 findings (6 High, 3 Medium), 9 applied to the plan |
+| Eng Review | `/plan-eng-review` | Architecture & tests (required) | 0 | not run | none |
+| Design Review | `/plan-design-review` | UI/UX gaps | 0 | not run | none |
+| DX Review | `/plan-devex-review` | Developer experience gaps | 1 | issues open | score: 3/10 → 7/10, TTHW: 8-10 min est. → 3-4 min est. |
+
+- **OUTSIDE COVERAGE:** Codex (gpt-6.2-astra as reported by the CLI), plan-review phase, completed. 9 findings: 6 High, 3 Medium. All were applied to the plan. One check is still owed: offline restore from a shell without the permissions.
+- **CROSS-MODEL:** The native DX review and the Codex review did not contradict each other. Codex found what the native review missed: the order of upgrade and recovery, zoom as one unit per app, journal compatibility, and that the demo could pass while the motivating app fails.
+- **NOTE:** Every decision in this review was taken by the agent from the recommended option while the owner was asleep. The owner has not confirmed them.
+- **VERDICT:** DX review done with open items. Eng review required; design review not run yet.
+
+**UNRESOLVED DECISIONS:**
+- The license is not chosen (issue #6). The owner decides.
