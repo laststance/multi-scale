@@ -121,7 +121,7 @@ public enum Strings {
     public static let copy = "Copy"
     // Spoken by VoiceOver.
     public static func openSystemSettingsLabel(_ permission: String) -> String { "Open System Settings for \(permission)" }
-    public static let copyLabel = "Copy the reset command"
+    public static func copyLabel(_ permission: String) -> String { "Copy the reset command for \(permission)" }
 
     public static let demoInstruction = "Press \(Keys.zoomIn)"
     /// The word before the keycaps of the demo instruction.

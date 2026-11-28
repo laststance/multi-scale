@@ -103,7 +103,9 @@ struct PermissionRow: View {
         VStack(alignment: .leading, spacing: 2) {
           Text(permission.name)
             .font(.system(size: Tokens.TypeSize.body, weight: .semibold))
-          Text(permission.reason)
+          // After 20 seconds the question about the reset takes the reason's
+          // place: the user has read the reason, and two such rows must fit.
+          Text(isStillWaiting ? Strings.Setup.alreadyEnabled : permission.reason)
             .font(.system(size: Tokens.TypeSize.secondary))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -131,10 +133,16 @@ struct PermissionRow: View {
         Button(Strings.Setup.openSystemSettings) { actions.openSystemSettings(permission) }
           .accessibilityLabel(Strings.Setup.openSystemSettingsLabel(permission.name)))
     case .stillWaiting:
-      // The reset path under the row says why; a bare spinner leaves the
-      // reason its full width so both rows still fit the fixed window.
-      ProgressView().controlSize(.small)
-        .accessibilityLabel(Strings.Setup.waiting)
+      // The reset path under the row says why. The button stays: a user who
+      // never turned the switch on needs a way back to the pane. It is small,
+      // so the reason keeps its width and both rows still fit the fixed window.
+      HStack(spacing: Tokens.Space.xs) {
+        ProgressView().controlSize(.small)
+          .accessibilityLabel(Strings.Setup.waiting)
+        Button(Strings.Setup.openSystemSettings) { actions.openSystemSettings(permission) }
+          .controlSize(.small)
+          .accessibilityLabel(Strings.Setup.openSystemSettingsLabel(permission.name))
+      }
     case .waiting:
       HStack(spacing: Tokens.Space.xs) {
         ProgressView().controlSize(.small)
@@ -166,24 +174,25 @@ struct PermissionRow: View {
     }
   }
 
+  private var isStillWaiting: Bool {
+    if case .stillWaiting = state { return true }
+    return false
+  }
+
   /// MS1003: the permission is on but macOS does not see it for this build.
+  /// The command that resets the grant, with a button that copies it.
   private func resetPath(_ command: String) -> some View {
-    VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
-      Text(Strings.Setup.alreadyEnabled)
-        .font(.system(size: Tokens.TypeSize.secondary))
-        .foregroundStyle(.secondary)
-      HStack(spacing: Tokens.Space.xs) {
-        Text(command)
-          .font(.system(size: Tokens.TypeSize.secondary, design: .monospaced))
-          .lineLimit(1)
-          .truncationMode(.middle)
-          .textSelection(.enabled)
-          .help(command)
-        Spacer(minLength: Tokens.Space.xs)
-        Button(Strings.Setup.copy) { actions.copyCommand(command) }
-          .controlSize(.small)
-          .accessibilityLabel(Strings.Setup.copyLabel)
-      }
+    HStack(spacing: Tokens.Space.xs) {
+      Text(command)
+        .font(.system(size: Tokens.TypeSize.secondary, design: .monospaced))
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .textSelection(.enabled)
+        .help(command)
+      Spacer(minLength: Tokens.Space.xs)
+      Button(Strings.Setup.copy) { actions.copyCommand(command) }
+        .controlSize(.small)
+        .accessibilityLabel(Strings.Setup.copyLabel(permission.name))
     }
   }
 }
