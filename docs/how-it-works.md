@@ -1,0 +1,222 @@
+# How multi-scale works
+
+This document explains the model, the parts, and the reasons behind the two least obvious choices: a separate keeper process, and display slots. The full design, with every decision and its evidence, is in [designs/per-app-zoom.md](designs/per-app-zoom.md).
+
+Some parts are still being built: the live picture (the capture and its overlay), the event tap that reads the keys and moves the pointer, the zoom transition, the HUD, the menu bar popover and the setup window. Where this document describes them, it describes what the design specifies, not a measured result. What is measured is listed at the end, and in [gates.md](gates.md).
+
+## The model
+
+On macOS the scale belongs to the display, not to the app. multi-scale uses that: for a zoom factor z it gives the app a display that is coarser by z.
+
+- The tool creates an invisible HiDPI virtual display whose usable area is the real display's usable area divided by z, rounded to whole points. "Usable area" is the screen minus its menu bar and Dock.
+- The zoomed app's windows move there, each at its frame divided by z. The app now has fewer points to lay out in, so its content is larger and re-wraps.
+- The tool shows that display's picture, without wallpaper, in an overlay on the real display, scaled up by z. The window keeps its frame on screen.
+- One mapping connects the two displays: a point on the virtual display times z is the point on the real display, each measured from its display's usable area. Because sizes are whole points, the factor is measured per axis (real usable size over virtual usable size), not assumed to be exactly z.
+- Menus, sheets, popovers, tooltips and input-method windows of the zoomed app open on the same virtual display, so they appear in the same picture at the same scale.
+
+A **level** is one real display at one applied percentage. Apps at the same percentage share a level. The percentage is a zoom step (100, 110, 125, 150, 175), or the fitted maximum of an app that cannot shrink to a step: a window shrinks as far as its app allows, and if it cannot shrink all the way, its picture grows instead while it still fits the screen. The motivating app has a minimum height of 732 points, so its maximized window gets 148% instead of 150%.
+
+A zoom step is applied to an app as one unit. Every window is placed first, and the app's remembered step changes only when all of them accepted. If any window refuses, every window returns to where it was before the step.
+
+## The parts
+
+The code is a functional core with a thin shell.
+
+| Part | Where | What it does |
+|---|---|---|
+| `MultiScaleCore` | `Sources/MultiScaleCore` | Pure Swift with no AppKit, Accessibility or ScreenCaptureKit. `ZoomEngine` is the only owner of zoom state. It holds the geometry and the fit rule (`LevelGeometry`, `FitPlanner`), the journal and the one restore path (`Journal`, `RestorePlanner`), the key rule (`ShortcutPolicy`), the pointer bridge decisions (`BridgeLogic`), the error codes (`MSError.swift`), every string (`Strings.swift`), the command line and the two wire protocols. Everything here runs in `swift test`. |
+| The agent | `Sources/MultiScaleApp` | One executable, `multi-scale`, with three modes: the menu bar agent, the command-line client, and restore-only mode. It holds the system adapters (displays, Accessibility windows, apps, permissions), the runtime (the engine queue, the control socket, the log) and the interface. |
+| The keeper | `Sources/Keeper` | A second, small executable, `multi-scale-keeper`. It creates and holds every virtual display, watches the agent's heartbeat, and starts restore-only mode when the agent ends without restoring. It needs no permission. |
+| Private API | `Sources/CPrivateAPI` | The declarations of `CGVirtualDisplay` and `_AXUIElementGetWindow`, in one C target that only the agent and the keeper import. |
+| Fixture app | `Sources/FixtureApp` | `multi-scale-fixture`, a window that logs every event it receives. Live tests touch only this app. |
+| Gates | `Sources/Gates` | `multi-scale-gates`, the live gates. They drive the product through its own command line. |
+
+### Component map
+
+```
+              multi-scale: one executable with three modes       multi-scale-keeper
+ shell or agent ──argv──▶ cli client | agent | restore-only      (a second, tiny executable)
+
+ AGENT MODE
+ ┌────────────── MultiScaleCore (pure Swift, no AppKit, unit tested) ─────────────────┐
+ │  ZoomEngine: the only owner of zoom state                                           │
+ │    ├─ LevelGeometry, FitPlanner      sizes, mapping, the fit rule                   │
+ │    ├─ Journal, RestorePlanner        write-ahead record, the one restore path       │
+ │    └─ publishes ZoomSnapshot ─────────────────────────────┐                         │
+ │  ShortcutPolicy   BridgeLogic   TransitionModel           │  ErrorCatalog  Strings  │
+ │  ControlProtocol and CLI (argv to command, text and JSON) │  KeeperProtocol         │
+ └────────┬────────────────────────────┬────────────────────┼─────────────────────────┘
+     ports (protocols)                 │ decisions          │ read-only snapshot
+ ┌────────▼─────────────┐   ┌──────────▼──────────────┐   ┌─▼─────────────────────────┐
+ │ engine queue, serial │   │ tap thread              │   │ main thread               │
+ │  WindowAdapter (AX,  │   │  EventTapAdapter        │   │  overlays, cursor layer   │
+ │   1 s per call)      │   │   keys to ShortcutPolicy│   │  HUD, popover, setup,     │
+ │  MenuScanner         │   │   pointer to BridgeLogic│   │  settings, notices        │
+ │  KeeperClient        │   │  no Accessibility call  │   │  capture frames to the    │
+ └────────┬─────────────┘   └───────────┬─────────────┘   │   overlay's layer         │
+          │ create, place, remove       │ armed, heartbeat,└───────────────────────────┘
+          │ a display                   │ disarmed, clean
+ ┌────────▼─────────────────────────────▼───┐        ┌────────────┐  control socket,
+ │ multi-scale-keeper                       │        │ cli client │─ same user only ─▶ agent
+ │  holds every virtual display; outlives   │        └────────────┘
+ │  the agent; ends a silent agent          │── the agent ended uncleanly ──▶ restore-only
+ └──────────────────────────────────────────┘
+```
+
+The map is the one the engineering review accepted. In the code, the error catalog is the `MSCode` enum in `MSError.swift`; the tap thread, the menu scanner and the main-thread surfaces are among the parts still being built.
+
+Three lanes never wait for each other in the wrong direction: the engine queue may ask the main thread for something, the main thread never waits for the engine, and the event tap's thread waits for neither. Every Accessibility call runs on the engine queue with a limit of one second; an app that does not answer is reported as MS2005 and nothing is left moved.
+
+## One zoom step
+
+```
+key, popover or CLI ─▶ ZoomEngine.apply(app, step)                     engine queue
+  1 resolve the app and the next step      ── none, not a step ─▶ MS2003, MS2004
+  2 preconditions                          ── permission, full screen ─▶ MS1001, MS1002, MS2002
+  3 list the app's windows                 ── no answer in 1 s ─▶ MS2005, nothing moved
+  4 plan with FitPlanner (pure)               target percent and virtual frames, per window
+  5 journal, flushed: the real frame of each new window, and every window's placement
+    before this step                       ── write fails ─▶ MS9001, nothing moved
+  6 cover each window with a still and wait until it is on screen
+                                           ── no still within 1 s ─▶ MS3002, nothing moved
+    from here until 11, mouse-downs inside the covered windows are swallowed
+  7 make sure the level's display exists   ── the keeper cannot create it ─▶ MS3001; when
+                                              windows were already placed in this step: ROLLBACK
+  8 place every window and read it back    ── no answer in 1 s ─▶ ROLLBACK, MS2005
+  9 is every window's actual frame inside the usable area?
+       no ─▶ is the fitted percent above the percent before this step?
+               yes ─▶ back to 7 once, at the fitted percent
+               no  ─▶ ROLLBACK, MS2001
+ 10 commit: state, journal, snapshot; the bridge now uses the new geometry
+ 11 reveal: when the first live frame at the new size is on screen, the still scales and is
+    replaced, and clicks are let through again; only then is an emptied old level removed
+                                           ── no live frame within 1 s ─▶ restore the app, MS3002
+
+ ROLLBACK: every window returns to its placement before this step and is read back.
+   all match   ─▶ uncover; the error says nothing was left changed
+   some do not ─▶ those entries stay in the journal as unresolved; MS5001 names them
+```
+
+Since the review, step 7 takes an idle display slot and resizes it, instead of creating a display (see "Why slots" below). Before step 5, a percentage that would need more levels than the screen has room for is refused with MS2006, so nothing moves.
+
+## The pointer bridge
+
+The window server routes clicks, hover, scrolling and focus by where the real pointer is. So instead of posting events to the app, the tool moves the real pointer onto the virtual display whenever the picture owns the point under it.
+
+```
+              ┌── a real window is on top at the cursor, or nothing the picture shows is under
+              │   the pointer, or the pointer presses an edge or enters the menu bar strip
+              ▼                                                                           │
+        ┌───────────┐  the picture owns the point and no button is held ┌────────────────┐│
+        │  OUTSIDE  │ ────────────────────────────────────────────────▶ │ INSIDE level L ├┘
+        │ pointer on│   warp to the mapped point; on a mouse-down the   │ pointer on L's │──┐ another level owns
+        │ the real  │   event's location is rewritten first             │ display; the   │  │ the cursor's place:
+        │ display   │ ◀──────────────────────────────────────────────── │ tool draws the │◀─┘ move straight to it
+        └───────────┘   warp back; a pending click is rewritten         │ cursor         │
+              ▲                                                         └────────────────┘
+              └── the pointer is found on a virtual display outside a session (the fence)
+
+ Every mouse-down inside: the owner is worked out again across all levels, front to back, and
+   the window server is asked which window would receive the click.
+     a window the picture does not show ─▶ the click is swallowed
+     a covered window (a transition is running) ─▶ the click is swallowed
+ A held button: no transition in any direction. A level whose removal is due waits for the
+   release, at most 5 s; then the tool posts the release itself and leaves.
+```
+
+- **The entry test.** The picture owns a point when the mapped frame of one of its content windows contains it (menus, popovers, sheets and tooltips count), and the window that a click there would hit is not above the overlay.
+- **Speed.** Inside the bridge, pointer movement is divided by z, so the cursor's speed on screen does not change. The tool draws the current system cursor in the overlay, at its normal size.
+- **The fence.** Whenever the pointer is on a virtual display outside a bridge session, it is moved back to the real display.
+- The decisions are pure functions in `BridgeLogic.swift` and are unit tested. The event tap that calls them is still being built.
+
+## Recovery
+
+### The journal and the one restore path
+
+Before any window moves, the tool writes a journal entry for it: the process ID, the window number, the title, the real frame, the real display and the frame relative to that display, and the window's placement before the step in progress. The journal is `journal.json` in the state folder, mode 0600 in a folder with mode 0700. An entry is removed when its window is restored.
+
+Every restore reads the journal: an ordinary reset, quitting, a termination signal, the panic key ⌃ ⌥ ⌘ 0, `multi-scale restore`, and restore-only mode after a crash. So the path used after a crash is the path used every day. A window is found by its window number, then by its title, then by its size, and only in a process that still has the journaled bundle id. When its real display is gone, it goes to the same relative place on a display that remains.
+
+The journal's recovery fields never change meaning. Later versions only add fields, and a reader ignores fields it does not know.
+
+### Why a keeper
+
+The first design had the agent hold the virtual displays, and a guardian that restarted the tool to restore windows after a crash. A probe during the engineering review showed that this cannot work: when the process that owns a virtual display is killed, the display vanishes, and macOS puts the windows that were on it on the first desktop, off screen, where Accessibility no longer lists them. The pointer lands on the corner where the two displays touched. (Measured with `spikes/g5-display-loss.sh`; the table is in [gates.md](gates.md).)
+
+So a separate, small process holds the displays. A crash of the agent leaves them standing, and the windows on them can still be reached.
+
+```
+ agent ── connection ──▶ multi-scale-keeper   holds every virtual display and outlives the agent
+   create, place, remove      a display is removed only on request, and only when it is empty
+   A  armed, before the first window is moved      the keeper expects a byte every second
+   H  heartbeat: sent only when the main thread and the engine queue answered within 5 s
+      and the event tap is enabled       10 s of silence while armed ─▶ SIGKILL the agent
+   D  disarmed: nothing is zoomed
+   C  clean exit                         ─▶ the keeper exits once it holds no display
+   the connection ends without C         ─▶ restore-only is started: through Launch Services
+                                            for an app bundle, directly for a development build
+
+ agent and restore-only: take the one lock file first. No lock ─▶ touch neither socket nor journal.
+ restore, always from the journal: for each entry: does the process still have that bundle id?
+   ─▶ find the window (number, then title, then size)
+   ─▶ set the real frame, or the same relative place on a surviving display when its display is gone
+   ─▶ read it back ─▶ drop the entry
+   ─▶ return the pointer to its mapped place ─▶ ask the keeper to remove the emptied displays
+   All restored ─▶ a notice for 4 s.   Some missing ─▶ MS5001; "Try again" brings each app forward.
+
+ If the keeper itself dies, its displays vanish: macOS puts their windows on the first desktop
+   and Accessibility no longer lists them (measured). The next start reports them with MS5001.
+```
+
+- Restore-only mode is started through Launch Services when the tool is an app bundle, so it runs under the app's own Accessibility grant. A development build is started directly and runs under the terminal's grants.
+- Measured on 2026-11-29 with a development build under the terminal's grants: after `kill -9` of the agent, restore-only mode put a zoomed window back at its exact frame in about 150 ms. The same measurement for an installed bundle under its own grants waits for the owner's grant ([issue #11](https://github.com/laststance/multi-scale/issues/11)).
+- A hang is turned into a crash: after 10 seconds without a heartbeat while something is zoomed, the keeper kills the agent, and the crash path restores the windows. `MULTI_SCALE_NO_WATCHDOG=1` turns this off for debugging.
+- If the keeper itself is killed, the windows on its displays are stranded on the first desktop. The next start reports them with MS5001. Bringing each app forward and running `multi-scale restore` puts them back.
+- The keeper runs as a child of the agent, not under launchd, because launchd can refuse a rebuilt ad-hoc agent. Moving it to launchd waits for signed releases ([issue #13](https://github.com/laststance/multi-scale/issues/13)).
+
+### Why slots
+
+A virtual display hangs from a corner of the real display. The corner is chosen to have no hot-corner action, tried in the order bottom-right, bottom-left, top-right, top-left, because the pointer lands on that corner if a display ever vanishes. On the test Mac the bottom-right corner puts the display to sleep.
+
+The first build created one display per level when the level was needed and removed it when the level emptied. That failed in practice, for a measured reason: macOS reacts to a change of the *set* of displays by moving displays and windows back to places it remembers, including windows that sit on a different virtual display.
+
+So the displays are kept as **slots**:
+
+- At the first zoom, one slot is created per free corner of the screen, all together.
+- A level takes an idle slot and resizes it to the size it needs. Resizing a slot does not change the set of displays.
+- When a level empties, its slot becomes idle. About two minutes (120 s) after the last level went away, all slots are removed together.
+- One slot stays spare, because moving an app from one percentage to another needs both levels for a moment. So a screen carries one fewer different percentage at once than it has free corners: two on a Mac with one hot corner. A further percentage is refused with MS2006.
+
+The cost is a slower first zoom: about 3 seconds, because the slots are created then. Later steps take well under a second.
+
+## Keys
+
+The rule is a pure function in `ShortcutPolicy.swift`, unit tested for US and JIS layouts.
+
+- Keys are matched by the character the keyboard produces under the current input source, so the rule holds on US and JIS layouts.
+- An event without Command leaves the event tap before it is decoded. Nothing about any key is stored.
+- Plain ⌘ +, ⌘ − and ⌘ 0 are taken only in apps whose menus have no item for them, unless the user decided otherwise for that app. ⌘ 0 is taken only while the app is zoomed.
+- ⌃ ⌘ + and ⌃ ⌘ − are always taken. ⌃ ⌘ 0 is taken only while the frontmost app is zoomed, and ⌃ ⌥ ⌘ 0 only while something is zoomed or waits to be restored, because Finder uses both combinations.
+- Reading an app's menus takes 75 to 558 ms (measured), too long for the moment a key is pressed. So menus are read in the background when an app becomes active. Until a reading exists, or when a reading fails, the plain keys go to the app.
+
+## What is measured and what is assumed
+
+Measured on macOS 27.2.1, Apple silicon, the 16-inch built-in display at "looks like 1728x1117":
+
+- A HiDPI virtual display is created in about 225 ms and removed cleanly (gate G1).
+- A display capture with the wallpaper excluded has alpha 0 where nothing is drawn; a content change reaches the capture in a mean of 10.8 ms at 120 Hz (gate G2).
+- The motivating app re-lays out at 110% and 125%, and its 732-point minimum height caps a maximized window at 148% (gate G0).
+- In a first bridge run with posted clicks, 30 of 30 clicks reached the fixture, and the picture trailed the window by a mean of 11.2 ms.
+- Reading an app's menus takes 75 to 558 ms.
+- A window on a display that vanishes leaves the current desktop and Accessibility's reach.
+- After `kill -9` of the agent, a development build put a zoomed window back in about 150 ms.
+- The first zoom of a session takes about 3 seconds; later steps take well under a second.
+
+Not measured yet:
+
+- Clicks, typing and menus with a hand on the mouse, through the event tap (gate G3).
+- Whether the zoomed app is pleasant to use, and the added click-to-highlight delay against the proposed 50 ms threshold (gate G4).
+- Recovery for an installed bundle under its own grants, and `multi-scale restore` from a shell that holds no permission ([issue #11](https://github.com/laststance/multi-scale/issues/11)).
+- Whether one pointer warp per event stays smooth at 120 Hz.
+- A second display, or "Displays have separate Spaces" turned off ([issue #12](https://github.com/laststance/multi-scale/issues/12)).
+- Whether an input method's candidate window appears at the right place in the picture.

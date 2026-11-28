@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+The first version, 0.1.0, built from source. Tested only on macOS 27 on Apple silicon with one display.
+
+### Added
+
+- A SwiftPM package with no third-party package: the pure core `MultiScaleCore`, the `multi-scale` executable (menu bar agent, command-line client and restore-only mode), the `multi-scale-keeper` executable, the `multi-scale-fixture` app for live tests, and the `multi-scale-gates` runner.
+- The zoom engine, the only owner of zoom state: zoom steps 100, 110, 125, 150 and 175 percent, a fitted maximum for apps that cannot shrink to a step, a step applied to an app as one unit with rollback, adoption of windows an app opens later, and the reset on display changes, sleep, a locked screen and user switching.
+- Virtual displays as slots: one per free corner of the screen, created together at the first zoom and removed together about two minutes after the last reset. A further zoom percentage than the slots allow is refused with MS2006.
+- Recovery: a journal written before any window moves, one restore path for every kind of restore, the keeper that holds the virtual displays and outlives the agent, restore-only mode after a crash, a heartbeat watchdog, one lock for the agent and restore-only mode.
+- The shortcut rule for ⌘ +/−/0, ⌃ ⌘ +/−/0 and ⌃ ⌥ ⌘ 0, matched by character for US and JIS layouts, with menu readings that can be unknown.
+- The pointer bridge's decisions: entry and exit, the recipient check, level to level, held buttons.
+- The command line: `status`, `zoom`, `restore`, `doctor`, `quit`, each with `--json`, stable exit codes, and the error contract with codes MS0001 to MS9001 documented in `docs/errors.md`.
+- `make build | test | run | bundle | install | uninstall | gates | screenshots | lint | format | clean`. `make install` checks the tools, lets an older install put its windows back first, builds, bundles, signs ad hoc, installs to `~/Applications` and links `~/.local/bin/multi-scale`.
+- The README, `docs/how-it-works.md`, `docs/troubleshooting.md`, `docs/gates.md`, `CONTRIBUTING.md`, `DESIGN.md`, a bug report template, and CI that builds, tests and lints every pull request.

@@ -1,0 +1,101 @@
+# Contributing
+
+multi-scale is a SwiftPM package with no third-party package, on purpose: everything that runs with Accessibility and Screen Recording is in this repository. You need Xcode 16 or later (Swift 6.0 or later). The tool is tested only on macOS 27 on Apple silicon.
+
+`make` lists every target. The design, with the reason for each decision, is [docs/designs/per-app-zoom.md](docs/designs/per-app-zoom.md); the short version is [docs/how-it-works.md](docs/how-it-works.md).
+
+## Architecture map
+
+```
+Sources/
+  MultiScaleCore/     pure logic; imports no UI framework; everything runs in `swift test`
+    Engine/             ZoomEngine, the only owner of zoom state, and the ports it drives
+    Geometry/           zoom steps, LevelGeometry (sizes and the mapping), FitPlanner (the fit rule)
+    Recovery/           the journal, the one restore path, the keeper protocol
+    Shortcuts/          ShortcutPolicy: who gets ⌘ +
+    Bridge/             BridgeLogic: when the pointer enters and leaves the picture
+    Control/            the command table, the parser, the help, the control protocol
+    Errors/             MSError.swift: every error code, defined once
+    Strings/            every sentence the tool shows
+    Support/            paths, settings, files, Unix sockets, redaction
+  MultiScaleApp/      the `multi-scale` executable: agent, command-line client, restore-only mode
+    Adapters/           the system behind the engine's ports: displays, Accessibility, apps, the keeper client
+    Runtime/            the agent, the control socket, restore-only mode, doctor, the log
+    Client/             the command line as a thin client of the agent
+    UI/                 the interface and its design tokens
+  Keeper/             `multi-scale-keeper`: holds the virtual displays, watches the heartbeat
+  CPrivateAPI/        declarations of Apple private API; only the app and the keeper import it
+  FixtureApp/         `multi-scale-fixture`: a window that logs what it receives
+  Gates/              `multi-scale-gates`: the live gates
+Tests/
+  MultiScaleCoreTests/  unit tests of the core, against fakes of the ports
+spikes/               the throwaway gate spikes and their results; reference only
+```
+
+Rules that keep this shape:
+
+- **The core is pure.** `MultiScaleCore` imports no AppKit, ApplicationServices, ScreenCaptureKit, Cocoa, SwiftUI or `CPrivateAPI`. A unit test fails the build when a file in it does. Logic goes into the core, behind a port, so that `swift test` reaches it without permissions.
+- **The app holds the adapters.** Code that talks to the system lives in `Sources/MultiScaleApp/Adapters` and stays thin: it does what the engine asks and reports what really happened.
+- **The keeper is small.** It holds the virtual displays and watches the heartbeat. It needs no permission, and it should stay the process least likely to die.
+- **One definition each.** The zoom steps are in `ZoomSteps.swift`, the error codes in `MSError.swift` (with an entry per code in [docs/errors.md](docs/errors.md), checked by a test), the commands in the command table in `CommandLine.swift`, and every string in `Strings.swift`.
+- **One restore path.** Every restore reads the journal. Do not add a second way to put a window back.
+- **Privacy.** Never log a window title or anything about a key. An event without Command must leave the event tap before it is decoded. Print the home folder as `~`.
+
+## Live tests
+
+Live tests and gates run against a real window server with real permissions. Two rules:
+
+- **Live tests touch only the fixture app** (`multi-scale-fixture`). Never zoom, move or click a window of another app in a test.
+- **A test must never warp the pointer into a hot corner.** A hot corner can put the display to sleep or lock the screen in the middle of a run. The tool hangs its virtual displays from corners without a hot-corner action for the same reason.
+
+## Commands
+
+| Command | What it does | Needs permissions |
+|---|---|---|
+| `make test` | `swift test`: the unit tests of the core | no |
+| `make lint` | `swift format lint --strict` over `Sources`, `Tests` and `Package.swift` | no |
+| `make format` | the same files, formatted in place | no |
+| `make build` | release build of every product | no |
+| `make run` | debug build, then the agent in your terminal with its log on stderr | yes, your terminal's |
+| `make gates` | debug build, then the live gates against the fixture app; `GATES="..."` passes arguments through | yes, your terminal's |
+| `make screenshots` | debug build, then every surface drawn to `docs/screenshots` in each appearance | no |
+| `make bundle` | release build, then `build/multi-scale.app`, signed ad hoc | no |
+| `make install` | the full install from the README's quick start | grants for the new build |
+
+A development build (`make run`, `make gates`) is not an app bundle, so it runs under the permission grants of the terminal that starts it. Grant Accessibility and Screen Recording to your terminal for live work.
+
+`make gates` is the runner for the gates in [docs/gates.md](docs/gates.md). When you close or rerun a gate, record its result, the command and the date there.
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `MULTI_SCALE_HOME=/path` | Points the whole tool at another state folder, with its logs in `logs/` inside it. Use it for an isolated run, so that your real journal and settings in `~/Library/Application Support/multi-scale` are never touched. The unit tests and the live gates use it. |
+| `MULTI_SCALE_NO_WATCHDOG=1` | The keeper does not kill an agent that has been silent for 10 seconds. Set it when you debug the agent and stop it at a breakpoint. |
+
+For example:
+
+```
+MULTI_SCALE_HOME=/tmp/ms-dev MULTI_SCALE_NO_WATCHDOG=1 make run
+```
+
+## Test style
+
+- **Swift Testing**, not XCTest: `import Testing`, `@Suite`, `@Test`, `#expect`.
+- **Name a test by the behaviour it protects**, in `@Test("…")`, so that a failure says which feature broke: `@Test("A 125% level on the test display is 1382 by 867 points")`, not `@Test("virtualUsableSize returns a size")`.
+- **Arrange, Act, Assert**, with a `// Arrange`, `// Act` and `// Assert` comment in each test.
+- **Hard-code the expected value.** Write `1382 by 867`, not a value computed with the same formula as the code under test.
+- Prefer a test that reads on its own over shared helpers. Repetition in tests is fine when it makes each test clear.
+- Tests run against fakes of the ports (`TestSupport.swift`) and need no permissions.
+
+## Pull requests
+
+- `make test` and `make lint` pass. CI runs `swift build`, `swift test` and the lint on every pull request; it runs no live gate.
+- A change of behaviour that a user can see gets a line in [CHANGELOG.md](CHANGELOG.md) under `[Unreleased]`.
+- A new error code gets an entry in [docs/errors.md](docs/errors.md); the test fails without one.
+- A change to a surface gets fresh screenshots from `make screenshots` in the pull request.
+- Follow-up work goes to a GitHub issue, not to a comment in the code.
+
+## License
+
+Not chosen yet, see [issue #6](https://github.com/laststance/multi-scale/issues/6).
