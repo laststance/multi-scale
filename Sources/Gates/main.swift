@@ -1,8 +1,8 @@
 // multi-scale-gates: live checks of the product on this Mac, with the fixture app.
 //
-//   multi-scale-gates [steps] [keys] [bridge] [crash]
+//   multi-scale-gates [steps] [keys] [bridge] [crash] [demo]
 //
-// Without arguments it runs steps, keys, bridge and crash. Every gate starts
+// Without arguments it runs all five. Every gate starts
 // its own agent in an isolated state folder, touches only the fixture app,
 // and puts the pointer back where it found it. The pointer is never sent
 // near a screen corner, because corners can have actions.
@@ -120,18 +120,24 @@ final class Harness {
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   }
 
+  /// Whether the agent opens its setup window, as on a first run. Only the
+  /// demo gate wants it.
+  private var showsSetup = false
+
   private var environment: [String: String] {
     var environment = ProcessInfo.processInfo.environment
     environment["MULTI_SCALE_HOME"] = home.path
     // No setup window, and the keys act only in the fixture: nothing else on this Mac is touched.
-    environment["MULTI_SCALE_NO_SETUP"] = "1"
+    environment["MULTI_SCALE_NO_SETUP"] = showsSetup ? nil : "1"
     environment["MULTI_SCALE_ONLY"] = Self.fixtureID
     // The bridge's decisions go to the log, so a failed gate can say why.
     environment["MULTI_SCALE_TRACE_BRIDGE"] = "1"
     return environment
   }
 
-  func startAgent() throws {
+  /// - Parameter setup: Whether the agent opens its setup window, as on a first run.
+  func startAgent(setup: Bool = false) throws {
+    showsSetup = setup
     let process = Process()
     process.executableURL = binaries.appendingPathComponent("multi-scale")
     process.arguments = ["agent", "--foreground"]
@@ -387,9 +393,9 @@ enum Controls {
       AXUIElementCopyAttributeValue(root, attribute as CFString, &value)
       return value as? String
     }
-    if text(kAXRoleAttribute as String) == role, title == nil || text(kAXTitleAttribute as String) == title,
-      placeholder == nil || text(kAXPlaceholderValueAttribute as String) == placeholder
-    {
+    // AppKit names a button in its title, SwiftUI in its description.
+    let named = title == nil || text(kAXTitleAttribute as String) == title || text(kAXDescriptionAttribute as String) == title
+    if text(kAXRoleAttribute as String) == role, named, placeholder == nil || text(kAXPlaceholderValueAttribute as String) == placeholder {
       return root
     }
     var children: CFTypeRef?
@@ -406,6 +412,55 @@ enum Controls {
     var windows: CFTypeRef?
     AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows)
     return (windows as? [AXUIElement])?.first.flatMap(frame(of:))
+  }
+
+  /// An app's windows, as the app itself lists them: title, frame and element.
+  static func windows(pid: Int32) -> [(title: String, frame: CGRect, element: AXUIElement)] {
+    let app = AXUIElementCreateApplication(pid)
+    var value: CFTypeRef?
+    AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value)
+    return ((value as? [AXUIElement]) ?? []).compactMap { element in
+      guard let frame = frame(of: element) else { return nil }
+      var title: CFTypeRef?
+      AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &title)
+      return (title as? String ?? "", frame, element)
+    }
+  }
+
+  /// A button of an app by its title, wherever it is: in a window, in a
+  /// popover, or in the app's menu bar item.
+  static func button(pid: Int32, title: String) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    var roots = windows(pid: pid).map(\.element)
+    var focused: CFTypeRef?
+    if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focused) == .success, let focused,
+      CFGetTypeID(focused) == AXUIElementGetTypeID()
+    {
+      roots.append(focused as! AXUIElement)
+    }
+    roots.append(app)
+    for root in roots {
+      if let match = find(root, role: "AXButton", title: title, depth: 14) { return match }
+    }
+    return nil
+  }
+
+  /// An app's item in the menu bar, as the keyboard and VoiceOver reach it.
+  static func menuBarItem(pid: Int32) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    var bar: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, "AXExtrasMenuBar" as CFString, &bar) == .success, let bar,
+      CFGetTypeID(bar) == AXUIElementGetTypeID()
+    else { return nil }
+    var children: CFTypeRef?
+    AXUIElementCopyAttributeValue(bar as! AXUIElement, kAXChildrenAttribute as CFString, &children)
+    return (children as? [AXUIElement])?.first
+  }
+
+  /// Presses a control the way the keyboard and VoiceOver do.
+  @discardableResult
+  static func press(_ element: AXUIElement) -> Bool {
+    AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
   }
 
   /// Where the centre of a control is on screen, through the picture.
@@ -660,6 +715,101 @@ func gateCrash(_ harness: Harness) throws -> [String] {
   return ["kill -9 of the agent at 125%: window back at its exact frame after \(took) ms; restore-only ended by itself; no virtual display left"]
 }
 
+/// The first-run demo, in which the tool zooms a window of its own, and
+/// where the tool's own windows open while an app is zoomed.
+///
+/// The demo is the first thing a new user does. It has a gate of its own
+/// because the tool's windows take another road through Accessibility than
+/// every other app's: the request is served inside the agent, on the thread
+/// that makes it. Off the main thread that ended the agent at the first
+/// Command-plus. This gate posts no input: it uses the command line and
+/// presses controls through Accessibility.
+func gateDemo(_ harness: Harness) throws -> [String] {
+  var evidence: [String] = []
+  try harness.startAgent(setup: true)
+  guard let agent = harness.agent else { throw GateFailure(message: "no agent") }
+  let pid = agent.processIdentifier
+  func window(_ title: String) -> CGRect? { Controls.windows(pid: pid).first { $0.title == title }?.frame }
+  func setupFrame() -> CGRect? { window("Set up multi-scale") }
+
+  // 1. A first run opens the setup window, on the real display.
+  try expect(wait(upTo: 5) { setupFrame() != nil }, "the setup window did not open on a first run")
+  guard let home = setupFrame() else { throw GateFailure(message: "the setup window went away") }
+  try expect(isOnMainDisplay(home), "the setup window opened at \(home), which is not on the main display")
+
+  // 2. The tool zooms its own window, twice. The second step proves that the
+  // picture, a window of the tool as large as the screen, is not taken for content.
+  for percent in [110, 125] {
+    let reply = harness.cli(["zoom", "pid:\(pid)", "in"])
+    try expect(agent.isRunning, "the agent ended when it zoomed its own window to \(percent)%")
+    try expect(reply.code == 0 && reply.output.contains("\(percent)%"), "zooming the demo window to \(percent)% failed: \(reply.output)")
+    try expect(wait(upTo: 2) { setupFrame().map { !isOnMainDisplay($0) } ?? false }, "at \(percent)% the demo window is not on its level's display")
+    // The HUD stays on the real display, over the window's picture.
+    let picture = CGRect(x: home.minX, y: home.minY, width: home.width * CGFloat(percent) / 100, height: home.height * CGFloat(percent) / 100)
+    var hud: CGRect?
+    let shown = wait(upTo: 2) {
+      hud = Controls.windows(pid: pid).map(\.frame).first { $0.height < 100 && $0.width >= 200 && $0.width <= 460 }
+      return hud != nil
+    }
+    try expect(shown, "no HUD followed the zoom to \(percent)%")
+    if let hud {
+      try expect(
+        isOnMainDisplay(hud) && abs(hud.midX - picture.midX) <= 2 && abs(hud.minY - (picture.minY + 24)) <= 2,
+        "at \(percent)% the HUD is at \(hud), not over the picture at \(picture)")
+    }
+    // Let the HUD go before the next step, so that the next one is a new one.
+    nap(1.6)
+  }
+  evidence.append("the tool zoomed its own demo window to 110% and 125%; the HUD stayed on the real display, over the picture")
+
+  // 3. "Done" puts the window back first and closes it then. The tool is not zoomed afterwards.
+  guard let done = Controls.button(pid: pid, title: "Done") else { throw GateFailure(message: "the demo shows no Done button after the zoom") }
+  Controls.press(done)
+  try expect(wait(upTo: 5) { setupFrame() == nil }, "the setup window is still open 5 seconds after Done")
+  let status = harness.cli(["status"]).output
+  try expect(status.contains("zoomed apps: none"), "after Done the tool is still zoomed:\n\(status)")
+  try expect(status.contains("windows away from their real frames: 0; waiting to be restored: 0"), "after Done a window is still away:\n\(status)")
+  try expect(agent.isRunning, "the agent ended after Done")
+  evidence.append("Done: the window went back, then closed; nothing is zoomed and no window is away")
+
+  // 4. With an app zoomed and in front, the menu bar that is active belongs
+  // to that app's display. The popover and Settings still open on the real one.
+  let fixture = try harness.startFixture("A", frame: CGRect(x: 220, y: 260, width: 900, height: 600))
+  let zoom = harness.cli(["zoom", "pid:\(fixture.pid)", "125"])
+  try expect(zoom.code == 0, "zoom 125 failed: \(zoom.output)")
+  try expect(wait(upTo: 2) { fixture.frame().map { !isOnMainDisplay($0) } ?? false }, "the fixture's window did not move to its level")
+  try bringToFront(fixture)
+  nap(0.5)
+  guard let item = Controls.menuBarItem(pid: pid) else { throw GateFailure(message: "the agent has no menu bar item") }
+  Controls.press(item)
+  var settingsButton: AXUIElement?
+  try expect(
+    wait(upTo: 3) {
+      settingsButton = Controls.button(pid: pid, title: "Settings…")
+      return settingsButton != nil
+    }, "the popover did not open")
+  if let settingsButton, let frame = Controls.frame(of: settingsButton) {
+    try expect(isOnMainDisplay(frame), "the popover opened at \(frame), which is not on the main display")
+    Controls.press(settingsButton)
+  }
+  try expect(wait(upTo: 3) { window("multi-scale Settings") != nil }, "the Settings window did not open")
+  if let settings = window("multi-scale Settings") {
+    try expect(isOnMainDisplay(settings), "Settings opened at \(settings), which is not on the main display")
+  }
+  evidence.append("with a zoomed app in front, the popover and Settings opened on the real display")
+
+  // 5. Quit with Settings open: the agent puts the window back and ends by itself.
+  harness.cli(["quit"])
+  try expect(wait(upTo: 5) { !agent.isRunning }, "the agent is still running 5 seconds after quit")
+  try expect(
+    agent.terminationReason == .exit && agent.terminationStatus == 0,
+    "the agent ended with status \(agent.terminationStatus) (\(agent.terminationReason == .exit ? "exit" : "signal"))")
+  try expect(
+    wait(upTo: 2) { fixture.frame() == CGRect(x: 220, y: 260, width: 900, height: 600) }, "after quit the fixture is at \(String(describing: fixture.frame()))")
+  evidence.append("quit with Settings open: the agent ended by itself with status 0 and the window is back at its exact frame")
+  return evidence
+}
+
 // MARK: Run
 
 guard AXIsProcessTrusted() else {
@@ -674,6 +824,7 @@ let gates: [(name: String, title: String, run: (Harness) throws -> [String])] = 
   ("keys", "zoom keys through the event tap", gateKeys),
   ("bridge", "clicks and typing through the pointer bridge", gateBridge),
   ("crash", "recovery after the agent is killed", gateCrash),
+  ("demo", "the first-run demo and the tool's own windows", gateDemo),
 ]
 let known = Set(gates.map(\.name))
 if let unknown = arguments.first(where: { !known.contains($0) }) {
