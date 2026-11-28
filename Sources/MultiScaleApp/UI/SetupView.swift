@@ -103,11 +103,11 @@ struct PermissionRow: View {
     VStack(alignment: .leading, spacing: Tokens.Space.xs) {
       HStack(alignment: .center, spacing: Tokens.Space.s) {
         Image(systemName: permission == .accessibility ? "accessibility" : "record.circle")
-          .font(.system(size: Tokens.Size.permissionIcon - 6))
+          .font(.system(size: Tokens.Size.permissionGlyph))
           .foregroundStyle(Color.accentColor)
           .frame(width: Tokens.Size.permissionIcon, height: Tokens.Size.permissionIcon)
           .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Tokens.Space.hair) {
           Text(permission.name)
             .font(.system(size: Tokens.TypeSize.body, weight: .semibold))
           // After 20 seconds the question about the reset takes the reason's
@@ -293,7 +293,7 @@ struct DemoContent: View {
         if index > 0 { Hairline(options: options) }
         HStack(spacing: Tokens.Space.s) {
           Image(systemName: symbols[index % symbols.count])
-            .font(.system(size: 16))
+            .font(.system(size: Tokens.Size.demoRowGlyph))
             .foregroundStyle(.secondary)
             .frame(width: Tokens.Size.rowIcon)
             .accessibilityHidden(true)
@@ -301,7 +301,7 @@ struct DemoContent: View {
           Spacer()
         }
         .padding(.horizontal, Tokens.Space.s)
-        .frame(height: 32)
+        .frame(height: Tokens.Size.demoRow)
       }
     }
     .background(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).fill(Color(nsColor: .quaternarySystemFill)))

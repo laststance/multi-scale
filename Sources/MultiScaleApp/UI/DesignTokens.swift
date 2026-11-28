@@ -9,6 +9,8 @@ import SwiftUI
 enum Tokens {
   /// Spacing steps, in points.
   enum Space {
+    /// Between a label and its caption, and around the stepper's value.
+    static let hair: CGFloat = 2
     static let xxs: CGFloat = 4
     static let xs: CGFloat = 8
     static let s: CGFloat = 12
@@ -22,6 +24,8 @@ enum Tokens {
     static let hud: CGFloat = 14
     static let row: CGFloat = 8
     static let keycap: CGFloat = 6
+    /// A control the tool draws itself: the popover's stepper.
+    static let control: CGFloat = 6
   }
 
   /// Type. All sizes are for the system font.
@@ -83,6 +87,29 @@ enum Tokens {
     static let keycap: CGFloat = 44
     /// The width of the Settings window.
     static let settingsWidth: CGFloat = 520
+    /// The height the Settings window opens at, before it remembers its own.
+    static let settingsHeight: CGFloat = 560
+    /// The columns of the Settings table: Zoom, "⌘ + belongs to" and Remove.
+    static let settingsZoomColumn: CGFloat = 44
+    static let settingsOwnerColumn: CGFloat = 116
+    static let settingsRemoveColumn: CGFloat = 80
+    /// The least width of the stepper's percentage, so "100%" and "110%" do not move the buttons.
+    static let stepperValue: CGFloat = 40
+    /// The symbol inside a permission row's icon.
+    static let permissionGlyph: CGFloat = 22
+    /// One row of the demo's sample list, and its symbol.
+    static let demoRow: CGFloat = 32
+    static let demoRowGlyph: CGFloat = 16
+    /// The symbol that leads a notice.
+    static let noticeIcon: CGFloat = 18
+  }
+
+  /// The menu bar item with its warning badge, in points: the canvas, the
+  /// glyph inside it, and the badge in the glyph's lower right corner.
+  enum StatusIcon {
+    static let canvas = NSSize(width: 22, height: 18)
+    static let glyph = NSRect(x: 0, y: 3, width: 16, height: 13)
+    static let badge = NSRect(x: 12, y: 0, width: 10, height: 9)
   }
 }
 
@@ -144,7 +171,7 @@ struct HUDBackground: View {
       } else {
         VisualEffect(material: .hudWindow).clipShape(shape)
       }
-      shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: options.increaseContrast ? 2 : 1)
+      shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: options.separatorWidth)
     }
   }
 }

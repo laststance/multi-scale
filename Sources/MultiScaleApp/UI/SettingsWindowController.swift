@@ -34,7 +34,7 @@ final class SettingsWindowController: NSObject {
         model: SettingsModel(
           launchAtLogin: false, showHUD: true, showHint: true, keepPointerSpeed: true, apps: [], version: MultiScaleVersion.current)))
     window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: Tokens.Size.settingsWidth, height: 560), styleMask: [.titled, .closable, .miniaturizable],
+      contentRect: NSRect(x: 0, y: 0, width: Tokens.Size.settingsWidth, height: Tokens.Size.settingsHeight), styleMask: [.titled, .closable, .miniaturizable],
       backing: .buffered, defer: false)
     super.init()
     window.title = Strings.SettingsText.windowTitle

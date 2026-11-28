@@ -216,14 +216,14 @@ struct ZoomStepper: View {
   let zoomOut: () -> Void
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: Tokens.Radius.keycap, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
     HStack(spacing: 0) {
       segment(symbol: "minus", label: Strings.Popover.zoomOutLabel(appName), enabled: canZoomOut, action: zoomOut)
       divider
       Text(Strings.HUD.percent(percent))
         .font(.system(size: Tokens.TypeSize.body).monospacedDigit())
-        .frame(minWidth: 40)
-        .padding(.horizontal, 2)
+        .frame(minWidth: Tokens.Size.stepperValue)
+        .padding(.horizontal, Tokens.Space.hair)
         .accessibilityLabel(Strings.HUD.percent(percent))
       divider
       segment(symbol: "plus", label: Strings.Popover.zoomInLabel(appName), enabled: canZoomIn, action: zoomIn)

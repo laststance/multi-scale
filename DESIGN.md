@@ -28,6 +28,7 @@ Steps in points (`Tokens.Space`):
 
 | Token | Points |
 |---|---|
+| `hair` | 2 |
 | `xxs` | 4 |
 | `xs` | 8 |
 | `s` | 12 |
@@ -44,6 +45,7 @@ Radii in points (`Tokens.Radius`). Windows and the popover use the system's own.
 | `hud` | 14 | The HUD and notices, continuous corners |
 | `row` | 8 | Rows |
 | `keycap` | 6 | Keycaps in the demo |
+| `control` | 6 | A control the tool draws itself: the popover's stepper |
 
 ## Sizes
 
@@ -59,12 +61,20 @@ Fixed sizes in points (`Tokens.Size`):
 | `stepperHeight` | 28 | The three-segment stepper |
 | `hudOffsetFromWindowTop` | 24 | The HUD sits this far below the zoomed window's top edge |
 | `refusalNudge` | 4 | How far the still moves when a zoom is refused |
+| `stepperValue` | 40 | The least width of the stepper's percentage, so the buttons do not move between 100% and 110% |
+| `permissionGlyph` | 22 | The symbol inside a permission row's 28-point icon |
+| `demoRow`, `demoRowGlyph` | 32, 16 | One row of the demo's sample list, and its symbol |
+| `noticeIcon` | 18 | The symbol that leads a notice |
+| `settingsWidth`, `settingsHeight` | 520, 560 | The Settings window; the height is where it opens before it remembers its own |
+| `settingsZoomColumn`, `settingsOwnerColumn`, `settingsRemoveColumn` | 44, 116, 80 | The columns of the Settings table |
+
+The menu bar item with its warning badge has its own three values (`Tokens.StatusIcon`): a 22 × 18 canvas, the glyph at 16 × 13 inside it, and the badge at 10 × 9 in the glyph's lower right corner.
 
 ## Materials
 
 - **HUD and notices** (`HUDBackground`): the system HUD material (`NSVisualEffectView.Material.hudWindow`, blending behind the window, always active), clipped to the 14-point continuous corner, with a hairline border in the system separator colour, 1 point wide.
 - **Reduce Transparency:** the HUD uses an opaque window background (`windowBackgroundColor`) instead of the material.
-- **Increase Contrast:** the border is 2 points wide.
+- **Increase Contrast:** the border is 2 points wide. Every separator and border the tool draws takes its width from `DisplayOptions.separatorWidth`.
 - The popover and windows use system materials.
 
 ## Colour
@@ -93,7 +103,7 @@ Durations in seconds (`Tokens.Motion`):
 | `refusalNudge` | 0.180 | The nudge of a refused zoom |
 | `noticeHold` | 4.0 | How long the notice after an unclean exit stays |
 
-With Reduce Motion, fades only: no scaling. `DisplayOptions` reads Reduce Transparency, Increase Contrast and Reduce Motion from the system once per draw; the gallery (`make screenshots`) overrides them, so every appearance can be drawn without changing a system setting.
+With Reduce Motion, fades only: no scaling. The setup window's crossfade to the demo moves nothing, so it runs with Reduce Motion too. `DisplayOptions` reads Reduce Transparency, Increase Contrast and Reduce Motion from the system once per draw; the gallery (`make screenshots`) overrides them, so every appearance can be drawn without changing a system setting.
 
 ## Symbols
 

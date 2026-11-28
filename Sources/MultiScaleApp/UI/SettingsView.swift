@@ -129,17 +129,17 @@ struct SettingsView: View {
 /// The column titles of the apps table: App, Zoom, "⌘ + belongs to".
 ///
 /// Only ``SettingsView`` uses it; it shares its column widths with
-/// ``SettingsAppRowView``.
+/// ``SettingsAppRowView`` through the tokens.
 struct AppsTableHeader: View {
   var body: some View {
     HStack(spacing: Tokens.Space.xs) {
       Text(Strings.SettingsText.columnApp)
         .frame(maxWidth: .infinity, alignment: .leading)
       Text(Strings.SettingsText.columnZoom)
-        .frame(width: SettingsAppRowView.zoomWidth, alignment: .trailing)
+        .frame(width: Tokens.Size.settingsZoomColumn, alignment: .trailing)
       Text(Strings.SettingsText.columnOwner)
-        .frame(width: SettingsAppRowView.ownerWidth, alignment: .leading)
-      Color.clear.frame(width: SettingsAppRowView.removeWidth)
+        .frame(width: Tokens.Size.settingsOwnerColumn, alignment: .leading)
+      Color.clear.frame(width: Tokens.Size.settingsRemoveColumn)
     }
     .font(.system(size: Tokens.TypeSize.secondary, weight: .semibold))
     .foregroundStyle(.secondary)
@@ -151,13 +151,6 @@ struct AppsTableHeader: View {
 ///
 /// Drawn by ``SettingsView`` for each entry of ``SettingsModel/apps``.
 struct SettingsAppRowView: View {
-  /// The width of the Zoom column.
-  static let zoomWidth: CGFloat = 44
-  /// The width of the "⌘ + belongs to" column.
-  static let ownerWidth: CGFloat = 116
-  /// The width of the Remove column.
-  static let removeWidth: CGFloat = 80
-
   let row: SettingsAppRow
   let actions: SettingsActions
 
@@ -170,7 +163,7 @@ struct SettingsAppRowView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       Text(Strings.HUD.percent(row.percent))
         .font(.system(size: Tokens.TypeSize.body).monospacedDigit())
-        .frame(width: Self.zoomWidth, alignment: .trailing)
+        .frame(width: Tokens.Size.settingsZoomColumn, alignment: .trailing)
       Picker(
         Strings.SettingsText.ownerLabel(row.name),
         selection: Binding(get: { row.keyOwner }, set: { actions.setKeyOwner(row.bundleID, $0) })
@@ -181,10 +174,10 @@ struct SettingsAppRowView: View {
       }
       .labelsHidden()
       .pickerStyle(.menu)
-      .frame(width: Self.ownerWidth, alignment: .leading)
+      .frame(width: Tokens.Size.settingsOwnerColumn, alignment: .leading)
       Button(Strings.SettingsText.remove) { actions.removeApp(row.bundleID) }
         .accessibilityLabel(Strings.SettingsText.removeLabel(row.name))
-        .frame(width: Self.removeWidth, alignment: .trailing)
+        .frame(width: Tokens.Size.settingsRemoveColumn, alignment: .trailing)
     }
   }
 }

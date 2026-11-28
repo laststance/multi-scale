@@ -39,7 +39,7 @@ struct NoticeView: View {
     HStack(alignment: .center, spacing: Tokens.Space.s) {
       Image(systemName: content.isSticky ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
         .foregroundStyle(content.isSticky ? Color.orange : Color.green)
-        .font(.system(size: 18))
+        .font(.system(size: Tokens.Size.noticeIcon))
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
         Text(content.text)

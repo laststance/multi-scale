@@ -101,10 +101,9 @@ final class StatusItemController: NSObject {
       return base
     }
     // The warning badge sits in the lower right corner of the glyph.
-    let size = NSSize(width: 22, height: 18)
-    let image = NSImage(size: size, flipped: false) { _ in
-      base.draw(in: NSRect(x: 0, y: 3, width: 16, height: 13))
-      mark.draw(in: NSRect(x: 12, y: 0, width: 10, height: 9))
+    let image = NSImage(size: Tokens.StatusIcon.canvas, flipped: false) { _ in
+      base.draw(in: Tokens.StatusIcon.glyph)
+      mark.draw(in: Tokens.StatusIcon.badge)
       return true
     }
     image.isTemplate = true
