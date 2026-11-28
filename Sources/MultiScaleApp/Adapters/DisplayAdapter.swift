@@ -293,15 +293,17 @@ final class DisplayAdapter: DisplayPort {
   ///
   /// macOS remembers an arrangement for every set of displays and may apply
   /// it after a change. The slots are checked until they have been in place
-  /// for two checks in a row, and put back when they are not.
+  /// for three checks in a row, and put back when they are not. A later move
+  /// is caught by ``reassertPlaces()``.
   private func settle() {
     var stable = 0
     var corrections = 0
-    for _ in 0..<20 {
+    for _ in 0..<48 {
       let displaced = slots.indices.filter { CGDisplayBounds(slots[$0].id).origin != slots[$0].origin }
       if displaced.isEmpty {
+        // Three checks 25 ms apart: in place for at least 50 ms.
         stable += 1
-        if stable >= 2 { return }
+        if stable >= 3 { return }
       } else if corrections < 2 {
         stable = 0
         corrections += 1
@@ -319,7 +321,7 @@ final class DisplayAdapter: DisplayPort {
         Log.info("accepted the places macOS chose for \(displaced.count) display slots")
         return
       }
-      usleep(60_000)
+      usleep(25_000)
     }
   }
 
@@ -329,7 +331,7 @@ final class DisplayAdapter: DisplayPort {
   ///
   /// - Returns: The display's bounds, or `nil` after 3 seconds.
   private func waitForScreen(_ id: UInt32) -> CGRect? {
-    for _ in 0..<60 {
+    for _ in 0..<200 {
       let bounds: CGRect? = onMain {
         let bounds = CGDisplayBounds(id)
         guard bounds.width > 0, let screen = NSScreen.screens.first(where: { Self.displayID(of: $0) == id }),
@@ -338,7 +340,7 @@ final class DisplayAdapter: DisplayPort {
         return bounds
       }
       if let bounds { return bounds }
-      usleep(50_000)
+      usleep(15_000)
     }
     Log.error(
       "virtual display \(id) did not appear as a screen within 3 seconds (in a mirror set: \(CGDisplayIsInMirrorSet(id) != 0), mirrors display \(CGDisplayMirrorsDisplay(id)))"
@@ -354,7 +356,7 @@ final class DisplayAdapter: DisplayPort {
   ///   - size: The size to wait for.
   private func measure(_ id: UInt32, expecting size: CGSize) -> (bounds: CGRect, usable: CGRect)? {
     // Screens are updated by the main run loop; poll it for up to 3 seconds.
-    for _ in 0..<60 {
+    for _ in 0..<200 {
       let found: (CGRect, CGRect)? = onMain {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         guard let screen = NSScreen.screens.first(where: { Self.displayID(of: $0) == id }) else { return nil }
@@ -365,7 +367,7 @@ final class DisplayAdapter: DisplayPort {
         return (bounds, Self.topLeft(screen.visibleFrame, primaryHeight: primaryHeight))
       }
       if let found { return found }
-      usleep(50_000)
+      usleep(15_000)
     }
     // Say what was seen instead: this is the line that explains a refusal.
     let seen: String = onMain {
