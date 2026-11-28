@@ -3254,6 +3254,31 @@ The review also walked through the real panels in the virtual machine, which the
 
 Left for later, each with its issue: #14 (the dimmed menu bar), #15 and #16 (the first-takeover HUD), #17 (the pointer's handoff and a 120 fps recording), #18 (a window with a transparent centre), #19 (step times), #20 (the real panels in every appearance, with the keyboard and VoiceOver).
 
+### Live developer-experience audit
+
+2026-11-29, after the build: the README's quick start run on a Mac that had never seen the project (the virtual machine: macOS 26.5.2, Command Line Tools only), the command line's refusals captured one by one, and the documents' links checked. What it found, all fixed in the same pass:
+
+| Found | Fix |
+|---|---|
+| Right after `make install` opened the app, macOS put its own Accessibility alert over the setup window: the event tap was created before the grant | The tap is created only once Accessibility is granted |
+| The README asked for Xcode, although the Command Line Tools build and install the tool; `make test` there ended in "no such module 'Testing'" | The README says what is needed; `make test` adds the flags SwiftPM needs without Xcode |
+| A mistake in the command line had no code; a failure as JSON had no link; permission failures had no context line | MS2000; `docs` in the JSON; a context line with the build and the macOS version |
+| `zoom <app> 999` with no agent said "the agent is not running"; a checkout was told to `open -a multi-scale` | The client refuses a wrong step itself; a checkout is told `make run` |
+| No security policy, one issue template | `SECURITY.md`, private vulnerability reporting, a feature request template |
+
+| Dimension | Plan | Live | How it was checked |
+|---|---|---|---|
+| Getting started | 7 | 8 | run in the virtual machine |
+| Command line | 8 | 8 | every command and refusal run |
+| Error messages | 8 | 8 | captured and scored item by item; 6 before the fixes above |
+| Documentation | 7 | 8 | quick start run as written; 61 links checked, none broken |
+| Upgrade path | 6 | 6 | a second `make install` over the first; grants are lost with every build until issue #3 |
+| Development environment | 8 | 8 | every `make` target run with the Command Line Tools only; CI not seen yet |
+| Community | 5 | 5 | files and the issue tracker; no license yet (issue #6) |
+| Measuring it | 6 | 6 | read from the files |
+
+Time to the setup window: 44 seconds from `make install`. The two grants, the restart and the first Command-plus were not timed (about two more minutes by the steps), so the time to the first zoom is about three minutes against a target of two to five.
+
 ### Switches for development
 
 `MULTI_SCALE_HOME` (an isolated state folder), `MULTI_SCALE_NO_SETUP=1` (no setup window), `MULTI_SCALE_ONLY=<bundle id>` (the keys act in one app only), `MULTI_SCALE_TRACE_BRIDGE=1` (the bridge's decisions go to the log, with coordinates), `MULTI_SCALE_NO_WATCHDOG=1` (the keeper does not end a silent agent).
