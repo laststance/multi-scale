@@ -19,11 +19,12 @@ Two test machines. The first, for every result below unless it says otherwise: m
 | Zoom steps | Does a window leave for its level's display, does its picture stay on screen, and is a reset exact? | 110, 125, 150 and 175 percent in turn: the window is on a virtual display and the screen still shows it at its place; out gives 150; reset returns the exact frame | `multi-scale-gates steps` | **Pass.** At every step the window was on its level's display and its picture on screen; reset returned (220,260 900x600) exactly. | 2026-11-29 |
 | Zoom keys | Do the keys work through the event tap? | In an app without its own zoom keys: Command-plus gives 110%; five quick presses end at 175%; Command-minus and Control-Command-plus step; Command-0 resets to the exact frame | `multi-scale-gates keys` | **Pass.** | 2026-11-29 |
 | First-run demo | Does the tool survive zooming its own window, and do its own windows open where they can be seen? | The setup window at 110% and 125% with the HUD over its picture on the real display; "Done" puts it back and then closes it; with a zoomed app in front, the popover and Settings open on the real display; quit with Settings open ends the agent with status 0 | `multi-scale-gates demo` | **Pass** in the virtual machine. Not run on the first machine. With the fix removed it fails at the first step. | 2026-11-29 |
+| Apps that stop answering | Does the tool stay usable while zoomed apps hang, and do their windows come back afterwards? | Three zoomed fixture processes stopped for 30 seconds: the agent still runs, `multi-scale status` answers within 8 seconds, and after they run again a reset returns each exact frame | `multi-scale-gates hang` | **Pass.** `status` answered in 4.4 s; without the limit of one periodic check in waiting it took 16.7 s and the gate failed. | 2026-11-29 |
 | G5 Unclean exit, installed bundle | The same, for `~/Applications/multi-scale.app` under its own grants, with restore-only started through Launch Services | As above | `make install`, grant both permissions, then as above | **OPEN**: waits for the owner's permission grant ([issue #11](https://github.com/laststance/multi-scale/issues/11)). | not run yet |
 
 ## The live gates in the virtual machine
 
-2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time.
+2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did.
 
 | Gate | Result in the virtual machine |
 |---|---|
@@ -61,6 +62,35 @@ With real key presses in the setup window: Command-plus gave 110%, a second one 
 
 Checked in Light appearance with Keyboard Navigation on. Dark, Increase Contrast, Reduce Transparency, a pass with the keyboard alone and VoiceOver are [issue #20](https://github.com/laststance/multi-scale/issues/20).
 
+## Apps that stop answering
+
+2026-11-29, during the code review, development build in the virtual machine. Three fixture processes were zoomed to 125% and then stopped (`kill -STOP`), first by hand for 75 and 120 seconds, then as the gate `hang` for 30.
+
+| | Before the fix | After |
+|---|---|---|
+| `multi-scale status`, asked 60 s into the hang | answered after 32.1 s | answered after 3.8 s |
+| The same, 30 s into the hang (the gate) | 16.7 s, with the fix taken out again: the gate fails | 4.4 s: the gate passes |
+| The agent after 75 s and after 120 s | running | running |
+| After the apps ran again | three resets at once, no window away | the same |
+
+What it showed: the periodic check asks every zoomed app, and an app that does not answer costs one second. With three such apps a check took longer than the two seconds to the next one, and the checks queued up without end. Everything else waited behind them, about half as long as the hang had lasted: here a question from the command line, in real use a zoom key for a healthy app. Now one check waits at most.
+
+What it did not show: the code review expected the keeper to end the agent in this case, because a busy engine cannot answer the heartbeat's question. It did not, before or after. The heartbeat stops only when one piece of the engine's work takes longer than about 15 seconds, and here each took three. The engine now also counts every request that comes back as a sign of life, which covers that case; it was not reproduced.
+
+## A damaged record of moved windows
+
+2026-11-29, during the code review, development build in the virtual machine. A fixture window at (220,260 900x600) was zoomed to 125%, so it stood on one of the tool's displays at (-1360,1294 720x480). Then `journal.json` was overwritten with text that is no journal, and the agent was killed with `kill -9`.
+
+| Step | Result |
+|---|---|
+| 4 s after the kill | The window was back at (220,260 900x600); one display online; the damaged file kept as `journal.unreadable-<time>-<id>.json`; restore-only's result MS5001, "the record of moved windows could not be read; it was kept at ...", and its notice on screen |
+| `multi-scale restore` while that notice was still up, with the record damaged once more | MS5001, "left changed: unknown; the record cannot be read and the restore did not run", fix "another multi-scale process may be at work: close its notice or wait a moment". Exit code 1. Before the fix: "nothing to restore", exit code 0 |
+| `multi-scale status` with a damaged record and no agent | MS5001, fix "run `multi-scale restore`". Exit code 1; the file is left where it is |
+| `multi-scale restore` with a damaged record and no agent | The file is moved aside; MS5001 names where it was kept. Exit code 1 |
+| `multi-scale status` afterwards | "the agent is not running", 0 windows away. Exit code 4 |
+
+The tool itself brought the window back onto the real display at its zoomed size, 720x480: without the record it does not know the real size. A moment later, when the tool's displays were removed, the window stood at its exact real frame. The fixture never sets its frame after its start, so that was macOS, which puts a window back where it stood when the set of displays is again one it has seen. The tool does not rely on it: its message says that a window may still have its zoomed size.
+
 ## The zoom transition on a recording
 
 2026-11-29, in the virtual machine: `screencapture -v` of the fixture's area at 60 frames a second while the fixture went 110% to 125%, 125% to 175%, a refused step at 175%, 175% to 150%, and 150% to 100%. The frames were cut out with `ffmpeg` and looked at one by one around each step.
@@ -69,6 +99,8 @@ Checked in Light appearance with Keyboard Navigation on. Dark, Increase Contrast
 - **Zoom out (175% to 150%):** the new picture replaces the old one within a frame or two.
 - **Reset (150% to 100%):** the still shrinks toward the top-left corner and fades over the real window, which is already in place, for about seven frames at 60 frames a second.
 - **Refusal at the largest step:** the HUD's line appears. The 4-point nudge of the picture is too small to see at the size the frames were looked at.
+
+Recorded again after the code review changed how a picture keeps its frames (the frame on screen and the newest one are now kept out of the capture's pool): the same five steps, looked at 10 frames a second over the whole recording and 30 frames a second around the step to 175% and the reset. As above: no blank frame, no torn frame, and the still stood until the live picture replaced it.
 
 The recording found three defects, all fixed before the result above: on the way back the live picture showed the window larger than its still for one frame; the still's stand-in shadow showed as a dark area while the still shrank; and the still flew toward a place the window list still reported from the window's way back. The design asks for a recording at 120 frames a second next to a still window of another app; this one is 60 frames a second with no other window, so that acceptance stays open.
 

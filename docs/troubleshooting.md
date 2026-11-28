@@ -75,6 +75,15 @@ The files:
 | Keeper log | `~/Library/Logs/multi-scale/keeper.log` |
 | Journal, settings, locks, sockets | `~/Library/Application Support/multi-scale/` (`journal.json`, `settings.json`, `agent.lock`, `keeper.lock`, `agent.sock`, `keeper.sock`) |
 
+A log that reaches 5 MB is renamed to `agent.log.1` or `keeper.log.1`, replacing the one before it, and a new one is begun. So each log takes at most 10 MB.
+
+Two more files can appear in the state folder:
+
+- `journal.unreadable-<time>-<id>.json`: a record of moved windows that could not be read. The tool moved it aside and brought back every window it found on its displays.
+- `settings.unreadable.json`: a settings file that could not be read, for example after an edit by hand. The tool started with the default settings and kept your file here instead of writing over it. Repair it and copy it back to `settings.json` while multi-scale is not running.
+
+When the state folder's path is too long for a socket address (over 103 bytes), the sockets are at `/tmp/multi-scale-<your user number>/<8 hex digits>-agent.sock` and `-keeper.sock` instead. The digits stand for the state folder.
+
 The agent also writes to the unified log:
 
 ```

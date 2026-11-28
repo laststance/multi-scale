@@ -153,6 +153,7 @@ So a separate, small process holds the displays. A crash of the agent leaves the
    A  armed, before the first window is moved      the keeper expects a byte every second
    H  heartbeat: sent only when the main thread and the engine queue answered within 5 s
       and the event tap is enabled       10 s of silence while armed ─▶ SIGKILL the agent
+      (a request to an app or to the keeper that came back on the engine queue is an answer too)
    D  disarmed: nothing is zoomed
    C  clean exit                         ─▶ the keeper exits once it holds no display
    the connection ends without C         ─▶ restore-only is started: through Launch Services
@@ -173,6 +174,8 @@ So a separate, small process holds the displays. A crash of the agent leaves the
 - Restore-only mode is started through Launch Services when the tool is an app bundle, so it runs under the app's own Accessibility grant. A development build is started directly and runs under the terminal's grants.
 - Measured on 2026-11-29 with a development build under the terminal's grants: after `kill -9` of the agent, restore-only mode put a zoomed window back at its exact frame in about 150 ms. The same measurement for an installed bundle under its own grants waits for the owner's grant ([issue #11](https://github.com/laststance/multi-scale/issues/11)).
 - A hang is turned into a crash: after 10 seconds without a heartbeat while something is zoomed, the keeper kills the agent, and the crash path restores the windows. `MULTI_SCALE_NO_WATCHDOG=1` turns this off for debugging.
+- Busy is not hanging. An app that does not answer costs the engine one second per request, and several such apps keep its queue busy without a pause. So every request to an app or to the keeper that comes back, answered or timed out, counts as a sign of life, and the periodic check never queues up more than once. A queue that really hangs marks nothing and is ended as before.
+- After a lost connection the agent connects to the keeper again and asks to be watched again. A keeper that ended took its displays with it: the agent notices that its slots are gone and makes new ones at the next zoom.
 - If the keeper itself is killed, the windows on its displays are stranded on the first desktop. The next start reports them with MS5001. Bringing each app forward and running `multi-scale restore` puts them back.
 - The keeper runs as a child of the agent, not under launchd, because launchd can refuse a rebuilt ad-hoc agent. Moving it to launchd waits for signed releases ([issue #13](https://github.com/laststance/multi-scale/issues/13)).
 

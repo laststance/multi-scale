@@ -3279,6 +3279,36 @@ Left for later, each with its issue: #14 (the dimmed menu bar), #15 and #16 (the
 
 Time to the setup window: 44 seconds from `make install`. The two grants, the restart and the first Command-plus were not timed (about two more minutes by the steps), so the time to the first zoom is about three minutes against a target of two to five.
 
+### Changed by the code review
+
+2026-11-29, after the live audits: a review of the whole branch against `main` (80 files, about 15,200 added lines; tests, documents and pictures were read as context). Seven reviewers read the code in seven parts, each without the others' findings. They reported 61 findings; all 80 files were read and none was skipped. 60 findings were fixed and one needs nothing more (a pointer whose level went away is now brought back at the next event, which covers it). One more defect was found while fixing.
+
+What the fixes changed, by what a user or a script can see:
+
+| Where | Before | Now |
+|---|---|---|
+| A step that fails halfway | A window that had already moved could be left on its level's display with no entry in the journal | Every window that was touched is put back or stays in the journal as waiting; the failure says what it left |
+| A zoom while the displays change | Ran, on displays that were about to move | Refused with MS3003; nothing moves |
+| A damaged journal | The first process that read it moved it aside; the next one saw "nothing to restore", removed the displays and said "Your windows are back" | Reading has no side effect. The engine moves the file aside once, brings back every window it finds on the tool's displays, and says that the record could not be read |
+| `multi-scale restore` and `quit`, as JSON | The reply could carry window titles | It never does |
+| The agent's connection to the keeper | After a lost connection the keeper no longer watched the heartbeat, and a keeper that had ended left the agent with display slots that no longer existed | The agent connects again and asks to be watched again; slots that are gone are made anew |
+| A capture that ended by itself | Its picture stayed, with its last frame | The picture is made anew |
+| The pointer on a level that goes away | It could stay on a display nobody can see | It is brought back to the real display; the tool's idle displays cannot be entered at all |
+| "Done" in the first-run demo | A second click, or a key pressed at the same moment, could close the window while it was still zoomed | The window closes only once it is back at 100%; if it cannot be put back, it stays open and says so |
+| `multi-scale --json` with no command | Started the menu bar agent | A usage error, MS2000 |
+| A zoom over the socket that takes over 30 seconds | A status reply with exit code 0 | A failure, MS9001 |
+| The state folder cannot be written to | "multi-scale is already running" | The agent says that it cannot use its folder, and how to repair it |
+| Logs | Grew without bound | Set aside at 5 MB, one generation kept |
+| Settings that cannot be read | Overwritten by the defaults at the next change | Kept as `settings.unreadable.json` |
+| A window too large for its app's zoom (found while fixing) | Moved to the level's display and back every two seconds | Tried once, then left alone until its size or the zoom changes |
+| Apps that do not answer | The periodic checks queued up: 60 seconds into a hang of three zoomed apps, `multi-scale status` took 32 seconds | One check waits at most; the same question took 3.8 seconds. Gate `hang` |
+
+One finding did not hold up as it was written. The review expected the keeper to end a healthy agent while zoomed apps do not answer. With three stopped apps for two minutes it did not: the heartbeat stops only when a single piece of the engine's work takes over about 15 seconds, and each took three. The engine now counts every request that comes back as a sign of life, so that case is covered too, but it was not reproduced.
+
+Checked after the fixes: the unit tests (173, with new ones for each fix in the core), `make lint`, the six gates twice in a row in the virtual machine, the transition on a recording (the frames a picture shows are now kept out of the capture's pool while they are on screen), and a damaged journal with a zoomed window.
+
+Not seen live, and left with [issue #22](https://github.com/laststance/multi-scale/issues/22): the fence around the tool's idle displays, a zoom refused with MS3003 while the displays change, and the one case in which the heartbeat would stop. All three have unit tests.
+
 ### Switches for development
 
 `MULTI_SCALE_HOME` (an isolated state folder), `MULTI_SCALE_NO_SETUP=1` (no setup window), `MULTI_SCALE_ONLY=<bundle id>` (the keys act in one app only), `MULTI_SCALE_TRACE_BRIDGE=1` (the bridge's decisions go to the log, with coordinates), `MULTI_SCALE_NO_WATCHDOG=1` (the keeper does not end a silent agent).
