@@ -41,6 +41,9 @@ final class AgentRuntime {
   private var merger = IntentMerger()
   /// Apps whose zoom step is running or queued. Guarded by `stateLock`.
   private var inFlight: Set<Int32> = []
+  /// Who waits for the result of a press that was folded into the step that
+  /// is running. Guarded by `stateLock`.
+  private var folded: [Int32: [(Result<ZoomOutcome, MSFailure>) -> Void]] = [:]
 
   init(layout: PathLayout = .current) {
     self.layout = layout
@@ -152,7 +155,9 @@ final class AgentRuntime {
   /// - Parameters:
   ///   - target: Which app.
   ///   - action: In, out, reset or a step.
-  ///   - completion: Called on the engine queue with the final result.
+  ///   - completion: Called on the engine queue with the final result. A
+  ///     press that is folded into the step that is running gets that step's
+  ///     final result, which includes the press.
   func submit(_ target: AppTarget, _ action: ZoomAction, completion: ((Result<ZoomOutcome, MSFailure>) -> Void)? = nil) {
     // Resolve the app now: "frontmost" must mean the app in front at the press.
     let pid: Int32? = {
@@ -167,6 +172,7 @@ final class AgentRuntime {
       if inFlight.contains(pid) {
         // A step for this app is running: fold this press into what follows it.
         merger.push(action, for: pid)
+        if let completion { folded[pid, default: []].append(completion) }
         stateLock.unlock()
         return
       }
@@ -178,12 +184,18 @@ final class AgentRuntime {
       let fixed = pid.map(AppTarget.pid) ?? target
       var result = engine.apply(fixed, action)
       var lastAction = action
+      var waiting: [(Result<ZoomOutcome, MSFailure>) -> Void] = []
       // Fold the presses that arrived meanwhile into one more step, and repeat.
       while let pid {
         stateLock.lock()
         let applied = engine.snapshot.zoom(ofPID: pid)?.appliedPercent ?? ZoomSteps.base
         let next = merger.merged(for: pid, appliedPercent: applied)
-        if next == nil { inFlight.remove(pid) }
+        if next == nil {
+          inFlight.remove(pid)
+          // The presses that were folded into this step end with it. Taken
+          // under the same lock: a press that comes later belongs to the next step.
+          waiting = folded.removeValue(forKey: pid) ?? []
+        }
         stateLock.unlock()
         guard let next else { break }
         lastAction = next
@@ -195,6 +207,7 @@ final class AgentRuntime {
       }
       if case .failure(let failure) = result { Log.info("\(failure.code.rawValue): \(failure.what)") }
       completion?(result)
+      for done in waiting { done(result) }
       DispatchQueue.main.async { self.onReply?(result, lastAction, pid) }
     }
   }

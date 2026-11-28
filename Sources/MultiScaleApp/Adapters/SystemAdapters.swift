@@ -42,11 +42,40 @@ final class SystemPermissions: PermissionPort {
 ///
 /// Every call is made on the engine's queue and is limited to one second by
 /// the messaging timeout. The event tap never calls into this type.
+///
+/// The tool's own windows are the exception to "other apps": the setup
+/// window is zoomed by its own demo. A request to them is not sent anywhere.
+/// AppKit serves it on the calling thread, so ``ownWindows(_:_:)`` moves
+/// those calls to the main thread.
 final class AccessibilityWindows: WindowPort {
   /// Window elements from the last listing, to avoid a second listing per move.
   private var elements: [WindowID: AXUIElement] = [:]
 
   func windows(of pid: Int32) throws -> [WindowInfo] {
+    try Self.ownWindows(pid) { try list(pid) }
+  }
+
+  /// Runs Accessibility work for a process on the thread it needs.
+  ///
+  /// A request to another process travels to that process. A request to this
+  /// process is served by AppKit right here, on the calling thread; off the
+  /// main thread AppKit stops the process as soon as the window changes its
+  /// display ("Must only be used from the main thread", seen on macOS 26).
+  /// Used by this type, and by the display adapter when it moves a stray
+  /// window off a level's display.
+  ///
+  /// - Parameters:
+  ///   - pid: The process the work is about.
+  ///   - work: The Accessibility calls.
+  /// - Returns: What `work` returns.
+  /// - Throws: What `work` throws.
+  static func ownWindows<T>(_ pid: Int32, _ work: () throws -> T) throws -> T {
+    // Another process: the request goes there, from any thread.
+    guard pid == getpid() else { return try work() }
+    return try onMain { Result { try work() } }.get()
+  }
+
+  private func list(_ pid: Int32) throws -> [WindowInfo] {
     guard AXIsProcessTrusted() else { throw WindowPortError.notPermitted }
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
@@ -75,7 +104,7 @@ final class AccessibilityWindows: WindowPort {
       let subrole = Self.string(element, kAXSubroleAttribute)
       let info = WindowInfo(
         id: number, pid: pid, title: Self.string(element, kAXTitleAttribute) ?? "", frame: frame,
-        isStandard: Self.isStandard(subrole: subrole, size: frame.size),
+        isStandard: !Self.isOwnHelper(number, pid: pid) && Self.isStandard(subrole: subrole, size: frame.size),
         isMinimized: Self.bool(element, kAXMinimizedAttribute), isFullScreen: Self.bool(element, "AXFullScreen"))
       if number != 0 { elements[number] = element }
       result.append(info)
@@ -85,13 +114,15 @@ final class AccessibilityWindows: WindowPort {
 
   func setFrame(_ frame: CGRect, window: WindowID, pid: Int32) throws -> CGRect {
     let element = try element(for: window, pid: pid)
-    // Size, position, size: the first size lets the window fit its target
-    // display, the second undoes any clamp the old display caused.
-    try set(element, kAXSizeAttribute, size: frame.size)
-    try set(element, kAXPositionAttribute, point: frame.origin)
-    try set(element, kAXSizeAttribute, size: frame.size)
-    guard let actual = Self.frame(of: element) else { throw WindowPortError.noAnswer }
-    return actual
+    return try Self.ownWindows(pid) {
+      // Size, position, size: the first size lets the window fit its target
+      // display, the second undoes any clamp the old display caused.
+      try set(element, kAXSizeAttribute, size: frame.size)
+      try set(element, kAXPositionAttribute, point: frame.origin)
+      try set(element, kAXSizeAttribute, size: frame.size)
+      guard let actual = Self.frame(of: element) else { throw WindowPortError.noAnswer }
+      return actual
+    }
   }
 
   func exists(window: WindowID) -> Bool {
@@ -102,10 +133,11 @@ final class AccessibilityWindows: WindowPort {
 
   func leaveFullScreen(window: WindowID, pid: Int32) throws {
     let element = try element(for: window, pid: pid)
-    let error = AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, kCFBooleanFalse)
+    let error = try Self.ownWindows(pid) { AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, kCFBooleanFalse) }
     if error == .cannotComplete { throw WindowPortError.noAnswer }
     // Leaving full screen is animated; wait until the window says it is out.
-    for _ in 0..<30 where Self.bool(element, "AXFullScreen") {
+    // Each look is a call of its own, so the main thread is free in between.
+    for _ in 0..<30 where (try? Self.ownWindows(pid) { Self.bool(element, "AXFullScreen") }) == true {
       usleep(100_000)
     }
   }
@@ -180,6 +212,22 @@ final class AccessibilityWindows: WindowPort {
   }
 
   /// Whether a window is one of the kinds that are zoomed.
+  /// Whether a window is the tool at work rather than a window to zoom.
+  ///
+  /// Of the tool's own windows only the ones with a title bar are "an app's
+  /// windows": the setup window during its demo, and Settings. The pictures,
+  /// the stills, the HUD, notices and the popover have none. Counted as
+  /// content they were moved to the level's display with the demo window,
+  /// where the HUD could not be seen, and the picture, which is as large as
+  /// the screen, made every zoom after the first "too large to fit".
+  ///
+  /// Main thread only for the tool's own process, which is where
+  /// ``ownWindows(_:_:)`` runs the listing.
+  static func isOwnHelper(_ window: CGWindowID, pid: Int32) -> Bool {
+    guard pid == getpid() else { return false }
+    return !(NSApp.window(withWindowNumber: Int(window))?.styleMask.contains(.titled) ?? false)
+  }
+
   private static func isStandard(subrole: String?, size: CGSize) -> Bool {
     switch subrole {
     case "AXStandardWindow", "AXDialog", "AXFloatingWindow", "AXSystemDialog", "AXSystemFloatingWindow":

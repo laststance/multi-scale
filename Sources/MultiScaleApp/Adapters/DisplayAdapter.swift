@@ -413,6 +413,38 @@ final class DisplayAdapter: DisplayPort {
     (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
   }
 
+  /// The screens a person can see, the primary one first.
+  ///
+  /// The tool's own displays are screens too, and while a zoomed app is in
+  /// front one of them is even the main screen, with the active menu bar.
+  /// Nobody looks at them: every window of the tool's own asks here where to
+  /// go. Main thread only.
+  static var realScreens: [NSScreen] {
+    NSScreen.screens.filter { displayID(of: $0).map(isReal) ?? false }
+  }
+
+  /// Puts one of the tool's own windows on a real screen when most of it is
+  /// on none, a little above the middle as `center()` would.
+  ///
+  /// The Settings and setup windows call this before they open: a window
+  /// that was centred while a zoomed app was in front sits on that app's
+  /// display. Main thread only.
+  static func keepOnRealScreen(_ window: NSWindow) {
+    let frame = window.frame
+    func shared(_ screen: NSScreen) -> CGFloat {
+      let common = screen.frame.intersection(frame)
+      return common.isNull ? 0 : common.width * common.height
+    }
+    let real = realScreens
+    let onReal = real.map(shared).max() ?? 0
+    let onAny = NSScreen.screens.map(shared).max() ?? 0
+    // Mostly on a real screen already: the user put it there.
+    if onReal > 0, onReal >= onAny { return }
+    guard let target = real.first else { return }
+    let usable = target.visibleFrame
+    window.setFrameOrigin(NSPoint(x: usable.midX - frame.width / 2, y: usable.minY + (usable.height - frame.height) * 2 / 3))
+  }
+
   private static func uuid(of id: CGDirectDisplayID) -> String {
     guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return "" }
     return CFUUIDCreateString(nil, uuid) as String
@@ -443,6 +475,11 @@ final class DisplayAdapter: DisplayPort {
   /// position is read again from the app itself: a window that the engine has
   /// just restored is already on the real display and must not be touched.
   private static func moveBack(window: CGWindowID, pid: pid_t, level: LevelRecord) {
+    // A window of the tool's own is moved on the main thread.
+    try? AccessibilityWindows.ownWindows(pid) { moveBackNow(window: window, pid: pid, level: level) }
+  }
+
+  private static func moveBackNow(window: CGWindowID, pid: pid_t, level: LevelRecord) {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
     var value: CFTypeRef?

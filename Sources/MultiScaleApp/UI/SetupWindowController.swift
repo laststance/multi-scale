@@ -8,8 +8,11 @@ import SwiftUI
 /// granted its content becomes the demo: the window is an app like any other,
 /// and the first Command-plus zooms it. Main thread only.
 final class SetupWindowController: NSObject, NSWindowDelegate {
-  /// Called when the user chooses "Done", or closes the window during the demo.
-  var onDone: () -> Void = {}
+  /// Called when the user chooses "Done", or closes the window during the
+  /// demo. The receiver resets this window's zoom and then calls the block it
+  /// is given, on the main thread: the window closes only once it is back at
+  /// its real frame. A window that closes on its way back cannot be put back.
+  var onDone: (@escaping () -> Void) -> Void = { $0() }
   /// Called when the user chooses "Restart multi-scale".
   var onRestart: () -> Void = {}
   /// Called when a permission was granted while the window was open.
@@ -52,6 +55,9 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     refresh()
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
+    // Only while it is closed: an open window may be zoomed by its own demo,
+    // and then it is on a display of the tool's own on purpose.
+    if !window.isVisible { DisplayAdapter.keepOnRealScreen(window) }
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
   }
@@ -77,13 +83,30 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     window.close()
   }
 
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    // The close button during the demo ends the demo like "Done" does: the
+    // window first goes back to its real frame, then it closes.
+    if !finished, case .demo = model.phase {
+      endDemo()
+      return false
+    }
+    return true
+  }
+
+  /// Ends the demo: this window's zoom is reset, and then the window closes.
+  private func endDemo() {
+    guard !finished else { return }
+    finished = true
+    onDone { [weak self] in self?.close() }
+  }
+
   func windowWillClose(_ notification: Notification) {
     timer?.invalidate()
     timer = nil
-    // Closing the window during the demo ends the demo like "Done" does.
+    // A close that asked nobody (the app is ending) still ends the demo.
     if !finished, case .demo = model.phase {
       finished = true
-      onDone()
+      onDone {}
     }
   }
 
@@ -145,12 +168,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
       NSPasteboard.general.clearContents()
       NSPasteboard.general.setString(command, forType: .string)
     }
-    actions.done = { [weak self] in
-      guard let self else { return }
-      finished = true
-      onDone()
-      close()
-    }
+    actions.done = { [weak self] in self?.endDemo() }
     hosting.rootView = SetupView(model: model, actions: actions)
   }
 

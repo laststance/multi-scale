@@ -485,7 +485,13 @@ final class Interface {
   /// Where an app's front window is on screen: through its level's picture
   /// when it is zoomed.
   private static func frontWindowFrame(of pid: Int32, _ snapshot: ZoomSnapshot) -> CGRect? {
-    guard let window = WindowServer.onScreenWindows().first(where: { $0.owner == pid && $0.layer == 0 }) else { return nil }
+    // Of the tool's own windows only one with a title bar can be meant: the
+    // picture is a window of the tool too, and as large as the screen.
+    guard
+      let window = WindowServer.onScreenWindows().first(where: {
+        $0.owner == pid && $0.layer == 0 && !AccessibilityWindows.isOwnHelper($0.id, pid: pid)
+      })
+    else { return nil }
     let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
     if let level = snapshot.levels.first(where: { $0.geometry.virtualBounds.contains(center) }) {
       return level.geometry.toReal(window.frame)
@@ -635,12 +641,19 @@ final class Interface {
   private func showSetup(opening permission: Permission? = nil) {
     if setup == nil {
       let controller = SetupWindowController()
-      controller.onDone = { [weak self] in
-        // The demo window goes back to 100% and the setup is not shown again.
-        self?.runtime.submit(.pid(getpid()), .reset)
-        self?.edit { $0.setupCompleted = true }
-        self?.setup = nil
-        self?.refreshShortcuts()
+      controller.onDone = { [weak self] finished in
+        guard let self else { return finished() }
+        // The demo window goes back to 100% first, and only then closes: a
+        // window that closes on its way back cannot be put back, and the
+        // tool would stay zoomed. After that the setup is not shown again.
+        runtime.submit(.pid(getpid()), .reset) { [weak self] _ in
+          DispatchQueue.main.async {
+            finished()
+            self?.edit { $0.setupCompleted = true }
+            self?.setup = nil
+            self?.refreshShortcuts()
+          }
+        }
       }
       controller.onRestart = { [weak self] in self?.relaunch() }
       controller.onGranted = { [weak self] in
