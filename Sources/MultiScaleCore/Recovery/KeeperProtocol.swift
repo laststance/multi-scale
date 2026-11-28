@@ -228,6 +228,12 @@ public enum KeeperPolicy {
       return nil
     }
     switch request {
+    case .hello(let role, let pid, _):
+      // The keeper ends a silent agent with a signal to this number. Zero
+      // and negative numbers name groups of processes, down to every process
+      // of the user, and 1 is launchd: none of them is an agent.
+      guard role == .agent, pid <= 1 else { return nil }
+      return "an agent cannot have the process number \(pid)"
     case .createDisplay(let spec):
       return check(spec)
     case .createDisplays(let specs):

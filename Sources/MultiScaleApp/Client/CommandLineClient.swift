@@ -157,7 +157,7 @@ enum CommandLineClient {
       // Through Launch Services, so that the app's own grant applies, also
       // when the command was started through the link on the PATH.
       process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-      process.arguments = ["-W", "-n", "-a", bundlePath, "--args", "restore-only"]
+      process.arguments = ["-W", "-n"] + AppLocation.stateFolderForOpen + ["-a", bundlePath, "--args", "restore-only"]
     } else {
       process.executableURL = AppLocation.executableURL
       process.arguments = ["restore-only"]

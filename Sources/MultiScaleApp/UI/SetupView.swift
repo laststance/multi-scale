@@ -232,11 +232,20 @@ struct DemoContent: View {
     .padding(.vertical, Tokens.Space.l)
   }
 
+  /// The heading once the key was pressed: what happened, in three words.
+  private static func heading(for state: DemoState) -> String {
+    switch state {
+    case .before, .after: return Strings.Setup.demoDone
+    case .failed: return Strings.Setup.demoFailedHeading
+    case .notPutBack: return Strings.Setup.demoNotPutBackHeading
+    }
+  }
+
   /// "Press ⌘ +" with keycaps, or "That's it." after the first zoom.
   @ViewBuilder private var instruction: some View {
     if state != .before {
       // A failed zoom must not keep telling the user to press the key again.
-      Text(state == .after ? Strings.Setup.demoDone : Strings.Setup.demoFailedHeading)
+      Text(Self.heading(for: state))
         .font(.system(size: Tokens.TypeSize.demoInstruction, weight: .bold))
         .frame(height: Tokens.Size.keycap)
         .accessibilityAddTraits(.isHeader)
@@ -268,6 +277,17 @@ struct DemoContent: View {
       }
       .font(.system(size: Tokens.TypeSize.body))
       .fixedSize(horizontal: false, vertical: true)
+    case .notPutBack:
+      // The zoom worked; what failed is the way back. Naming a failed zoom
+      // here would send the user looking for the wrong problem.
+      HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .foregroundStyle(Color.orange)
+          .accessibilityHidden(true)
+        Text(Strings.Setup.demoNotPutBack)
+          .font(.system(size: Tokens.TypeSize.body))
+          .fixedSize(horizontal: false, vertical: true)
+      }
     case .failed(let code):
       HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
         Image(systemName: "exclamationmark.triangle.fill")

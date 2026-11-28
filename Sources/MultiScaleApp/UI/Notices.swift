@@ -78,11 +78,20 @@ struct NoticeView: View {
 struct NoticePrimaryButtonStyle: ButtonStyle {
   var options = DisplayOptions.current
 
+  /// White, as on the system's own filled buttons, unless the user's accent
+  /// colour is so light that white cannot be read on it (Yellow).
+  private static var labelColor: Color {
+    guard let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return .white }
+    let dark = ContrastRule.prefersDarkLabel(
+      red: Double(accent.redComponent), green: Double(accent.greenComponent), blue: Double(accent.blueComponent))
+    return dark ? .black : .white
+  }
+
   func makeBody(configuration: Configuration) -> some View {
     let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control, style: .continuous)
     return configuration.label
       .font(.system(size: Tokens.TypeSize.body, weight: .medium))
-      .foregroundStyle(Color.white)
+      .foregroundStyle(Self.labelColor)
       .padding(.horizontal, Tokens.Space.s)
       .frame(height: Tokens.Size.controlHeight)
       .background(shape.fill(Color.accentColor))

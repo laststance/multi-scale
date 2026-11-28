@@ -284,12 +284,12 @@ final class Interface {
       line = Strings.HUD.needsPermissions
       percent = nil
     case .partialRestore:
-      // Without a report there is nothing to name: the journal could not be read.
+      // Without a report there is nothing to name: the journal could not be
+      // read. There is nothing to try again from either, so the notice says
+      // what happened and what is left to do by hand.
       let content = NoticeContent(
-        text: Strings.Notices.lookOnFirstDesktop, detail: nil, action: Strings.Notices.tryAgain, isSticky: true)
-      NoticePresenter.shared.show(content) { [weak self] retry in
-        if retry { self?.runtime.restoreAll(retry: true) }
-      }
+        text: Strings.Notices.recordUnreadable, detail: Strings.Notices.recordUnreadableDetail, action: nil, isSticky: true)
+      NoticePresenter.shared.show(content)
       return
     case .unexpected:
       line = Strings.HUD.unexpected

@@ -14,6 +14,9 @@ enum RestoreOnly {
   /// are on them.
   static let lockBusyExitCode: Int32 = 75
 
+  /// How long a run the keeper started waits for the agent's lock, in seconds.
+  static let lockWait = 5.0
+
   /// Runs the restore and ends the process.
   ///
   /// - Parameter afterCrash: Whether the agent ended unexpectedly, which
@@ -24,7 +27,19 @@ enum RestoreOnly {
     // restores at its own start, so this process has nothing to do.
     let lock: FileLock
     do {
-      guard let taken = try FileLock.take(url: layout.agentLockURL) else { exit(lockBusyExitCode) }
+      var taken = try FileLock.take(url: layout.agentLockURL)
+      // Started by the keeper, this run can be ahead of the agent's end: an
+      // agent whose quit left windows away closes its connection first and
+      // lets go of the lock only when its process is gone. A few seconds
+      // cover that. An agent that is really alive keeps the lock, and this
+      // run ends as before.
+      var waited = 0.0
+      while taken == nil, afterCrash, waited < lockWait {
+        usleep(100_000)
+        waited += 0.1
+        taken = try FileLock.take(url: layout.agentLockURL)
+      }
+      guard let taken else { exit(lockBusyExitCode) }
       lock = taken
     } catch {
       // Not "an agent is at work": the lock cannot be taken by anybody, so

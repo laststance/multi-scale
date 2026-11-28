@@ -113,7 +113,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
       if back {
         close()
       } else {
-        model.phase = .demo(.failed(code: MSCode.partialRestore.rawValue))
+        model.phase = .demo(.notPutBack)
         render()
       }
     }

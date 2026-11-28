@@ -77,7 +77,8 @@ final class SettingsWindowController: NSObject {
         keyOwner: app.keyOwner)
     }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     return SettingsModel(
-      launchAtLogin: SMAppService.mainApp.status == .enabled, launchAtLoginAvailable: AppLocation.bundlePath != nil, showHUD: settings.showHUD,
+      launchAtLogin: SMAppService.mainApp.status == .enabled, launchAtLoginAvailable: AppLocation.bundlePath != nil,
+      launchAtLoginNeedsApproval: SMAppService.mainApp.status == .requiresApproval, showHUD: settings.showHUD,
       showHint: settings.showSelfZoomHint,
       keepPointerSpeed: settings.pointerSpeedCompensation, apps: rows, version: MultiScaleVersion.current)
   }

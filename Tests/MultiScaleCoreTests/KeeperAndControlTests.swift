@@ -696,6 +696,70 @@ struct FilesAndSocketsTests {
       ])
   }
 
+  // Value: protects=the keeper refuses a refresh rate or origin that would stop it, also inside a batch; fails_when=the rate check
+  // or the per-spec check of createDisplays is removed; why_new=the existing test covers sizes and placeDisplays only;
+  // seam=none; no_claim=the keeper process answering .failed over its socket (policy only)
+  @Test("The keeper refuses a refresh rate it cannot use, and one bad display in a batch refuses the batch")
+  func theKeeperChecksRatesAndBatches() {
+    // Arrange
+    let zeroRate = KeeperRequest.createDisplay(
+      DisplaySpec(width: 1382, height: 897, refreshRate: 0, originX: 1728, originY: 1117, serial: 1, name: "multi-scale"))
+    let nanRate = KeeperRequest.resizeDisplay(id: 7, width: 1382, height: 897, refreshRate: .nan, originX: 0, originY: 0)
+    let batch = KeeperRequest.createDisplays([
+      DisplaySpec(width: 1382, height: 897, refreshRate: 120, originX: 1728, originY: 1117, serial: 1, name: "multi-scale"),
+      DisplaySpec(width: 1382, height: 897, refreshRate: 120, originX: .infinity, originY: 0, serial: 2, name: "multi-scale"),
+    ])
+
+    // Act
+    let problems = [zeroRate, nanRate, batch].map { KeeperPolicy.problem(with: $0) }
+
+    // Assert
+    #expect(
+      problems == [
+        "a refresh rate of 0.0 cannot be used",
+        "a refresh rate of nan cannot be used",
+        "a display cannot be placed at (inf, 0.0)",
+      ])
+  }
+
+  @Test("The keeper refuses an agent whose process number would make its watchdog end a group of processes, or every one")
+  func theKeeperRefusesAnAgentNumberThatIsNoProcess() {
+    // Arrange: 0 and negative numbers name process groups to kill(2), down to every process of the user; 1 is launchd.
+    let everything = KeeperRequest.hello(role: .agent, pid: -1, restore: nil)
+    let ownGroup = KeeperRequest.hello(role: .agent, pid: 0, restore: nil)
+    let launchd = KeeperRequest.hello(role: .agent, pid: 1, restore: nil)
+    let agent = KeeperRequest.hello(role: .agent, pid: 4242, restore: nil)
+    let restore = KeeperRequest.hello(role: .restore, pid: 0, restore: nil)
+
+    // Act
+    let problems = [everything, ownGroup, launchd, agent, restore].map { KeeperPolicy.problem(with: $0) }
+
+    // Assert: restore-only mode is never sent a signal, so its number is not judged.
+    #expect(
+      problems == [
+        "an agent cannot have the process number -1",
+        "an agent cannot have the process number 0",
+        "an agent cannot have the process number 1",
+        nil,
+        nil,
+      ])
+  }
+
+  @Test("A label on the accent colour stays white, except on an accent as light as Yellow, where white cannot be read")
+  func theLabelTurnsDarkOnlyOnALightAccent() {
+    // Arrange: the system's accent colours in sRGB.
+    let yellow = (red: 1.0, green: 0.8, blue: 0.0)
+    let orange = (red: 1.0, green: 0.584, blue: 0.0)
+    let blue = (red: 0.0, green: 0.478, blue: 1.0)
+    let graphite = (red: 0.557, green: 0.557, blue: 0.576)
+
+    // Act
+    let dark = [yellow, orange, blue, graphite].map { ContrastRule.prefersDarkLabel(red: $0.red, green: $0.green, blue: $0.blue) }
+
+    // Assert
+    #expect(dark == [true, false, false, false])
+  }
+
   @Test("Only one process can hold the lock; it is free again when the holder lets go")
   func theLockIsExclusive() throws {
     // Arrange
@@ -755,13 +819,15 @@ struct FilesAndSocketsTests {
     // Act
     let client = try UnixSocket.connect(to: path)
     defer { close(client) }
+    let peer = UnixSocket.peerPID(client)
     try UnixSocket.send(ControlRequest(command: .status), on: client)
     let reply = try UnixSocket.receive(ControlReply.self, from: client)
     let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
 
-    // Assert
+    // Assert: the other end is this test process itself, and the kernel says so.
     #expect(reply.status?.pid == 7)
     #expect(mode == 0o600)
+    #expect(peer == getpid())
   }
 
   @Test("A socket path that is too long for a socket address falls back to a short folder under /tmp")

@@ -16,4 +16,15 @@ enum AppLocation {
     let bundle = executableURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     return bundle.pathExtension == "app" ? bundle.path : nil
   }()
+
+  /// The arguments that make `/usr/bin/open` hand this process's state
+  /// folder to the app it starts; empty when the default folder is in use.
+  ///
+  /// Launch Services gives an app a clean environment, so `MULTI_SCALE_HOME`
+  /// does not arrive by itself. Without this, an app started for a restore
+  /// would read another folder's journal than the one that asked for it.
+  static var stateFolderForOpen: [String] {
+    guard let folder = ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"], !folder.isEmpty else { return [] }
+    return ["--env", "MULTI_SCALE_HOME=\(folder)"]
+  }
 }

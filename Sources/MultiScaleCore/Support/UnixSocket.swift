@@ -111,6 +111,19 @@ public enum UnixSocket {
     return descriptor
   }
 
+  /// The process number of the other end, as the kernel knows it.
+  ///
+  /// A client can claim any number in a message; this one cannot be claimed.
+  /// The keeper compares the two before it ever sends a signal to an agent.
+  ///
+  /// - Returns: The peer's process number, or `nil` when it cannot be read.
+  public static func peerPID(_ descriptor: Int32) -> Int32? {
+    var pid: pid_t = 0
+    var size = socklen_t(MemoryLayout<pid_t>.size)
+    guard getsockopt(descriptor, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0 else { return nil }
+    return pid
+  }
+
   /// Whether the process at the other end runs as this user.
   public static func peerIsSameUser(_ descriptor: Int32) -> Bool {
     var uid: uid_t = 0

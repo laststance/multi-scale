@@ -32,6 +32,10 @@ final class KeeperState {
   var restoreLaunch: RestoreLaunch?
   var agentConnected = false
   var agentSaidGoodbye = false
+  /// Counts the agent's connections. An agent that lost its connection opens
+  /// a new one, and the end of the old one must then change nothing: only
+  /// the end of the newest connection is the agent's end.
+  var agentConnection = 0
   /// When the keeper last had a reason to stay alive.
   var lastBusy = ProcessInfo.processInfo.systemUptime
 }
@@ -103,7 +107,13 @@ func apply(width: Int, height: Int, refreshRate: Double, to display: CGVirtualDi
 }
 
 /// Answers one request. Runs on the main queue.
-func answer(_ request: KeeperRequest, isAgent: inout Bool) -> KeeperReply {
+///
+/// - Parameters:
+///   - request: The request.
+///   - peer: The process at the other end of the connection, as the kernel knows it.
+///   - agentConnection: Which of the agent's connections this one is; set by
+///     an agent's hello, `nil` for any other connection.
+func answer(_ request: KeeperRequest, peer: Int32?, agentConnection: inout Int?) -> KeeperReply {
   state.lastBusy = ProcessInfo.processInfo.systemUptime
   // Numbers from the socket are checked before they are converted: a
   // conversion that fails would end this process, and with it every display.
@@ -114,7 +124,14 @@ func answer(_ request: KeeperRequest, isAgent: inout Bool) -> KeeperReply {
   switch request {
   case .hello(let role, let pid, let restore):
     if role == .agent {
-      isAgent = true
+      // The number a silent agent is ended by must be the number of the
+      // process that is really at the other end, not one a message claims.
+      guard let peer, peer == pid else {
+        log("refused an agent that calls itself process \(pid) on a connection from process \(peer.map(String.init) ?? "?")")
+        return .failed("the process number \(pid) is not the process on this connection")
+      }
+      state.agentConnection += 1
+      agentConnection = state.agentConnection
       state.agentPID = pid
       state.restoreLaunch = restore
       state.agentConnected = true
@@ -208,7 +225,15 @@ func answer(_ request: KeeperRequest, isAgent: inout Bool) -> KeeperReply {
 
 /// The agent's connection ended. Starts restore-only mode when it ended
 /// without a goodbye while displays are held.
-func agentDidDisconnect() {
+///
+/// - Parameter connection: Which of the agent's connections ended. The end of
+///   an older one, after the agent has connected again, changes nothing: the
+///   agent is alive, and its new connection is the one that is watched.
+func agentDidDisconnect(connection: Int) {
+  guard connection == state.agentConnection else {
+    log("an earlier connection of the agent ended; the agent is still connected")
+    return
+  }
   state.agentConnected = false
   state.watchdog.disarm()
   let pid = state.agentPID.map(String.init) ?? "?"
@@ -229,7 +254,10 @@ func startRestore(_ launch: RestoreLaunch) {
   let process = Process()
   if let bundle = launch.bundlePath {
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    process.arguments = ["-n", "-a", bundle, "--args", "restore-only", "--after-crash"]
+    // Launch Services does not pass this process's environment on to the app:
+    // a state folder of the agent's own has to be named to `open` itself.
+    let folder = launch.stateDirectory.map { ["--env", "MULTI_SCALE_HOME=\($0)"] } ?? []
+    process.arguments = ["-n"] + folder + ["-a", bundle, "--args", "restore-only", "--after-crash"]
   } else {
     process.executableURL = URL(fileURLWithPath: launch.executablePath)
     process.arguments = ["restore-only", "--after-crash"]
@@ -262,20 +290,22 @@ func startRestore(_ launch: RestoreLaunch) {
 
 /// Serves one connection until it closes.
 func serve(_ connection: Int32) {
-  var isAgent = false
+  // Which of the agent's connections this is, once an agent said hello on it.
+  var agentConnection: Int?
+  let peer = UnixSocket.peerPID(connection)
   // A connection may stay open for hours; only the heartbeat has a rhythm.
   UnixSocket.setTimeout(0, on: connection)
   while true {
     guard let request = try? UnixSocket.receive(KeeperRequest.self, from: connection) else { break }
-    var agent = isAgent
-    let reply = DispatchQueue.main.sync { answer(request, isAgent: &agent) }
-    isAgent = agent
+    var mine = agentConnection
+    let reply = DispatchQueue.main.sync { answer(request, peer: peer, agentConnection: &mine) }
+    agentConnection = mine
     // A heartbeat needs no answer; one byte a second is enough traffic.
     if request == .heartbeat { continue }
     guard (try? UnixSocket.send(reply, on: connection)) != nil else { break }
   }
   close(connection)
-  if isAgent { DispatchQueue.main.async { agentDidDisconnect() } }
+  if let agentConnection { DispatchQueue.main.async { agentDidDisconnect(connection: agentConnection) } }
 }
 
 // MARK: Start

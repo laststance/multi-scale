@@ -327,6 +327,7 @@ enum GalleryShots {
       ("demo-before", SetupModel(accessibility: .granted, screenRecording: .granted, phase: .demo(.before))),
       ("demo-after", SetupModel(accessibility: .granted, screenRecording: .granted, phase: .demo(.after))),
       ("demo-failed", SetupModel(accessibility: .granted, screenRecording: .granted, phase: .demo(.failed(code: "MS3001")))),
+      ("demo-not-put-back", SetupModel(accessibility: .granted, screenRecording: .granted, phase: .demo(.notPutBack))),
     ]
     return cases.map { state, model in
       GalleryShot(surface: "setup", state: state, chrome: .panel) { AnyView(SetupView(model: model)) }
@@ -348,7 +349,10 @@ enum GalleryShots {
     // A development build cannot be a login item.
     var development = empty
     development.launchAtLoginAvailable = false
-    return [("apps", base), ("empty", empty), ("development-build", development)].map { state, model in
+    // macOS holds the login item back until the user allows it.
+    var approval = empty
+    approval.launchAtLoginNeedsApproval = true
+    return [("apps", base), ("empty", empty), ("development-build", development), ("login-item-approval", approval)].map { state, model in
       GalleryShot(surface: "settings", state: state, chrome: .panel) { AnyView(SettingsView(model: model)) }
     }
   }

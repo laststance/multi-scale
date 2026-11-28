@@ -223,6 +223,9 @@ enum DemoState: Equatable {
   case after
   /// The zoom failed here: the error line with its code and the doctor hint.
   case failed(code: String)
+  /// The zoom worked, but "Done" could not put the window back. The window
+  /// stays open and says so; "Done" tries again.
+  case notPutBack
 }
 
 /// Everything the setup window shows.
@@ -284,6 +287,9 @@ struct SettingsModel: Equatable {
   /// Whether the switch can work: only an installed app can be a login item,
   /// a development build cannot.
   var launchAtLoginAvailable = true
+  /// Whether macOS holds the login item back until the user allows it in
+  /// System Settings. The switch reads off then, and says why.
+  var launchAtLoginNeedsApproval = false
   var showHUD: Bool
   var showHint: Bool
   var keepPointerSpeed: Bool

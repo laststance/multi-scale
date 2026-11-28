@@ -76,7 +76,7 @@ enum AgentMain {
     guard !foreground, let bundlePath = AppLocation.bundlePath, getppid() != 1 else { return }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    process.arguments = ["-a", bundlePath]
+    process.arguments = AppLocation.stateFolderForOpen + ["-a", bundlePath]
     try? process.run()
     process.waitUntilExit()
     exit(process.terminationStatus)

@@ -161,6 +161,8 @@ public enum Strings {
     public static let demoSoftness = "Zoomed text is slightly soft, like the display's Larger Text setting."
     public static let done = "Done"
     public static let demoFailedHeading = "Zoom failed here"
+    public static let demoNotPutBackHeading = "This window could not be put back"
+    public static let demoNotPutBack = "It is still zoomed. Press Done to try again."
     public static func demoFailed(code: String) -> String { "Error \(code). Run `\(doctorCommand)` to see why." }
     public static let doctorCommand = "multi-scale doctor"
     public static let copyDoctorLabel = "Copy the doctor command"
@@ -174,6 +176,7 @@ public enum Strings {
     public static let launchAtLogin = "Launch at login"
     /// Under the switch in a development build, which cannot be a login item.
     public static let launchAtLoginUnavailable = "Available once multi-scale is installed as an app."
+    public static let launchAtLoginNeedsApproval = "Waiting for you to allow it in System Settings, under General, Login Items."
     public static let showHUD = "Show the zoom HUD"
     public static let showHint = "Show a hint in apps that zoom themselves"
     public static let keepPointerSpeed = "Keep the pointer's speed inside zoomed windows"
@@ -230,6 +233,9 @@ public enum Strings {
     public static let restartByHand = "multi-scale could not restart itself. Quit it from its menu bar item and open it again."
     public static let tryAgain = "Try again"
     public static let lookOnFirstDesktop = "A window that is still missing may be on your first desktop."
+    public static let recordUnreadable = "multi-scale could not read its record of moved windows."
+    public static let recordUnreadableDetail =
+      "Your windows are back on the screen. Resize one that is too small by hand; one that is missing may be on your first desktop."
     public static let dismiss = "Dismiss"
   }
 
