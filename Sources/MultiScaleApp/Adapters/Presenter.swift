@@ -36,10 +36,10 @@ final class Presenter: PresentationPort {
     var frame: CGRect
     /// The real display the still is drawn on.
     let displayBounds: CGRect
-    /// The part of a level's live picture that is left blank while the still
-    /// is up. A window that goes back to its real size does so on the level's
-    /// display first, where the picture would show it larger than its still.
-    var blanked: (picture: LevelPicture, rect: CGRect)?
+    /// The level whose live picture stands still while this still is up. A
+    /// window on its way out is resized and moved on the level's display
+    /// first, and the picture must not show that.
+    var frozen: LevelPicture?
   }
 
   private let lock = NSLock()
@@ -426,11 +426,8 @@ final class Presenter: PresentationPort {
     cover.contentView?.layer?.addSublayer(container)
     var still = Still(container: container, image: picture, percent: percent, frame: frame, displayBounds: bounds)
     if let shown = self.picture(showing: window) {
-      // At most the window grows to its real size, which the picture shows scaled up.
-      let scale = CGFloat(percent) / CGFloat(ZoomSteps.base)
-      let rect = CGRect(x: frame.minX, y: frame.minY, width: frame.width * scale, height: frame.height * scale)
-      shown.blank(rect)
-      still.blanked = (shown, rect)
+      shown.freeze()
+      still.frozen = shown
     }
     stills[window] = still
 
@@ -442,7 +439,8 @@ final class Presenter: PresentationPort {
   private func removeStill(_ window: WindowID) {
     guard let still = stills.removeValue(forKey: window) else { return }
     still.container.removeFromSuperlayer()
-    if let blanked = still.blanked { blanked.picture.unblank(blanked.rect) }
+    // The picture moves again, starting with its newest frame: the window has left it.
+    still.frozen?.unfreeze()
     // A cover window without stills leaves the screen.
     for (_, cover) in coverWindows where cover.contentView?.layer?.sublayers?.isEmpty ?? true {
       cover.orderOut(nil)

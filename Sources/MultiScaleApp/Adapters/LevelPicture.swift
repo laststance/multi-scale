@@ -29,6 +29,8 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   private var latest: IOSurfaceRef?
   private var stream: SCStream?
   private var endedOnPurpose = false
+  /// How many stills are up for windows of this level.
+  private var freezes = 0
 
   /// Creates the overlay. Main thread only.
   init(level: LevelSnapshot) {
@@ -171,7 +173,10 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     else { return }
     lock.lock()
     latest = surface
+    let frozen = freezes > 0
     lock.unlock()
+    // While a still covers one of the level's windows the picture stands still.
+    guard !frozen else { return }
     DispatchQueue.main.async { [live] in
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -238,6 +243,30 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   // MARK: Transitions
+
+  /// Keeps the picture as it is. The presenter calls this when a still goes
+  /// up over one of the level's windows: until the still is gone, whatever
+  /// happens to that window on the level's display is not shown.
+  func freeze() {
+    lock.lock()
+    freezes += 1
+    lock.unlock()
+  }
+
+  /// Lets the picture move again once every still is gone, starting with the
+  /// newest frame. Main thread only.
+  func unfreeze() {
+    lock.lock()
+    freezes = max(0, freezes - 1)
+    let thawed = freezes == 0
+    let surface = latest
+    lock.unlock()
+    guard thawed, let surface else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    live.contents = surface
+    CATransaction.commit()
+  }
 
   /// Leaves an on-screen rectangle of the live picture blank while a still
   /// covers it, so the new picture never shows around the still. Main thread only.
