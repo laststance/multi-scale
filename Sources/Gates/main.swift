@@ -578,21 +578,22 @@ func gateBridge(_ harness: Harness) throws -> [String] {
   try expect(got.a == sent.a && got.b == sent.b, "clicks sent \(sent.a) and \(sent.b), received \(got.a) and \(got.b)")
   evidence.append("\(sent.a + sent.b) of \(sent.a + sent.b) clicks on the pictures reached the two zoomed windows, across 5 crossings between levels")
 
-  // Typing follows a click on the picture of the text field.
-  input.move(to: try point(a, frameA, role: kAXTextFieldRole as String))
+  // Typing follows a click on the picture of the text field. The field is
+  // B's: B was started last and is the app in front. A posted click does not
+  // bring another app forward as a real click does, and typed text goes to
+  // whichever app is in front.
+  input.move(to: try point(b, frameB, role: kAXTextFieldRole as String))
   try expect(
     wait(upTo: 1) { !mainBounds.contains(CGEvent(source: nil)?.location ?? .zero) },
     "the pointer did not enter the level over the picture of the text field")
   input.click()
-  // A posted click does not always bring an app forward as a real one does,
-  // and typed text goes to whichever app is in front.
-  try bringToFront(a)
-  input.type("zoom 125")
-  try expect(wait(upTo: 2) { a.text() == "zoom 125" }, "typed text arrived as \(String(describing: a.text()))")
+  try bringToFront(b)
+  input.type("zoom 150")
+  try expect(wait(upTo: 2) { b.text() == "zoom 150" }, "typed text arrived as \(String(describing: b.text()))")
   evidence.append("text typed after a click on the picture arrived in the zoomed window's field")
 
   // Leaving the picture returns the real pointer to the real display.
-  input.move(to: CGPoint(x: frameA.midX, y: 80))
+  input.move(to: CGPoint(x: frameB.midX, y: 80))
   let after = CGEvent(source: nil)?.location ?? .zero
   try expect(mainBounds.contains(after), "after leaving the picture the pointer is at \(after), not on the real display")
   evidence.append("moving off the picture returned the pointer to the real display")
