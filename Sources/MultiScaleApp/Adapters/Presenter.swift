@@ -115,6 +115,8 @@ final class Presenter: PresentationPort {
   }
 
   func present(level: LevelSnapshot, revealing: [WindowID]) throws {
+    // Starting a capture can take seconds; its end is a sign of life of the engine.
+    defer { EngineProgress.mark() }
     let started = Date()
     let deadline = Date().addingTimeInterval(Self.liveFrameLimit)
     let picture = try picture(for: level, until: deadline)
@@ -170,15 +172,10 @@ final class Presenter: PresentationPort {
     onChange?()
   }
 
-  /// Takes a picture's overlay off the screen and lets the picture go on the
-  /// main thread.
-  ///
-  /// A picture owns a window, and a window must be released where it was
-  /// made. The caller's own reference ends on the engine's queue, so the
-  /// last one is handed to the main thread here.
+  /// Takes a picture's overlay off the screen. The picture itself goes when
+  /// its capture has stopped; it hands its window to the main thread then.
   private func retire(_ picture: LevelPicture) {
     onMain { picture.close() }
-    DispatchQueue.main.async { _ = picture }
   }
 
   private static func milliseconds(since start: Date) -> Int {

@@ -20,13 +20,15 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   var onEnded: ((String) -> Void)?
 
   private let live = CALayer()
+  /// The frame the live layer shows. Main thread only.
+  private var shown: HeldSurface?
   /// On-screen rectangles the live picture leaves blank during a transition. Main thread only.
   private var blanked: [CGRect] = []
   private let frames = DispatchQueue(label: "io.laststance.multi-scale.frames", qos: .userInteractive)
   private let lock = NSLock()
   // Guarded by `lock`.
   private var snapshot: LevelSnapshot
-  private var latest: IOSurfaceRef?
+  private var latest: HeldSurface?
   private var stream: SCStream?
   private var endedOnPurpose = false
   /// Whether ``start(content:until:)`` gave up before the capture had started.
@@ -64,6 +66,14 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     live.minificationFilter = .linear
     view.layer?.addSublayer(live)
     super.init()
+  }
+
+  deinit {
+    // A window must be let go on the main thread, and the last reference to
+    // a picture can end anywhere: the stream keeps its output until it has
+    // stopped, and lets go of it on a thread of its own.
+    let window = window
+    if !Thread.isMainThread { DispatchQueue.main.async { _ = window } }
   }
 
   /// The level as last presented.
@@ -181,6 +191,12 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   /// Removes the overlay. Main thread only.
   func close() {
     window.orderOut(nil)
+    // Nothing is shown any more: the frames go back to the stream's pool.
+    live.contents = nil
+    shown = nil
+    lock.lock()
+    latest = nil
+    lock.unlock()
   }
 
   private func filter(display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
@@ -199,18 +215,31 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
       let status = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: status) == .complete,
       let buffer = sampleBuffer.imageBuffer, let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue()
     else { return }
+    let held = HeldSurface(surface)
     lock.lock()
-    latest = surface
+    latest = held
     let frozen = freezes > 0
     lock.unlock()
     // While a still covers one of the level's windows the picture stands still.
     guard !frozen else { return }
-    DispatchQueue.main.async { [live] in
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      live.contents = surface
-      CATransaction.commit()
-    }
+    // The block takes the newest frame when it runs, not this one: a main
+    // thread that is busy for a moment then holds no frame back from the stream.
+    DispatchQueue.main.async { [weak self] in self?.showLatest() }
+  }
+
+  /// Puts the newest frame on the live layer, unless the picture is frozen.
+  /// Main thread only.
+  private func showLatest() {
+    lock.lock()
+    let held = freezes > 0 ? nil : latest
+    lock.unlock()
+    guard let held, held !== shown else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    live.contents = held.surface
+    CATransaction.commit()
+    // The frame on screen stays out of the pool until the next one replaces it.
+    shown = held
   }
 
   func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -229,9 +258,12 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   /// - Parameter point: In global coordinates.
   func showsContent(at point: CGPoint) -> Bool {
     lock.lock()
-    let surface = latest
+    let held = latest
     lock.unlock()
-    guard let surface else { return false }
+    guard let held else { return false }
+    // Held until the read is over: see ``HeldSurface``.
+    defer { withExtendedLifetime(held) {} }
+    let surface = held.surface
     let width = IOSurfaceGetWidth(surface)
     let height = IOSurfaceGetHeight(surface)
     let usable = geometry.virtualUsable
@@ -252,9 +284,12 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   ///   - context: The context that renders the copy.
   func still(of frame: CGRect, context: CIContext) -> CGImage? {
     lock.lock()
-    let surface = latest
+    let held = latest
     lock.unlock()
-    guard let surface else { return nil }
+    guard let held else { return nil }
+    // Held until the copy is made: see ``HeldSurface``.
+    defer { withExtendedLifetime(held) {} }
+    let surface = held.surface
     let width = CGFloat(IOSurfaceGetWidth(surface))
     let height = CGFloat(IOSurfaceGetHeight(surface))
     let usable = geometry.virtualUsable
@@ -287,13 +322,8 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     lock.lock()
     freezes = max(0, freezes - 1)
     let thawed = freezes == 0
-    let surface = latest
     lock.unlock()
-    guard thawed, let surface else { return }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    live.contents = surface
-    CATransaction.commit()
+    if thawed { showLatest() }
   }
 
   /// Leaves an on-screen rectangle of the live picture blank while a still
@@ -337,5 +367,27 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
       live.mask = mask
     }
     CATransaction.commit()
+  }
+}
+
+/// One frame of a capture, kept out of the stream's pool while it is used.
+///
+/// A stream hands out its frames in a few surfaces that it uses again and
+/// again, and it writes the next frame into any surface that nobody uses.
+/// "Uses" is the surface's use count, not a reference to it: a surface that
+/// is only referenced is written over while it is read, which tears a still
+/// and lets a frozen picture move. This object holds one use for as long as
+/// it lives. The picture holds at most two (the frame on screen and the
+/// newest one) of the stream's three surfaces, so the stream never runs dry.
+final class HeldSurface {
+  let surface: IOSurfaceRef
+
+  init(_ surface: IOSurfaceRef) {
+    self.surface = surface
+    IOSurfaceIncrementUseCount(surface)
+  }
+
+  deinit {
+    IOSurfaceDecrementUseCount(surface)
   }
 }
