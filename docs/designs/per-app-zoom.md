@@ -3309,6 +3309,45 @@ Checked after the fixes: the unit tests (173, with new ones for each fix in the 
 
 Not seen live, and left with [issue #22](https://github.com/laststance/multi-scale/issues/22): the fence around the tool's idle displays, a zoom refused with MS3003 while the displays change, and the one case in which the heartbeat would stop. All three have unit tests.
 
+### Changed by the ship review
+
+2026-11-29, before the pull request: two more passes over the branch. In the second one, two specialists read the fixes of the first, a red team and an adversarial reviewer read the whole branch, and a second model read it twice, once as an adversary and once as a structured review. Together they reported 51 findings, 35 after merging the ones that say the same. Each was checked against the code before anything was changed. 31 were fixed, three are tickets ([#23](https://github.com/laststance/multi-scale/issues/23), [#24](https://github.com/laststance/multi-scale/issues/24), [#25](https://github.com/laststance/multi-scale/issues/25)), and one was declined with a measurement.
+
+What the fixes changed, by what a user or a script can see:
+
+| Where | Before | Now |
+|---|---|---|
+| A zoomed app that has no window opens one | The window went to its level's display, and the level's picture was never put on screen: the window could be seen nowhere until the user switched apps and back | The picture comes on screen with the window. Seen live |
+| The tool is started while apps with a remembered zoom are running | Nothing happened until such an app was relaunched or a display changed | They are zoomed again, once every window an earlier run left away is back. Seen live |
+| A reset that leaves one window behind | The app stayed zoomed, and two seconds later the windows that had come back were moved away again | The app is at 100%; the window that is stuck stays in the journal as owed |
+| "Restore all windows" with a zoomed app that has no window | That app stayed zoomed, and its next window was zoomed | No app is zoomed afterwards |
+| A window taken out of full screen (zoom turns off for it) | Zoomed again at the next check, two seconds later | Left alone until its app's zoom is changed |
+| An app that is relaunched and brings its windows back one after another | Only the windows that were there at the first look got their real size back; the others were zoomed from their shrunken size | Each window is corrected when it appears, for half a minute after the launch |
+| A launched app with a remembered zoom, while nothing else is zoomed | Waited for the next switch of apps to be zoomed | The periodic check runs while it is waited for |
+| `multi-scale quit` | For a fifth of a second after the restore, an event could zoom an app again; the displays were then removed with its window on them | The restore of a quit is the engine's last act; the end reads the journal |
+| `multi-scale restore` without an agent, when a window stays away | Waited for somebody to close a notice on screen, and `make install` and `make uninstall` with it | Prints MS5001 with the windows that are away and ends |
+| A display that was moved in the arrangement, or runs in another mode | The window was put at its old global coordinates, and its entry dropped | The frame moves with the display and is pulled onto it |
+| A window whose number can no longer be read | Found by its title, could not be moved, and its entry was dropped as "closed" | It stays in the journal as owed and is reported |
+| A journal that cannot be written after a restore | Forgotten: the next start moved the window to where it was before the zoom | Written again at every check; the user is told once |
+| A window that closes in the middle of a zoom | Its still stayed on the desktop | The still goes |
+| Two apps on one level, one of them reset | Activating the reset app brought the other app's picture in front of it | The picture knows who is on its level |
+| The watch over the agent | Began after the first step had finished | Begins before the first window moves, and lasts while any window is away |
+| An app with many windows that answers slowly | One sign of life per listing: the keeper could end a healthy agent | One per window |
+| The keeper | Removed displays and switched the watch for any connection of the same user | A connection says who it is first; the watch listens to the agent's own connection only |
+| `make install` over an installed app | The old app was removed before the new one was copied | The new one is copied beside it and takes its place when it is complete |
+| The crash gate | Expected exactly one display | Counts the tool's own displays |
+| The control socket | A sender that trickled its request held a thread for hours | Five seconds for the whole request |
+| Logs | Two processes could both set a full log aside, and lose it | One does, under a lock |
+| CI | `actions/checkout@v5` | Pinned to the commit of v7.0.1 |
+
+Declined: flushing the journal with `F_FULLFSYNC`. It was measured at 5 ms a write and up to 31 ms on the internal SSD, against 0.03 ms for `fsync`, several times in every zoom step. What it would save is the newest write in a power cut, which ends the session and every virtual display anyway.
+
+Not accepted as written: "any process of the same user can dismantle a zoom session" was rated the most serious finding. Processes of one user are one trust zone here (decision R19): such a process can end the keeper with a signal, which does the same harm with less effort, and the keeper has no permission to lend. What was repaired is what a confused or outdated client of the tool itself could do.
+
+Checked after the fixes: the unit tests (203, with 24 new ones; 19 of them were run once more with their fix taken out, and each failed), `make lint`, and in the virtual machine the six gates (crash recovery 167 ms, `status` 4.4 s into a hang of three apps, no new crash report) and the two flows above that are marked "seen live", first with the build from before the fixes and then with the new one: the picture of a window a zoomed app opened by itself was missing from the screen before and is there now, and an app's remembered zoom came back five seconds after the tool was started again. `multi-scale quit` ended with every window back, no display left and a clean end in the keeper's log; `make install` twice and `make uninstall` left nothing behind. The results are in [docs/gates.md](../gates.md).
+
+Not seen live: everything else in the table. Each has a unit test where the change is in the core; the changes in the adapters (the still of a window that closed, the picture's members, the capture's list of windows, the slots' timer, the control socket's limit) were read and built, not staged. The cases that need a second display are with [#12](https://github.com/laststance/multi-scale/issues/12).
+
 ### Switches for development
 
 `MULTI_SCALE_HOME` (an isolated state folder), `MULTI_SCALE_NO_SETUP=1` (no setup window), `MULTI_SCALE_ONLY=<bundle id>` (the keys act in one app only), `MULTI_SCALE_TRACE_FRAMES=1` (every five seconds the log counts each capture's frames), `MULTI_SCALE_TRACE_BRIDGE=1` (the bridge's decisions go to the log, with coordinates), `MULTI_SCALE_NO_WATCHDOG=1` (the keeper does not end a silent agent).

@@ -123,7 +123,7 @@ Every failure carries what failed with the real values, a stable code, what was 
 - Zoomed windows at one percentage move through the stacking order together, so another window cannot sit between two of them. One overlay per window is [issue #7](https://github.com/laststance/multi-scale/issues/7).
 - A zoomed window shows on every desktop ([issue #7](https://github.com/laststance/multi-scale/issues/7)).
 - Zoomed windows are not listed one by one in Mission Control.
-- Zoom turns off for a window that enters native full screen.
+- Zoom turns off for a window that enters native full screen, and stays off for it until you change its app's zoom again.
 - Dragging between a zoomed window and another app's window is not supported.
 - A zoomed window cannot be dragged to another display. Reset it, move it, and zoom again.
 - The menu bar stays at 1x, and so do the menus that open from it. While a zoomed app is in front, the menu bar looks dimmed, as it does on a display that is not the active one; it works as usual with one click ([issue #14](https://github.com/laststance/multi-scale/issues/14)).

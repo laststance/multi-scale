@@ -24,14 +24,14 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 ## The live gates in the virtual machine
 
-2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did.
+2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again: the window was back 167 ms after the kill, and `status` answered 4.4 s into the hang.
 
 | Gate | Result in the virtual machine |
 |---|---|
 | `steps` | Pass. First zoom 1.7 to 2.9 s, a step to a percentage not in use 0.6 to 1.3 s, over every run of the day; the later runs were the slower ones, and the build from before the design review's last changes was as slow in the same minutes, so the machine was busier, not the code slower. Reset returned (220,260 900x600) exactly. |
 | `keys` | Pass. Command-plus 110%; five quick presses 175%; Command-minus and Control-Command-plus; Command-0 back to the exact frame. |
 | `bridge` | Pass. 30 of 30 clicks on the pictures of two fixture processes at 125% and 150%, 5 crossings between the levels; typed text arrived; the pointer returned to the real display. |
-| `crash` | Pass. Window back at its exact frame 120 to 145 ms after `kill -9` of the agent in the first three runs (100 to 438 ms over every run in the virtual machine); restore-only ended by itself; no virtual display left. |
+| `crash` | Pass. Window back at its exact frame 120 to 145 ms after `kill -9` of the agent in the first three runs (100 to 925 ms over every run in the virtual machine; the 925 ms was one run of twenty); restore-only ended by itself; none of the tool's displays left. The gate counts the tool's own displays, so a Mac with two real displays passes too. |
 | `demo` | Pass. The tool zoomed its own setup window to 110% and 125%, with the HUD on the real display over the picture; "Done" put the window back and then closed it, with nothing zoomed and no window away; with a zoomed app in front, the popover and Settings opened on the real display; quit with Settings open ended the agent with status 0 and the fixture's window at its exact frame. |
 
 What the virtual machine adds to the first machine's results:
@@ -108,6 +108,19 @@ What is still open, in [issue #22](https://github.com/laststance/multi-scale/iss
 | `multi-scale status` afterwards | "the agent is not running", 0 windows away. Exit code 4 |
 
 The tool itself brought the window back onto the real display at its zoomed size, 720x480: without the record it does not know the real size. A moment later, when the tool's displays were removed, the window stood at its exact real frame. The fixture never sets its frame after its start, so that was macOS, which puts a window back where it stood when the set of displays is again one it has seen. The tool does not rely on it: its message says that a window may still have its zoomed size.
+
+## The ship review's fixes, seen live
+
+2026-11-29, virtual machine, development builds. Each flow ran first with the build from before the fixes (commit `c2bbac8`) and then with the fixes, with the same script (`vm-pass2.sh`, kept with the other scripts of the day outside the repository).
+
+| Flow | Before | After |
+|---|---|---|
+| TextEdit zoomed to 125%, every window closed (the app stays zoomed, its level goes), then Command-N | The new window was on the level's display, the level was back with one window, and the tool had no window on the real display: the document could be seen nowhere | The same, and the level's picture is on the real display (an ordinary window of the tool, 1920x972 at 0,30) |
+| The fixture zoomed to 125%, `multi-scale quit`, then the tool started again with no command given | Five seconds later the fixture stood at its real frame, and `status` listed no zoomed app | Five seconds later the fixture was on its level's display at 720x480, and `status` listed it at 125% |
+| `multi-scale quit` with the fixture at 125% | (not compared) | "restored 1 of 1 windows", exit 0; two seconds later the window at (220,260 900x600), the agent gone, none of the tool's displays left; the keeper's log has one clean end, no unclean one and no refused request; the keeper ended by itself |
+| `make install`, `make install` again over the installed app, `make uninstall` | (not compared) | Each ended with exit 0. After each install `~/Applications` held `multi-scale.app` and nothing else; after the uninstall it was empty, and no process was left |
+
+The six gates passed with the same build; see "The live gates in the virtual machine" above.
 
 ## The zoom transition on a recording
 

@@ -8,7 +8,7 @@ A zoomed window lives on an invisible display. There are three ways to put every
 
 1. Press **⌃ ⌥ ⌘ 0**. It is taken only while something is zoomed or waits to be restored.
 2. Click the multi-scale item in the menu bar and choose **Restore all windows**.
-3. Run `multi-scale restore`. This works even when the agent is not running: it starts the installed app in its restore-only mode, so the app's own Accessibility grant applies, not your terminal's. It is safe to repeat.
+3. Run `multi-scale restore`. This works even when the agent is not running: it starts the installed app in its restore-only mode, so the app's own Accessibility grant applies, not your terminal's. It is safe to repeat. Started this way it shows nothing on screen: it prints which windows are back and ends, with MS5001 and the windows that are still away when it could not bring every one back.
 
 If a window is still missing, **look on your first desktop**. That happens when `multi-scale-keeper` itself was killed while a window was zoomed: the invisible display vanished, macOS put the window on the first desktop, and Accessibility can no longer reach it there. Bring that app forward, so that it is on the desktop you are looking at, and run `multi-scale restore` again, up to three times. `multi-scale status` shows how many windows are still away from their real frames ([MS5001](errors.md#ms5001)).
 
