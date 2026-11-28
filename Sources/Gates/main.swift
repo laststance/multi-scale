@@ -269,14 +269,20 @@ final class Input {
     nap(0.12)
   }
 
-  /// Types text into whatever has the keyboard.
+  /// Types text into whatever has the keyboard, key by key.
+  ///
+  /// Each character is sent as the key that produces it on the current
+  /// layout, as a keyboard does. An event that only carries the character,
+  /// without its key, is not typed everywhere (measured in a macOS 26
+  /// virtual machine).
   func type(_ text: String) {
-    for unit in Array(text.utf16) {
-      var character = unit
+    for character in text {
+      guard let key = Key.producing(String(character)) else { continue }
       for down in [true, false] {
-        let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
-        event?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
+        let event = CGEvent(keyboardEventSource: source, virtualKey: key.code, keyDown: down)
+        event?.flags = key.shift ? .maskShift : []
         event?.post(tap: .cghidEventTap)
+        nap(0.01)
       }
       nap(0.03)
     }
