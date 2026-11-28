@@ -254,6 +254,9 @@ final class EventTap: PointerPort {
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
       // macOS switched the tap off; without it zoomed windows cannot be reached.
       if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+      // Events were missed meanwhile, a button's release perhaps among them:
+      // the held buttons are read from the system again.
+      if let output = logic.resync(heldButtons: Self.heldButtons(), world: board.world) { apply(output, to: nil) }
       return pass
     case .keyDown:
       return takes(key: event) ? nil : pass
@@ -297,8 +300,9 @@ final class EventTap: PointerPort {
   /// - Returns: Whether the event is swallowed.
   private func swallows(_ pointer: BridgeEvent, _ event: CGEvent) -> Bool {
     let world = board.world
-    // Nothing is zoomed and no session is open: movement is not the tool's business.
-    if case .moved = pointer, world.levels.isEmpty, logic.state == .outside { return false }
+    // Nothing is zoomed, none of the tool's displays exists and no session is
+    // open: movement is not the tool's business.
+    if case .moved = pointer, world.levels.isEmpty, world.fences.isEmpty, logic.state == .outside { return false }
     let before = logic.state
     let started = ProcessInfo.processInfo.systemUptime
     let output = logic.handle(pointer, world: world, facts: board)
@@ -341,6 +345,17 @@ final class EventTap: PointerPort {
     }
     if let location = output.location { event?.location = location }
     if let cursor = output.cursor { onCursor?(cursor) }
+  }
+
+  /// The mouse buttons the system says are held, by the numbers the bridge uses.
+  private static func heldButtons() -> Set<Int> {
+    var held: Set<Int> = []
+    // Left, right, and the other buttons a mouse can have.
+    for number in 0..<8 {
+      guard let button = CGMouseButton(rawValue: UInt32(number)) else { continue }
+      if CGEventSource.buttonState(.combinedSessionState, button: button) { held.insert(number) }
+    }
+    return held
   }
 
   private static func bridgeEvent(_ type: CGEventType, _ event: CGEvent) -> BridgeEvent? {

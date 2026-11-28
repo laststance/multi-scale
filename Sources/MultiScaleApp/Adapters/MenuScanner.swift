@@ -91,6 +91,9 @@ final class MenuScanner {
       complete = false
       return
     }
+    // The limit set on the app's element is not relied on for its children:
+    // each element that is asked gets the limit itself.
+    AXUIElementSetMessagingTimeout(element, accessibilityTimeLimit)
     var value: CFTypeRef?
     let status = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
     guard status == .success || status == .noValue || status == .attributeUnsupported else {
@@ -98,10 +101,14 @@ final class MenuScanner {
       return
     }
     for child in (value as? [AXUIElement]) ?? [] {
+      // A reading that is already incomplete is of no use, and an app that
+      // stopped answering would cost a full time limit for every item left.
+      guard complete else { return }
       guard count < itemLimit else {
         complete = false
         return
       }
+      AXUIElementSetMessagingTimeout(child, accessibilityTimeLimit)
       if attribute(child, kAXRoleAttribute) as? String == kAXMenuItemRole as String {
         count += 1
         // Only the zoom keys are kept; no other key equivalent is stored.

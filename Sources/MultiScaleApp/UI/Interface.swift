@@ -454,12 +454,20 @@ final class Interface {
         leftOut[level.key] = hidden
       }
     }
+    // Every display of the tool's own is fenced, also the ones whose level is
+    // gone: they stay for two minutes, and a pointer that gets onto one is
+    // sent back to the middle of the main display.
+    let fences = DisplayAdapter.virtualDisplayBounds()
+    let main = CGDisplayBounds(CGMainDisplayID())
     board.update(
-      world: BridgeWorld(levels: levels, covered: snapshot.covered, speedCompensation: settings.pointerSpeedCompensation),
+      world: BridgeWorld(
+        levels: levels, covered: snapshot.covered, speedCompensation: settings.pointerSpeedCompensation, fences: fences,
+        home: CGPoint(x: main.midX, y: main.midY)),
       overlays: numbers, leftOut: leftOut)
 
-    // Menus, popovers and sheets come and go: while a level exists the list is kept fresh.
-    if overlays.isEmpty {
+    // Menus, popovers and sheets come and go: while a level exists the list
+    // is kept fresh. And while one of the tool's displays exists, so is the fence.
+    if overlays.isEmpty, fences.isEmpty {
       worldTimer?.cancel()
       worldTimer = nil
     } else if worldTimer == nil {

@@ -34,11 +34,22 @@ public struct BridgeWorld: Equatable, Sendable {
   /// Whether pointer movement inside a level is divided by the zoom, so the
   /// cursor's speed on screen does not change.
   public var speedCompensation: Bool
+  /// The bounds of every display of the tool's own, with a level on it or
+  /// not. A display stays for two minutes after its level is gone, and a
+  /// pointer that gets onto it outside a session is sent back.
+  public var fences: [CGRect]
+  /// Where the fence sends a pointer when no earlier place on a real display
+  /// is known: a point of the main real display.
+  public var home: CGPoint?
 
-  public init(levels: [BridgeLevel] = [], covered: [CGRect] = [], speedCompensation: Bool = true) {
+  public init(
+    levels: [BridgeLevel] = [], covered: [CGRect] = [], speedCompensation: Bool = true, fences: [CGRect] = [], home: CGPoint? = nil
+  ) {
     self.levels = levels
     self.covered = covered
     self.speedCompensation = speedCompensation
+    self.fences = fences
+    self.home = home
   }
 }
 
@@ -145,6 +156,9 @@ public struct BridgeLogic {
   private var lastQuestionTime: TimeInterval = -.infinity
   /// A level that must be left as soon as every button is up.
   private var pendingLeave: LevelKey?
+  /// The geometry of the level the pointer is on, kept from the moment of
+  /// entry: when that level leaves the world, this is what brings the pointer back.
+  private var currentGeometry: LevelGeometry?
 
   public init() {}
 
@@ -193,13 +207,34 @@ public struct BridgeLogic {
     return (held, point, exit(from: key, world: world))
   }
 
+  /// Corrects the held buttons after events were missed.
+  ///
+  /// macOS can switch the event tap off for a moment. A release that happens
+  /// meanwhile never arrives, and the button would count as held for ever:
+  /// no entry, no exit, and a level that waits five seconds to be left. The
+  /// tap calls this when it is switched on again, with the buttons the
+  /// system says are held.
+  ///
+  /// - Parameters:
+  ///   - held: The buttons that are down right now.
+  ///   - world: The current world, for a level that was due to be left.
+  /// - Returns: What to do now, when a level was waiting for the release.
+  public mutating func resync(heldButtons held: Set<Int>, world: BridgeWorld) -> BridgeOutput? {
+    buttonsDown = held
+    swallowedButtons.formIntersection(held)
+    guard held.isEmpty, let key = pendingLeave else { return nil }
+    pendingLeave = nil
+    return state == .inside(key) ? exit(from: key, world: world) : nil
+  }
+
   // MARK: Movement
 
   private mutating func moved(to location: CGPoint, delta: CGVector, time: TimeInterval, world: BridgeWorld, facts: BridgeFacts) -> BridgeOutput {
     guard case .inside(let key) = state else {
-      // The fence: outside a session the pointer has no business on a virtual display.
-      if let level = world.levels.first(where: { $0.geometry.virtualBounds.contains(location) }) {
-        let back = lastRealPoint ?? CGPoint(x: level.geometry.realUsable.midX, y: level.geometry.realUsable.midY)
+      // The fence: outside a session the pointer has no business on one of the
+      // tool's displays, whether a level is on it or not.
+      if isOnToolDisplay(location, world: world) {
+        guard let back = wayBack(from: location, world: world) else { return BridgeOutput() }
         return BridgeOutput(warp: back, location: back)
       }
       lastRealPoint = location
@@ -214,9 +249,8 @@ public struct BridgeLogic {
     }
 
     guard let level = world.levels.first(where: { $0.key == key }) else {
-      // The level is gone; the system has already moved the pointer.
-      state = .outside
-      return BridgeOutput(cursor: .hidden)
+      // The level left the world while the pointer was on it.
+      return leaveLostLevel()
     }
 
     // Inside a session the bridge keeps the pointer on the level's display.
@@ -300,11 +334,15 @@ public struct BridgeLogic {
       // The owner of the point is worked out again on every mouse-down, across all levels.
       lastQuestionTime = time
       var current: BridgeLevel?
+      var lost = false
       if case .inside(let key) = state {
         current = world.levels.first { $0.key == key }
         if current == nil {
-          state = .outside
-          output.cursor = .hidden
+          // The level left the world while the pointer was on it: back to the
+          // real display first. The click is judged where the cursor was seen.
+          output = leaveLostLevel()
+          if let point = output.warp { onScreen = point }
+          lost = true
         }
       }
       if let level = current, level.geometry.realBounds.contains(location) {
@@ -316,15 +354,21 @@ public struct BridgeLogic {
       }
       if let level = current {
         onScreen = level.geometry.toReal(ideal)
-      } else {
+      } else if !lost, !isOnToolDisplay(location, world: world) {
+        // Only a place on a real display is ever kept as "the last real place".
         lastRealPoint = location
       }
       let verdict = judgeClick(at: onScreen, inside: current, world: world, facts: facts)
       if let decided = verdict.output {
-        // A decision that only keeps things as they are must not undo "the cursor goes away".
-        let hidden = output.cursor
+        // A decision that only keeps things as they are must not undo "the
+        // cursor goes away", nor the way back from a level that was lost.
+        let before = output
         output = decided
-        if output.cursor == nil { output.cursor = hidden }
+        if output.cursor == nil { output.cursor = before.cursor }
+        if output.warp == nil {
+          output.warp = before.warp
+          if output.location == nil { output.location = before.location }
+        }
       }
       unreachable = verdict.unreachable
     } else if case .inside(let key) = state, let level = world.levels.first(where: { $0.key == key }) {
@@ -432,6 +476,7 @@ public struct BridgeLogic {
   private mutating func enter(_ level: BridgeLevel, at onScreen: CGPoint) -> BridgeOutput {
     let onVirtual = level.geometry.toVirtual(onScreen)
     state = .inside(level.key)
+    currentGeometry = level.geometry
     ideal = onVirtual
     pointer = onVirtual
     lastRealPoint = onScreen
@@ -446,11 +491,40 @@ public struct BridgeLogic {
   }
 
   private mutating func exit(from key: LevelKey, world: BridgeWorld) -> BridgeOutput {
-    guard let level = world.levels.first(where: { $0.key == key }) else {
+    guard let level = world.levels.first(where: { $0.key == key }) else { return leaveLostLevel() }
+    return exit(to: clamp(level.geometry.toReal(ideal), into: level.geometry.realBounds))
+  }
+
+  /// Ends a session whose level is no longer in the world.
+  ///
+  /// A level drops out when its picture is taken down or started again, not
+  /// only when its display goes: the display stays for two minutes as an
+  /// idle slot. So the pointer is brought back to where the user last saw
+  /// the cursor, from the geometry kept at entry. Without it the pointer
+  /// would stay on a display nobody can see, with no cursor drawn.
+  private mutating func leaveLostLevel() -> BridgeOutput {
+    guard let geometry = currentGeometry else {
       state = .outside
       return BridgeOutput(cursor: .hidden)
     }
-    return exit(to: clamp(level.geometry.toReal(ideal), into: level.geometry.realBounds))
+    return exit(to: clamp(geometry.toReal(ideal), into: geometry.realBounds))
+  }
+
+  /// Whether a point is on one of the tool's own displays.
+  private func isOnToolDisplay(_ point: CGPoint, world: BridgeWorld) -> Bool {
+    world.levels.contains { $0.geometry.virtualBounds.contains(point) } || world.fences.contains { $0.contains(point) }
+  }
+
+  /// Where the fence sends a pointer that is on one of the tool's displays
+  /// outside a session: the last place on a real display, or the middle of
+  /// the real display the level belongs to, or the world's home point.
+  private func wayBack(from point: CGPoint, world: BridgeWorld) -> CGPoint? {
+    // A place that was itself on one of the tool's displays is no way back.
+    if let last = lastRealPoint, !isOnToolDisplay(last, world: world) { return last }
+    if let level = world.levels.first(where: { $0.geometry.virtualBounds.contains(point) }) {
+      return CGPoint(x: level.geometry.realUsable.midX, y: level.geometry.realUsable.midY)
+    }
+    return world.home
   }
 
   private func clamp(_ point: CGPoint, into rect: CGRect) -> CGPoint {

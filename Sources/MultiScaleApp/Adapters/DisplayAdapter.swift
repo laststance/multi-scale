@@ -413,6 +413,13 @@ final class DisplayAdapter: DisplayPort {
     (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
   }
 
+  /// The bounds of every display of the tool's own that exists right now,
+  /// with a level on it or not, in global coordinates. The pointer bridge
+  /// fences all of them. Safe on any thread.
+  static func virtualDisplayBounds() -> [CGRect] {
+    onlineDisplayIDs().filter(isVirtual).map { CGDisplayBounds($0) }
+  }
+
   /// The screens a person can see, the primary one first.
   ///
   /// The tool's own displays are screens too, and while a zoomed app is in

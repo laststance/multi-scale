@@ -454,6 +454,106 @@ struct BridgeLogicTests {
     #expect(bridge.state == .outside)
   }
 
+  @Test("When the level under the pointer leaves the world, the pointer comes back to where its cursor was")
+  func aLostLevelBringsThePointerBack() {
+    // Arrange: the pointer is inside the picture, and the level's picture is then taken down.
+    var bridge = BridgeLogic()
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: BridgeWorld(levels: [fixtureOnLevel]), facts: facts)
+
+    // Act
+    let output = bridge.handle(
+      .moved(location: CGPoint(x: 2270, y: 1560), delta: CGVector(dx: 6, dy: 7), time: 2), world: BridgeWorld(levels: []), facts: facts)
+
+    // Assert
+    #expect(close(output.warp, CGPoint(x: 670, y: 541)))
+    #expect(output.cursor == .hidden)
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("A click while the level under the pointer has left the world goes to the real display, at the cursor's place")
+  func aClickOnALostLevelGoesToTheRealDisplay() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: BridgeWorld(levels: [fixtureOnLevel]), facts: facts)
+
+    // Act
+    let output = bridge.handle(.down(button: 0, location: CGPoint(x: 2263.845, y: 1553.306), time: 2), world: BridgeWorld(levels: []), facts: facts)
+
+    // Assert
+    #expect(close(output.warp, CGPoint(x: 670, y: 541)))
+    #expect(output.swallow == false)
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("A pointer on one of the tool's displays that holds no level is sent to the real display")
+  func anIdleDisplayIsFencedToo() {
+    // Arrange: the display of a level that was reset stays for two minutes.
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [], fences: [CGRect(x: 1728, y: 1117, width: 1382, height: 897)], home: CGPoint(x: 864, y: 575))
+
+    // Act
+    let output = bridge.handle(.moved(location: CGPoint(x: 1740, y: 1125), delta: CGVector(dx: 12, dy: 8), time: 1), world: world, facts: FakeFacts())
+
+    // Assert
+    #expect(output.warp == CGPoint(x: 864, y: 575))
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("A place on one of the tool's displays is never kept as the way back, so the fence cannot pin the pointer there")
+  func theWayBackIsAlwaysOnARealDisplay() {
+    // Arrange: a real place, then a place on the tool's display while its level is out of the world.
+    var bridge = BridgeLogic()
+    let facts = FakeFacts()
+    let withoutLevel = BridgeWorld(levels: [], fences: [CGRect(x: 1728, y: 1117, width: 1382, height: 897)], home: CGPoint(x: 864, y: 575))
+    _ = bridge.handle(.moved(location: CGPoint(x: 1700, y: 1100), delta: .zero, time: 1), world: withoutLevel, facts: facts)
+    _ = bridge.handle(.moved(location: CGPoint(x: 1740, y: 1125), delta: CGVector(dx: 40, dy: 25), time: 2), world: withoutLevel, facts: facts)
+
+    // Act: the level is back in the world, and the pointer is still reported on its display.
+    let output = bridge.handle(
+      .moved(location: CGPoint(x: 1741, y: 1126), delta: CGVector(dx: 1, dy: 1), time: 3),
+      world: BridgeWorld(levels: [fixtureOnLevel], fences: [CGRect(x: 1728, y: 1117, width: 1382, height: 897)]), facts: facts)
+
+    // Assert
+    #expect(output.warp == CGPoint(x: 1700, y: 1100))
+  }
+
+  @Test("A button whose release was missed while the tap was off no longer keeps the pointer out of the picture")
+  func aMissedReleaseIsCorrected() {
+    // Arrange: a press on the real display, and its release never arrives.
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.down(button: 0, location: CGPoint(x: 100, y: 100), time: 1), world: world, facts: facts)
+
+    // Act: the tap is switched on again and reads that no button is held.
+    _ = bridge.resync(heldButtons: [], world: world)
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(bridge.buttonsDown == [])
+    #expect(bridge.state == .inside(key125))
+  }
+
+  @Test("A level that waited for a release that was missed is left when the held buttons are read again")
+  func aPendingLeaveHappensAfterAMissedRelease() {
+    // Arrange: a drag inside the picture, and the level must go away meanwhile.
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+    _ = bridge.handle(.down(button: 0, location: CGPoint(x: 2263.845, y: 1553.306), time: 2), world: world, facts: facts)
+    _ = bridge.leave(key125, world: world)
+
+    // Act
+    let output = bridge.resync(heldButtons: [], world: world)
+
+    // Assert
+    #expect(close(output?.warp, CGPoint(x: 670, y: 541)))
+    #expect(bridge.state == .outside)
+  }
+
   @Test("A level that must go away during a drag is left when the button is released")
   func leavingWaitsForTheRelease() {
     // Arrange
