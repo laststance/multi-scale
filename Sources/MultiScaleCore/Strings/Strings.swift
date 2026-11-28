@@ -227,6 +227,7 @@ public enum Strings {
     public static func restoreFailedDetail(_ code: MSCode) -> String {
       "\(code.title) (\(code.rawValue)). Run `multi-scale restore` in a terminal to see the fix."
     }
+    public static let restartByHand = "multi-scale could not restart itself. Quit it from its menu bar item and open it again."
     public static let tryAgain = "Try again"
     public static let lookOnFirstDesktop = "A window that is still missing may be on your first desktop."
     public static let dismiss = "Dismiss"
@@ -311,6 +312,8 @@ public enum Strings {
     public static func journalUnreadableInPlace(_ path: String) -> String {
       "the record of moved windows at \(path) could not be read"
     }
+    public static let agentQuitting = "the multi-scale agent is quitting"
+    public static let zoomDidNotFinish = "the zoom did not finish within 30 seconds"
     public static let agentDidNotAnswer = "the multi-scale agent took the request and did not answer within 60 seconds"
     public static let agentDidNotAnswerFix =
       "run `multi-scale status` in a moment; if the agent stays silent, quit it from its menu bar item and run `multi-scale restore`"

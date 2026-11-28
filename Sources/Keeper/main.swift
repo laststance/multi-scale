@@ -113,6 +113,12 @@ func apply(width: Int, height: Int, refreshRate: Double, to display: CGVirtualDi
 /// Answers one request. Runs on the main queue.
 func answer(_ request: KeeperRequest, isAgent: inout Bool) -> KeeperReply {
   state.lastBusy = ProcessInfo.processInfo.systemUptime
+  // Numbers from the socket are checked before they are converted: a
+  // conversion that fails would end this process, and with it every display.
+  if let problem = KeeperPolicy.problem(with: request) {
+    log("refused a request: \(problem)")
+    return .failed(problem)
+  }
   switch request {
   case .hello(let role, let pid, let restore):
     if role == .agent {

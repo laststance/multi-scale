@@ -27,6 +27,12 @@ final class KeeperClient {
   private let layout: PathLayout
   private var connection: Int32 = -1
   private let lock = NSLock()
+  /// Who this client said it is, kept for a reconnect. Guarded by `lock`.
+  private var role: KeeperRole?
+  /// Whether the agent asked the keeper to watch its heartbeat. A new
+  /// connection starts unwatched on the keeper's side, so the request is
+  /// repeated after a reconnect. Guarded by `lock`.
+  private var wantsWatch = false
 
   init(layout: PathLayout) {
     self.layout = layout
@@ -55,6 +61,12 @@ final class KeeperClient {
   func connect(role: KeeperRole, startIfNeeded: Bool) throws {
     lock.lock()
     defer { lock.unlock() }
+    try open(role: role, startIfNeeded: startIfNeeded)
+  }
+
+  /// Opens the connection when there is none. The caller holds the lock.
+  private func open(role: KeeperRole, startIfNeeded: Bool) throws {
+    self.role = role
     if connection >= 0 { return }
 
     var descriptor = try? UnixSocket.connect(to: layout.keeperSocketPath, timeout: 5)
@@ -75,6 +87,16 @@ final class KeeperClient {
       executablePath: AppLocation.executableURL.path, bundlePath: AppLocation.bundlePath,
       stateDirectory: ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"])
     _ = try exchange(.hello(role: role, pid: getpid(), restore: role == .agent ? launch : nil))
+    // The keeper does not watch a connection it has just been greeted on.
+    // An agent with something zoomed says again that it wants to be watched.
+    if wantsWatch { _ = try? exchange(.arm) }
+  }
+
+  /// Opens the connection again after it was lost, without starting a keeper:
+  /// a new keeper would hold none of the displays. The caller holds the lock.
+  private func reopen() {
+    guard connection < 0, let role else { return }
+    try? open(role: role, startIfNeeded: false)
   }
 
   /// Sends a request and waits for the answer.
@@ -84,6 +106,14 @@ final class KeeperClient {
   func request(_ request: KeeperRequest) throws -> KeeperReply {
     lock.lock()
     defer { lock.unlock() }
+    switch request {
+    case .arm: wantsWatch = true
+    case .disarm, .goodbye: wantsWatch = false
+    default: break
+    }
+    // A connection that was lost (a reply that came too late closes it) is
+    // opened again: the keeper is still there, with the displays.
+    reopen()
     let reply = try exchange(request)
     if case .failed(let reason) = reply { throw KeeperClientError.refused(reason) }
     return reply
@@ -93,6 +123,8 @@ final class KeeperClient {
   func beat() {
     lock.lock()
     defer { lock.unlock() }
+    // Without a connection the keeper would never be watching again.
+    reopen()
     guard connection >= 0 else { return }
     if (try? UnixSocket.send(KeeperRequest.heartbeat, on: connection)) == nil {
       close(connection)

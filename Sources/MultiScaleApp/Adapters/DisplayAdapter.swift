@@ -88,6 +88,14 @@ final class DisplayAdapter: DisplayPort {
 
     do {
       try keeper.connect(role: .agent, startIfNeeded: true)
+      // A keeper that ended took its displays with it. Slots that name a
+      // display that no longer exists are forgotten, and new ones are made.
+      let online = Set(Self.onlineDisplayIDs())
+      if slots.contains(where: { !online.contains($0.id) }) {
+        Log.error("the display slots are gone (the keeper ended); making new ones")
+        slots = []
+        measuredMenuBarHeight = nil
+      }
       if slots.isEmpty { try createSlots(for: display) }
     } catch let error as DisplayPortError {
       throw error

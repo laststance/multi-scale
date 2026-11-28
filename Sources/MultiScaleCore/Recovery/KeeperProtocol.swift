@@ -198,6 +198,51 @@ public enum KeeperPolicy {
   public static func shouldStartRestore(saidGoodbye: Bool, heldDisplays: Int) -> Bool {
     !saidGoodbye && heldDisplays > 0
   }
+
+  /// The largest side of a display, in points, and the farthest origin the
+  /// keeper accepts. Far beyond anything a real arrangement needs.
+  public static let largestSide = 16_384
+  public static let farthestOrigin = 1_000_000.0
+
+  /// What is wrong with the numbers of a request, or `nil` when they can be used.
+  ///
+  /// The keeper converts these numbers to the fixed-width integers the
+  /// display API takes, and such a conversion stops the process when the
+  /// number is negative, not a number, or too large. The keeper is the
+  /// process that must not stop: every display, with the windows on it, goes
+  /// with it. So it checks first and answers `.failed`.
+  ///
+  /// ```swift
+  /// if let problem = KeeperPolicy.problem(with: request) { return .failed(problem) }
+  /// ```
+  public static func problem(with request: KeeperRequest) -> String? {
+    func size(_ width: Int, _ height: Int) -> Bool { (1...largestSide).contains(width) && (1...largestSide).contains(height) }
+    func place(_ x: Double, _ y: Double) -> Bool { x.isFinite && y.isFinite && abs(x) <= farthestOrigin && abs(y) <= farthestOrigin }
+    func rate(_ value: Double) -> Bool { value.isFinite && value >= 1 && value <= 1000 }
+    func check(_ spec: DisplaySpec) -> String? {
+      guard size(spec.width, spec.height), size(spec.maxWidth, spec.maxHeight) else {
+        return "a display of \(spec.width)x\(spec.height) points (at most \(spec.maxWidth)x\(spec.maxHeight)) cannot be made"
+      }
+      guard rate(spec.refreshRate) else { return "a refresh rate of \(spec.refreshRate) cannot be used" }
+      guard place(spec.originX, spec.originY) else { return "a display cannot be placed at (\(spec.originX), \(spec.originY))" }
+      return nil
+    }
+    switch request {
+    case .createDisplay(let spec):
+      return check(spec)
+    case .createDisplays(let specs):
+      return specs.lazy.compactMap(check).first
+    case .resizeDisplay(_, let width, let height, let refreshRate, let originX, let originY):
+      guard size(width, height) else { return "a display cannot be \(width)x\(height) points" }
+      guard rate(refreshRate) else { return "a refresh rate of \(refreshRate) cannot be used" }
+      guard place(originX, originY) else { return "a display cannot be placed at (\(originX), \(originY))" }
+      return nil
+    case .placeDisplays(let origins):
+      return origins.contains { !place($0.x, $0.y) } ? "a display cannot be placed at one of the given origins" : nil
+    default:
+      return nil
+    }
+  }
 }
 
 /// The four corners a virtual display can hang from.

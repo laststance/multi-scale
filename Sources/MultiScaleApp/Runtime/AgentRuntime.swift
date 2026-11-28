@@ -44,6 +44,9 @@ final class AgentRuntime {
   /// Who waits for the result of a press that was folded into the step that
   /// is running. Guarded by `stateLock`.
   private var folded: [Int32: [(Result<ZoomOutcome, MSFailure>) -> Void]] = [:]
+  /// Set once the agent is on its way out: no zoom starts any more, and a
+  /// second quit does nothing. Guarded by `stateLock`.
+  private var quitting = false
 
   init(layout: PathLayout = .current) {
     self.layout = layout
@@ -130,9 +133,21 @@ final class AgentRuntime {
   ///
   /// - Parameter code: The exit code.
   func quit(code: Int32 = 0) {
+    guard beginQuit() else { return }
     engineQueue.async { [self] in
       finishQuit(after: engine.restoreAll(reason: .quit), code: code)
     }
+  }
+
+  /// Marks the agent as quitting.
+  ///
+  /// - Returns: `false` when it already was: a quit is carried out once.
+  private func beginQuit() -> Bool {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    if quitting { return false }
+    quitting = true
+    return true
   }
 
   /// Says goodbye to the keeper and ends the process.
@@ -164,6 +179,15 @@ final class AgentRuntime {
   ///     press that is folded into the step that is running gets that step's
   ///     final result, which includes the press.
   func submit(_ target: AppTarget, _ action: ZoomAction, completion: ((Result<ZoomOutcome, MSFailure>) -> Void)? = nil) {
+    // An agent that is quitting has put the windows back, or is about to. A
+    // zoom that started now would move one away again, behind the restore.
+    stateLock.lock()
+    let leaving = quitting
+    stateLock.unlock()
+    if leaving {
+      completion?(.failure(MSFailure(.agentNotRunning, what: Strings.Failures.agentQuitting)))
+      return
+    }
     // Resolve the app now: "frontmost" must mean the app in front at the press.
     let pid: Int32? = {
       switch target {
@@ -286,9 +310,13 @@ final class AgentRuntime {
         result = $0
         done.signal()
       }
-      // A press merged into a running step has no result of its own.
+      // Thirty seconds without a result is not a success: the step may
+      // still end either way, and the caller is told so.
       guard done.wait(timeout: .now() + 30) == .success, let result else {
-        return ControlReply(status: status())
+        return .failed(
+          MSFailure(
+            .unexpected, what: Strings.Failures.zoomDidNotFinish, leftChanged: "unknown; the step may still finish",
+            fix: "run `multi-scale status` to see where the app is; `multi-scale restore` puts every window back"))
       }
       switch result {
       case .success(let outcome): return ControlReply(zoom: outcome)
@@ -313,9 +341,12 @@ final class AgentRuntime {
       return ControlReply(exitCode: report.isHealthy ? 0 : MSCode.accessibilityNotGranted.exitCode, doctor: report)
 
     case .quit:
+      // A second quit while the first is under way has nothing left to do.
+      guard beginQuit() else { return ControlReply(restore: RestoreReport()) }
       let outcome = engineQueue.sync { engine.restoreAll(reason: .quit) }
-      // Reply first, then end: the client must get its answer.
-      DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { self.finishQuit(after: outcome, code: 0) }
+      // Reply first, then end: the client must get its answer. The end runs
+      // on the engine's queue, so that it never cuts into anything there.
+      engineQueue.asyncAfter(deadline: .now() + 0.2) { self.finishQuit(after: outcome, code: 0) }
       if outcome.isComplete { return ControlReply(restore: outcome) }
       var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome)))
       reply.restore = outcome
