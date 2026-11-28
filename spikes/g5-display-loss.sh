@@ -21,7 +21,10 @@ echo "BEFORE:"; "$D/winlist" "$FIX" | grep -E "fixture|ax window|displays="; "$D
 # A pseudo-terminal makes the spike's output line-buffered, so the kill lands after the move.
 script -q "$D/g3.out" "$D/g3-bridge" "$FIX" "$D/fixture.log" "$D" >/dev/null 2>&1 &
 for _ in $(seq 1 100); do grep -q "WINDOW real" "$D/g3.out" 2>/dev/null && break; nap 0.05; done
-G3=$(pgrep -f "$D/g3-bridge $FIX" | head -1)
+# Anchored at the start of the command line: the `script` wrapper's command
+# line holds the same words and must not be the one that is killed.
+G3=$(pgrep -f "^$D/g3-bridge $FIX" | head -1)
+if [ -z "$G3" ]; then echo "the probe is not running; nothing was killed"; kill "$FIX" 2>/dev/null; rm -r "$D"; exit 1; fi
 echo "ON THE VIRTUAL DISPLAY:"; "$D/winlist" "$FIX" | grep -E "fixture|ax window|displays="
 kill -9 "$G3"
 nap 2

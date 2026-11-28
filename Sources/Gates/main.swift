@@ -64,6 +64,8 @@ final class Fixture {
       ] + extra
     try process.run()
     guard wait(upTo: 5, until: { self.lines().contains { $0.contains(" WINDOW ") } }) else {
+      // The harness never learns of a fixture whose start failed, so it is ended here.
+      process.terminate()
       throw GateFailure(message: "the fixture did not open its window within 5 seconds")
     }
     nap(0.3)

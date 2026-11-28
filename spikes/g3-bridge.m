@@ -238,7 +238,14 @@ int main(int argc, const char **argv) {
     // Entry test probes at the real point over the picture of the button.
     AXUIElementRef button = axFind(win, (__bridge NSString *)kAXButtonRole, @"Count", 8);
     AXUIElementRef field = axFind(win, (__bridge NSString *)kAXTextFieldRole, nil, 8);
-    if (!button || !field) { printf("AX_CONTROLS_NOT_FOUND button=%d field=%d\n", button != NULL, field != NULL); }
+    if (!button || !field) {
+      // Without both controls every target below would be (0,0): the corner
+      // of the screen, where a click opens the Apple menu and typed text
+      // goes to whatever is in front. The window goes back and the probe ends.
+      printf("AX_CONTROLS_NOT_FOUND button=%d field=%d\n", button != NULL, field != NULL);
+      axSetSize(win, F.size); axSetPos(win, F.origin); axSetSize(win, F.size);
+      return 1;
+    }
     CGRect bV = button ? axFrame(button) : CGRectZero, fV = field ? axFrame(field) : CGRectZero;
     CGPoint bCv = CGPointMake(CGRectGetMidX(bV), CGRectGetMidY(bV)), fCv = CGPointMake(CGRectGetMidX(fV), CGRectGetMidY(fV));
     CGPoint bCr = CGPointMake(Ur.origin.x + (bCv.x - Uv.origin.x) * sx, Ur.origin.y + (bCv.y - Uv.origin.y) * sy);
