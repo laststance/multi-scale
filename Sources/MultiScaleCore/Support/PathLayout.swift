@@ -15,7 +15,8 @@ public struct PathLayout: Equatable, Sendable {
     if let override = ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"], !override.isEmpty {
       return PathLayout(stateDirectory: URL(fileURLWithPath: override, isDirectory: true))
     }
-    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    let support =
+      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
     return PathLayout(stateDirectory: support.appendingPathComponent("multi-scale", isDirectory: true))
   }

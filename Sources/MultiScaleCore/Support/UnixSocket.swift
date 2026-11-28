@@ -1,0 +1,179 @@
+import Foundation
+
+/// Failures of the local sockets.
+public enum SocketError: Error, Equatable {
+  case pathTooLong(String)
+  case system(String, Int32)
+  /// The other end belongs to a different user.
+  case foreignPeer
+  /// A message was longer than the limit.
+  case messageTooLong
+  case timedOut
+  case closed
+}
+
+/// Small helpers for the two local sockets: command line to agent, and agent
+/// to keeper.
+///
+/// Both are Unix domain sockets inside the tool's 0700 folder, with mode 0600,
+/// and both check that the peer is the same user (decision R19). The protocol
+/// on each is one JSON document per line.
+public enum UnixSocket {
+  /// The largest message either side accepts.
+  public static let maximumMessageBytes = 64 * 1024
+
+  /// Binds and listens on a path.
+  ///
+  /// The caller must hold the lock that makes it the owner of the path
+  /// (decision R25): a file left at the path is removed without asking.
+  ///
+  /// - Returns: The listening descriptor.
+  /// - Throws: ``SocketError``.
+  public static func listen(at path: String) throws -> Int32 {
+    var address = try makeAddress(path)
+    try? FileManager.default.createDirectory(
+      atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    unlink(path)
+    let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard descriptor >= 0 else { throw SocketError.system("socket", errno) }
+    let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+    let bound = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, size) }
+    }
+    guard bound == 0 else {
+      let code = errno
+      close(descriptor)
+      throw SocketError.system("bind", code)
+    }
+    chmod(path, 0o600)
+    guard Darwin.listen(descriptor, 8) == 0 else {
+      let code = errno
+      close(descriptor)
+      throw SocketError.system("listen", code)
+    }
+    return descriptor
+  }
+
+  /// Connects to a listening socket.
+  ///
+  /// - Returns: The connected descriptor, with send and receive limits of
+  ///   `timeout` seconds.
+  /// - Throws: ``SocketError`` when nobody listens or the peer is another user.
+  public static func connect(to path: String, timeout: TimeInterval = 5) throws -> Int32 {
+    var address = try makeAddress(path)
+    let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard descriptor >= 0 else { throw SocketError.system("socket", errno) }
+    let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+    let connected = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(descriptor, $0, size) }
+    }
+    guard connected == 0 else {
+      let code = errno
+      close(descriptor)
+      throw SocketError.system("connect", code)
+    }
+    setTimeout(timeout, on: descriptor)
+    guard peerIsSameUser(descriptor) else {
+      close(descriptor)
+      throw SocketError.foreignPeer
+    }
+    return descriptor
+  }
+
+  /// Accepts one connection and checks that it comes from the same user.
+  ///
+  /// - Returns: The connection, or `nil` when the peer is another user or
+  ///   the accept failed.
+  public static func accept(on listener: Int32, timeout: TimeInterval = 5) -> Int32? {
+    let descriptor = Darwin.accept(listener, nil, nil)
+    guard descriptor >= 0 else { return nil }
+    guard peerIsSameUser(descriptor) else {
+      close(descriptor)
+      return nil
+    }
+    if timeout > 0 { setTimeout(timeout, on: descriptor) }
+    // A peer that went away must not kill the process with SIGPIPE.
+    var on: Int32 = 1
+    setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    return descriptor
+  }
+
+  /// Whether the process at the other end runs as this user.
+  public static func peerIsSameUser(_ descriptor: Int32) -> Bool {
+    var uid: uid_t = 0
+    var gid: gid_t = 0
+    return getpeereid(descriptor, &uid, &gid) == 0 && uid == getuid()
+  }
+
+  /// Sets how long a read or a write may block. Zero means forever.
+  public static func setTimeout(_ seconds: TimeInterval, on descriptor: Int32) {
+    var time = timeval(tv_sec: Int(seconds), tv_usec: Int32((seconds - floor(seconds)) * 1_000_000))
+    setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &time, socklen_t(MemoryLayout<timeval>.size))
+    setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &time, socklen_t(MemoryLayout<timeval>.size))
+    var on: Int32 = 1
+    setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+  }
+
+  /// Writes one line.
+  ///
+  /// - Throws: ``SocketError`` when the peer is gone or the message is too long.
+  public static func writeLine(_ data: Data, to descriptor: Int32) throws {
+    guard data.count < maximumMessageBytes else { throw SocketError.messageTooLong }
+    var message = data
+    message.append(0x0A)
+    try message.withUnsafeBytes { buffer in
+      var offset = 0
+      while offset < buffer.count {
+        let written = write(descriptor, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
+        if written <= 0 { throw errno == EAGAIN ? SocketError.timedOut : SocketError.closed }
+        offset += written
+      }
+    }
+  }
+
+  /// Reads one line, without its line break.
+  ///
+  /// - Throws: ``SocketError/closed`` at end of file, ``SocketError/timedOut``
+  ///   when the limit passes, ``SocketError/messageTooLong`` past the limit.
+  public static func readLine(from descriptor: Int32) throws -> Data {
+    var line = Data()
+    var byte: UInt8 = 0
+    while true {
+      let count = read(descriptor, &byte, 1)
+      if count == 0 { throw SocketError.closed }
+      if count < 0 {
+        if errno == EINTR { continue }
+        throw errno == EAGAIN ? SocketError.timedOut : SocketError.closed
+      }
+      if byte == 0x0A { return line }
+      line.append(byte)
+      if line.count > maximumMessageBytes { throw SocketError.messageTooLong }
+    }
+  }
+
+  /// Sends a value as one JSON line.
+  public static func send<Message: Encodable>(_ message: Message, on descriptor: Int32) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    try writeLine(try encoder.encode(message), to: descriptor)
+  }
+
+  /// Receives one JSON line as a value.
+  public static func receive<Message: Decodable>(_ type: Message.Type, from descriptor: Int32) throws -> Message {
+    try JSONDecoder().decode(type, from: try readLine(from: descriptor))
+  }
+
+  private static func makeAddress(_ path: String) throws -> sockaddr_un {
+    guard path.utf8.count <= PathLayout.maximumSocketPathLength else { throw SocketError.pathTooLong(path) }
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    let capacity = MemoryLayout.size(ofValue: address.sun_path)
+    withUnsafeMutablePointer(to: &address.sun_path) { pointer in
+      pointer.withMemoryRebound(to: CChar.self, capacity: capacity) { destination in
+        _ = strlcpy(destination, path, capacity)
+      }
+    }
+    return address
+  }
+}

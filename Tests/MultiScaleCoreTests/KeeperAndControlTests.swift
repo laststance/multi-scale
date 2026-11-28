@@ -1,0 +1,523 @@
+import CoreGraphics
+import Foundation
+import Testing
+
+@testable import MultiScaleCore
+
+/// The repository's root, found from this file's place in it.
+private let repositoryRoot = URL(fileURLWithPath: #filePath)
+  .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+/// A fresh folder for one test.
+private func temporaryFolder() -> URL {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent("multi-scale-tests-\(UUID().uuidString)")
+  try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+  return url
+}
+
+@Suite("Keeper and watchdog")
+struct KeeperProtocolTests {
+  @Test("Ten seconds without a heartbeat while armed means the agent hangs")
+  func silenceWhileArmedIsOverdue() {
+    // Arrange
+    var watchdog = Watchdog()
+    watchdog.arm(at: 100)
+    watchdog.beat(at: 101)
+
+    // Act
+    let afterNineSeconds = watchdog.isOverdue(at: 110)
+    let afterTenSeconds = watchdog.isOverdue(at: 111)
+
+    // Assert
+    #expect(afterNineSeconds == false)
+    #expect(afterTenSeconds == true)
+  }
+
+  @Test("With nothing zoomed, silence is never a hang")
+  func aDisarmedWatchdogIsNeverOverdue() {
+    // Arrange
+    var watchdog = Watchdog()
+    watchdog.arm(at: 100)
+    watchdog.disarm()
+
+    // Act
+    let overdue = watchdog.isOverdue(at: 1_000)
+
+    // Assert
+    #expect(overdue == false)
+  }
+
+  @Test("A heartbeat is sent only while the main thread, the engine and the event tap all work")
+  func aHeartbeatNeedsEveryPartThatARestoreNeeds() {
+    // Arrange
+    let now: TimeInterval = 1_000
+
+    // Act
+    let healthy = HeartbeatRule.shouldBeat(now: now, mainAnsweredAt: 999, engineAnsweredAt: 998, tapEnabled: true)
+    let mainSilent = HeartbeatRule.shouldBeat(now: now, mainAnsweredAt: 994, engineAnsweredAt: 999, tapEnabled: true)
+    let engineSilent = HeartbeatRule.shouldBeat(now: now, mainAnsweredAt: 999, engineAnsweredAt: 994, tapEnabled: true)
+    let tapDisabled = HeartbeatRule.shouldBeat(now: now, mainAnsweredAt: 999, engineAnsweredAt: 999, tapEnabled: false)
+
+    // Assert
+    #expect(healthy == true)
+    #expect(mainSilent == false)
+    #expect(engineSilent == false)
+    #expect(tapDisabled == false)
+  }
+
+  @Test("Restore-only mode is started when the agent ends without goodbye while displays are held")
+  func anUncleanEndStartsARestore() {
+    // Arrange
+    let heldDisplays = 1
+
+    // Act
+    let afterCrash = KeeperPolicy.shouldStartRestore(saidGoodbye: false, heldDisplays: heldDisplays)
+    let afterCleanExit = KeeperPolicy.shouldStartRestore(saidGoodbye: true, heldDisplays: heldDisplays)
+    let nothingHeld = KeeperPolicy.shouldStartRestore(saidGoodbye: false, heldDisplays: 0)
+
+    // Assert
+    #expect(afterCrash == true)
+    #expect(afterCleanExit == false)
+    #expect(nothingHeld == false)
+  }
+
+  @Test("A virtual display hangs from the first corner that has no hot-corner action")
+  func theCornerAvoidsHotCorners() {
+    // Arrange: on the owner's Mac the bottom-right corner puts the display to sleep.
+    let ownersMac = HotCorners(bottomRight: true)
+
+    // Act
+    let corner = DisplayPlacement.corner(avoiding: ownersMac)
+    let unconfigured = DisplayPlacement.corner(avoiding: HotCorners())
+    let allTaken = DisplayPlacement.corner(avoiding: HotCorners(topLeft: true, topRight: true, bottomLeft: true, bottomRight: true))
+
+    // Assert
+    #expect(corner == .bottomLeft)
+    #expect(unconfigured == .bottomRight)
+    #expect(allTaken == .bottomRight)
+  }
+
+  @Test("Virtual displays form a diagonal chain from the corner, each touching the previous at a corner only")
+  func displaysChainFromTheCorner() {
+    // Arrange
+    let real = [CGRect(x: 0, y: 0, width: 1728, height: 1117)]
+    let first = CGSize(width: 1382, height: 897)
+    let second = CGSize(width: 1152, height: 753)
+
+    // Act
+    let firstAtBottomRight = DisplayPlacement.origin(for: first, corner: .bottomRight, realDisplays: real, heldVirtual: [])
+    let secondAtBottomRight = DisplayPlacement.origin(
+      for: second, corner: .bottomRight, realDisplays: real, heldVirtual: [CGRect(origin: firstAtBottomRight, size: first)])
+    let firstAtBottomLeft = DisplayPlacement.origin(for: first, corner: .bottomLeft, realDisplays: real, heldVirtual: [])
+    let secondAtBottomLeft = DisplayPlacement.origin(
+      for: second, corner: .bottomLeft, realDisplays: real, heldVirtual: [CGRect(origin: firstAtBottomLeft, size: first)])
+
+    // Assert
+    #expect(firstAtBottomRight == CGPoint(x: 1728, y: 1117))
+    #expect(secondAtBottomRight == CGPoint(x: 3110, y: 2014))
+    #expect(firstAtBottomLeft == CGPoint(x: -1382, y: 1117))
+    #expect(secondAtBottomLeft == CGPoint(x: -2534, y: 2014))
+  }
+
+  @Test("A request to the keeper survives the trip through one line of JSON")
+  func requestsRoundTripAsJSON() throws {
+    // Arrange
+    let request = KeeperRequest.createDisplay(
+      DisplaySpec(width: 1382, height: 897, refreshRate: 120, originX: -1382, originY: 1117, serial: 1125, name: "multi-scale 125%"))
+
+    // Act
+    let line = try JSONEncoder().encode(request)
+    let decoded = try JSONDecoder().decode(KeeperRequest.self, from: line)
+
+    // Assert
+    #expect(decoded == request)
+    #expect(!line.contains(0x0A))
+  }
+}
+
+@Suite("Command line")
+struct CommandLineTests {
+  @Test("With no argument the tool starts the menu bar agent")
+  func noArgumentStartsTheAgent() {
+    // Arrange
+    let arguments: [String] = []
+
+    // Act
+    let command = try? CLI.parse(arguments).get()
+
+    // Assert
+    #expect(command == .agent(foreground: false, verbose: false))
+  }
+
+  @Test("zoom takes an app and an action, and --json may come anywhere")
+  func zoomIsParsed() {
+    // Arrange
+    let arguments = ["zoom", "--json", "sh.brew.app", "125"]
+
+    // Act
+    let command = try? CLI.parse(arguments).get()
+
+    // Assert
+    #expect(command == .zoom(app: "sh.brew.app", action: "125", json: true))
+  }
+
+  @Test("zoom without an action is a usage error whose last line is the fix")
+  func aMissingArgumentIsAUsageError() {
+    // Arrange
+    let arguments = ["zoom", "frontmost"]
+
+    // Act
+    let result = CLI.parse(arguments)
+
+    // Assert
+    guard case .failure(let error) = result else {
+      Issue.record("expected a usage error")
+      return
+    }
+    #expect(
+      error.terminalLines() == [
+        "multi-scale: zoom needs an app and an action",
+        "  fix: run `multi-scale zoom frontmost in`, or `multi-scale zoom --help`",
+      ])
+    #expect(UsageError.exitCode == 2)
+  }
+
+  @Test("An unknown command and an unknown option are usage errors")
+  func unknownWordsAreRefused() {
+    // Arrange
+    let unknownCommand = ["enlarge"]
+    let unknownOption = ["status", "--yaml"]
+
+    // Act
+    let first = CLI.parse(unknownCommand)
+    let second = CLI.parse(unknownOption)
+
+    // Assert
+    #expect((try? first.get()) == nil)
+    #expect((try? second.get()) == nil)
+  }
+
+  @Test("The help lists every command of the command table")
+  func helpComesFromTheCommandTable() {
+    // Arrange
+    let names = CLI.commands.map(\.name)
+
+    // Act
+    let help = CLI.help()
+
+    // Assert
+    #expect(names == ["status", "zoom", "restore", "doctor", "quit"])
+    for name in names {
+      #expect(help.contains("multi-scale \(name)"))
+    }
+    #expect(CLI.help(for: "zoom")?.contains("100, 110, 125, 150, 175") == true)
+  }
+
+  @Test("The text of a zoom request becomes a target and an action")
+  func zoomTextIsParsed() {
+    // Arrange
+    let targets = ["frontmost", "sh.brew.app", "System Settings"]
+    let actions = ["in", "out", "reset", "125", "150%"]
+
+    // Act
+    let parsedTargets = targets.map(ControlParsing.target)
+    let parsedActions = actions.map { try? ControlParsing.action($0).get() }
+
+    // Assert
+    #expect(parsedTargets == [.frontmost, .bundleID("sh.brew.app"), .name("System Settings")])
+    #expect(parsedActions == [.zoomIn, .zoomOut, .reset, .percent(125), .percent(150)])
+  }
+
+  @Test("A fitted zoom is printed with the percentage in effect and the step that was asked for")
+  func aFittedZoomIsPrintedHonestly() {
+    // Arrange
+    let reply = ControlReply(zoom: ZoomOutcome(app: homebrew, requestedStep: 150, appliedPercent: 148, previousPercent: 125, isFittedMaximum: true))
+
+    // Act
+    let text = CLIRenderer.text(reply)
+
+    // Assert
+    #expect(text.out == ["Homebrew (sh.brew.app): 148%, the largest zoom its windows allow (asked for 150%)"])
+    #expect(text.err.isEmpty)
+  }
+
+  @Test("status prints the agent, the permissions, each zoomed app and each level with its memory")
+  func statusIsPrinted() {
+    // Arrange
+    let status = StatusReport(
+      agentRunning: true, version: "0.1.0", pid: 4242, accessibility: true, screenRecording: true, tapEnabled: true,
+      keeperRunning: true, apps: [AppStatus(name: "Homebrew", bundleID: "sh.brew.app", requestedStep: 150, appliedPercent: 148)],
+      levels: [LevelStatus(display: 1, percent: 148, windows: 1, pictureMemoryMB: 41)], windowsAwayFromHome: 1,
+      windowsWaitingForRestore: 0)
+
+    // Act
+    let text = CLIRenderer.text(ControlReply(status: status))
+
+    // Assert
+    #expect(
+      text.out == [
+        "multi-scale 0.1.0: the agent is running (pid 4242)",
+        "permissions: Accessibility granted, Screen Recording granted",
+        "event tap: on; keeper: running",
+        "zoomed apps:",
+        "  Homebrew (sh.brew.app): 148%, asked for 150%",
+        "levels:",
+        "  display 1 at 148%: 1 window, about 41 MB for its picture",
+        "windows away from their real frames: 1; waiting to be restored: 0",
+      ])
+  }
+
+  @Test("The picture of a 125% level of the test display can hold about 59 MB")
+  func pictureMemoryIsDerivedFromTheDisplaySize() {
+    // Arrange
+    let width = 1382.0
+    let height = 897.0
+
+    // Act
+    let megabytes = LevelStatus.pictureMemoryMB(width: width, height: height)
+
+    // Assert
+    #expect(megabytes == 60)
+  }
+
+  @Test("JSON output carries the same failure as the text and shows the home folder as a tilde")
+  func jsonIsRedacted() {
+    // Arrange
+    Redaction.homeDirectory = "/Users/someone"
+    defer { Redaction.homeDirectory = NSHomeDirectory() }
+    let failure = MSFailure(.unexpected, what: "unexpected failure: boom", logPath: "/Users/someone/Library/Logs/multi-scale/agent.log")
+
+    // Act
+    let json = CLIRenderer.json(.failed(failure))
+    let text = CLIRenderer.text(.failed(failure))
+
+    // Assert
+    #expect(json.contains("\"logPath\" : \"~/Library/Logs/multi-scale/agent.log\""))
+    #expect(json.contains("\"exitCode\" : 1"))
+    #expect(!json.contains("/Users/someone"))
+    #expect(text.err.last == "  log: ~/Library/Logs/multi-scale/agent.log")
+  }
+}
+
+@Suite("Error contract")
+struct ErrorContractTests {
+  @Test("A failure prints what failed with its code, what was left changed, the context, the fix and the link, in that order")
+  func aFailureHasTheContractsShape() {
+    // Arrange
+    let failure = MSFailure(
+      .appWillNotShrink,
+      what: "zoom Homebrew (sh.brew.app) to 150% refused: the app will not shrink below 1152x732, and 150% needs 1152x723",
+      leftChanged: "nothing; the window is back at 1728x1084",
+      fix: "make the window larger, or run `multi-scale zoom sh.brew.app 125`",
+      context: "multi-scale 0.1.0, macOS 27.2.1, display 1728x1117")
+
+    // Act
+    let lines = failure.terminalLines()
+
+    // Assert
+    #expect(
+      lines == [
+        "multi-scale: zoom Homebrew (sh.brew.app) to 150% refused: the app will not shrink below 1152x732, and 150% needs 1152x723 (MS2001)",
+        "  left changed: nothing; the window is back at 1728x1084",
+        "  context: multi-scale 0.1.0, macOS 27.2.1, display 1728x1117",
+        "  fix: make the window larger, or run `multi-scale zoom sh.brew.app 125`",
+        "  docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2001",
+      ])
+  }
+
+  @Test("Exit codes: usage is 2, a missing precondition 3, no agent 4, a refusing app 5, anything else 1")
+  func exitCodesFollowTheFailureClass() {
+    // Arrange
+    let codes: [MSCode] = [
+      .noSuchApp, .notAZoomStep, .accessibilityNotGranted, .virtualDisplayUnavailable, .agentNotRunning, .appWillNotShrink, .appDidNotAnswer, .partialRestore,
+      .unexpected,
+    ]
+
+    // Act
+    let exitCodes = codes.map(\.exitCode)
+
+    // Assert
+    #expect(exitCodes == [2, 2, 3, 3, 4, 5, 5, 1, 1])
+  }
+
+  @Test("Every code has a fix, a statement of what is left changed, and an entry in docs/errors.md")
+  func everyCodeIsDocumented() throws {
+    // Arrange
+    let document = try String(contentsOf: repositoryRoot.appendingPathComponent("docs/errors.md"), encoding: .utf8)
+    let headings = document.split(separator: "\n").filter { $0.hasPrefix("## ") }.map { String($0.dropFirst(3)) }
+
+    // Act
+    let codes = MSCode.allCases.map(\.rawValue)
+
+    // Assert
+    #expect(headings == codes)
+    for code in MSCode.allCases {
+      #expect(!code.defaultFix.isEmpty)
+      #expect(!code.defaultLeftChanged.isEmpty)
+      #expect(code.docsURL.hasSuffix("#\(code.rawValue.lowercased())"))
+    }
+  }
+
+  @Test("No file of the pure core imports AppKit, Accessibility or ScreenCaptureKit")
+  func theCoreStaysPure() throws {
+    // Arrange
+    let core = repositoryRoot.appendingPathComponent("Sources/MultiScaleCore")
+    let forbidden = ["import AppKit", "import ApplicationServices", "import ScreenCaptureKit", "import Cocoa", "import SwiftUI", "import CPrivateAPI"]
+    let files =
+      FileManager.default.enumerator(at: core, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
+
+    // Act
+    var offenders: [String] = []
+    for file in files {
+      let source = try String(contentsOf: file, encoding: .utf8)
+      for line in source.split(separator: "\n") where forbidden.contains(where: { line.trimmingCharacters(in: .whitespaces).hasPrefix($0) }) {
+        offenders.append("\(file.lastPathComponent): \(line)")
+      }
+    }
+
+    // Assert
+    #expect(files.count >= 15)
+    #expect(offenders == [])
+  }
+}
+
+@Suite("Journal file and local sockets")
+struct FilesAndSocketsTests {
+  @Test("A journal written by a newer version, with fields this build does not know, still gives the recovery fields")
+  func aNewerJournalStillDecodes() throws {
+    // Arrange
+    let newer = """
+      {"schema": 9, "writer": "9.9.9", "somethingNew": {"a": 1},
+       "entries": [{"pid": 100, "windowNumber": 11, "title": "Main", "realFrame": [[220, 225], [900, 632]],
+                    "state": "paused-by-the-future", "futureField": true}]}
+      """
+
+    // Act
+    let journal = try JSONDecoder().decode(Journal.self, from: Data(newer.utf8))
+
+    // Assert
+    #expect(journal.schema == 9)
+    #expect(journal.entries.count == 1)
+    #expect(journal.entries[0].pid == 100)
+    #expect(journal.entries[0].windowNumber == 11)
+    #expect(journal.entries[0].title == "Main")
+    #expect(journal.entries[0].realFrame == CGRect(x: 220, y: 225, width: 900, height: 632))
+    #expect(journal.entries[0].state.rawValue == "paused-by-the-future")
+    #expect(journal.entries[0].percent == 100)
+  }
+
+  @Test("The journal file can only be read by its owner and survives a save and a load")
+  func theJournalFileIsPrivate() throws {
+    // Arrange
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: url)
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Main",
+      realFrame: CGRect(x: 220, y: 225, width: 900, height: 632), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+      relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632), stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+
+    // Act
+    try store.save(Journal(entries: [entry]))
+    let loaded = try store.load()
+    let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+
+    // Assert
+    #expect(loaded.entries == [entry])
+    #expect(mode == 0o600)
+  }
+
+  @Test("A journal that cannot be read is kept aside for a person to look at, not deleted")
+  func anUnreadableJournalIsKept() throws {
+    // Arrange
+    let folder = temporaryFolder()
+    let url = folder.appendingPathComponent("journal.json")
+    try Data("{ this is not a journal".utf8).write(to: url)
+    let store = FileJournalStore(url: url)
+
+    // Act
+    var keptAt: String?
+    do {
+      _ = try store.load()
+    } catch JournalError.unreadable(let path) {
+      keptAt = path
+    }
+
+    // Assert
+    let kept = try #require(keptAt)
+    #expect(try String(contentsOfFile: kept, encoding: .utf8) == "{ this is not a journal")
+    #expect(FileManager.default.fileExists(atPath: url.path) == false)
+  }
+
+  @Test("An engine that finds an unreadable journal says where it kept it")
+  func theEngineReportsAnUnreadableJournal() {
+    // Arrange
+    let world = World()
+    world.journal.loadError = JournalError.unreadable(keptAt: "/tmp/journal.unreadable-1.json")
+
+    // Act
+    let engine = world.makeEngine()
+
+    // Assert
+    #expect(engine.startupFailure?.code == .partialRestore)
+    #expect(engine.startupFailure?.what == "the record of moved windows could not be read; it was kept at /tmp/journal.unreadable-1.json")
+  }
+
+  @Test("Only one process can hold the lock; it is free again when the holder lets go")
+  func theLockIsExclusive() {
+    // Arrange
+    let url = temporaryFolder().appendingPathComponent("agent.lock")
+    var first = FileLock(url: url)
+
+    // Act
+    let secondWhileHeld = FileLock(url: url)
+    first = nil
+    let secondAfterRelease = FileLock(url: url)
+
+    // Assert
+    #expect(secondWhileHeld == nil)
+    #expect(secondAfterRelease != nil)
+    _ = first
+  }
+
+  @Test("A request sent over the local socket arrives, and the reply comes back")
+  func aRequestCrossesTheSocket() throws {
+    // Arrange: a socket address holds at most 103 bytes, so the folder is a short one.
+    let folder = "/tmp/ms-test-\(UUID().uuidString.prefix(8))"
+    defer { try? FileManager.default.removeItem(atPath: folder) }
+    let path = folder + "/agent.sock"
+    let listener = try UnixSocket.listen(at: path)
+    defer { close(listener) }
+    let server = Thread {
+      guard let connection = UnixSocket.accept(on: listener) else { return }
+      defer { close(connection) }
+      if let request = try? UnixSocket.receive(ControlRequest.self, from: connection), request.command == .status {
+        try? UnixSocket.send(ControlReply(status: StatusReport(agentRunning: true, version: "0.1.0", pid: 7)), on: connection)
+      }
+    }
+    server.start()
+
+    // Act
+    let client = try UnixSocket.connect(to: path)
+    defer { close(client) }
+    try UnixSocket.send(ControlRequest(command: .status), on: client)
+    let reply = try UnixSocket.receive(ControlReply.self, from: client)
+    let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
+
+    // Assert
+    #expect(reply.status?.pid == 7)
+    #expect(mode == 0o600)
+  }
+
+  @Test("A socket path that is too long for a socket address falls back to a short folder under /tmp")
+  func aLongSocketPathFallsBack() {
+    // Arrange
+    let deep = URL(fileURLWithPath: "/Users/someone-with-a-very-long-account-name/Library/Application Support/multi-scale-with-a-long-suffix-for-testing")
+    let layout = PathLayout(stateDirectory: deep)
+
+    // Act
+    let path = layout.socketPath(named: "agent.sock")
+
+    // Assert
+    #expect(path == "/tmp/multi-scale-\(getuid())/agent.sock")
+  }
+}

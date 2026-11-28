@@ -1,0 +1,390 @@
+import CoreGraphics
+import Testing
+
+@testable import MultiScaleCore
+
+private let key125 = LevelKey(realDisplayID: 1, percent: 125)
+private let key150 = LevelKey(realDisplayID: 1, percent: 150)
+
+/// The 125% level of the test display, as in the geometry tests.
+private let geometry125 = LevelGeometry(
+  percent: 125,
+  realBounds: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+  realUsable: CGRect(x: 0, y: 33, width: 1728, height: 1084),
+  virtualBounds: CGRect(x: 1728, y: 1117, width: 1382, height: 897),
+  virtualUsable: CGRect(x: 1728, y: 1147, width: 1382, height: 867))
+
+/// A second level further out, at 150%.
+private let geometry150 = LevelGeometry(
+  percent: 150,
+  realBounds: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+  realUsable: CGRect(x: 0, y: 33, width: 1728, height: 1084),
+  virtualBounds: CGRect(x: 3110, y: 2014, width: 1152, height: 753),
+  virtualUsable: CGRect(x: 3110, y: 2044, width: 1152, height: 723))
+
+/// The fixture window on the 125% level: on screen it covers (220, 226) to (1120, 857).
+private let fixtureOnLevel = BridgeLevel(
+  key: key125, geometry: geometry125, contentFrames: [CGRect(x: 1904, y: 1301, width: 720, height: 505)])
+
+/// A maximized window on the 125% level.
+private let maximizedOnLevel = BridgeLevel(
+  key: key125, geometry: geometry125, contentFrames: [CGRect(x: 1728, y: 1147, width: 1382, height: 867)])
+
+/// A point in the middle of the fixture's picture.
+private let overPicture = CGPoint(x: 670, y: 541)
+
+final class FakeFacts: BridgeFacts {
+  var realWindowOnTop = false
+  var recipientValue: BridgeRecipient = .shown
+  var questions = 0
+
+  func realWindowIsOnTop(at point: CGPoint, of level: LevelKey) -> Bool {
+    questions += 1
+    return realWindowOnTop
+  }
+
+  func recipient(at point: CGPoint, on level: LevelKey) -> BridgeRecipient {
+    recipientValue
+  }
+}
+
+private func close(_ a: CGPoint?, _ b: CGPoint, within tolerance: CGFloat = 0.01) -> Bool {
+  guard let a else { return false }
+  return abs(a.x - b.x) <= tolerance && abs(a.y - b.y) <= tolerance
+}
+
+@Suite("Pointer bridge")
+struct BridgeLogicTests {
+  @Test("Hovering over a zoomed window's picture moves the pointer to the matching point on the virtual display")
+  func hoverEntersThePicture() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+
+    // Act
+    let output = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Assert
+    #expect(close(output.warp, CGPoint(x: 2263.845, y: 1553.306)))
+    #expect(close(output.location, CGPoint(x: 2263.845, y: 1553.306)))
+    #expect(output.cursor == .shown(level: key125, at: overPicture))
+    #expect(bridge.state == .inside(key125))
+  }
+
+  @Test("Movement away from every zoomed window asks the window server nothing")
+  func movementElsewhereCostsNothing() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+
+    // Act
+    let output = bridge.handle(.moved(location: CGPoint(x: 50, y: 50), delta: .zero, time: 1), world: world, facts: facts)
+
+    // Assert
+    #expect(output == BridgeOutput())
+    #expect(facts.questions == 0)
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("A real window on top of the picture keeps the pointer on the real display")
+  func aRealWindowOnTopBlocksEntry() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    facts.realWindowOnTop = true
+
+    // Act
+    let output = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Assert
+    #expect(output == BridgeOutput())
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("The window server is asked at most once per 8 ms of movement")
+  func questionsAreThrottled() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    facts.realWindowOnTop = true
+
+    // Act
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1.000), world: world, facts: facts)
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1.004), world: world, facts: facts)
+    let afterFourMilliseconds = facts.questions
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1.010), world: world, facts: facts)
+
+    // Assert
+    #expect(afterFourMilliseconds == 1)
+    #expect(facts.questions == 2)
+  }
+
+  @Test("A click on the picture is delivered at the matching point on the virtual display")
+  func aClickEntersAndIsRewritten() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+
+    // Act
+    let output = bridge.handle(.down(button: 0, location: overPicture, time: 1), world: world, facts: facts)
+
+    // Assert
+    #expect(close(output.location, CGPoint(x: 2263.845, y: 1553.306)))
+    #expect(output.swallow == false)
+    #expect(bridge.state == .inside(key125))
+  }
+
+  @Test("While a button is held, the pointer does not cross into the picture")
+  func aDragIsNotSplitBetweenDisplays() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.down(button: 0, location: CGPoint(x: 50, y: 50), time: 1), world: world, facts: facts)
+
+    // Act
+    let output = bridge.handle(.moved(location: overPicture, delta: CGVector(dx: 620, dy: 491), time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(output == BridgeOutput())
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("Inside the picture the cursor keeps its speed: 10 points of movement are 10 points on screen")
+  func speedIsCompensated() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel], speedCompensation: true)
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act
+    let output = bridge.handle(
+      .moved(location: CGPoint(x: 2273.845, y: 1553.306), delta: CGVector(dx: 10, dy: 0), time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(close(output.warp, CGPoint(x: 2271.843, y: 1553.306)))
+    if case .shown(let level, let at)? = output.cursor {
+      #expect(level == key125)
+      #expect(close(at, CGPoint(x: 680, y: 541)))
+    } else {
+      Issue.record("expected the cursor to be drawn")
+    }
+  }
+
+  @Test("Without speed compensation the pointer stays where the system put it")
+  func uncompensatedMovementIsNotWarped() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel], speedCompensation: false)
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act
+    let output = bridge.handle(
+      .moved(location: CGPoint(x: 2273.845, y: 1553.306), delta: CGVector(dx: 10, dy: 0), time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(output.warp == nil)
+    #expect(output.location == nil)
+    if case .shown(_, let at)? = output.cursor {
+      #expect(close(at, CGPoint(x: 682.504, y: 541)))
+    } else {
+      Issue.record("expected the cursor to be drawn")
+    }
+  }
+
+  @Test("Moving off the window's picture returns the pointer to the same place on the real display")
+  func leavingThePictureExits() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act: 500 points to the left ends at x 170, left of the picture's edge at 220.
+    let output = bridge.handle(.moved(location: .zero, delta: CGVector(dx: -500, dy: 0), time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(close(output.warp, CGPoint(x: 170, y: 541)))
+    #expect(output.cursor == .hidden)
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("Pressing against the bottom edge hands the pointer back to the real display's bottom edge")
+  func pressingAnEdgeExits() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [maximizedOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: CGPoint(x: 800, y: 1000), delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act
+    let output = bridge.handle(.moved(location: .zero, delta: CGVector(dx: 0, dy: 400), time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(close(output.warp, CGPoint(x: 800, y: 1116), within: 1))
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("Moving up past the window hands the pointer to the real menu bar")
+  func theMenuBarBelongsToTheRealDisplay() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [maximizedOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: CGPoint(x: 800, y: 40), delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act
+    let output = bridge.handle(.moved(location: .zero, delta: CGVector(dx: 0, dy: -20), time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(bridge.state == .outside)
+    #expect((output.warp?.y ?? 100) < 33)
+    #expect(close(CGPoint(x: output.warp?.x ?? 0, y: 0), CGPoint(x: 800, y: 0)))
+  }
+
+  @Test("A real window that came on top while the pointer was inside gets the next click")
+  func aClickGoesToTheWindowThatIsVisiblyOnTop() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+    facts.realWindowOnTop = true
+
+    // Act
+    let output = bridge.handle(.down(button: 0, location: CGPoint(x: 2263.845, y: 1553.306), time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(close(output.warp, overPicture))
+    #expect(close(output.location, overPicture))
+    #expect(output.swallow == false)
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("With two zoomed levels, a click goes to the one whose picture is in front")
+  func theFrontLevelGetsTheClick() {
+    // Arrange: the pointer is inside the 125% level; then the 150% level comes to the front there.
+    var bridge = BridgeLogic()
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: BridgeWorld(levels: [fixtureOnLevel]), facts: facts)
+    let front = BridgeLevel(key: key150, geometry: geometry150, contentFrames: [CGRect(x: 3110, y: 2044, width: 1152, height: 723)])
+    let world = BridgeWorld(levels: [front, fixtureOnLevel])
+
+    // Act
+    let output = bridge.handle(.down(button: 0, location: CGPoint(x: 2263.845, y: 1553.306), time: 2), world: world, facts: facts)
+
+    // Assert: (670, 541) on screen is (3556.667, 2382.823) on the 150% display.
+    #expect(bridge.state == .inside(key150))
+    #expect(close(output.location, CGPoint(x: 3556.667, y: 2382.823)))
+  }
+
+  @Test("A click that the window server would give to a window the picture hides is swallowed, with its release")
+  func aClickOnAHiddenWindowIsSwallowed() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    facts.recipientValue = .hidden
+
+    // Act
+    let press = bridge.handle(.down(button: 0, location: overPicture, time: 1), world: world, facts: facts)
+    let release = bridge.handle(.up(button: 0, location: overPicture, time: 1.1), world: world, facts: facts)
+
+    // Assert
+    #expect(press.swallow == true)
+    #expect(release.swallow == true)
+  }
+
+  @Test("A click on a window that is covered by a still during a transition is swallowed")
+  func aClickOnACoveredWindowIsSwallowed() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [], covered: [CGRect(x: 220, y: 225, width: 900, height: 632)])
+    let facts = FakeFacts()
+
+    // Act
+    let press = bridge.handle(.down(button: 0, location: overPicture, time: 1), world: world, facts: facts)
+
+    // Assert
+    #expect(press.swallow == true)
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("A pointer that slips onto a virtual display outside a session is sent back to where it was")
+  func theFenceSendsThePointerBack() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: CGPoint(x: 1700, y: 1100), delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act
+    let output = bridge.handle(.moved(location: CGPoint(x: 1740, y: 1125), delta: CGVector(dx: 40, dy: 25), time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(output.warp == CGPoint(x: 1700, y: 1100))
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("A level that must go away during a drag is left when the button is released")
+  func leavingWaitsForTheRelease() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.down(button: 0, location: overPicture, time: 1), world: world, facts: facts)
+
+    // Act
+    let whileHeld = bridge.leave(key125, world: world)
+    let release = bridge.handle(.up(button: 0, location: overPicture, time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(whileHeld == nil)
+    #expect(close(release.warp, overPicture))
+    #expect(release.swallow == false)
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("With no button held, a level that must go away is left at once")
+  func leavingIsImmediateWithoutAButton() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act
+    let output = bridge.leave(key125, world: world)
+
+    // Assert
+    #expect(close(output?.warp, overPicture))
+    #expect(output?.cursor == .hidden)
+    #expect(bridge.state == .outside)
+  }
+
+  @Test("After five seconds a held drag is ended by the tool: it names the buttons to release")
+  func aStuckDragIsReleasedByTheTool() {
+    // Arrange
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.down(button: 0, location: overPicture, time: 1), world: world, facts: facts)
+    _ = bridge.leave(key125, world: world)
+
+    // Act
+    let forced = bridge.forceLeave(key125, world: world)
+
+    // Assert
+    #expect(forced.release == [0])
+    #expect(close(forced.at, CGPoint(x: 2263.845, y: 1553.306)))
+    #expect(bridge.state == .outside)
+    #expect(bridge.buttonsDown.isEmpty)
+  }
+}

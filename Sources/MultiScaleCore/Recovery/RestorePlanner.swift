@@ -71,14 +71,16 @@ public enum RestorePlanner {
       frame = geometry.toReal(currentFrame)
     }
 
-    let home = displays.first { !entry.realDisplayUUID.isEmpty && $0.uuid == entry.realDisplayUUID }
+    let home =
+      displays.first { !entry.realDisplayUUID.isEmpty && $0.uuid == entry.realDisplayUUID }
       ?? displays.first { $0.id == entry.realDisplayID && entry.realDisplayUUID.isEmpty }
     if home != nil { return (frame, true) }
 
     // The display the window lived on is gone: use the display it is on now,
     // else the main one, at the same place relative to the usable area.
-    guard let fallback = displays.first(where: { $0.bounds.contains(center(of: currentFrame)) })
-      ?? displays.first(where: \.isMain) ?? displays.first
+    guard
+      let fallback = displays.first(where: { $0.bounds.contains(center(of: currentFrame)) })
+        ?? displays.first(where: \.isMain) ?? displays.first
     else { return (frame, true) }
     let usable = fallback.usable
     var moved = CGRect(

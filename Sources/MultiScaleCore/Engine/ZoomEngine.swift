@@ -29,6 +29,13 @@ public final class ZoomEngine {
     let pre: Placement
   }
 
+  /// A finished step whose stills are still on screen.
+  private struct HeldReveal {
+    let app: AppIdentity
+    let keys: Set<LevelKey>
+    let windows: [WindowID]
+  }
+
   /// How placing the windows of a step ended.
   private enum Placing {
     case placed([WindowID: CGRect])
@@ -56,6 +63,12 @@ public final class ZoomEngine {
 
   /// Called on the engine's queue after every change of ``snapshot``.
   public var onSnapshot: ((ZoomSnapshot) -> Void)?
+
+  /// Asked just before the stills of a step are replaced by the live picture.
+  /// `true` means more key presses are waiting for that app, so the reveal is
+  /// held back and an in-between picture is never shown.
+  public var shouldHoldReveal: ((Int32) -> Bool)?
+  private var heldReveals: [Int32: HeldReveal] = [:]
 
   /// A problem found while loading the journal, for the interface to show.
   public private(set) var startupFailure: MSFailure?
@@ -161,6 +174,7 @@ public final class ZoomEngine {
   public func restoreAll(reason: RestoreReason) -> RestoreReport {
     let report = restore(bringForward: false) { _ in true }
     covered = []
+    heldReveals = [:]
     ports.presentation.uncover()
     publish()
     return report
@@ -326,7 +340,8 @@ public final class ZoomEngine {
     do {
       created = try writeAhead(members, app: app)
     } catch {
-      return .failure(MSFailure(.unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(error)"), leftChanged: "nothing; no window was moved"))
+      return .failure(
+        MSFailure(.unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(error)"), leftChanged: "nothing; no window was moved"))
     }
 
     // 6. No window moves before its still is on screen.
@@ -334,7 +349,8 @@ public final class ZoomEngine {
       try ports.presentation.cover(members.map { CoverRequest(window: $0.info.id, onScreenFrame: $0.onScreen) })
     } catch {
       discardStep(members, created: created)
-      return .failure(MSFailure(.captureFailed, what: Strings.Failures.captureFailed(app, detail: describe(error)), leftChanged: "nothing; no window was moved"))
+      return .failure(
+        MSFailure(.captureFailed, what: Strings.Failures.captureFailed(app, detail: describe(error)), leftChanged: "nothing; no window was moved"))
     }
     covered = members.map(\.onScreen)
     publish()
@@ -359,7 +375,8 @@ public final class ZoomEngine {
           percent = fitted
           continue placing
         }
-        let what = previous > ZoomSteps.base
+        let what =
+          previous > ZoomSteps.base
           ? Strings.Failures.alreadyLargest(app, requested: requested, current: previous)
           : Strings.Failures.willNotShrink(app, percent: requested, minimum: minimum, needed: needed)
         let smaller = ZoomSteps.all.last { $0 <= fitted && $0 > ZoomSteps.base }
@@ -401,25 +418,57 @@ public final class ZoomEngine {
 
     // 11. Reveal: the stills are replaced once a live frame is on screen.
     let keys = Set(members.map { LevelKey(realDisplayID: $0.display.id, percent: percent) })
-    for key in keys {
+    let pending = HeldReveal(app: app, keys: keys, windows: members.map(\.info.id))
+    if shouldHoldReveal?(app.pid) == true {
+      // More key presses are waiting for this app: the in-between picture is
+      // never shown. The stills stay until the last step reveals.
+      heldReveals[app.pid] = pending
+      publish()
+      return .success(outcome(app, requested: requested, applied: percent, previous: previous))
+    }
+    if let failure = reveal(pending) { return .failure(failure) }
+    return .success(outcome(app, requested: requested, applied: percent, previous: previous))
+  }
+
+  /// Replaces the stills of a finished step with the live picture.
+  ///
+  /// - Returns: MS3002 when no live frame arrived; the app is then restored.
+  private func reveal(_ held: HeldReveal) -> MSFailure? {
+    heldReveals[held.app.pid] = nil
+    for key in held.keys {
       guard let level = snapshot.level(for: key) else { continue }
-      let windows = members.filter { $0.display.id == key.realDisplayID }.map(\.info.id)
+      let windows = held.windows.filter { level.windows.contains($0) }
       do {
         try ports.presentation.present(level: level, revealing: windows)
       } catch {
         // No live picture: a zoomed window nobody can see is worse than no zoom.
         covered = []
-        let report = restore(bringForward: false) { $0.pid == app.pid }
+        let report = restore(bringForward: false) { $0.pid == held.app.pid }
         ports.presentation.uncover()
         publish()
         let left = report.isComplete ? MSCode.captureFailed.defaultLeftChanged : Strings.Failures.partialRestore(report)
-        return .failure(MSFailure(.captureFailed, what: Strings.Failures.captureFailed(app, detail: describe(error)), leftChanged: left))
+        return MSFailure(.captureFailed, what: Strings.Failures.captureFailed(held.app, detail: describe(error)), leftChanged: left)
       }
     }
     covered = []
     removeEmptyLevels()
     publish()
-    return .success(outcome(app, requested: requested, applied: percent, previous: previous))
+    return nil
+  }
+
+  /// Shows the live picture of a step whose reveal was held back because
+  /// more key presses were waiting, once those presses turned out to change
+  /// nothing.
+  ///
+  /// - Returns: MS3002 when no live frame arrived; `nil` otherwise.
+  public func completeHeldReveal(pid: Int32) -> MSFailure? {
+    guard let held = heldReveals[pid] else { return nil }
+    return reveal(held)
+  }
+
+  /// Whether a step of this app still shows its stills.
+  public func hasHeldReveal(pid: Int32) -> Bool {
+    heldReveals[pid] != nil
   }
 
   /// Places every member on the level for `percent` and judges the frames
@@ -485,7 +534,9 @@ public final class ZoomEngine {
       case .tooLarge(let limit):
         if limit < fitted || worst == nil {
           let usable = record.geometry.virtualUsable
-          if let member = onDisplay.first(where: { (frames[$0.info.id]?.width ?? 0) > usable.width + 0.5 || (frames[$0.info.id]?.height ?? 0) > usable.height + 0.5 }),
+          if let member = onDisplay.first(where: {
+            (frames[$0.info.id]?.width ?? 0) > usable.width + 0.5 || (frames[$0.info.id]?.height ?? 0) > usable.height + 0.5
+          }),
             let frame = frames[member.info.id]
           {
             worst = (frame.size, record.geometry.toVirtual(member.onScreen).size, member.onScreen.size)
@@ -552,6 +603,7 @@ public final class ZoomEngine {
       }
     }
     covered = []
+    heldReveals[app.pid] = nil
     ports.presentation.uncover()
     removeEmptyLevels()
     saveJournal()
@@ -611,6 +663,11 @@ public final class ZoomEngine {
 
   /// Resets one app to 100%.
   private func reset(_ app: AppIdentity, previous: Int) -> Result<ZoomOutcome, MSFailure> {
+    if heldReveals.removeValue(forKey: app.pid) != nil {
+      // The stills of a held step go away with the reset.
+      covered = []
+      ports.presentation.uncover()
+    }
     let report = restore(bringForward: false) { $0.pid == app.pid }
     if report.isComplete {
       apps[app.pid] = nil
@@ -809,7 +866,9 @@ public final class ZoomEngine {
     }
 
     // Journal first, as for any move.
-    upsertEntry(window, app: state.app, place: place, percent: place.pre.percent, zoomedFrame: place.pre.percent > ZoomSteps.base ? place.pre.frame : nil, at: now, preStep: place.pre)
+    upsertEntry(
+      window, app: state.app, place: place, percent: place.pre.percent, zoomedFrame: place.pre.percent > ZoomSteps.base ? place.pre.frame : nil, at: now,
+      preStep: place.pre)
     guard (try? ports.journal.save(journal)) != nil else {
       journal.entries.removeAll { $0.pid == window.pid && $0.windowNumber == window.id && $0.percent == ZoomSteps.base }
       return false
@@ -1036,7 +1095,8 @@ public final class ZoomEngine {
 
   /// The edit distance between two short strings, for "the closest app".
   private func distance(_ a: String, _ b: String) -> Int {
-    let a = Array(a), b = Array(b)
+    let a = Array(a)
+    let b = Array(b)
     if a.isEmpty { return b.count }
     if b.isEmpty { return a.count }
     var row = Array(0...b.count)
