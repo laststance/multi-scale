@@ -17,8 +17,10 @@ help: ## List the targets
 build: ## Release build of every product (swift build -c release)
 	$(SWIFT) build -c release
 
+# With the Command Line Tools alone, SwiftPM needs to be told where Swift
+# Testing is; scripts/test-flags.sh prints those flags, and nothing with Xcode.
 test: ## Unit tests; need no permissions (swift test)
-	$(SWIFT) test
+	$(SWIFT) test $$(scripts/test-flags.sh)
 
 # A development build is not an app bundle, so it runs under the permission
 # grants of the terminal that starts it, not under grants of its own.
@@ -31,10 +33,10 @@ bundle: build ## Assemble and ad-hoc sign build/multi-scale.app
 	scripts/bundle.sh
 
 install: ## Check tools, restore through an older install, build, install to ~/Applications, open
-	scripts/install.sh
+	@scripts/install.sh
 
 uninstall: ## Restore through the installed build, then remove the app and the link
-	scripts/uninstall.sh
+	@scripts/uninstall.sh
 
 # The live gates drive the product through its own command line against the
 # fixture app only. Pass gate names with GATES="..." to run some of them.

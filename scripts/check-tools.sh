@@ -8,8 +8,11 @@
 #
 # On success it prints one progress line, for example:
 #   ==> Checking tools: Xcode 27.2, Swift 6.4 ... ok
+# With the Command Line Tools alone the line reads:
+#   ==> Checking tools: Command Line Tools, Swift 6.3 ... ok
 # On failure it prints the error contract (what, the code, the fix on the last
 # line) on stderr and exits 3, the exit code for "a precondition is not met".
+# `make` then adds a line of its own, "make: *** [install] Error 3".
 #
 # Test hook: MULTI_SCALE_FAKE_SWIFT_VERSION=5.10 pretends that this Swift
 # version was found, so the failure message can be checked on any Mac.
@@ -23,7 +26,7 @@ fail_too_old() {
   local found="$1"
   {
     echo "make install: Swift ${required_major}.${required_minor} or later is required, found ${found} (MS0001)"
-    echo '  fix: install Xcode 16 or later, run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`'
+    echo '  fix: update the Command Line Tools in Software Update, or install Xcode 16 or later and run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`'
   } >&2
   exit 3
 }
@@ -38,9 +41,14 @@ else
   swift_version=""
 fi
 
-# No swift at all, or output we cannot read, counts as too old.
+# No swift at all, or output we cannot read: the Command Line Tools are the
+# smallest thing that brings one.
 if [[ -z "$swift_version" ]]; then
-  fail_too_old "none"
+  {
+    echo "make install: no Swift toolchain was found (MS0001)"
+    echo '  fix: run `xcode-select --install`, wait until the Command Line Tools are installed, then rerun `make install`'
+  } >&2
+  exit 3
 fi
 
 major="${swift_version%%.*}"
@@ -66,7 +74,7 @@ fi
 if ! command -v codesign >/dev/null 2>&1; then
   {
     echo "make install: codesign was not found on PATH (MS0001)"
-    echo '  fix: install Xcode 16 or later, run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`'
+    echo '  fix: run `xcode-select --install`, wait until the Command Line Tools are installed, then rerun `make install`'
   } >&2
   exit 3
 fi

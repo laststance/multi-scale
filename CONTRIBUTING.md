@@ -1,6 +1,6 @@
 # Contributing
 
-multi-scale is a SwiftPM package with no third-party package, on purpose: everything that runs with Accessibility and Screen Recording is in this repository. You need Swift 6.0 or later. The Command Line Tools alone build and install the tool (measured with Swift 6.3 on macOS 26); `make test` needs Xcode, because Swift Testing ships with Xcode and not with the Command Line Tools. The tool is tested on macOS 27 on Apple silicon and on macOS 26 in a virtual machine.
+multi-scale is a SwiftPM package with no third-party package, on purpose: everything that runs with Accessibility and Screen Recording is in this repository. You need Swift 6.0 or later. The Command Line Tools alone build, install and test the tool (measured with Swift 6.3 on macOS 26). Use `make test` there, not a bare `swift test`: without Xcode, SwiftPM does not find Swift Testing by itself, and `make test` adds the flags that say where it is (`scripts/test-flags.sh`). The tool is tested on macOS 27 on Apple silicon and on macOS 26 in a virtual machine.
 
 `make` lists every target. The design, with the reason for each decision, is [docs/designs/per-app-zoom.md](docs/designs/per-app-zoom.md); the short version is [docs/how-it-works.md](docs/how-it-works.md).
 

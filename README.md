@@ -12,7 +12,7 @@ multi-scale is a menu bar tool for macOS. It gives each native Mac app its own z
 
 ## Quick start
 
-You need Xcode 16 or later (Swift 6.0 or later).
+You need Swift 6.0 or later: the Command Line Tools (`xcode-select --install`) are enough, and Xcode 16 or later works as well.
 
 ```
 git clone https://github.com/laststance/multi-scale && cd multi-scale
@@ -22,20 +22,21 @@ make install
 Expected output:
 
 ```
-==> Checking tools: Xcode 27.2, Swift 6.4 ... ok
-==> Building multi-scale (release) ... done in 74s
+==> Checking tools: Command Line Tools, Swift 6.3 ... ok
+==> Building multi-scale (release) ... done in 43s
 ==> Installed ~/Applications/multi-scale.app
 ==> Command-line tool: ~/.local/bin/multi-scale
 ==> Opening multi-scale. Grant the two permissions in the window that appears.
 ```
 
-Your Xcode version and the build time will differ; the script prints the real values. If an older install exists, `make install` first prints `==> Putting windows back through the installed build ... ok`.
+Your tools and the build time will differ; the script prints the real values (these are from a Mac with the Command Line Tools only, where the whole command took 44 seconds). If an older install exists, `make install` first prints `==> Putting windows back through the installed build ... ok`.
 
-If a tool is missing, `make install` stops in its first second with the fix on the last line:
+If a tool is missing or too old, `make install` stops in its first second and says how to fix it. The last line is `make`'s own:
 
 ```
 make install: Swift 6.0 or later is required, found 5.10 (MS0001)
-  fix: install Xcode 16 or later, run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`
+  fix: update the Command Line Tools in Software Update, or install Xcode 16 or later and run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`
+make: *** [install] Error 3
 ```
 
 ## What you grant and why
