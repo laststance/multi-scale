@@ -84,12 +84,18 @@ final class HUDPresenter {
   /// and always inside the usable area of the screen.
   private static func place(_ size: CGSize, over frame: CGRect?) -> CGRect {
     let primaryHeight = WindowServer.primaryHeight
-    let screens = NSScreen.screens.map { DisplayAdapter.topLeft($0.visibleFrame, primaryHeight: primaryHeight) }
-    let center = frame.map { CGPoint(x: $0.midX, y: $0.midY) }
-    let usable =
-      screens.first { usable in center.map(usable.contains) ?? false } ?? screens.first ?? CGRect(origin: .zero, size: size)
+    // Only real displays: the tool's own displays are screens too, and nobody can see a HUD there.
+    let screens = NSScreen.screens.filter { screen in DisplayAdapter.displayID(of: screen).map(DisplayAdapter.isReal) ?? false }
+      .map { DisplayAdapter.topLeft($0.visibleFrame, primaryHeight: primaryHeight) }
+    // The display that shows most of the window; the main one without a window.
+    func shared(_ usable: CGRect) -> CGFloat {
+      guard let frame else { return 0 }
+      let common = usable.intersection(frame)
+      return common.isNull ? 0 : common.width * common.height
+    }
+    let usable = screens.max { shared($0) < shared($1) } ?? CGRect(origin: .zero, size: size)
     var origin = CGPoint(x: usable.midX - size.width / 2, y: usable.minY + Tokens.Space.xl)
-    if let frame {
+    if let frame, shared(usable) > 0 {
       origin = CGPoint(x: frame.midX - size.width / 2, y: frame.minY + Tokens.Size.hudOffsetFromWindowTop)
     }
     origin.x = min(max(origin.x, usable.minX + Tokens.Space.xs), usable.maxX - size.width - Tokens.Space.xs)
@@ -97,13 +103,13 @@ final class HUDPresenter {
     return CGRect(origin: origin, size: size)
   }
 
-  /// The HUD's content as one sentence.
+  /// What VoiceOver hears: the same words the HUD shows.
   private static func words(of model: HUDModel) -> String {
     switch model.kind {
-    case .steps: return model.percent.map { "\(model.appName) \(Strings.HUD.percent($0))" } ?? model.appName
-    case .fittedMaximum: return model.percent.map { "\(model.appName) \(Strings.HUD.fittedMaximum($0))" } ?? model.appName
-    case .line(let text): return text
-    case .takeover: return Strings.HUD.takeover(model.appName)
+    case .steps: return Strings.HUD.spoken(app: model.appName, percent: model.percent, line: nil)
+    case .fittedMaximum: return Strings.HUD.spoken(app: model.appName, percent: model.percent, line: Strings.HUD.fittedMaximumLine)
+    case .line(let text): return Strings.HUD.spoken(app: model.appName, percent: model.percent, line: text)
+    case .takeover: return Strings.HUD.spoken(app: model.appName, percent: model.percent, line: Strings.HUD.takeoverSpoken(model.appName))
     }
   }
 }

@@ -21,7 +21,8 @@ struct HUDView: View {
       case .steps:
         stepsLayout
       case .fittedMaximum:
-        lineLayout(Strings.HUD.fittedMaximum(model.percent ?? ZoomSteps.base))
+        // The large number above already says the percentage.
+        lineLayout(Strings.HUD.fittedMaximumLine)
       case .line(let text):
         lineLayout(text)
       case .takeover:
@@ -91,6 +92,7 @@ struct HUDView: View {
         Button(Strings.HUD.giveItBack, action: actions.giveBack)
           .buttonStyle(.link)
           .font(.system(size: Tokens.TypeSize.secondary))
+          .accessibilityLabel(Strings.HUD.giveItBackLabel(model.appName))
       }
       .padding(.horizontal, Tokens.Space.s)
       .padding(.vertical, Tokens.Space.xs)

@@ -28,6 +28,19 @@ public enum Strings {
   public enum HUD {
     public static func percent(_ value: Int) -> String { "\(value)%" }
     public static func fittedMaximum(_ value: Int) -> String { "\(value)% · largest for this window" }
+    /// The HUD's line under the large percentage, which already shows the number.
+    public static let fittedMaximumLine = "Largest for this window"
+    /// What VoiceOver says for a HUD: the app, the percentage and the line, as shown.
+    public static func spoken(app: String, percent: Int?, line: String?) -> String {
+      var parts = [app]
+      if let percent { parts.append("\(percent) percent") }
+      if let line { parts.append(line) }
+      return parts.joined(separator: ", ")
+    }
+    public static func takeoverSpoken(_ app: String) -> String {
+      "\(takeover(app)). To give it back, open multi-scale in the menu bar."
+    }
+    public static func giveItBackLabel(_ app: String) -> String { "Give \(Keys.zoomIn) back to \(app)" }
     public static func atLargest(_ app: String) -> String { "\(app) is at its largest zoom for this window" }
     public static func atLargestStep(_ app: String) -> String { "\(app) is at the largest zoom" }
     public static func fullScreen(_ app: String) -> String { "Leave full screen to zoom \(app)" }
