@@ -60,9 +60,27 @@ enum Tokens {
     static let stepDot: CGFloat = 6
     static let hudIcon: CGFloat = 32
     static let stepperHeight: CGFloat = 28
+    /// The width of the stepper's minus and plus segments.
+    static let stepperSegment: CGFloat = 24
     /// The HUD sits this far below the top edge of the zoomed window.
     static let hudOffsetFromWindowTop: CGFloat = 24
     static let refusalNudge: CGFloat = 4
+    /// The widest a one-line HUD grows, so a long line still reads as a HUD.
+    static let hudMaxWidth: CGFloat = 440
+    /// The icon of a row in the popover and the Settings table.
+    static let rowIcon: CGFloat = 20
+    /// The icon of the popover's frontmost row.
+    static let frontmostIcon: CGFloat = 32
+    /// The height of one zoomed-app row in the popover.
+    static let popoverRow: CGFloat = 36
+    /// The zoomed-apps list scrolls after this many rows.
+    static let popoverVisibleRows = 6
+    /// The icon of a permission row in the setup window.
+    static let permissionIcon: CGFloat = 28
+    /// One keycap of the demo instruction.
+    static let keycap: CGFloat = 44
+    /// The width of the Settings window.
+    static let settingsWidth: CGFloat = 520
   }
 }
 
@@ -89,6 +107,26 @@ struct DisplayOptions: Equatable {
 
   /// The options in effect.
   static var current: DisplayOptions { override ?? system }
+
+  /// The width of separators and borders: doubled under Increase Contrast,
+  /// so every surface draws the system's stronger separator the same way.
+  var separatorWidth: CGFloat { increaseContrast ? 2 : 1 }
+}
+
+/// A horizontal separator that follows Increase Contrast.
+///
+/// Used between the sections of the popover, the HUD's takeover row and the
+/// setup window's permission rows, instead of `Divider`, whose weight does not
+/// change with the display options.
+struct Hairline: View {
+  var options = DisplayOptions.current
+
+  var body: some View {
+    Rectangle()
+      .fill(Color(nsColor: .separatorColor))
+      .frame(height: options.separatorWidth)
+      .accessibilityHidden(true)
+  }
 }
 
 /// The background of the HUD and of notices: the system HUD material with a

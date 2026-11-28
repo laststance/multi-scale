@@ -119,8 +119,15 @@ public enum Strings {
       "tccutil reset \(service) \(MultiScaleVersion.bundleIdentifier)"
     }
     public static let copy = "Copy"
+    // Spoken by VoiceOver.
+    public static func openSystemSettingsLabel(_ permission: String) -> String { "Open System Settings for \(permission)" }
+    public static let copyLabel = "Copy the reset command"
 
     public static let demoInstruction = "Press \(Keys.zoomIn)"
+    /// The word before the keycaps of the demo instruction.
+    public static let demoPress = "Press"
+    /// The keys drawn as keycaps after "Press".
+    public static let demoKeycaps = ["⌘", "+"]
     public static let demoBody =
       "This window is an app like any other. Press Command-plus and everything in it gets larger. Command-minus brings it back."
     public static let demoRows = ["Installed", "Upgrades", "Services"]
@@ -147,6 +154,8 @@ public enum Strings {
     public static let zoomOut = "Zoom out"
     public static let reset = "Reset"
     public static let restoreAll = "Restore all windows"
+    /// Two shortcuts that do the same thing, for example "⌘ + and ⌃ ⌘ +".
+    public static func either(_ first: String, _ second: String) -> String { "\(first) and \(second)" }
     public static let ownershipRule =
       "\(Keys.zoomIn), \(Keys.zoomOut) and \(Keys.reset) belong to an app when its menus have their own \(Keys.zoomIn) or \(Keys.zoomOut)."
     public static let resetRule =
@@ -163,6 +172,9 @@ public enum Strings {
       }
     }
     public static let remove = "Remove"
+    // Spoken by VoiceOver.
+    public static func removeLabel(_ app: String) -> String { "Remove \(app)" }
+    public static func ownerLabel(_ app: String) -> String { "\(Keys.zoomIn) belongs to, for \(app)" }
     public static let noApps = "No apps yet. Zoom an app and it appears here."
     public static let about = "About"
     public static func version(_ value: String) -> String { "Version \(value)" }

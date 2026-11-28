@@ -1,0 +1,296 @@
+import AppKit
+import MultiScaleCore
+import SwiftUI
+
+/// The content of the setup window, "Set up multi-scale", 520 × 340 pt.
+///
+/// First the two permissions with the benefit stated before the ask; when
+/// both are granted the content crossfades to the demo, where the user presses
+/// ⌘ + on this very window. The setup window controller hosts it, and the
+/// gallery draws every row state and every demo moment.
+struct SetupView: View {
+  let model: SetupModel
+  var actions = SetupActions()
+  var options = DisplayOptions.current
+
+  var body: some View {
+    ZStack {
+      switch model.phase {
+      case .permissions:
+        PermissionsContent(model: model, actions: actions, options: options)
+          .transition(.opacity)
+      case .demo(let state):
+        DemoContent(state: state, actions: actions, options: options)
+          .transition(.opacity)
+      }
+    }
+    .animation(options.reduceMotion ? nil : .easeInOut(duration: Tokens.Motion.setupToDemo), value: model.phase)
+    .frame(width: Tokens.Size.setupWindow.width, height: Tokens.Size.setupWindow.height)
+  }
+}
+
+/// The permissions phase: heading, the two rows, the capture note and the
+/// footer. Only ``SetupView`` uses it.
+struct PermissionsContent: View {
+  let model: SetupModel
+  let actions: SetupActions
+  let options: DisplayOptions
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Tokens.Space.s) {
+      VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+        Text(Strings.Setup.heading)
+          .font(.system(size: Tokens.TypeSize.setupHeading, weight: .bold))
+          .accessibilityAddTraits(.isHeader)
+        Text(Strings.Setup.subheading)
+          .font(.system(size: Tokens.TypeSize.body))
+          .foregroundStyle(.secondary)
+      }
+      VStack(spacing: 0) {
+        PermissionRow(permission: .accessibility, state: model.accessibility, actions: actions)
+        Hairline(options: options)
+        PermissionRow(permission: .screenRecording, state: model.screenRecording, actions: actions)
+      }
+      .background(
+        RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).fill(Color(nsColor: .quaternarySystemFill))
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous)
+          .strokeBorder(Color(nsColor: .separatorColor), lineWidth: options.separatorWidth)
+      )
+      Text(Strings.Setup.indicatorNote)
+        .font(.system(size: Tokens.TypeSize.secondary))
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+      HStack {
+        Spacer()
+        Text(Strings.Setup.footer(granted: model.grantedCount))
+          .font(.system(size: Tokens.TypeSize.body))
+          .foregroundStyle(.secondary)
+      }
+    }
+    .padding(.horizontal, Tokens.Space.xl)
+    .padding(.vertical, Tokens.Space.m)
+  }
+}
+
+/// One permission: its symbol, name and reason, and on the right what the
+/// user can do now. "Still waiting" adds the reset path under it.
+///
+/// Drawn twice by ``PermissionsContent``. VoiceOver reads the name with
+/// "Granted" or "Not granted" as the value.
+struct PermissionRow: View {
+  let permission: Permission
+  let state: PermissionState
+  let actions: SetupActions
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+      HStack(alignment: .center, spacing: Tokens.Space.s) {
+        Image(systemName: permission == .accessibility ? "accessibility" : "record.circle")
+          .font(.system(size: Tokens.Size.permissionIcon - 6))
+          .foregroundStyle(Color.accentColor)
+          .frame(width: Tokens.Size.permissionIcon, height: Tokens.Size.permissionIcon)
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(permission.name)
+            .font(.system(size: Tokens.TypeSize.body, weight: .semibold))
+          Text(permission.reason)
+            .font(.system(size: Tokens.TypeSize.secondary))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(permission.name)
+        .accessibilityValue(state.isGranted ? Strings.Setup.granted : Strings.Setup.notGranted)
+        .accessibilityHint(permission.reason)
+        Spacer(minLength: Tokens.Space.xs)
+        trailing
+      }
+      if case .stillWaiting(let command) = state {
+        resetPath(command)
+      }
+    }
+    .padding(.horizontal, Tokens.Space.s)
+    .padding(.vertical, Tokens.Space.xs)
+  }
+
+  /// What the right side of the row shows for each state.
+  @ViewBuilder private var trailing: some View {
+    switch state {
+    case .notGranted:
+      Button(Strings.Setup.openSystemSettings) { actions.openSystemSettings(permission) }
+        .accessibilityLabel(Strings.Setup.openSystemSettingsLabel(permission.name))
+    case .stillWaiting:
+      // The reset path under the row says why; a bare spinner leaves the
+      // reason its full width so both rows still fit the fixed window.
+      ProgressView().controlSize(.small)
+        .accessibilityLabel(Strings.Setup.waiting)
+    case .waiting:
+      HStack(spacing: Tokens.Space.xs) {
+        ProgressView().controlSize(.small)
+        Text(Strings.Setup.waiting)
+          .font(.system(size: Tokens.TypeSize.body))
+          .foregroundStyle(.secondary)
+      }
+      .accessibilityElement(children: .combine)
+    case .granted:
+      Label(Strings.Setup.granted, systemImage: "checkmark.circle.fill")
+        .font(.system(size: Tokens.TypeSize.body))
+        .foregroundStyle(Color.green)
+    case .restartNeeded:
+      Button(Strings.Setup.restart, action: actions.restart)
+        .keyboardShortcut(.defaultAction)
+    }
+  }
+
+  /// MS1003: the permission is on but macOS does not see it for this build.
+  private func resetPath(_ command: String) -> some View {
+    VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+      Text(Strings.Setup.alreadyEnabled)
+        .font(.system(size: Tokens.TypeSize.secondary))
+        .foregroundStyle(.secondary)
+      HStack(spacing: Tokens.Space.xs) {
+        Text(command)
+          .font(.system(size: Tokens.TypeSize.secondary, design: .monospaced))
+          .lineLimit(1)
+          .truncationMode(.middle)
+          .textSelection(.enabled)
+          .help(command)
+        Spacer(minLength: Tokens.Space.xs)
+        Button(Strings.Setup.copy) { actions.copyCommand(command) }
+          .controlSize(.small)
+          .accessibilityLabel(Strings.Setup.copyLabel)
+      }
+    }
+  }
+}
+
+/// The demo: "Press ⌘ +" on this window, then "That's it.", or the failure.
+///
+/// Only ``SetupView`` uses it. The list of three rows stays in place through
+/// every moment so nothing jumps when the window zooms.
+struct DemoContent: View {
+  let state: DemoState
+  let actions: SetupActions
+  let options: DisplayOptions
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Tokens.Space.s) {
+      instruction
+      message
+      sampleList
+      Spacer(minLength: 0)
+      if state == .after {
+        HStack {
+          Spacer()
+          Button(Strings.Setup.done, action: actions.done)
+            .keyboardShortcut(.defaultAction)
+        }
+      }
+    }
+    .padding(.horizontal, Tokens.Space.xl)
+    .padding(.vertical, Tokens.Space.l)
+  }
+
+  /// "Press ⌘ +" with keycaps, or "That's it." after the first zoom.
+  @ViewBuilder private var instruction: some View {
+    if state == .after {
+      Text(Strings.Setup.demoDone)
+        .font(.system(size: Tokens.TypeSize.demoInstruction, weight: .bold))
+        .frame(height: Tokens.Size.keycap)
+        .accessibilityAddTraits(.isHeader)
+    } else {
+      HStack(spacing: Tokens.Space.xs) {
+        Text(Strings.Setup.demoPress)
+          .font(.system(size: Tokens.TypeSize.demoInstruction, weight: .bold))
+        ForEach(Strings.Setup.demoKeycaps, id: \.self) { key in
+          Keycap(key: key, options: options)
+        }
+      }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(Strings.Setup.demoInstruction)
+      .accessibilityAddTraits(.isHeader)
+    }
+  }
+
+  /// The body text, the two rule lines, or the failure line.
+  @ViewBuilder private var message: some View {
+    switch state {
+    case .before:
+      Text(Strings.Setup.demoBody)
+        .font(.system(size: Tokens.TypeSize.body))
+        .fixedSize(horizontal: false, vertical: true)
+    case .after:
+      VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+        Text(Strings.Setup.demoRule)
+        Text(Strings.Setup.demoSoftness).foregroundStyle(.secondary)
+      }
+      .font(.system(size: Tokens.TypeSize.body))
+      .fixedSize(horizontal: false, vertical: true)
+    case .failed(let code):
+      HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.xs) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .foregroundStyle(Color.orange)
+          .accessibilityHidden(true)
+        Text(Self.markdown(Strings.Setup.demoFailed(code: code)))
+          .font(.system(size: Tokens.TypeSize.body))
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  /// The sample list: Installed, Upgrades, Services.
+  private var sampleList: some View {
+    let symbols = ["arrow.down.circle", "arrow.up.circle", "gearshape"]
+    return VStack(spacing: 0) {
+      ForEach(Array(Strings.Setup.demoRows.enumerated()), id: \.offset) { index, title in
+        // Separate the rows, not the list from its border.
+        if index > 0 { Hairline(options: options) }
+        HStack(spacing: Tokens.Space.s) {
+          Image(systemName: symbols[index % symbols.count])
+            .font(.system(size: 16))
+            .foregroundStyle(.secondary)
+            .frame(width: Tokens.Size.rowIcon)
+            .accessibilityHidden(true)
+          Text(title).font(.system(size: Tokens.TypeSize.body))
+          Spacer()
+          Image(systemName: "chevron.right")
+            .font(.system(size: Tokens.TypeSize.secondary, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, Tokens.Space.s)
+        .frame(height: 32)
+      }
+    }
+    .background(RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous).fill(Color(nsColor: .quaternarySystemFill)))
+    .overlay(
+      RoundedRectangle(cornerRadius: Tokens.Radius.row, style: .continuous)
+        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: options.separatorWidth))
+  }
+
+  /// Renders the inline code span of a string such as "Run `multi-scale
+  /// doctor`." in the monospaced font; plain text if it does not parse.
+  static func markdown(_ text: String) -> AttributedString {
+    (try? AttributedString(markdown: text)) ?? AttributedString(text)
+  }
+}
+
+/// One keycap of the demo instruction: the key's symbol in a rounded square.
+///
+/// Only ``DemoContent`` uses it.
+struct Keycap: View {
+  let key: String
+  let options: DisplayOptions
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: Tokens.Radius.keycap, style: .continuous)
+    Text(key)
+      .font(.system(size: Tokens.TypeSize.setupHeading, weight: .semibold))
+      .frame(width: Tokens.Size.keycap, height: Tokens.Size.keycap)
+      .background(shape.fill(Color(nsColor: .controlBackgroundColor)))
+      .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: options.separatorWidth))
+  }
+}
