@@ -258,7 +258,7 @@ Not measured yet:
 - A context menu, a real window overlapping a zoomed one, and a desktop switch (the rest of gate G3).
 - The pointer's handoff between the real pointer and the drawn cursor, frame by frame ([issue #17](https://github.com/laststance/multi-scale/issues/17)).
 - The real panels in Dark, Increase Contrast and Reduce Transparency, with the keyboard alone, and with VoiceOver ([issue #20](https://github.com/laststance/multi-scale/issues/20)).
-- The zoom transition on a recording.
+- The zoom transition at 120 frames a second, next to a still window of another app. It was recorded at 60 frames a second with no other window, in the virtual machine ([gates.md](gates.md#the-zoom-transition-on-a-recording)).
 - Whether the zoomed app is pleasant to use, and the added click-to-highlight delay against the proposed 50 ms threshold (gate G4).
 - Recovery for an installed bundle under its own grants, and `multi-scale restore` from a shell that holds no permission ([issue #11](https://github.com/laststance/multi-scale/issues/11)).
 - Whether one pointer warp per event stays smooth at 120 Hz.
