@@ -255,6 +255,21 @@ public enum Strings {
       return "\(restored) of \(total) windows restored. \(app): \(named) was not found."
     }
     public static let restoreFailed = "multi-scale ended unexpectedly and could not put your windows back."
+    /// A restore that failed, with nothing said about how the agent ended.
+    public static let restoreFailedWithoutACrash = "multi-scale could not put your windows back."
+    /// The first line of the notice about a restore that failed.
+    ///
+    /// Only the run after a crash speaks of an unexpected end. The run after
+    /// a quit the user chose, and the second try of any run, say what did
+    /// not work and nothing more: "ended unexpectedly" would tell of a crash
+    /// to a user who chose Quit. Called by restore-only mode when it shows
+    /// the notice.
+    ///
+    /// - Parameter afterCrash: Whether this run tells of an agent that ended
+    ///   unexpectedly.
+    public static func restoreFailed(afterCrash: Bool) -> String {
+      afterCrash ? restoreFailed : restoreFailedWithoutACrash
+    }
     public static func restoreFailedDetail(_ code: MSCode) -> String {
       // This process holds the journal for as long as the notice is up: a
       // restore that is started before the notice is closed finds it taken.

@@ -239,12 +239,15 @@ enum RestoreOnly {
       guard !byCommandLine else { exit(failure.exitCode) }
       // With every window where it belongs and only the record unwritten,
       // "could not put your windows back" would be untrue: the notice is
-      // about the record.
+      // about the record. Any other failure is told as an unexpected end
+      // only by the run after a crash: not after a quit the user chose, and
+      // not a second time by the second try.
       let content =
         outcome.onlyTheRecordIsOwed
         ? NoticeContent(text: Strings.Notices.recordNotSaved, detail: Strings.Notices.recordNotSavedDetail, action: nil, isSticky: true)
         : NoticeContent(
-          text: Strings.Notices.restoreFailed, detail: Strings.Notices.restoreFailedDetail(failure.code), action: nil, isSticky: true)
+          text: Strings.Notices.restoreFailed(afterCrash: afterCrash), detail: Strings.Notices.restoreFailedDetail(failure.code), action: nil,
+          isSticky: true)
       NoticePresenter.shared.show(content) { _ in exit(failure.exitCode) }
     case .success(let report):
       leaveResult(reply(for: report))

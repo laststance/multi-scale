@@ -506,6 +506,17 @@ struct KeeperProtocolTests {
     #expect(withoutACause == "the record of moved windows (/tmp/state/journal.json) could not be written before multi-scale quit")
   }
 
+  @Test("A restore that fails after a quit the user chose is not told as an unexpected end")
+  func aFailedRestoreAfterAQuitIsNotToldAsACrash() {
+    // Arrange / Act: the first line of the notice, for the run after a crash and for any other run.
+    let afterACrash = Strings.Notices.restoreFailed(afterCrash: true)
+    let afterAQuit = Strings.Notices.restoreFailed(afterCrash: false)
+
+    // Assert
+    #expect(afterACrash == "multi-scale ended unexpectedly and could not put your windows back.")
+    #expect(afterAQuit == "multi-scale could not put your windows back.")
+  }
+
   @Test("With a hot-corner action at every corner, the corner that is used is not reported as a free one")
   func noCornerIsCalledFreeWhenNoneIs() {
     // Arrange
