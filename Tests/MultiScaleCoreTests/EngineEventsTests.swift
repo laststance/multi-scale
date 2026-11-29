@@ -919,14 +919,22 @@ struct EngineReconcileTests {
     let (left, engineLeft) = relaunchedAndStuck()
     let (moved, engineMoved) = relaunchedAndStuck()
     moved.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 500, y: 300, width: 720, height: 505)))
+    // And a third time, where the moved window refuses its size at one more look before it takes it.
+    let (movedAndSlow, engineSlow) = relaunchedAndStuck()
+    movedAndSlow.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 500, y: 300, width: 720, height: 505)))
+    movedAndSlow.windows.stuckWindows = [31]
+    _ = engineSlow.handle(.tick)
+    movedAndSlow.windows.stuckWindows = []
 
     // Act: the window takes frames again, and the tool looks once more. It then zooms the app as remembered.
     _ = engineLeft.handle(.tick)
     _ = engineMoved.handle(.tick)
+    _ = engineSlow.handle(.tick)
 
     // Assert: the frame on record as the real one, which is the frame the window had just before it was zoomed.
     #expect(left.journal.journal.entries.map(\.realFrame) == [CGRect(x: 220, y: 225, width: 900, height: 632)])
     #expect(moved.journal.journal.entries.map(\.realFrame) == [CGRect(x: 500, y: 300, width: 900, height: 632)])
+    #expect(movedAndSlow.journal.journal.entries.map(\.realFrame) == [CGRect(x: 500, y: 300, width: 900, height: 632)])
   }
 
   @Test("A window the user resized by hand after it refused its real size is zoomed as it is")

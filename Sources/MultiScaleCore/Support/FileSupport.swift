@@ -122,6 +122,34 @@ public final class FileLock {
     flock(descriptor, LOCK_UN)
     close(descriptor)
   }
+
+  /// Whether some process holds a lock, without keeping it.
+  ///
+  /// A process that holds its lock is alive, also when it does not answer on
+  /// its socket: this is the question "does a keeper run" when the socket
+  /// said nothing. The lock is taken for an instant to find out, so it is
+  /// asked only when the answer matters.
+  ///
+  /// - Parameter url: The lock file. It is not created.
+  /// - Returns: `false` when nobody holds it or the file does not exist,
+  ///   `nil` when the file is there and could not be asked.
+  ///
+  /// ```swift
+  /// let keeperRuns = FileLock.isHeld(url: layout.keeperLockURL) ?? true
+  /// ```
+  public static func isHeld(url: URL) -> Bool? {
+    let descriptor = open(url.path, O_RDWR | O_CLOEXEC)
+    guard descriptor >= 0 else {
+      // No lock file: nobody ever took the lock.
+      return errno == ENOENT ? false : nil
+    }
+    defer { close(descriptor) }
+    var locked = flock(descriptor, LOCK_EX | LOCK_NB)
+    while locked != 0 && errno == EINTR { locked = flock(descriptor, LOCK_EX | LOCK_NB) }
+    guard locked == 0 else { return errno == EWOULDBLOCK ? true : nil }
+    flock(descriptor, LOCK_UN)
+    return false
+  }
 }
 
 /// Why a lock could not even be tried.

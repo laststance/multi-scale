@@ -33,9 +33,11 @@ enum WindowServer {
   /// The windows that are shown on some desktop, the one in front or another.
   /// A minimized window is not among them, and neither is a window its app
   /// holds without showing it.
-  static func windowsShownOnAnyDesktop() -> Set<CGWindowID> {
+  ///
+  /// - Returns: `nil` when AppKit gave no list, which is not "no windows".
+  static func windowsShownOnAnyDesktop() -> Set<CGWindowID>? {
     // AppKit's own list, so the main thread.
-    let numbers = onMain { NSWindow.windowNumbers(options: [.allApplications, .allSpaces]) ?? [] }
+    guard let numbers = onMain({ NSWindow.windowNumbers(options: [.allApplications, .allSpaces]) }) else { return nil }
     return Set(numbers.map { CGWindowID($0.intValue) })
   }
 

@@ -1462,6 +1462,28 @@ struct EngineRestoreTests {
     #expect(afterAResizeByHand.isEmpty)
   }
 
+  @Test("A window the user resized is not taken by another record that happens to have that size")
+  func aBoundWindowIsNotTakenByAnotherRecord() {
+    // Arrange: window 31 owes its size and is bound to its record; the user then gave it 760 by 520. Another record
+    // of the run before, for a window that is not back yet, was 760 by 520 on its level.
+    func record(pid: Int32, window: WindowID, real: CGSize, known: CGSize) -> JournalEntry {
+      JournalEntry(
+        pid: pid, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "Untitled",
+        realFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+        relativeFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), percent: 125,
+        zoomedFrame: CGRect(origin: CGPoint(x: 10176, y: 2184), size: known), state: .record, stateSince: Date(timeIntervalSince1970: 0))
+    }
+    let bound = record(pid: 101, window: 31, real: CGSize(width: 900, height: 632), known: CGSize(width: 800, height: 562))
+    let notBackYet = record(pid: 100, window: 12, real: CGSize(width: 950, height: 650), known: CGSize(width: 760, height: 520))
+    let resizedByHand = WindowInfo(id: 31, pid: 101, title: "Untitled", frame: CGRect(x: 100, y: 100, width: 760, height: 520))
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: [bound, notBackYet], windows: [resizedByHand])
+
+    // Assert: the window keeps the size its user gave it.
+    #expect(corrections.isEmpty)
+  }
+
   @Test("A window that came back under another name gets its real size although its look-alike kept the name")
   func aLookAlikeUnderAnotherNameStillGetsItsSize() {
     // Arrange: two windows called "Untitled", both 720 by 505 on their level at 125%. One is back as "Untitled",

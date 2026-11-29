@@ -179,13 +179,16 @@ public enum RestorePlanner {
         unbound.append(record)
         continue
       }
-      // Its window is not listed, or has another size by now: nothing to do
-      // for this record, and no other window is its to take.
-      guard let known = record.zoomedFrame,
-        let index = windows.firstIndex(where: { $0.pid == record.pid && $0.id == record.windowNumber }),
-        sizesMatch(windows[index].frame.size, known.size)
-      else { continue }
+      // Its window is not listed: nothing to do for this record, and no
+      // other window is its to take.
+      guard let index = windows.firstIndex(where: { $0.pid == record.pid && $0.id == record.windowNumber }) else { continue }
+      // The window is this record's alone, whatever size it has by now: a
+      // record of the run before that happens to have that size must not
+      // take it, and undo what the user did with it.
       used.insert(index)
+      // Another size than the one it was left with: somebody resized it,
+      // and it is taken as it is.
+      guard let known = record.zoomedFrame, sizesMatch(windows[index].frame.size, known.size) else { continue }
       corrections.append(Correction(window: windows[index], record: record, size: record.realFrame.size, origin: nil))
     }
 

@@ -811,45 +811,43 @@ final class DisplayAdapter: DisplayPort {
         return !isMenuBarStrip
       }
     }
-    guard let found = candidates() else { return nil }
-    guard !found.isEmpty else { return (0, 0) }
-    var listed: Set<CGWindowID> = []
+    // Each look starts from what is there now: the windows on the displays,
+    // which of them are shown on a desktop, and which of them their apps
+    // list. A window that was opened or minimized there since the look
+    // before counts like any other. The window list can lag behind a move
+    // by a moment (behind the moves made here, and behind a restore that
+    // brought a window home just before), so a window that still seems to
+    // be there is looked at again, four times in all.
     var moved = 0
-    // One question to each app that owns such a window.
-    for (owner, windows) in Dictionary(grouping: found, by: \.owner) {
-      let result = try? AccessibilityWindows.ownWindows(owner) {
-        bringHome(Set(windows.map(\.id)), of: owner) { frame in
-          // The window list can lag behind a move by a moment. Where the
-          // window is, its app says: one that is back on a real display
-          // already stays there, and the others are placed from the display
-          // they are really on.
-          guard let home = home(of: frame) else { return nil }
-          // Below the menu bar, and with enough of the title bar on the screen to take hold of.
-          let x = min(max(real.minX, real.minX + frame.minX - home.minX), real.maxX - 80)
-          let y = min(max(real.minY + 40, real.minY + frame.minY - home.minY), real.maxY - 80)
-          return CGPoint(x: x, y: y)
+    var left = 0
+    for look in 0..<4 {
+      if look > 0 { usleep(150_000) }
+      guard let found = candidates() else { return nil }
+      guard !found.isEmpty else { return (moved, 0) }
+      guard let shown = WindowServer.windowsShownOnAnyDesktop() else { return nil }
+      var listed: Set<CGWindowID> = []
+      // One question to each app that owns such a window.
+      for (owner, windows) in Dictionary(grouping: found, by: \.owner) {
+        let result = try? AccessibilityWindows.ownWindows(owner) {
+          bringHome(Set(windows.map(\.id)), of: owner) { frame in
+            // Where the window is, its app says: one that is back on a real
+            // display already stays there, and the others are placed from
+            // the display they are really on.
+            guard let home = home(of: frame) else { return nil }
+            // Below the menu bar, and with enough of the title bar on the screen to take hold of.
+            let x = min(max(real.minX, real.minX + frame.minX - home.minX), real.maxX - 80)
+            let y = min(max(real.minY + 40, real.minY + frame.minY - home.minY), real.maxY - 80)
+            return CGPoint(x: x, y: y)
+          }
         }
+        listed.formUnion(result?.listed ?? [])
+        moved += result?.moved ?? 0
       }
-      listed.formUnion(result?.listed ?? [])
-      moved += result?.moved ?? 0
-    }
-    // What is left: the windows that are there now and are somebody's.
-    // What is shown is asked again at every look, so that a window that was
-    // opened on one of the displays in the meantime counts as well.
-    func stillThere() -> Int? {
-      guard let windows = candidates() else { return nil }
-      let shown = WindowServer.windowsShownOnAnyDesktop()
-      return windows.filter { shown.contains($0.id) || listed.contains($0.id) }.count
-    }
-    // The window list can lag behind a move by a moment: behind the moves
-    // made here, and behind a restore that brought a window home just
-    // before. A window that still seems to be there is looked at again,
-    // three times at most.
-    guard var left = stillThere() else { return nil }
-    for _ in 0..<3 where left > 0 {
-      usleep(150_000)
-      guard let again = stillThere() else { return nil }
-      left = again
+      // The windows that were there at this look and are somebody's. Those
+      // that were moved just now are among them: the next look tells
+      // whether they have left.
+      left = found.filter { shown.contains($0.id) || listed.contains($0.id) }.count
+      if left == 0 { return (moved, 0) }
     }
     return (moved, left)
   }

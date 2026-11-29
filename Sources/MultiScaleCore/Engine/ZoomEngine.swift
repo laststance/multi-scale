@@ -1632,8 +1632,14 @@ public final class ZoomEngine {
       // as long as the window is still where it was left. A window that
       // somebody moved since stays where it was put.
       let isBound = correction.record.pid == app.pid && correction.record.windowNumber == correction.window.id
-      if isBound, placeOwed.contains(key), let left = correction.record.zoomedFrame, RestorePlanner.framesMatch(correction.window.frame, left) {
-        place = correction.record.realFrame.origin
+      if isBound, placeOwed.contains(key), let left = correction.record.zoomedFrame {
+        if RestorePlanner.framesMatch(correction.window.frame, left) {
+          place = correction.record.realFrame.origin
+        } else {
+          // Somebody moved it. The place is no longer owed, also not at a
+          // later try, when the frame on record is the one it was moved to.
+          placeOwed.remove(key)
+        }
       }
       if let wanted = place, !isOnScreen(wanted, correction.size) { place = nil }
       let origin = place ?? correction.window.frame.origin

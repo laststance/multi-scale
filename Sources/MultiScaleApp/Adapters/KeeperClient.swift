@@ -53,10 +53,18 @@ final class KeeperClient {
   var keeperIsRunning: Bool { Self.isRunning(layout: layout) }
 
   /// Whether a keeper is running, without starting one.
+  ///
+  /// A keeper that answers on its socket runs. One that does not may run all
+  /// the same (it has not opened the socket yet, or the connection could not
+  /// be made for another reason), and it holds its lock for as long as it
+  /// lives: the lock decides then. A lock that cannot be asked counts as
+  /// held, because "no keeper" lets displays go.
   static func isRunning(layout: PathLayout) -> Bool {
-    guard let descriptor = try? UnixSocket.connect(to: layout.keeperSocketPath, timeout: 1) else { return false }
-    close(descriptor)
-    return true
+    if let descriptor = try? UnixSocket.connect(to: layout.keeperSocketPath, timeout: 1) {
+      close(descriptor)
+      return true
+    }
+    return FileLock.isHeld(url: layout.keeperLockURL) ?? true
   }
 
   /// Connects to the keeper and says who is calling.

@@ -1127,6 +1127,29 @@ struct FilesAndSocketsTests {
     _ = first
   }
 
+  @Test("Whether a process holds a lock can be asked without keeping the lock")
+  func aLockCanBeAskedAbout() throws {
+    // Arrange: a lock that is held, and a folder where nobody ever took one.
+    let url = temporaryFolder().appendingPathComponent("keeper.lock")
+    var holder = try FileLock.take(url: url)
+    let never = temporaryFolder().appendingPathComponent("keeper.lock")
+
+    // Act
+    let whileHeld = FileLock.isHeld(url: url)
+    holder = nil
+    let afterRelease = FileLock.isHeld(url: url)
+    let takenAfterAsking = try takeOnceFree(url)
+    let neverTaken = FileLock.isHeld(url: never)
+
+    // Assert: asking leaves the lock free for the next one who wants it, and makes no file.
+    #expect(whileHeld == true)
+    #expect(afterRelease == false)
+    #expect(takenAfterAsking != nil)
+    #expect(neverTaken == false)
+    #expect(!FileManager.default.fileExists(atPath: never.path))
+    _ = holder
+  }
+
   @Test("A child process that outlives the holder does not keep the lock held")
   func theLockIsNotInheritedByAChild() throws {
     // Arrange: take the lock, then start a child the way the agent starts
