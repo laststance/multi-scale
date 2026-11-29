@@ -3514,7 +3514,18 @@ The first reviewer's own review of `60cf039` arrived after all, with four commen
 
 The second reviewer read those repairs and left eight comments, all repaired in `b485528` and `d45764d`: a capture that ends between its start and the moment its picture becomes the level's fails the presentation; a restore the user asks for also lets go of displays an earlier run left, and a zoom that such displays keep from starting names that way out (its fix line had said "open an issue", and the HUD "not available on this macOS"); a place over the edge of a display comes back when a piece of the title bar is on it; a refusal for too many levels suggests a command only for a step that is in use; a wake asks the screen itself whether it is locked; and the look before displays are let go keeps what an app once listed and counts what is there after its last move.
 
-Checked after these changes: the unit tests (289), `make lint`, the six gates, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it and the new flow for displays an earlier run left.
+Then the whole branch was read once more by the CodeRabbit CLI, at `0783da8`: 94 findings. 57 are repaired (`e480783`, `177e095` and the commit after them), 37 are left with a reason each, and those that are work for later are in issues #16, #25, #26 and #30. Most of the repairs are of the same kind as before, an answer that claimed more than was known, or a state that outlived its cause:
+
+- A window that comes back shrunken while its app is zoomed again was taken in with the shrunken size as its real one. The records of an app that never answered while it was waited for were dropped unseen. A fitted percentage (148% for 150%) was overwritten by the same request from another desktop. A move back that said "gone" for a window that was still there dropped the window's record.
+- An app that quit while its picture was held back left its stills, and the area where clicks are swallowed, for the rest of the session. That area was one for all apps, so a step of another app ended the hold.
+- After a lost connection to the keeper, only an agent that was well asked for the watch again: one that hung in that moment was watched by nobody. A lost word of an unlock left zoom off until the next sleep.
+- `multi-scale quit` ended 200 ms after its answer was made, which is not "after it was written". `multi-scale restore` beside a damaged record that could not be moved aside said "nothing to restore". A notice with "Try again" stayed after its window was back, and pressed later it reset every app zoomed since.
+- MS2001 advised "make the window larger" in the message, the documents and the design. That never helped: the app's smallest window has to fit the level's display, whatever size the window has on screen. An app at its largest zoom is now told that nothing needs to be done.
+- A state folder named through a link, through `..` or relative to the working directory was several folders to the tool: the command line and the agent could work out two sockets for it.
+
+The gates were read too, and three of them said things that were also true of a product that had failed (`docs/gates.md` has the table): the picture of a step is now proved to be live by a change of the fixture's colour.
+
+Checked after these changes: the unit tests (312), `make lint`, the six gates, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it and the new flow for displays an earlier run left.
 
 ### Switches for development
 

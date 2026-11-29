@@ -608,7 +608,12 @@ struct EngineReconcileTests {
     // Act
     _ = engine.handle(.windowsChanged(pid: 100))
 
-    // Assert: it is back where it was and not on record as zoomed.
+    // Assert: it is back where it was and not on record as zoomed. Three moves were made of it: onto the level,
+    // the shift it did not follow, and the way back. Without them the two lines below would also hold for a window
+    // that nobody ever tried to take in.
+    let moves = world.windows.moves.dropFirst(movesBefore)
+    #expect(moves.map(\.window) == [12, 12, 12])
+    #expect(moves.last?.frame == CGRect(x: 1200, y: 100, width: 500, height: 600))
     #expect(world.windows.frame(of: 12) == CGRect(x: 1200, y: 100, width: 500, height: 600))
     #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
   }
