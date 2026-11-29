@@ -703,6 +703,40 @@ struct EngineReconcileTests {
     #expect(real == [[900, 632], [800, 560]])
   }
 
+  @Test("A relaunched window that refused its frame at first gets its place back with its size, unless somebody moved it since")
+  func thePlaceComesBackWithTheSize() {
+    // Arrange: Homebrew quit at 125% with its window at (220, 225). It is back at (400, 200) with the shrunken size,
+    // and refuses every frame at the first look. The same once more in a second world, where the user then moves the
+    // window to (500, 300).
+    func relaunchedAndStuck() -> (World, ZoomEngine) {
+      let world = World()
+      world.launch(homebrew, window: 11, frame: fixtureFrame)
+      let engine = world.makeEngine()
+      _ = engine.apply(.frontmost, .percent(125))
+      world.windows.windowsByPID[100] = []
+      world.apps.running = []
+      _ = engine.handle(.appTerminated(pid: 100))
+      let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+      world.launch(relaunched, window: 31, frame: CGRect(x: 400, y: 200, width: 720, height: 505))
+      world.windows.stuckWindows = [31]
+      _ = engine.handle(.appLaunched(relaunched))
+      _ = engine.handle(.tick)
+      world.windows.stuckWindows = []
+      return (world, engine)
+    }
+    let (left, engineLeft) = relaunchedAndStuck()
+    let (moved, engineMoved) = relaunchedAndStuck()
+    moved.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 500, y: 300, width: 720, height: 505)))
+
+    // Act: the window takes frames again, and the tool looks once more. It then zooms the app as remembered.
+    _ = engineLeft.handle(.tick)
+    _ = engineMoved.handle(.tick)
+
+    // Assert: the frame on record as the real one, which is the frame the window had just before it was zoomed.
+    #expect(left.journal.journal.entries.map(\.realFrame) == [CGRect(x: 220, y: 225, width: 900, height: 632)])
+    #expect(moved.journal.journal.entries.map(\.realFrame) == [CGRect(x: 500, y: 300, width: 900, height: 632)])
+  }
+
   @Test("A window the user resized by hand after it refused its real size is zoomed as it is")
   func aWindowResizedByHandIsTakenAsItIs() {
     // Arrange: Homebrew quit at 125% and is back at the shrunken 720 by 505. Its window refuses its real size, and a

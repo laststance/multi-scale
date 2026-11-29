@@ -3468,7 +3468,7 @@ How a minimized window looks to macOS was measured first, in the virtual machine
 
 Checked after these changes: the unit tests (256; each new test of a repair was run once with the repair taken out, and failed), `make lint`, the six gates in the virtual machine, and the flows in `docs/gates.md` under "The reviews' repairs, seen live", four of them new and run against the build before the repair as well.
 
-A fourth round followed, 12 comments (6 and 6; two things were named by both), all about the repairs of the third:
+A fourth round followed, 12 comments (6 and 6; two things were named by both), all about the repairs of the third, and two more from the second reviewer about the fourth's own (the last two rows):
 
 | Where | Before | Now |
 |---|---|---|
@@ -3479,10 +3479,12 @@ A fourth round followed, 12 comments (6 and 6; two things were named by both), a
 | `multi-scale restore` without a result from its run, when the record shows every window back | "Every window is back", also while a keeper still held displays | A failure that says that the run did not answer, as long as a keeper is there |
 | A restore after a damaged journal was repaired | Chose its windows from the empty record in memory and read the repaired file only at its end: a second restore was needed | Reads the repaired file first |
 | Why a level's display could not be made | Seven texts in the display adapter | In `Strings.swift` |
+| A window that refused its frame at the first look, and whose record is its alone | Got its size back at the next look, at the place where the app had put it: the try on its own window came without a place | Gets its place back with the size, as long as it is still where it was left |
+| Empty displays at a quit, when the keeper does not confirm that it removed them | Taken for gone, and the keeper was told goodbye | Not told goodbye: its own restore looks at them |
 
 Left as it is: the texts of the error codes stay in `MSError.swift`, where the eighteen codes have their titles, fixes and "left changed" lines side by side; MS2007 follows the seventeen before it. The gallery has the two states that the reviews changed: the HUD line of MS2007, and the popover while no key reaches the tool.
 
-Checked after these changes: the unit tests (260, with the same check of each new one), `make lint`, the six gates in the virtual machine, and the flows of `docs/gates.md` once more; the quit with a window of another process on a display now answers MS5001 there.
+Checked after these changes: the unit tests (261, with the same check of each new one), `make lint`, the six gates in the virtual machine, and the flows of `docs/gates.md` once more; the quit with a window of another process on a display now answers MS5001 there.
 
 ### Switches for development
 

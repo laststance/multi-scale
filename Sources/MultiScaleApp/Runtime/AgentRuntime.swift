@@ -455,7 +455,9 @@ final class AgentRuntime {
       // displays stay for the keeper's restore.
       let failure: MSFailure?
       switch outcome.displays {
-      case .gone?:
+      case .gone?, .empty?:
+        // Every window is back. Displays the keeper may still hold are
+        // empty, and its own restore lets them go.
         failure = nil
       case .occupied(let count)?:
         failure = MSFailure(

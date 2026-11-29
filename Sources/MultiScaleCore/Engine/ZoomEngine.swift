@@ -53,6 +53,16 @@ public final class ZoomEngine {
   /// Apps that were launched a moment ago and have a remembered zoom, or
   /// windows whose real size is owed to them.
   private var pendingRezoom: [Int32: Relaunch] = [:]
+  /// One window of one running process.
+  private struct WindowKey: Hashable {
+    let pid: Int32
+    let window: WindowID
+  }
+  /// Relaunched windows that still owe their place as well as their size:
+  /// the first correction was allowed to give the place back and the window
+  /// refused the frame. Kept in memory only: after a restart of the tool
+  /// such a window gets its size back at the place it has.
+  private var placeOwed: Set<WindowKey> = []
   /// Set while the displays change. No zoom is applied.
   private var displaysChanging = false
   /// Set while the session is paused: another user's session, the lock
@@ -1378,6 +1388,7 @@ public final class ZoomEngine {
     journal.entries.removeAll { $0.pid == pid && $0.state != .record }
     apps[pid] = nil
     pendingRezoom[pid] = nil
+    placeOwed = placeOwed.filter { $0.pid != pid }
     leftBehind = leftBehind.filter { $0.value.pid != pid }
     removeEmptyLevels()
     saveJournal()
@@ -1505,30 +1516,42 @@ public final class ZoomEngine {
     guard !corrections.isEmpty else { return true }
     var everySizeTaken = true
     for correction in corrections {
-      let origin = (placing ? correction.origin : nil) ?? correction.window.frame.origin
+      let key = WindowKey(pid: app.pid, window: correction.window.id)
+      var place = placing ? correction.origin : nil
+      // A record that is bound to its window comes without a place: the
+      // planner cannot know whether the first try was allowed one. It was
+      // when the window is noted as owing its place, and the place is given
+      // as long as the window is still where it was left. A window that
+      // somebody moved since stays where it was put.
+      let isBound = correction.record.pid == app.pid && correction.record.windowNumber == correction.window.id
+      if isBound, placeOwed.contains(key), let left = correction.record.zoomedFrame, RestorePlanner.framesMatch(correction.window.frame, left) {
+        place = correction.record.realFrame.origin
+      }
+      let origin = place ?? correction.window.frame.origin
       let taken = try? ports.windows.setFrame(CGRect(origin: origin, size: correction.size), window: correction.window.id, pid: app.pid)
       guard let taken, RestorePlanner.sizesMatch(taken.size, correction.size) else {
         everySizeTaken = false
         // The record is bound to this window from here on: it names the
-        // window of this run and the size the window was left with. The
+        // window of this run and the frame the window was left with. The
         // next look tries this very window again, whatever else has that
         // size or title by then, and leaves it alone once somebody has
         // given it another size (see ``RestorePlanner/relaunchCorrections(records:windows:)``).
         // Without this a window that took a part of its size would lose its
         // record, and the part would pass for the real size.
         if let index = journal.entries.firstIndex(where: { $0.state == .record && $0 == correction.record }) {
+          // The frame as the app reports it now, or the one it was listed
+          // with when it did not answer.
+          journal.entries[index].zoomedFrame = taken ?? correction.window.frame
           // A window whose number could not be read cannot be named.
           if correction.window.id != 0 {
             journal.entries[index].pid = app.pid
             journal.entries[index].windowNumber = correction.window.id
-          }
-          if let taken, var known = journal.entries[index].zoomedFrame {
-            known.size = taken.size
-            journal.entries[index].zoomedFrame = known
+            if place != nil { placeOwed.insert(key) }
           }
         }
         continue
       }
+      placeOwed.remove(key)
       if let index = journal.entries.firstIndex(where: { $0.state == .record && $0 == correction.record }) {
         journal.entries.remove(at: index)
       }

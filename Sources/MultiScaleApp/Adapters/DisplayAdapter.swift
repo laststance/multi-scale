@@ -223,6 +223,9 @@ final class DisplayAdapter: DisplayPort {
   enum Release: Equatable {
     /// They are gone, or there were none.
     case gone
+    /// Nothing sits on them, and the keeper did not confirm that they are
+    /// gone: it may still hold them.
+    case empty
     /// They are kept: this many windows are still on them.
     case occupied(Int)
     /// They are kept: nobody could say what is on them.
@@ -267,6 +270,13 @@ final class DisplayAdapter: DisplayPort {
       return .occupied(result.left)
     }
     slots = []
+    // An empty count alone is not "gone": the keeper has to have said so.
+    // Told goodbye while it still holds them, it would hold them with
+    // nobody left to ask for their removal.
+    guard result.removed else {
+      Log.error("the keeper did not confirm that the displays are gone; it is left to look at them itself")
+      return .empty
+    }
     return .gone
   }
 
@@ -312,16 +322,18 @@ final class DisplayAdapter: DisplayPort {
   /// displays go only when none is left. Called by the agent at its start
   /// and by restore-only mode, when the record names no window any more.
   ///
-  /// - Returns: How many windows were brought back and how many are still
-  ///   on the displays, or `nil` when nobody could say: the keeper did not
-  ///   tell what it holds, or the window server did not list its windows.
-  ///   Then nothing was removed.
-  static func letGoOfDisplays(heldBy keeper: KeeperClient) -> (moved: Int, left: Int)? {
+  /// - Returns: How many windows were brought back, how many are still on
+  ///   the displays, and whether the displays are gone: none is left on them
+  ///   and the keeper confirmed their removal, or it held none. `nil` when
+  ///   nobody could say: the keeper did not tell what it holds, or the
+  ///   window server did not list its windows. Then nothing was removed.
+  static func letGoOfDisplays(heldBy keeper: KeeperClient) -> (moved: Int, left: Int, removed: Bool)? {
     guard let held = displays(heldBy: keeper) else { return nil }
-    guard !held.isEmpty else { return (0, 0) }
+    guard !held.isEmpty else { return (0, 0, true) }
     guard let result = evacuate(held) else { return nil }
-    if result.left == 0 { _ = try? keeper.request(.removeAllDisplays) }
-    return result
+    // Nothing is left on them: they go, and the keeper's answer says whether they went.
+    let removed = result.left == 0 && (try? keeper.request(.removeAllDisplays)) != nil
+    return (result.moved, result.left, removed)
   }
 
   func evacuateForeignWindows(from level: LevelRecord) {
