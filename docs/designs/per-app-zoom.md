@@ -3486,6 +3486,32 @@ Left as it is: the texts of the error codes stay in `MSError.swift`, where the e
 
 Checked after these changes: the unit tests (261, with the same check of each new one), `make lint`, the six gates in the virtual machine, and the flows of `docs/gates.md` once more; the quit with a window of another process on a display now answers MS5001 there.
 
+Then the first reviewer stopped reading new commits (rate limited, then paused). The branch was read as a whole once with that reviewer's command line tool, as the resolver's procedure says for this case: 88 findings on `60cf039`, many in code that the comment-by-comment rounds had not reached. 54 led to a repair, in four commits (`ae1dcbb` the engine, `9c9279f` files and sockets, `c4ac517` the agent and the interface, `cb78d4f` the notices). What changed for a user:
+
+| Where | Before | Now |
+|---|---|---|
+| A notice that stays until it is dismissed | Measured through its hosting view after the fact: 2188 points high for two lines, its content below the screen's edge. Nobody saw it, and in restore-only mode the process waited for its button, holding the lock | Measured at the width it is shown with: 88 points, on screen |
+| A window that a reset or a restore could not put back, when its app is zoomed again | Zoomed from the frame it had, which went on record as the real one | Put back first; the zoom is refused while it cannot be |
+| A window that is back when its three seconds as "closing" are over | Dropped from the record, with the frame it resets to | Kept |
+| `multi-scale zoom com.example.editor` while another app is *named* like that | Could take that app | The app with that bundle id |
+| A remembered zoom that fails at a launch because the app or the picture was slow | Lost for that run of the app | Tried again at the next check |
+| A journal in a folder that may not be entered | "No journal": nothing is away | Damage, like a file that cannot be read |
+| Settings without the right to read them | Written over at the next save | Kept beside the new file; settings that could not be saved are saved again |
+| The time for a request on a local socket | Held for each read: a sender that went silent after one byte kept its reader for the connection's own timeout | Holds for the request as a whole |
+| A link that another account made as the folder for the sockets | Followed when it led into this user's own folder | Refused |
+| A folder beside the home folder whose name begins the same (`/Users/bob+Client`) | Shown as `~+Client` | By its last part only |
+| New display slots while the keeper still holds displays of an earlier run | Made beside them | The old ones are let go first; with a window on one, nothing is zoomed |
+| A wake with the screen still locked | Zoom came back | It waits for the unlock: each reason for a pause ends on its own |
+| A menu item whose modifiers the app did not say | Counted as plain ⌘ +, which left the key with the app | Not counted |
+| A window that closes during a reveal | The step was undone for every window of it | It goes on for the others |
+| Restore-only mode with a journal it could not write | "Done" | A failure: the next start would move the windows again |
+| The answer to `multi-scale quit` when it fails | Only the failure | What it brought back as well |
+| The bridge gate | Reported five crossings between the levels and made three | Makes five |
+
+34 findings were left, each with its reason in the audit of the review: 14 are in issue #30, the others were tracked already (#7, #16, #23, #25, #26), are about the spikes, or are no defects. The three that the tool marked as security findings are among the repairs.
+
+Checked after these changes: the unit tests (283), `make lint`, the six gates, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it.
+
 ### Switches for development
 
 `MULTI_SCALE_HOME` (an isolated state folder), `MULTI_SCALE_NO_SETUP=1` (no setup window), `MULTI_SCALE_ONLY=<bundle id>` (the keys act in one app only), `MULTI_SCALE_TRACE_FRAMES=1` (every five seconds the log counts each capture's frames), `MULTI_SCALE_TRACE_BRIDGE=1` (the bridge's decisions go to the log, with coordinates), `MULTI_SCALE_NO_WATCHDOG=1` (the keeper does not end a silent agent).
