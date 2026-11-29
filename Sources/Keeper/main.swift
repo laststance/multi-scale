@@ -88,14 +88,22 @@ func createDisplays(_ specs: [DisplaySpec]) -> [UInt32?] {
   var configuration: CGDisplayConfigRef?
   let opened = CGBeginDisplayConfiguration(&configuration)
   if opened == .success {
+    // A place that did not even get into the change is refused as well,
+    // also when the change itself goes through for the other displays.
+    var notStaged = 0
     for case (let display, let spec)? in made {
       // macOS can mirror displays that look alike. A mirrored display is no
       // screen of its own, so each one is taken out of any mirror set.
-      CGConfigureDisplayMirrorOfDisplay(configuration, display.displayID, kCGNullDirectDisplay)
-      CGConfigureDisplayOrigin(configuration, display.displayID, Int32(spec.originX), Int32(spec.originY))
+      let alone = CGConfigureDisplayMirrorOfDisplay(configuration, display.displayID, kCGNullDirectDisplay)
+      let placed = CGConfigureDisplayOrigin(configuration, display.displayID, Int32(spec.originX), Int32(spec.originY))
+      if alone != .success || placed != .success { notStaged += 1 }
     }
     let completed = CGCompleteDisplayConfiguration(configuration, .forSession)
-    if completed != .success { log("macOS refused the places of the new displays (error \(completed.rawValue)); they are where macOS put them") }
+    if completed != .success {
+      log("macOS refused the places of the new displays (error \(completed.rawValue)); they are where macOS put them")
+    } else if notStaged > 0 {
+      log("macOS did not take the places of \(notStaged) of \(made.count) new displays; those are where macOS put them")
+    }
   } else {
     log("the display configuration could not be opened (error \(opened.rawValue)); the new displays are where macOS put them")
   }
@@ -185,8 +193,10 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
     var configuration: CGDisplayConfigRef?
     var placed = CGBeginDisplayConfiguration(&configuration)
     if placed == .success {
-      CGConfigureDisplayOrigin(configuration, id, Int32(originX), Int32(originY))
+      let staged = CGConfigureDisplayOrigin(configuration, id, Int32(originX), Int32(originY))
       placed = CGCompleteDisplayConfiguration(configuration, .forSession)
+      // A change that goes through without the place in it placed nothing.
+      if placed == .success, staged != .success { placed = staged }
     }
     held.width = width
     held.height = height
@@ -201,14 +211,22 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
   case .placeDisplays(let origins):
     var configuration: CGDisplayConfigRef?
     guard CGBeginDisplayConfiguration(&configuration) == .success else { return .failed("the display configuration could not be opened") }
+    // A place that did not get into the change is refused as well, also
+    // when the change itself goes through for the other displays.
+    var notStaged = 0
     for origin in origins where state.displays[origin.id] != nil {
-      CGConfigureDisplayMirrorOfDisplay(configuration, origin.id, kCGNullDirectDisplay)
-      CGConfigureDisplayOrigin(configuration, origin.id, Int32(origin.x), Int32(origin.y))
+      let alone = CGConfigureDisplayMirrorOfDisplay(configuration, origin.id, kCGNullDirectDisplay)
+      let placed = CGConfigureDisplayOrigin(configuration, origin.id, Int32(origin.x), Int32(origin.y))
+      if alone != .success || placed != .success { notStaged += 1 }
     }
     let completed = CGCompleteDisplayConfiguration(configuration, .forSession)
     guard completed == .success else {
       log("macOS refused the places of \(origins.count) displays (error \(completed.rawValue))")
       return .failed("macOS refused the display configuration (error \(completed.rawValue))")
+    }
+    guard notStaged == 0 else {
+      log("macOS did not take the places of \(notStaged) of \(origins.count) displays")
+      return .failed("macOS did not take the places of \(notStaged) displays")
     }
     log("placed \(origins.count) displays again")
     return .ok

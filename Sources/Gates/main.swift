@@ -767,7 +767,14 @@ func gateBridge(_ harness: Harness) throws -> [String] {
       try expect(
         wait(upTo: 1) { pointerIsOnLevel(of: fixture) },
         "the pointer did not enter the level over the picture of a button; it is at \(CGEvent(source: nil)?.location ?? .zero)")
-      for _ in 0..<5 { input.click() }
+      for click in 1...5 {
+        // Before each one, not only the first: a pointer that something
+        // moved between two clicks would send the next one elsewhere.
+        try expect(
+          pointerIsOnLevel(of: fixture),
+          "the pointer left the level before click \(click) of 5; it is at \(CGEvent(source: nil)?.location ?? .zero)")
+        input.click()
+      }
       if fixture === a { sent.a += 5 } else { sent.b += 5 }
     }
   }
