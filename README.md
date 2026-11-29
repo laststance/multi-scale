@@ -51,7 +51,7 @@ While a window is zoomed, macOS shows its capture indicator in the menu bar. Tha
 - **No telemetry.** Nothing is sent anywhere.
 - It never looks at keys pressed without Command. Such an event leaves the tool before it is decoded, and nothing about any key is stored.
 - It never writes window titles to its logs. Logs hold bundle ids, sizes and error codes.
-- To find a window again after a crash, the journal (`~/Library/Application Support/multi-scale/journal.json`) holds each zoomed window's title and real frame. The file has mode 0600 in a folder with mode 0700, and an entry is removed when its window is restored.
+- To find a window again after a crash, the journal (`~/Library/Application Support/multi-scale/journal.json`) holds each zoomed window's number and real frame. It holds no window title: titles are kept in memory only. The file has mode 0600 in a folder with mode 0700, and an entry is removed when its window is restored.
 - `multi-scale status`, `multi-scale doctor` and error messages show your home folder as `~`, so their output can be pasted into a public issue.
 
 A source build is signed ad hoc, and macOS ties a grant to that exact build. After an upgrade you grant both permissions again (see [Upgrade](#upgrade)).

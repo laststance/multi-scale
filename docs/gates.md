@@ -16,7 +16,7 @@ Two test machines. The first, for every result below unless it says otherwise: m
 | G3 Interaction | Do clicks, typing and menus reach the right target? | The interaction script ten times with zero wrong-target actions and no lost focus, through the running tool, with two fixture processes logging every event | `multi-scale-gates bridge` | **Pass, with a reduced script.** Through the running tool, with posted input: 30 of 30 clicks on the pictures of two fixture processes at 125% and 150% reached the right window, across 5 crossings between the levels; typed text arrived; moving off a picture returned the pointer to the real display; both windows went back to their exact frames. Not in the script yet: a context menu, a real window overlapping a zoomed one, a desktop switch. See "G3 through the product" below. | 2026-11-29 |
 | G4 Feel | Is it pleasant to use? | The owner prefers the zoomed app after ten minutes; added click-to-highlight delay at the 95th percentile at or under 50 ms (a proposed threshold) | by hand, with the owner | **OPEN**: needs the owner. | not run yet |
 | G5 Unclean exit, development build | Do windows come back when the tool is killed? | `kill -9` while a window is zoomed; every window back at its journaled frame within two seconds | `multi-scale-gates crash` | **Pass.** The zoomed window was back at its exact frame 130 to 230 ms after the kill (five runs). Restore-only ended by itself and no virtual display was left. | 2026-11-29 |
-| Zoom steps | Does a window leave for its level's display, does its picture stay on screen, and is a reset exact? | 110, 125, 150 and 175 percent in turn: the window is on a virtual display and the screen still shows it at its place; out gives 150; reset returns the exact frame | `multi-scale-gates steps` | **Pass.** At every step the window was on its level's display and its picture on screen; reset returned (220,260 900x600) exactly. | 2026-11-29 |
+| Zoom steps | Does a window leave for its level's display, does its picture stay on screen, and is a reset exact? | 110, 125, 150 and 175 percent in turn: the window is on a virtual display and the screen still shows it at its place; out gives 150; reset returns the exact frame | `multi-scale-gates steps` | **Pass.** At every step the window was on its level's display and its picture on screen; reset returned (220,260 900x600) exactly. The gate also counts the pipes of `replayd` before and after its changes of level: none was left open (see "The pipes of the capture service"). | 2026-11-29 |
 | Zoom keys | Do the keys work through the event tap? | In an app without its own zoom keys: Command-plus gives 110%; five quick presses end at 175%; Command-minus and Control-Command-plus step; Command-0 resets to the exact frame | `multi-scale-gates keys` | **Pass.** | 2026-11-29 |
 | First-run demo | Does the tool survive zooming its own window, and do its own windows open where they can be seen? | The setup window at 110% and 125% with the HUD over its picture on the real display; "Done" puts it back and then closes it; with a zoomed app in front, the popover and Settings open on the real display; quit with Settings open ends the agent with status 0 | `multi-scale-gates demo` | **Pass** in the virtual machine. Not run on the first machine. With the fix removed it fails at the first step. | 2026-11-29 |
 | Apps that stop answering | Does the tool stay usable while zoomed apps hang, and do their windows come back afterwards? | Three zoomed fixture processes stopped for 30 seconds: the agent still runs, `multi-scale status` answers within 8 seconds, and after they run again a reset returns each exact frame | `multi-scale-gates hang` | **Pass.** `status` answered in 4.4 s; without the limit of one periodic check in waiting it took 16.7 s and the gate failed. | 2026-11-29 |
@@ -24,7 +24,7 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 ## The live gates in the virtual machine
 
-2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times.
+2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times. After the changes made on the pull request all six passed once more, in the machine freshly started: the window was back 119 ms after the kill, and `status` answered 4.5 s into the hang.
 
 | Gate | Result in the virtual machine |
 |---|---|
@@ -122,6 +122,25 @@ The tool itself brought the window back onto the real display at its zoomed size
 | `make install`, `make install` again over the installed app, `make uninstall` | (not compared) | Each ended with exit 0. After each install `~/Applications` held `multi-scale.app` and nothing else; after the uninstall it was empty, and no process was left |
 
 The six gates passed with the same build; see "The live gates in the virtual machine" above.
+
+## The pipes of the capture service
+
+2026-11-29, virtual machine. After six and a half hours of runs, `bridge` and `demo` failed in every run, with the build under test and with the build that had passed them earlier the same day: the second level of a run got no picture (MS3002). The system log named the cause in `replayd`, the capture service of macOS: `SCRemoteQueue_CreateSenderQueue: Unable to create FigRemoteQueueSender err=24`, too many open files. `lsof` showed 243 pipes open there, of the 256 files `replayd` may hold.
+
+What leaves them open was counted in the machine freshly started, with `lsof -p` on `replayd` after each use. `spikes/replayd-pipes.swift` is the part that needs nothing of the tool; the scripts that drive the tool (`vm-fdleak.sh`, `vm-fdleak2.sh`, `vm-soak.sh`) are kept with the other scripts of the day, outside the repository.
+
+| Use | Pipes left open in `replayd` |
+|---|---|
+| ScreenCaptureKit alone: two streams started and stopped in four orders, four rounds each | 0 |
+| ScreenCaptureKit alone: a new filter (`updateContentFilter`), and the stop without waiting for the filter's answer, five rounds | 45, nine each round, still open after the process had ended |
+| ScreenCaptureKit alone: a new filter, and the stop after its answer, five rounds | 0 |
+| ScreenCaptureKit alone: a process that ends while its stream runs, or with a filter unanswered, five processes each | 0 |
+| The tool: 125% and reset, ten times; quit while zoomed, five times; `kill -9` of the agent while zoomed, five times | 0 |
+| The tool: two apps at 125% and 150%, each reset, four rounds | 0 |
+| The tool before the fix: one app through 110%, 125%, 150% and reset | 54 after 10 changes of level; 36 after 20 in another run, with shorter pauses |
+| The tool with the fix: the same, 30 changes of level | 0 |
+
+One order of calls leaves a stream's nine pipes open for good, and a change of level made that order in 4 of 20 to 6 of 10 cases: the level that is left gets its new list of windows, and is stopped a moment later. With the stop held back until the list is answered, none stays open. The six gates passed with that build in the machine freshly started, and `steps` now fails when the number of pipes differs before and after its changes of level.
 
 ## The zoom transition on a recording
 

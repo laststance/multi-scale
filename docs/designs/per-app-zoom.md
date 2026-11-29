@@ -3349,6 +3349,42 @@ Checked after the fixes: the unit tests (206, with 27 new ones; 19 of them were 
 
 Not seen live: everything else in the table. Each has a unit test where the change is in the core; the changes in the adapters (the still of a window that closed, the picture's members, the capture's list of windows, the slots' timer, the control socket's limit) were read and built, not staged. The cases that need a second display are with [#12](https://github.com/laststance/multi-scale/issues/12).
 
+### Changed after the pull request was opened
+
+2026-11-29. The fourth review pass was read only, so the pull request was opened with the code it had read, and its findings went to [#26](https://github.com/laststance/multi-scale/issues/26). The ones below were checked against the code and repaired in commits on the pull request. They were not read by the reviewers of the ship review again; the pull request's own reviewers read them.
+
+| Where | Before | Now |
+|---|---|---|
+| The journal file | Held each zoomed window's title. A file can be read by every process of the user, also one that macOS does not let read window titles, and any such process could have a title written there by asking the tool to zoom an app | Holds no title. Titles are kept in memory. After the tool was started again, a relaunched app's window is found by its shrunken size alone |
+| Bringing windows off the tool's displays | Every display with the tool's identity was cleared, also another instance's (a development build beside an installed one), and the displays went whether or not a window was left on them | Only the displays this state folder's keeper holds, and a display goes only when nothing is left on it |
+| A journal file of zero bytes | "Nothing is away" | Damage, handled like a file that cannot be read |
+| A window list that could not be read, or an Accessibility element that went stale during a restore | The window counted as closed and its entry was dropped | The entry stays as owed while the window server has the window |
+| "Try again" in restore-only mode | Tried only entries marked as waiting, and let the displays go when the record had become unreadable | Tries every entry, and treats an unreadable record as at the first try |
+| "Restore all windows" while a launched app's first window is awaited | The window was zoomed a moment later | The wait ends; sizes that are owed are still given back |
+| A relaunched app's window that does not take its real size | Its record was spent, and the window was zoomed from the shrunken size | The record stays, and the app is zoomed once the window has its size |
+| A new window of a zoomed app that accepts a move and stays where it is | Recorded as zoomed | Left as it is and tried again later |
+| A menu item whose role or key could not be read | The reading still counted as complete, so the tool could take a key the app owns | The reading is incomplete, and the key stays with the app |
+| An agent whose control socket cannot be opened | Kept running where no client could reach it | Does not start, and says why |
+| The keeper | A silent connection kept its thread; a reply slower than 5 seconds looked like the agent's end; the keeper was never reaped | Five seconds for a connection's first message; 30 seconds for a request that changes the displays; the agent waits for its keeper |
+| The moment a still goes up | The rectangles that hold clicks reached the event tap a little later | They reach it before the engine moves the window |
+| `make install`, interrupted between its two moves | The old app stayed under a hidden name | It is moved back |
+| An installed app that cannot be run | Passed the check before an install or uninstall | Stops it, with the way around |
+| The bridge gate | Clicked when the pointer was on any display but the main one | Only on one of the tool's displays |
+| A unit test | Failed about once in six runs: another test's program inherited its file descriptor and kept its lock | Opens the file close-on-exec, and waits until the lock is really free |
+| A capture that is stopped at a change of level | Stopped right behind its new list of windows. That order leaves nine pipes open in `replayd`, the capture service of macOS, for good, and a change of level did it in 4 of 20 to 6 of 10 cases. `replayd` may hold 256 files: after 28 such stops no capture on the Mac delivers a frame, for any app, until the user logs out | The stop waits for the list's answer. 30 changes of level left no pipe open, and the `steps` gate counts them |
+| A window that was resized while zoomed, when its app is quit and launched again | Its record held the size from before the resize and found no window, so the window was zoomed from its shrunken size: it shrank once more at every relaunch | An entry follows its window: a move, a resize or a new title is on record two seconds later at most |
+| A relaunched app's window that comes back under another title (a browser's is called after its page) | Not found, with the same shrinking | Found by its size. The title only tells records of one size apart |
+| ⌘ 0 held down | After the reset nothing was zoomed, so the repeats of the held key went to the app | A key the tool took stays the tool's until it is released |
+| An app that stays in front | Its menus were read once, when it came to the front | Read again, in the background, when a plain zoom key is pressed and the reading is older than a minute |
+| The unified log | Got the full path of the home folder where the log file got `~` | The same shortened text in both |
+| MS3002 | "no live frame arrived within 1 second" | Also says which of three things was missing: a frame, the window on its level's display, or the window in the frame |
+
+The rows from "A window that was resized" to "The unified log" answer the pull request's first review comments. The capture service was found by the gates: after six and a half hours of runs in the virtual machine, `bridge` and `demo` failed every time, with this build and with the one that had passed them the same day, because the second level of a run got no picture. The system log named the cause (`Unable to create FigRemoteQueueSender err=24`, too many open files), and `replayd` held 243 pipes. The order that leaves them open was then found with ScreenCaptureKit alone (`spikes/replayd-pipes.swift`); the numbers are in [gates.md](../gates.md#the-pipes-of-the-capture-service). No gate could have found it in one run: a run made too few changes of level. The steps gate now compares the number of pipes before and after.
+
+Checked after these changes: the unit tests (221, 15 of them new; 12 of the new ones and one that was renamed were run once more with their fix taken out, and each failed; the other three guard the other direction), `make lint`, and in the virtual machine, freshly started: the six gates, 30 changes of level with no pipe left open in `replayd`, the journal file of a zoomed window without its title, the answers real menus give for an item without a key (Finder, TextEdit, Calculator and the fixture: "no value" every time, so each reading still counts as complete), and the idle display slots removed two minutes after a reset.
+
+Still open in #26: the pointer bridge and the capture can disagree for a moment about which windows a picture leaves out; a zoom can start while the event tap is not running; a quit whose last journal write fails; a crash in the middle of a second zoom step; entries that are closing do not count as away; two copies of one app; an old size hint. One finding was not accepted: that a development build's restore can be replaced on disk by another process of the user. A development build runs under the terminal's permissions by nature, and whoever can replace files in the checkout can replace the tool itself.
+
 ### Switches for development
 
 `MULTI_SCALE_HOME` (an isolated state folder), `MULTI_SCALE_NO_SETUP=1` (no setup window), `MULTI_SCALE_ONLY=<bundle id>` (the keys act in one app only), `MULTI_SCALE_TRACE_FRAMES=1` (every five seconds the log counts each capture's frames), `MULTI_SCALE_TRACE_BRIDGE=1` (the bridge's decisions go to the log, with coordinates), `MULTI_SCALE_NO_WATCHDOG=1` (the keeper does not end a silent agent).

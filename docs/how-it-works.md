@@ -99,6 +99,12 @@ key, popover or CLI ─▶ ZoomEngine.apply(app, step)                     engin
 
 Since the review, step 7 takes an idle display slot and resizes it, instead of creating a display (see "Why slots" below). Before step 5, a percentage that would need more levels than the screen has room for is refused with MS2006, so nothing moves.
 
+### The capture service
+
+Each level's picture is a ScreenCaptureKit stream, served by `replayd`. A stream costs `replayd` nine pipes, which it closes when the stream stops. One order of calls leaves them open for good: a stop that is sent while a new list of windows (`updateContentFilter`) is still unanswered. Measured with ScreenCaptureKit alone, without the tool, on macOS 26.5.2: five of five such stops left nine pipes each, also after the process had ended; with the stop sent after the answer, none did. `replayd` may hold 256 files, so after 28 such stops no capture on the Mac delivers a frame, for any app, until the user logs out. A change of level is that order: the level that was left gets its new list of windows, and is stopped a moment later.
+
+So a level's capture is never stopped while a list is unanswered: the stop waits for the answer, for two seconds at most. The `steps` gate counts the pipes of `replayd` before and after its changes of level, and fails when one is left open.
+
 ## The pointer bridge
 
 The window server routes clicks, hover, scrolling and focus by where the real pointer is. So instead of posting events to the app, the tool moves the real pointer onto the virtual display whenever the picture owns the point under it.
@@ -135,9 +141,9 @@ The window server routes clicks, hover, scrolling and focus by where the real po
 
 ### The journal and the one restore path
 
-Before any window moves, the tool writes a journal entry for it: the process ID, the window number, the title, the real frame, the real display and the frame relative to that display, and the window's placement before the step in progress. The journal is `journal.json` in the state folder, mode 0600 in a folder with mode 0700. An entry is removed when its window is restored.
+Before any window moves, the tool writes a journal entry for it: the process ID, the window number, the real frame, the real display and the frame relative to that display, and the window's placement before the step in progress. The window's title is kept in memory only and never written to the file: every process of the user can read a file, also one that macOS does not let read window titles. The journal is `journal.json` in the state folder, mode 0600 in a folder with mode 0700. An entry is removed when its window is restored.
 
-Every restore reads the journal: an ordinary reset, quitting, a termination signal, the panic key ⌃ ⌥ ⌘ 0, `multi-scale restore`, and restore-only mode after a crash. So the path used after a crash is the path used every day. A window is found by its window number, then by its title, then by its size, and only in a process that still has the journaled bundle id. A window that is found by its title or its size alone has no number to move it by: it stays in the journal as owed and is reported, never dropped. When its real display is gone, it goes to the same relative place on a display that remains. When that display is still there but was moved in the arrangement or runs in another mode (it keeps its UUID through both), the frame is moved by as much as the display was, and pulled onto it.
+Every restore reads the journal: an ordinary reset, quitting, a termination signal, the panic key ⌃ ⌥ ⌘ 0, `multi-scale restore`, and restore-only mode after a crash. So the path used after a crash is the path used every day. A window is found by its window number, and only in a process that still has the journaled bundle id. A window whose number cannot be read, or whose Accessibility element went stale, cannot be moved: as long as the window server still has it, it stays in the journal as owed and is reported, never dropped. The windows of an app that quit while zoomed and was launched again have new numbers. They are found by the shrunken size the app saved. Where several records have one size, the title tells them apart; a record whose title no window carries (a browser's window is called after its page) takes a window of its size all the same, and after the tool was started again no record has a title. An entry follows its window while it is zoomed: a move, a resize or a new title is on record two seconds later at most, so the record an app leaves when it quits has the size the app saves. A journal file that cannot be read, or that is empty, is damage: the tool then brings back every window it finds on its own displays, and lets a display go only when nothing is left on it. When its real display is gone, it goes to the same relative place on a display that remains. When that display is still there but was moved in the arrangement or runs in another mode (it keeps its UUID through both), the frame is moved by as much as the display was, and pulled onto it.
 
 An app is zoomed as long as one of its windows is. A window that could not be put back is owed, not zoomed: after a reset or a restore that leaves one behind, the app is at 100% again, the windows that came back stay where they are, and only the one that is stuck waits for the next try. A journal that cannot be written after a restore is written again at every periodic check, and the user is told once while that keeps failing.
 
@@ -223,7 +229,8 @@ The rule is a pure function in `ShortcutPolicy.swift`, unit tested for US and JI
 - An event without Command leaves the event tap before it is decoded. Nothing about any key is stored.
 - Plain ⌘ +, ⌘ − and ⌘ 0 are taken only in apps whose menus have no item for them, unless the user decided otherwise for that app. ⌘ 0 is taken only while the app is zoomed.
 - ⌃ ⌘ + and ⌃ ⌘ − are always taken. ⌃ ⌘ 0 is taken only while the frontmost app is zoomed, and ⌃ ⌥ ⌘ 0 only while something is zoomed or waits to be restored, because Finder uses both combinations.
-- Reading an app's menus takes 75 to 558 ms (measured), too long for the moment a key is pressed. So menus are read in the background when an app becomes active. Until a reading exists, or when a reading fails, the plain keys go to the app.
+- Reading an app's menus takes 75 to 558 ms (measured), too long for the moment a key is pressed. So menus are read in the background when an app becomes active. Until a reading exists, or when a reading fails, the plain keys go to the app. A reading older than a minute is read again, also in the background, when a plain zoom key is pressed; that press is still judged by the reading that exists.
+- A key the tool took stays the tool's until it is released. After ⌘ 0 has reset an app nothing is zoomed, and the rule alone would hand the repeats of the held key to the app.
 
 ## What is measured and what is assumed
 
@@ -239,6 +246,7 @@ Measured on macOS 27.2.1, Apple silicon, the 16-inch built-in display at "looks 
 - The first zoom of a session takes about 3 seconds. A step to a percentage that is not in use takes 0.8 to 1.3 seconds, most of it the resize of a display slot. A reset takes about 0.2 seconds.
 - Through the running tool, with posted input: the zoom keys zoom, fold five quick presses into one step and reset; 30 of 30 clicks on the pictures of two zoomed apps at two levels reached the right window; typed text arrived (gates `keys` and `bridge`).
 - Asking the window server which windows are above the overlay took 24 to 37 ms on the event tap's thread with about 270 windows open; two hit tests answer the same question in under 20 ms.
+- A capture that is stopped behind an unanswered `updateContentFilter` leaves nine pipes open in `replayd`: five of five times with ScreenCaptureKit alone, in the virtual machine. With the build from before the fix, 20 changes of level left 36 pipes open.
 
 - The first-run demo, where the tool zooms its own setup window: 110% and 125% and back with the real keys, "Done", and the agent still running (gate `demo`, in the virtual machine).
 
