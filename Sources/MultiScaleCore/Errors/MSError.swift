@@ -26,6 +26,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
   case notAZoomStep = "MS2004"
   case appDidNotAnswer = "MS2005"
   case tooManyLevels = "MS2006"
+  case sizeStillOwed = "MS2007"
   case virtualDisplayUnavailable = "MS3001"
   case captureFailed = "MS3002"
   case displaysChanging = "MS3003"
@@ -47,6 +48,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
     case .notAZoomStep: return "Not a zoom step"
     case .appDidNotAnswer: return "The app did not answer within the time limit"
     case .tooManyLevels: return "Too many different zoom percentages at once"
+    case .sizeStillOwed: return "A window did not take its real size back"
     case .virtualDisplayUnavailable: return "A virtual display could not be created on this macOS"
     case .captureFailed: return "The capture stream failed"
     case .displaysChanging: return "The displays or the session are changing"
@@ -85,6 +87,8 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
       return "wait until the app responds, then zoom again"
     case .tooManyLevels:
       return "reset another zoomed app, or use a percentage that is already in use"
+    case .sizeStillOwed:
+      return "zoom again in a moment; if the window keeps its small size, resize it by hand, then zoom"
     case .virtualDisplayUnavailable:
       return
         "run `multi-scale doctor --json` and open an issue with its output at \(MultiScaleVersion.repositoryURL)/issues/new"
@@ -108,6 +112,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
     switch self {
     case .appWillNotShrink: return "nothing; the window is back at its size"
     case .appDidNotAnswer: return "nothing; every window is where it was"
+    case .sizeStillOwed: return "nothing was zoomed; windows that took their real size back keep it"
     case .virtualDisplayUnavailable: return "nothing; no window was moved"
     case .captureFailed: return "nothing; the windows were restored"
     case .partialRestore: return "the windows named above are not restored yet"
@@ -127,7 +132,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
       .virtualDisplayUnavailable, .captureFailed, .displaysChanging, .tooManyLevels:
       return 3
     case .agentNotRunning: return 4
-    case .appWillNotShrink, .windowInFullScreen, .appDidNotAnswer: return 5
+    case .appWillNotShrink, .windowInFullScreen, .appDidNotAnswer, .sizeStillOwed: return 5
     case .partialRestore, .unexpected: return 1
     }
   }

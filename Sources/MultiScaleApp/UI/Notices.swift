@@ -125,6 +125,9 @@ final class NoticePresenter {
   /// Notices that stay until dismissed and arrived while a notice with a
   /// button was up. They are shown after it, oldest first.
   private var waiting: [(content: NoticeContent, completion: (Bool) -> Void)] = []
+  /// Whether a newer notice is taking the place of the one on screen right
+  /// now. The notices that wait then stay in their queue.
+  private var replacing = false
 
   /// Shows the notice of a restore.
   ///
@@ -157,8 +160,13 @@ final class NoticePresenter {
     }
     let started = Date()
     defer { Log.info("a notice is on screen after \(Int(Date().timeIntervalSince(started) * 1000)) ms") }
-    // The notice that is up ends here, and whoever showed it is told.
+    // The notice that is up ends here, and whoever showed it is told. The
+    // notices that wait are not shown now: this one takes the screen, and
+    // one of them, shown in between, would stay on screen with nobody to
+    // take it down, and its buttons would end this one instead.
+    replacing = true
     close()
+    replacing = false
     showsSticky = content.isSticky
     showsAction = content.isSticky && content.action != nil
     var finished = false
@@ -168,7 +176,9 @@ final class NoticePresenter {
       // Off the screen first: the completion may show the next notice.
       self?.takeDown()
       completion(acted)
-      self?.showNextWaiting()
+      // The queue moves on when a notice ends by itself or by its buttons,
+      // not when a newer one takes its place: that one's end moves it on.
+      if self?.replacing == false { self?.showNextWaiting() }
     }
     endActive = finish
     let view = NoticeView(content: content, onAction: { finish(true) }, onDismiss: { finish(false) })

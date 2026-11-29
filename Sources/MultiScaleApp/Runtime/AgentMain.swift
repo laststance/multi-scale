@@ -36,7 +36,7 @@ enum AgentMain {
       // Not "already running": the state folder cannot be used, so nothing
       // could be recorded and nothing may be zoomed.
       let failure = MSFailure(
-        .unexpected, what: Strings.Failures.stateFolderUnusable("\(error)"), leftChanged: "nothing; multi-scale did not start",
+        .unexpected, what: Strings.Failures.stateFolderUnusable("\(error)"), leftChanged: Strings.Failures.didNotStart,
         fix: Strings.Failures.stateFolderUnusableFix(PathLayout.current.stateDirectory.path))
       FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
       Log.error("the agent could not start: \(error)")

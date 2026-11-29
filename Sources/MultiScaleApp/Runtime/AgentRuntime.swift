@@ -182,10 +182,11 @@ final class AgentRuntime {
     Log.info("quitting; restored \(outcome.restored) of \(outcome.total) windows")
     // Only a complete restore is a clean end. Otherwise the keeper keeps the
     // displays and starts restore-only mode, which tries again. The journal
-    // as it is now decides, not only the restore's report: the displays go
-    // with whatever is on them.
-    if outcome.isComplete, engine.currentJournal.outstanding.isEmpty {
-      displays.removeAllSlots()
+    // as it is now decides, not only the restore's report, and so do the
+    // displays themselves: a window that is on no record can sit on one (a
+    // window of another app, or one an earlier run could not bring back),
+    // and a display that goes takes its windows along.
+    if outcome.isComplete, engine.currentJournal.outstanding.isEmpty, displays.removeAllSlots() {
       _ = try? keeper.request(.goodbye)
     }
     keeper.disconnect()
@@ -286,7 +287,10 @@ final class AgentRuntime {
   ///   - event: What happened.
   ///   - quiet: Leave the event out of the log. For events that come many
   ///     times a second, like a window that is being dragged.
-  func send(_ event: SystemEvent, quiet: Bool = false) {
+  ///   - completion: Called on the engine's queue once the engine has dealt
+  ///     with the event. Not called for a periodic check that was left out
+  ///     because one is waiting already.
+  func send(_ event: SystemEvent, quiet: Bool = false, completion: (() -> Void)? = nil) {
     if event == .tick {
       // The periodic check is worth nothing twice in a row. While the engine
       // is still busy with the last one (an app that does not answer costs a
@@ -307,6 +311,7 @@ final class AgentRuntime {
       // The periodic check would flood the log; everything else is worth a line.
       if event != .tick, !quiet { Log.info("event: \(Self.name(of: event))") }
       report(engine.handle(event))
+      completion?()
     }
   }
 
@@ -375,8 +380,8 @@ final class AgentRuntime {
       guard done.wait(timeout: .now() + 30) == .success, let result else {
         return .failed(
           MSFailure(
-            .unexpected, what: Strings.Failures.zoomDidNotFinish, leftChanged: "unknown; the step may still finish",
-            fix: "run `multi-scale status` to see where the app is; `multi-scale restore` puts every window back"))
+            .unexpected, what: Strings.Failures.zoomDidNotFinish, leftChanged: Strings.Failures.zoomDidNotFinishLeft,
+            fix: Strings.Failures.zoomDidNotFinishFix))
       }
       switch result {
       case .success(let outcome): return ControlReply(zoom: outcome)
@@ -396,8 +401,8 @@ final class AgentRuntime {
       guard done.wait(timeout: .now() + 60) == .success else {
         return .failed(
           MSFailure(
-            .unexpected, what: Strings.Failures.restoreDidNotFinish, leftChanged: "unknown; the restore is still running",
-            fix: "run `multi-scale status` to see which windows are still away"))
+            .unexpected, what: Strings.Failures.restoreDidNotFinish, leftChanged: Strings.Failures.restoreDidNotFinishLeft,
+            fix: Strings.Failures.restoreDidNotFinishFix))
       }
       if outcome.isComplete { return ControlReply(restore: outcome) }
       var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome)))
@@ -415,8 +420,8 @@ final class AgentRuntime {
       guard beginQuit() else {
         return .failed(
           MSFailure(
-            .agentNotRunning, what: Strings.Failures.quitUnderWay, leftChanged: "nothing; the first quit goes on",
-            fix: "wait for the first `multi-scale quit` to end; its answer says which windows are back"))
+            .agentNotRunning, what: Strings.Failures.quitUnderWay, leftChanged: Strings.Failures.quitUnderWayLeft,
+            fix: Strings.Failures.quitUnderWayFix))
       }
       let outcome = engineQueue.sync { engine.restoreAll(reason: .quit) }
       // Reply first, then end: the client must get its answer. The end runs

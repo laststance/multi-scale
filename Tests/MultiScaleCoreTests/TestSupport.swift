@@ -28,6 +28,8 @@ final class FakeWindows: WindowPort {
   var windowsByPID: [Int32: [WindowInfo]] = [:]
   /// Sizes below which a window refuses to shrink.
   var minimumSizes: [WindowID: CGSize] = [:]
+  /// Sizes above which a window refuses to grow.
+  var maximumSizes: [WindowID: CGSize] = [:]
   /// Apps that do not answer Accessibility at all.
   var silentPIDs: Set<Int32> = []
   /// Windows that accept a move but stay where they are.
@@ -68,6 +70,10 @@ final class FakeWindows: WindowPort {
     if let minimum = minimumSizes[window] {
       taken.size.width = max(taken.width, minimum.width)
       taken.size.height = max(taken.height, minimum.height)
+    }
+    if let maximum = maximumSizes[window] {
+      taken.size.width = min(taken.width, maximum.width)
+      taken.size.height = min(taken.height, maximum.height)
     }
     windowsByPID[pid]![index] = WindowInfo(
       id: old.id, pid: old.pid, title: old.title, frame: taken, isStandard: old.isStandard, isMinimized: old.isMinimized,

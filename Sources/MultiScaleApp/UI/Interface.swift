@@ -278,6 +278,9 @@ final class Interface {
     case .appDidNotAnswer:
       line = Strings.HUD.notResponding(name)
       percent = nil
+    case .sizeStillOwed:
+      line = Strings.HUD.sizeStillOwed(name)
+      percent = nil
     case .tooManyLevels:
       line = Strings.HUD.tooManyLevels(max(1, snapshot.levels.count))
     case .virtualDisplayUnavailable:
@@ -645,7 +648,10 @@ final class Interface {
         percent: zoom.appliedPercent, canZoomIn: !atLargest && !paused, canZoomOut: !paused,
         zoomInHelp: atLargest ? Strings.Popover.largestTooltip(zoom.app.name) : nil)
     }
-    return PopoverModel(problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: tapStarted)
+    // The key works while macOS delivers keys to the tap, which can end
+    // after the tap was started: when Accessibility is taken away again.
+    return PopoverModel(
+      problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: tapStarted && tap.isEnabled)
   }
 
   private func popoverActions() -> PopoverActions {
@@ -779,9 +785,14 @@ final class Interface {
   /// Starts the tool again once this process has ended, so that a permission
   /// granted meanwhile takes effect. Windows are restored first.
   private func relaunch() {
+    // Launch Services gives the app a clean environment, so a state folder
+    // of this agent's own is named to `open` itself: the new agent must read
+    // the settings and the record this one leaves. A development build is
+    // started by the shell, which hands its environment on.
     let again =
-      AppLocation.bundlePath.map { "/usr/bin/open -n -a \(Self.quoted($0))" }
-      ?? "\(Self.quoted(AppLocation.executableURL.path)) agent --foreground"
+      AppLocation.bundlePath.map { bundle in
+        (["/usr/bin/open", "-n"] + AppLocation.stateFolderForOpen + ["-a", bundle]).map(Self.quoted).joined(separator: " ")
+      } ?? "\(Self.quoted(AppLocation.executableURL.path)) agent --foreground"
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     // The new process can take the lock only after this one is gone.

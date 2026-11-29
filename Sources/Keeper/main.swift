@@ -288,6 +288,8 @@ let ownExecutablePath = URL(fileURLWithPath: Bundle.main.executablePath ?? Comma
 /// - Parameter attempt: Which try this is. A start that fails is tried again
 ///   twice, two seconds apart, while this keeper still holds displays and no
 ///   agent has taken over: nothing else would bring the windows back.
+///   "Fails" is a program that cannot be started, and for an installed app
+///   also an `open` that ends with a code other than 0.
 func startRestore(attempt: Int = 1) {
   let process = Process()
   let target = RestoreTarget.beside(keeperAt: ownExecutablePath)
@@ -306,10 +308,11 @@ func startRestore(attempt: Int = 1) {
   process.standardInput = FileHandle.nullDevice
   process.standardOutput = FileHandle.nullDevice
   process.standardError = FileHandle.nullDevice
-  // A development build is the keeper's own child, so its result is known:
-  // exit code 0 means every window is back. If the restore could not reach
-  // the keeper to say so, the displays would otherwise be held for ever.
-  if case .executable = target {
+  switch target {
+  case .executable:
+    // A development build is the keeper's own child, so its result is known:
+    // exit code 0 means every window is back. If the restore could not reach
+    // the keeper to say so, the displays would otherwise be held for ever.
     process.terminationHandler = { finished in
       guard finished.terminationStatus == 0 else { return }
       DispatchQueue.main.async {
@@ -318,18 +321,42 @@ func startRestore(attempt: Int = 1) {
         log("restore-only ended with every window back; removed every display")
       }
     }
+  case .bundle:
+    // `open` only hands the app to Launch Services, and that `open` itself
+    // could be started says nothing yet: when Launch Services refuses the
+    // app, `open` ends with a code other than 0, and nothing else would
+    // bring the windows back. Code 0 means that the app was started, not
+    // that the windows are back: the displays stay until the restore itself
+    // lets them go.
+    process.terminationHandler = { finished in
+      guard finished.terminationStatus != 0 else { return }
+      DispatchQueue.main.async { retryRestoreStart(after: attempt, because: "`open` ended with code \(finished.terminationStatus)") }
+    }
   }
   do {
     try process.run()
   } catch {
-    log("could not start restore-only (try \(attempt) of \(KeeperPolicy.restoreStartTries)): \(error.localizedDescription)")
-    guard attempt < KeeperPolicy.restoreStartTries else { return }
-    DispatchQueue.main.asyncAfter(deadline: .now() + KeeperPolicy.restoreStartPause) {
-      // An agent that connected meanwhile restores by itself, and a keeper
-      // without displays has no window to bring back.
-      guard !state.agentConnected, !state.displays.isEmpty else { return }
-      startRestore(attempt: attempt + 1)
-    }
+    retryRestoreStart(after: attempt, because: error.localizedDescription)
+  }
+}
+
+/// Starts restore-only mode once more after a start that did not work, as
+/// long as that still makes sense. Called by ``startRestore(attempt:)``, for
+/// a program that could not be started and for an `open` that failed.
+///
+/// - Parameters:
+///   - attempt: The try that failed, counted from 1.
+///   - reason: Why it failed, for the log.
+func retryRestoreStart(after attempt: Int, because reason: String) {
+  log("could not start restore-only (try \(attempt) of \(KeeperPolicy.restoreStartTries)): \(reason)")
+  // The last try: nothing is scheduled.
+  guard attempt < KeeperPolicy.restoreStartTries else { return }
+  DispatchQueue.main.asyncAfter(deadline: .now() + KeeperPolicy.restoreStartPause) {
+    // An agent that connected meanwhile restores by itself, and a keeper
+    // without displays has no window to bring back.
+    guard KeeperPolicy.restoreStartIsTriedAgain(after: attempt, agentConnected: state.agentConnected, heldDisplays: state.displays.count)
+    else { return }
+    startRestore(attempt: attempt + 1)
   }
 }
 

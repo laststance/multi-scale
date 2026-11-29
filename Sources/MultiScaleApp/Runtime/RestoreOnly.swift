@@ -56,7 +56,7 @@ enum RestoreOnly {
       // the journal cannot be owned and nothing can be restored from here.
       let failure = MSFailure(
         .unexpected, what: Strings.Failures.stateFolderUnusable("\(error)"),
-        leftChanged: "unknown; the record of moved windows could not be claimed",
+        leftChanged: Strings.Failures.recordNotClaimed,
         fix: Strings.Failures.stateFolderUnusableFix(layout.stateDirectory.path))
       leaveResult(.failed(failure))
       FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
@@ -114,21 +114,38 @@ enum RestoreOnly {
     // before they go. A window without a record can still sit on one: the
     // record was lost in an earlier run and its app did not answer then, or
     // it is a window of another app. This is the retry for such a window.
-    var stranded = 0
-    if engine.currentJournal.outstanding.isEmpty, let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper) {
-      stranded = result.left
-      if result.moved > 0 || result.left > 0 {
-        Log.info("restore-only: brought \(result.moved) windows without a record back from the tool's displays; \(result.left) are still there")
-      }
-    }
+    let stranded = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : nil
     keeper.disconnect()
-    guard stranded == 0 else {
-      return .failure(
-        MSFailure(
-          .partialRestore, what: Strings.Failures.windowsLeftOnDisplays(stranded), leftChanged: Strings.Failures.windowsLeftOnDisplaysLeft,
-          fix: Strings.Failures.windowsLeftOnDisplaysFix))
-    }
+    if let stranded { return .failure(stranded) }
     return .success(outcome)
+  }
+
+  /// Looks at the keeper's displays once every window on record is back,
+  /// and lets them go when nothing sits on them. Called by both tries of a
+  /// restore.
+  ///
+  /// - Returns: `nil` when the displays are gone, or there were none.
+  ///   Otherwise what to report: a window is still on one of them, or nobody
+  ///   could say what is on them. Either way the displays are kept, and
+  ///   "every window is back" must not be the answer.
+  private static func lookAtDisplays(heldBy keeper: KeeperClient, layout: PathLayout) -> MSFailure? {
+    guard let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper) else {
+      // No keeper, no displays: they went with it, and nothing is left to look at.
+      guard KeeperClient.isRunning(layout: layout) else { return nil }
+      // A keeper that runs and did not say what it holds, or a window list
+      // that could not be read: an unknown number of windows is not zero.
+      Log.error("restore-only: nobody could say what is on the tool's displays; they are kept")
+      return MSFailure(
+        .partialRestore, what: Strings.Failures.displaysNotLookedAt, leftChanged: Strings.Failures.displaysNotLookedAtLeft,
+        fix: Strings.Failures.windowsLeftOnDisplaysFix)
+    }
+    if result.moved > 0 || result.left > 0 {
+      Log.info("restore-only: brought \(result.moved) windows without a record back from the tool's displays; \(result.left) are still there")
+    }
+    guard result.left > 0 else { return nil }
+    return MSFailure(
+      .partialRestore, what: Strings.Failures.windowsLeftOnDisplays(result.left), leftChanged: Strings.Failures.windowsLeftOnDisplaysLeft,
+      fix: Strings.Failures.windowsLeftOnDisplaysFix)
   }
 
   /// Tells the user what happened; the process ends when the notice closes.
@@ -221,8 +238,12 @@ enum RestoreOnly {
     // In this mode no app is zoomed and every entry is owed, also one whose
     // "waiting" mark the first try could not write.
     let outcome = engine.retryUnresolved(includingActive: true)
-    // With every window back, the displays go, once nothing sits on them.
-    if engine.currentJournal.outstanding.isEmpty { _ = DisplayAdapter.letGoOfDisplays(heldBy: keeper) }
+    // With every window back, the displays go, once nothing sits on them. A
+    // window that is on no record and still sits there keeps them, and is
+    // told like at the first try: "every window is back" would be wrong.
+    if engine.currentJournal.outstanding.isEmpty, let stranded = lookAtDisplays(heldBy: keeper, layout: layout) {
+      return .failure(stranded)
+    }
     return .success(outcome)
   }
 

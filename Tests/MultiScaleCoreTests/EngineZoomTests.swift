@@ -1217,6 +1217,33 @@ struct EngineRestoreTests {
     #expect(World.outcome(allowed)?.appliedPercent == 125)
   }
 
+  @Test("A journal that somebody repaired is taken over where it is: its windows are not put out of reach by moving the file aside")
+  func aRepairedJournalIsTakenOver() {
+    // Arrange: the journal cannot be read at the start, and cannot be moved aside. Then somebody repairs the file:
+    // it names one window of another app that is still away. Moving the file aside would work by now.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    world.journal.loadError = nil
+    world.journal.journal.entries = [
+      JournalEntry(
+        pid: 200, bundleID: "com.example.notes", appName: "Notes", windowNumber: 77, title: "", realFrame: CGRect(x: 300, y: 200, width: 800, height: 600),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 300, y: 200, width: 800, height: 600), percent: 125,
+        zoomedFrame: CGRect(x: 10176, y: 2184, width: 640, height: 480), state: .unresolved, stateSince: Date(timeIntervalSince1970: 0))
+    ]
+    world.journal.quarantinedTo = "/state/journal.unreadable-1.json"
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert: asked to move the file aside once, at the start, and never again; the repaired record is still on record.
+    #expect(world.journal.quarantines == 1)
+    #expect(World.outcome(reply)?.appliedPercent == 125)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [77, 11])
+  }
+
   @Test("A crash in the middle of a second zoom step finds on record where the picture was, not where it was before the user moved it")
   func theRecordFollowsThePictureBeforeASecondStep() {
     // Arrange: Homebrew at 125%. The user drags the picture 100 points right and down on the level's display,
@@ -1318,5 +1345,33 @@ struct EngineRestoreTests {
     // Assert: its own size and place, not those of the record that happened to come first.
     #expect(corrections.map(\.size) == [CGSize(width: 1080, height: 758)])
     #expect(corrections.map(\.origin) == [CGPoint(x: 300, y: 200)])
+  }
+
+  @Test("A window that came back under another name gets its real size although its look-alike kept the name")
+  func aLookAlikeUnderAnotherNameStillGetsItsSize() {
+    // Arrange: two windows called "Untitled", both 720 by 505 on their level at 125%. One is back as "Untitled",
+    // the other as "Invoice".
+    func record(window: WindowID, real: CGRect) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "Untitled", realFrame: real,
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: real, percent: 125,
+        zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), state: .record, stateSince: Date(timeIntervalSince1970: 0))
+    }
+    let records = [
+      record(window: 11, real: CGRect(x: 100, y: 100, width: 900, height: 632)),
+      record(window: 12, real: CGRect(x: 300, y: 200, width: 900, height: 632)),
+    ]
+    let windows = [
+      WindowInfo(id: 31, pid: 101, title: "Untitled", frame: CGRect(x: 50, y: 60, width: 720, height: 505)),
+      WindowInfo(id: 32, pid: 101, title: "Invoice", frame: CGRect(x: 80, y: 90, width: 720, height: 505)),
+    ]
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: records, windows: windows)
+
+    // Assert: both get the real size. Neither gets a place: nobody can say which of the two came back under which name.
+    #expect(corrections.map(\.window.id) == [31, 32])
+    #expect(corrections.map(\.size) == [CGSize(width: 900, height: 632), CGSize(width: 900, height: 632)])
+    #expect(corrections.map(\.origin) == [nil, nil])
   }
 }

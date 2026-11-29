@@ -142,7 +142,8 @@ public enum RestorePlanner {
   /// The app saved its shrunken frames when it quit. A window matches a
   /// record when it still has the record's shrunken size. The title decides
   /// between records of one size: a record first takes the windows that
-  /// carry its title, and only a record that found none takes a window of
+  /// carry its title. A record that found none, and one that was left over
+  /// when its look-alikes took every window of that title, takes a window of
   /// its size under another title. A title is a hint and not a key: a
   /// browser's window is called after its page and a terminal's after its
   /// command, and either can come back under another name. A record that
@@ -185,8 +186,8 @@ public enum RestorePlanner {
     // the tolerance are look-alikes too, although they are two groups: a
     // window between them has the size of both. `rivals` are the groups
     // that could claim the same window in this round.
-    func pair(_ group: [JournalEntry], with candidates: [Int], among rivals: [[JournalEntry]]) {
-      let unique = group.count == 1 && candidates.count == 1 && rivals.filter { hasSize(candidates[0], of: $0) }.count == 1
+    func pair(_ group: [JournalEntry], with candidates: [Int], among rivals: [[JournalEntry]], placing: Bool = true) {
+      let unique = placing && group.count == 1 && candidates.count == 1 && rivals.filter { hasSize(candidates[0], of: $0) }.count == 1
       for (record, index) in zip(group, candidates) {
         used.insert(index)
         corrections.append(
@@ -200,6 +201,10 @@ public enum RestorePlanner {
     // for the second round: by its size alone it would take a window whose
     // title names another record, and both would get the wrong frame.
     var untitled: [[JournalEntry]] = []
+    // What is left of a group that found windows for some of its records
+    // only. Nobody can say which of the look-alikes these are: they get a
+    // window's size back in the second round, and no place.
+    var leftovers: [[JournalEntry]] = []
     for group in groups {
       guard !group[0].title.isEmpty else {
         untitled.append(group)
@@ -210,6 +215,8 @@ public enum RestorePlanner {
         untitled.append(group)
       } else {
         pair(group, with: candidates, among: groups.filter { $0[0].title == group[0].title })
+        // A window of that title is missing: it may be back under another name.
+        if group.count > candidates.count { leftovers.append(Array(group.dropFirst(candidates.count))) }
       }
     }
     // Then a group without a title, or whose title nobody carries, takes the
@@ -217,7 +224,11 @@ public enum RestorePlanner {
     // other such group has that size: two of them could not be told apart.
     for group in untitled {
       let candidates = windows.indices.filter { !used.contains($0) && hasSize($0, of: group) }
-      pair(group, with: candidates, among: untitled)
+      pair(group, with: candidates, among: untitled + leftovers)
+    }
+    for group in leftovers {
+      let candidates = windows.indices.filter { !used.contains($0) && hasSize($0, of: group) }
+      pair(group, with: candidates, among: untitled + leftovers, placing: false)
     }
     return corrections
   }

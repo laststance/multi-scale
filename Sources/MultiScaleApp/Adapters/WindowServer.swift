@@ -20,6 +20,25 @@ enum WindowServer {
     return list.compactMap(window(from:))
   }
 
+  /// Every window the window server knows, shown or not: minimized windows
+  /// and windows on other desktops are among them, and so are the many
+  /// windows an app holds without ever showing them.
+  ///
+  /// - Returns: `nil` when the list could not be read, which is not "no windows".
+  static func allWindows() -> [ServerWindow]? {
+    guard let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else { return nil }
+    return list.compactMap(window(from:))
+  }
+
+  /// The windows that are shown on some desktop, the one in front or another.
+  /// A minimized window is not among them, and neither is a window its app
+  /// holds without showing it.
+  static func windowsShownOnAnyDesktop() -> Set<CGWindowID> {
+    // AppKit's own list, so the main thread.
+    let numbers = onMain { NSWindow.windowNumbers(options: [.allApplications, .allSpaces]) ?? [] }
+    return Set(numbers.map { CGWindowID($0.intValue) })
+  }
+
   /// One window, on any desktop.
   static func window(_ id: CGWindowID) -> ServerWindow? {
     guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] else { return nil }

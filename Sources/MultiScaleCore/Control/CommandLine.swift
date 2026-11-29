@@ -158,7 +158,7 @@ public enum CLI {
       guard rest.count == 1 else { return .failure(UsageError("gallery needs a folder", fix: "run `multi-scale gallery ./screenshots`")) }
       return .success(.gallery(directory: rest[0]))
     default:
-      return .failure(UsageError("unknown command \"\(name)\"", fix: "run `multi-scale --help` to list the commands"))
+      return .failure(UsageError(Strings.Failures.unknownCommand(name), fix: Strings.Failures.unknownCommandFix))
     }
   }
 

@@ -29,8 +29,10 @@ final class SystemObserver {
   /// app did not answer.
   private var observeAgainAfter: [Int32: Date] = [:]
   /// Moves and resizes of zoomed apps' windows that are on their way to the
-  /// engine, by process. Main thread only.
-  private var frameChanges: [Int32: DispatchWorkItem] = [:]
+  /// engine, by process: which look is waiting or running, and the timer of
+  /// one that waits. Main thread only.
+  private var frameLooks = PendingLooks<Int32>()
+  private var frameTimers: [Int32: DispatchWorkItem] = [:]
 
   /// How long the displays must be quiet before zoom is applied again (decision R11).
   static let settleTime: TimeInterval = 0.5
@@ -283,21 +285,39 @@ final class SystemObserver {
   /// the window is zoomed from its shrunken size). It looks at the windows
   /// at its periodic check, two seconds apart; this brings it there a
   /// quarter of a second after a change. The changes of a drag are gathered:
-  /// one look is on its way at a time, and it sees the frame of that moment.
+  /// one look is on its way at a time, also while the engine is still at it,
+  /// and a change during that time gets one more look afterwards (see
+  /// ``PendingLooks``). A drag that outruns the engine therefore never puts
+  /// more than one look in front of a reset, a restore or a quit.
   private func windowFramesChanged(in pid: Int32) {
-    guard frameChanges[pid] == nil else { return }
+    guard frameLooks.changed(pid) else { return }
+    lookAtFramesLater(of: pid)
+  }
+
+  /// Starts the wait for one look at an app's windows. Main thread.
+  private func lookAtFramesLater(of pid: Int32) {
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
-      frameChanges[pid] = nil
-      runtime.send(.windowsChanged(pid: pid), quiet: true)
+      frameTimers[pid] = nil
+      frameLooks.started(pid)
+      runtime.send(.windowsChanged(pid: pid), quiet: true) { [weak self] in
+        // The engine is done. A change that came meanwhile gets its look now.
+        DispatchQueue.main.async {
+          guard let self, self.frameLooks.finished(pid) else { return }
+          self.lookAtFramesLater(of: pid)
+        }
+      }
     }
-    frameChanges[pid] = work
+    frameTimers[pid] = work
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.frameChangePause, execute: work)
   }
 
   private func stopObservingWindows(of pid: Int32) {
     // The look that is on its way belongs to the main thread, like the rest of them.
-    DispatchQueue.main.async { [weak self] in self?.frameChanges.removeValue(forKey: pid)?.cancel() }
+    DispatchQueue.main.async { [weak self] in
+      self?.frameTimers.removeValue(forKey: pid)?.cancel()
+      self?.frameLooks.forget(pid)
+    }
     observeAgainAfter[pid] = nil
     guard let observer = windowObservers.removeValue(forKey: pid) else { return }
     CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)

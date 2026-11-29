@@ -58,7 +58,7 @@ enum CommandLineClient {
     if let reply = try? UnixSocket.receive(ControlReply.self, from: connection) { return reply }
     return .failed(
       MSFailure(
-        .unexpected, what: Strings.Failures.agentDidNotAnswer, leftChanged: "unknown; the agent may still be at work",
+        .unexpected, what: Strings.Failures.agentDidNotAnswer, leftChanged: Strings.Failures.agentMayStillWork,
         fix: Strings.Failures.agentDidNotAnswerFix))
   }
 
@@ -84,7 +84,7 @@ enum CommandLineClient {
       return 0
     }
     guard let text = CLI.help(for: topic) else {
-      let error = UsageError("unknown command \"\(topic)\"", fix: "run `multi-scale --help` to list the commands")
+      let error = UsageError(Strings.Failures.unknownCommand(topic), fix: Strings.Failures.unknownCommandFix)
       FileHandle.standardError.write(Data((error.terminalLines().joined(separator: "\n") + "\n").utf8))
       return UsageError.exitCode
     }
@@ -116,8 +116,8 @@ enum CommandLineClient {
       // file stays where it is for `multi-scale restore`.
       return .failed(
         MSFailure(
-          .partialRestore, what: Strings.Failures.journalUnreadableInPlace(path), leftChanged: "unknown; the record cannot be read",
-          fix: "run `multi-scale restore`, which brings back every window it finds on the tool's displays"))
+          .partialRestore, what: Strings.Failures.journalUnreadableInPlace(path), leftChanged: Strings.Failures.recordUnreadableLeft,
+          fix: Strings.Failures.recordUnreadableStatusFix))
     } catch {
       return .failed(MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)")))
     }
@@ -155,6 +155,9 @@ enum CommandLineClient {
     guard unreadable || !before.outstanding.isEmpty || KeeperClient.isRunning(layout: layout) else {
       return ControlReply(restore: RestoreReport())
     }
+    // Whether the run is for the keeper's displays alone: the record can be
+    // read and names no window.
+    let forDisplaysAlone = !unreadable && before.outstanding.isEmpty
 
     // The run leaves its result in a file of this command's own: a second
     // `multi-scale restore` at nearly the same time has another, and neither
@@ -189,8 +192,18 @@ enum CommandLineClient {
       return reply
     }
     // It left no result: it found the lock taken (another restore is at
-    // work, or its notice is still on the screen), or it was stopped. The
-    // journal says what is left.
+    // work, or its notice is still on the screen), or it was stopped.
+    if forDisplaysAlone {
+      // The run was to look at the keeper's displays, and did not say what
+      // it found on them. The record, empty before and after, says nothing
+      // about a window that is on no record: "every window is back" would
+      // be read from it, and would be a guess.
+      return .failed(
+        MSFailure(
+          .partialRestore, what: Strings.Failures.restoreLeftNoResult, leftChanged: Strings.Failures.restoreLeftNoResultLeft,
+          fix: Strings.Failures.restoreLeftNoResultFix))
+    }
+    // The journal says what is left.
     let after: Journal
     do {
       after = try store.load()
@@ -200,7 +213,7 @@ enum CommandLineClient {
       return .failed(
         MSFailure(
           .partialRestore, what: Strings.Failures.journalUnreadableInPlace(layout.journalURL.path),
-          leftChanged: "unknown; the record cannot be read and the restore did not run", fix: Strings.Failures.restoreLeftNoResultFix))
+          leftChanged: Strings.Failures.recordUnreadableNoRestoreLeft, fix: Strings.Failures.restoreLeftNoResultFix))
     }
     if unreadable {
       // It could not be read before the run and can be read now: the run

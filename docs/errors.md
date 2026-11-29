@@ -104,6 +104,14 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 - Left changed: nothing.
 - Exit code: 3.
 
+## MS2007
+
+**A window did not take its real size back.** An app that quits while it is zoomed saves its windows at their zoomed, smaller sizes. When it runs again, multi-scale gives each such window its real size back before it zooms the app. This window refused that size, or took only a part of it. Zoomed from the smaller size, the window would keep it for good, so the zoom stops instead.
+
+- Fix: zoom again in a moment; if the window keeps its small size, resize it by hand, then zoom. A window you resized yourself is taken as it is.
+- Left changed: nothing was zoomed; windows that took their real size back keep it.
+- Exit code: 5.
+
 ## MS3001
 
 **A virtual display could not be created on this macOS.** multi-scale uses a private part of macOS to create its invisible displays. It is tested on macOS 27 on Apple silicon; an update can change it.
@@ -140,7 +148,7 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 
 ## MS5001
 
-**Restore finished for some windows only.** A window could not be put back. The usual reason is that it sits on another desktop, where multi-scale cannot reach it: this happens to windows that were zoomed when both the tool and its keeper process were killed. Such a window is on your first desktop.
+**Restore finished for some windows only.** A window could not be put back. The usual reason is that it sits on another desktop, where multi-scale cannot reach it: this happens to windows that were zoomed when both the tool and its keeper process were killed. Such a window is on your first desktop. The message can also speak of a window that is still on one of multi-scale's own displays without being on record (the record was lost, or the window belongs to another app), or say that nobody could tell what is on those displays. The displays are then kept, so that a later restore still finds the window.
 
 - Fix: run `multi-scale status` to see how many windows are left, bring that app forward (click its Dock icon), and run `multi-scale restore` again, up to three times. "Try again" in the notice does the same.
 - Left changed: the windows named in the message are not restored yet.

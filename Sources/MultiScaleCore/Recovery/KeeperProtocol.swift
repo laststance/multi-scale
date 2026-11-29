@@ -229,6 +229,24 @@ public enum KeeperPolicy {
   public static let restoreStartTries = 3
   public static let restoreStartPause: TimeInterval = 2
 
+  /// Whether a start of restore-only mode that did not work is tried again.
+  ///
+  /// A start can fail in two ways: the program cannot be started at all, or,
+  /// for an installed app, `/usr/bin/open` starts and ends with a code other
+  /// than 0 because Launch Services refused the app. Either way nothing else
+  /// would bring the windows back, so the keeper tries again, up to
+  /// ``restoreStartTries`` times in all. An agent that connected meanwhile
+  /// restores by itself, and a keeper without displays has no window to
+  /// bring back.
+  ///
+  /// - Parameters:
+  ///   - attempt: The try that failed, counted from 1.
+  ///   - agentConnected: Whether an agent is connected now.
+  ///   - heldDisplays: How many displays the keeper holds now.
+  public static func restoreStartIsTriedAgain(after attempt: Int, agentConnected: Bool, heldDisplays: Int) -> Bool {
+    attempt < restoreStartTries && !agentConnected && heldDisplays > 0
+  }
+
   /// How long a new connection may stay silent before the keeper closes it,
   /// in seconds.
   public static let firstMessageLimit: TimeInterval = 5
@@ -525,19 +543,51 @@ public enum DisplayPlacement {
       let display = realDisplays[index]
       for corner in corners(avoiding: hot) {
         let origin = self.origin(for: size, at: corner, of: display)
-        let candidate = CGRect(origin: origin, size: size)
-        // One point of contact at the corner is wanted; a shared edge is not.
-        let touchesAnEdge = realDisplays.contains { real in
-          let contact = candidate.insetBy(dx: -1, dy: -1).intersection(real)
-          return !contact.isNull && (contact.width > 1 || contact.height > 1)
-        }
-        let overlaps = (realDisplays + heldVirtual).contains { $0.intersects(candidate) }
-        if !touchesAnEdge && !overlaps {
+        if isFree(CGRect(origin: origin, size: size), realDisplays: realDisplays, heldVirtual: heldVirtual) {
           places.append(Place(corner: corner, host: index, hostBounds: display, origin: origin))
         }
       }
     }
     return places
+  }
+
+  /// Whether a virtual display with the given frame is free: it touches no
+  /// real display along an edge and overlaps no display at all.
+  ///
+  /// - Parameters:
+  ///   - candidate: The frame the display would have.
+  ///   - realDisplays: The bounds of every real display.
+  ///   - heldVirtual: The bounds of virtual displays that already exist.
+  public static func isFree(_ candidate: CGRect, realDisplays: [CGRect], heldVirtual: [CGRect] = []) -> Bool {
+    // One point of contact at the corner is wanted; a shared edge is not.
+    let touchesAnEdge = realDisplays.contains { real in
+      let contact = candidate.insetBy(dx: -1, dy: -1).intersection(real)
+      return !contact.isNull && (contact.width > 1 || contact.height > 1)
+    }
+    let overlaps = (realDisplays + heldVirtual).contains { $0.intersects(candidate) }
+    return !touchesAnEdge && !overlaps
+  }
+
+  /// Whether a display of the given size has room at a corner of a real display.
+  ///
+  /// A display slot keeps its corner and takes the size of the level it
+  /// carries. The corners were chosen for the display that was zoomed first.
+  /// A level of a larger display is larger, and from a corner between two
+  /// real displays it can reach over one of them: macOS then rearranges the
+  /// displays, real ones included. So a slot is asked again for every
+  /// display it is to serve.
+  ///
+  /// - Parameters:
+  ///   - size: The size the display would get.
+  ///   - corner: The corner it hangs from.
+  ///   - host: The bounds of the real display whose corner it is.
+  ///   - realDisplays: The bounds of every real display.
+  ///
+  /// ```swift
+  /// DisplayPlacement.hasRoom(for: levelSize, at: .bottomRight, of: builtIn, realDisplays: [builtIn, external])
+  /// ```
+  public static func hasRoom(for size: CGSize, at corner: ScreenCorner, of host: CGRect, realDisplays: [CGRect]) -> Bool {
+    isFree(CGRect(origin: origin(for: size, at: corner, of: host), size: size), realDisplays: realDisplays)
   }
 
   /// The origins of ``freePlaces(for:home:realDisplays:heldVirtual:avoiding:)``.

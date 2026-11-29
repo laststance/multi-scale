@@ -78,8 +78,26 @@ final class DisplayAdapter: DisplayPort {
   func levelCapacity(on display: RealDisplay) -> Int {
     lock.lock()
     defer { lock.unlock() }
-    if !slots.isEmpty { return slots.count }
-    return places(for: display).count
+    guard !slots.isEmpty else { return places(for: display).count }
+    let reals = realDisplays().map(\.bounds)
+    let serving = slots.filter { serves($0, display, among: reals) }.count
+    // None of them: the next level makes a new set, at this display's own free corners.
+    return serving > 0 ? serving : places(for: display).count
+  }
+
+  /// Whether a slot can carry the levels of a display: the largest of them
+  /// has room at the slot's corner beside every real display.
+  ///
+  /// The slots hang from the corners that were free for the display that was
+  /// zoomed first, and they serve every display. But a level of a larger
+  /// display is larger, and from a corner between two real displays it would
+  /// reach over one of them (see ``DisplayPlacement/hasRoom(for:at:of:realDisplays:)``).
+  /// Judged for the largest level, like the corners themselves, so that a
+  /// slot serves a display at every percentage or at none.
+  private func serves(_ slot: Slot, _ display: RealDisplay, among reals: [CGRect]) -> Bool {
+    let largest = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: ZoomSteps.all[1])
+    return DisplayPlacement.hasRoom(
+      for: CGSize(width: largest.width, height: largest.height + 40), at: slot.corner, of: slot.hostBounds, realDisplays: reals)
   }
 
   func createLevel(on display: RealDisplay, percent: Int) throws -> (virtualDisplayID: UInt32, geometry: LevelGeometry) {
@@ -93,6 +111,7 @@ final class DisplayAdapter: DisplayPort {
     // was stopped just now, has to run again. Without it the displays would
     // stay for the whole session with nothing on them.
     defer { if !levelMade { removeSlotsLaterIfIdle() } }
+    let reals = realDisplays().map(\.bounds)
 
     do {
       try keeper.connect(role: .agent, startIfNeeded: true)
@@ -106,17 +125,33 @@ final class DisplayAdapter: DisplayPort {
       }
       // The slots were made for the real displays of that moment, and none
       // of them can become larger than the largest of those. A level on a
-      // display that came later and is larger needs a new set, which is
-      // possible as long as no slot is in use.
-      if let limit = slots.first?.limit, display.bounds.width > limit.width || display.bounds.height > limit.height {
-        guard slots.allSatisfy({ !$0.inUse }) else {
-          throw DisplayPortError.unavailable(
-            "the display slots were made before this display was connected and are too small for it; reset the zoomed apps once")
+      // display that came later and is larger needs a new set. So does a
+      // display whose levels have no room at any of the corners the slots
+      // hang from. A new set is possible as long as no slot is in use.
+      if let limit = slots.first?.limit {
+        let tooSmall = display.bounds.width > limit.width || display.bounds.height > limit.height
+        let noRoom = !slots.contains { serves($0, display, among: reals) }
+        if tooSmall || noRoom {
+          guard slots.allSatisfy({ !$0.inUse }) else {
+            throw DisplayPortError.unavailable(
+              tooSmall
+                ? "the display slots were made before this display was connected and are too small for it; reset the zoomed apps once"
+                : "the display slots hang from corners where a level of this display would reach over another display; "
+                  + "reset the zoomed apps once")
+          }
+          // An idle slot can still hold a window of another app, as at the
+          // idle removal: the set goes only when nothing sits on it.
+          guard bringStraysHome() == 0 else {
+            throw DisplayPortError.unavailable(
+              "a window is still on one of the display slots that have to be made again for this display; try again in a moment")
+          }
+          try keeper.request(.removeAllDisplays)
+          Log.info(
+            "removed \(slots.count) display slots that "
+              + "\(tooSmall ? "were too small" : "had no room") for a display of \(Int(display.bounds.width))x\(Int(display.bounds.height))")
+          slots = []
+          measuredMenuBarHeight = nil
         }
-        try keeper.request(.removeAllDisplays)
-        Log.info("removed \(slots.count) display slots that were too small for a display of \(Int(display.bounds.width))x\(Int(display.bounds.height))")
-        slots = []
-        measuredMenuBarHeight = nil
       }
       if slots.isEmpty { try createSlots(for: display) }
     } catch let error as DisplayPortError {
@@ -124,7 +159,8 @@ final class DisplayAdapter: DisplayPort {
     } catch {
       throw DisplayPortError.unavailable("\(error)")
     }
-    guard let index = slots.firstIndex(where: { !$0.inUse }) else { throw DisplayPortError.noFreeCorner }
+    // An idle slot at a corner where this display's levels have room.
+    guard let index = slots.firstIndex(where: { !$0.inUse && serves($0, display, among: reals) }) else { throw DisplayPortError.noFreeCorner }
     let slot = slots[index]
     defer {
       // A level that could not be made leaves the slot idle again. (This runs
@@ -188,18 +224,35 @@ final class DisplayAdapter: DisplayPort {
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.idleSlotLifetime, execute: work)
   }
 
-  /// Removes every slot now. Called when the agent quits, after every
-  /// window was restored.
-  func removeAllSlots() {
+  /// Lets go of every display the keeper holds, once nothing sits on them.
+  /// Called when the agent quits, after every window on record was restored.
+  ///
+  /// Every display, not only this run's slots: a display an earlier run left
+  /// with a window on it is still held, and that window is on no record.
+  ///
+  /// - Returns: Whether the displays are gone, or there were none. `false`
+  ///   when a window is still on one of them, or when nobody could say: the
+  ///   displays stay, and the caller does not tell the keeper goodbye, so
+  ///   that the keeper's restore-only mode looks at them once more.
+  func removeAllSlots() -> Bool {
     lock.lock()
     defer { lock.unlock() }
     removal?.cancel()
     removal = nil
-    // At a quit the displays go in any case: the keeper would otherwise hold
-    // them with nobody left to ask for their removal.
-    _ = bringStraysHome()
-    _ = try? keeper.request(.removeAllDisplays)
+    // No connection in this whole run: this agent made no display, and a
+    // keeper it never spoke to is not told anything either.
+    guard keeper.isConnected else { return true }
+    guard let result = Self.letGoOfDisplays(heldBy: keeper) else {
+      Log.error("nobody could say what is on the tool's displays; they are kept for the keeper's restore")
+      return false
+    }
+    if result.moved > 0 { Log.info("brought \(result.moved) windows back from the tool's displays before removing them") }
+    guard result.left == 0 else {
+      Log.error("\(result.left) windows are still on the tool's displays; the displays are kept for the keeper's restore")
+      return false
+    }
     slots = []
+    return true
   }
 
   /// Brings windows that still sit on one of this agent's displays onto the
@@ -210,9 +263,13 @@ final class DisplayAdapter: DisplayPort {
   /// answer when its level went away. A display that goes with a window on
   /// it sends that window to the first desktop, at a place macOS picks.
   ///
-  /// - Returns: How many windows are still on the displays afterwards.
-  private func bringStraysHome() -> Int {
-    let result = Self.evacuate(slots.map(\.id))
+  /// - Returns: How many windows are still on the displays afterwards, or
+  ///   `nil` when the window server did not say: then nothing may go.
+  private func bringStraysHome() -> Int? {
+    guard let result = Self.evacuate(slots.map(\.id)) else {
+      Log.error("the windows on the tool's displays could not be listed")
+      return nil
+    }
     if result.moved > 0 { Log.info("brought \(result.moved) windows of other apps back from the tool's displays before removing them") }
     if result.left > 0 { Log.error("\(result.left) windows could not be brought back from the tool's displays") }
     return result.left
@@ -241,12 +298,13 @@ final class DisplayAdapter: DisplayPort {
   /// and by restore-only mode, when the record names no window any more.
   ///
   /// - Returns: How many windows were brought back and how many are still
-  ///   on the displays, or `nil` when the keeper did not say what it holds.
-  ///   Then nothing was moved and nothing removed.
+  ///   on the displays, or `nil` when nobody could say: the keeper did not
+  ///   tell what it holds, or the window server did not list its windows.
+  ///   Then nothing was removed.
   static func letGoOfDisplays(heldBy keeper: KeeperClient) -> (moved: Int, left: Int)? {
     guard let held = displays(heldBy: keeper) else { return nil }
     guard !held.isEmpty else { return (0, 0) }
-    let result = evacuate(held)
+    guard let result = evacuate(held) else { return nil }
     if result.left == 0 { _ = try? keeper.request(.removeAllDisplays) }
     return result
   }
@@ -627,6 +685,33 @@ final class DisplayAdapter: DisplayPort {
     return false
   }
 
+  /// Moves those of an app's windows that are named in `wanted`, each to the
+  /// origin `target` gives for its frame as the app reports it right now.
+  /// The app is asked for its windows once.
+  ///
+  /// - Returns: Which of the wanted windows the app lists as its windows,
+  ///   and how many of them it moved. A window an app lists is a window of
+  ///   the user's, also while the window server shows nothing of it: a
+  ///   minimized one. Nothing is listed when the app does not answer.
+  private static func bringHome(_ wanted: Set<CGWindowID>, of pid: pid_t, to target: (CGRect) -> CGPoint?) -> (listed: Set<CGWindowID>, moved: Int) {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return ([], 0) }
+    var listed: Set<CGWindowID> = []
+    var moved = 0
+    for element in (value as? [AXUIElement]) ?? [] {
+      var number: CGWindowID = 0
+      guard MSWindowNumber(element, &number) == .success, wanted.contains(number) else { continue }
+      listed.insert(number)
+      // A window that is to stay where it is, or that cannot say where it is.
+      guard let frame = AccessibilityWindows.frame(of: element), var origin = target(frame), let position = AXValueCreate(.cgPoint, &origin)
+      else { continue }
+      if AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position) == .success { moved += 1 }
+    }
+    return (listed, moved)
+  }
+
   /// Brings every window that sits on one of the given displays onto the
   /// main real display, at the same place relative to its display's corner.
   ///
@@ -636,57 +721,81 @@ final class DisplayAdapter: DisplayPort {
   /// and removing that display would send the window to the first desktop.
   /// Sizes stay as they are: the real sizes were in the record.
   ///
+  /// A window counts when it is somebody's: it is shown on a desktop, the
+  /// one in front or another, or its app lists it, which is how a minimized
+  /// window is found (the window server shows nothing of it, and the app
+  /// can still move it; measured on macOS 26.5). The window server also
+  /// lists many windows that apps hold and never show. Those are nobody's:
+  /// counted, they would keep the displays for ever. One thing stays out of
+  /// reach: a minimized window of an app that does not answer right now.
+  ///
   /// - Parameter displays: The displays to clear: this instance's own (its
   ///   slots, or what its keeper holds). Never "every display with the
   ///   tool's identity": another agent's displays have that identity too.
   /// - Returns: How many windows were moved, and how many are still on those
-  ///   displays. A caller removes the displays only when none is left.
-  static func evacuate(_ displays: [CGDirectDisplayID]) -> (moved: Int, left: Int) {
+  ///   displays: a window on another desktop is, and one whose app does not
+  ///   answer. A caller removes the displays only when none is left. `nil`
+  ///   when the window server did not list its windows: an unknown number is
+  ///   not zero, and the caller keeps the displays.
+  static func evacuate(_ displays: [CGDirectDisplayID]) -> (moved: Int, left: Int)? {
     let online = Set(onlineDisplayIDs())
     let homes = displays.filter { online.contains($0) && isVirtual($0) }.map { CGDisplayBounds($0) }
     guard !homes.isEmpty else { return (0, 0) }
     // The display with the menu bar at the origin: never one of the tool's own.
     let real = CGDisplayBounds(CGMainDisplayID())
-    // The windows on those displays that are somebody's to bring home, each
-    // with its display. Ordinary windows only, and none that covers a whole
-    // display: an app that puts one on every display (a dimmer, a wallpaper
-    // tool) does not lose a window when a display goes, and such a window
-    // would otherwise keep the displays for ever.
-    func strays() -> [(window: ServerWindow, home: CGRect)] {
-      WindowServer.onScreenWindows().compactMap { window in
-        guard window.layer == 0, window.owner != getpid(),
-          let home = homes.first(where: { $0.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) }),
-          !window.frame.contains(home)
-        else { return nil }
-        return (window, home)
+    func home(of frame: CGRect) -> CGRect? { homes.first { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) } }
+    // The windows on those displays that can be somebody's, shown or not.
+    // Ordinary windows only, and none that covers a whole display: an app
+    // that puts one on every display (a dimmer, a wallpaper tool) does not
+    // lose a window when a display goes, and such a window would otherwise
+    // keep the displays for ever.
+    func candidates() -> [ServerWindow]? {
+      guard let all = WindowServer.allWindows() else { return nil }
+      return all.filter { window in
+        guard window.layer == 0, window.owner != getpid(), let home = home(of: window.frame), !window.frame.contains(home) else { return false }
+        // Every app holds a strip as wide as the display at the top of each
+        // display, for its menu bar. Leaving these out here saves a
+        // question to every running app.
+        let isMenuBarStrip = window.frame.minY == home.minY && window.frame.width >= home.width && window.frame.height <= 60
+        return !isMenuBarStrip
       }
     }
-    func stillThere() -> Int { strays().count }
+    guard let found = candidates() else { return nil }
+    guard !found.isEmpty else { return (0, 0) }
+    let shown = WindowServer.windowsShownOnAnyDesktop()
+    var listed: Set<CGWindowID> = []
     var moved = 0
-    for (window, _) in strays() {
-      let done = try? AccessibilityWindows.ownWindows(window.owner) {
-        move(window: window.id, pid: window.owner) { frame in
+    // One question to each app that owns such a window.
+    for (owner, windows) in Dictionary(grouping: found, by: \.owner) {
+      let result = try? AccessibilityWindows.ownWindows(owner) {
+        bringHome(Set(windows.map(\.id)), of: owner) { frame in
           // The window list can lag behind a move by a moment. Where the
           // window is, its app says: one that is back on a real display
           // already stays there, and the others are placed from the display
           // they are really on.
-          guard let home = homes.first(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else { return nil }
+          guard let home = home(of: frame) else { return nil }
           // Below the menu bar, and with enough of the title bar on the screen to take hold of.
           let x = min(max(real.minX, real.minX + frame.minX - home.minX), real.maxX - 80)
           let y = min(max(real.minY + 40, real.minY + frame.minY - home.minY), real.maxY - 80)
           return CGPoint(x: x, y: y)
         }
       }
-      if done == true { moved += 1 }
+      listed.formUnion(result?.listed ?? [])
+      moved += result?.moved ?? 0
     }
-    // What is left is read from the window list, which can lag behind a move
-    // by a moment: behind the moves made here, and behind a restore that
-    // brought a window home just before. A window that still seems to be
-    // there is looked at again, three times at most.
-    var left = stillThere()
+    // What is left: the windows that are still there and are somebody's.
+    func stillThere() -> Int? {
+      candidates().map { windows in windows.filter { shown.contains($0.id) || listed.contains($0.id) }.count }
+    }
+    // The window list can lag behind a move by a moment: behind the moves
+    // made here, and behind a restore that brought a window home just
+    // before. A window that still seems to be there is looked at again,
+    // three times at most.
+    guard var left = stillThere() else { return nil }
     for _ in 0..<3 where left > 0 {
       usleep(150_000)
-      left = stillThere()
+      guard let again = stillThere() else { return nil }
+      left = again
     }
     return (moved, left)
   }

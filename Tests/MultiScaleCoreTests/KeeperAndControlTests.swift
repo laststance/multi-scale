@@ -132,6 +132,28 @@ struct KeeperProtocolTests {
       ])
   }
 
+  @Test("A level of a larger display is not put at a corner from which it would reach over another display")
+  func aSlotIsAskedAgainForALargerLevel() {
+    // Arrange: three displays side by side. The slots were made for the first one, whose largest level is 1571 by 1065.
+    // The largest level of the third display is 2327 by 1349.
+    let first = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    let second = CGRect(x: 1728, y: 0, width: 1920, height: 1080)
+    let third = CGRect(x: 3648, y: 0, width: 2560, height: 1440)
+    let reals = [first, second, third]
+    let own = CGSize(width: 1571, height: 1065)
+    let larger = CGSize(width: 2327, height: 1349)
+
+    // Act: the slot at the first display's bottom-right corner, and the one at the third display's.
+    let ownLevelAtFirst = DisplayPlacement.hasRoom(for: own, at: .bottomRight, of: first, realDisplays: reals)
+    let largerLevelAtFirst = DisplayPlacement.hasRoom(for: larger, at: .bottomRight, of: first, realDisplays: reals)
+    let largerLevelAtThird = DisplayPlacement.hasRoom(for: larger, at: .bottomRight, of: third, realDisplays: reals)
+
+    // Assert: from (1728, 1117) the larger level would reach to x 4055, over the third display, which starts at 3648.
+    #expect(ownLevelAtFirst == true)
+    #expect(largerLevelAtFirst == false)
+    #expect(largerLevelAtThird == true)
+  }
+
   @Test("When every corner is taken there is no place for one more display")
   func noCornerLeft() {
     // Arrange
@@ -282,6 +304,20 @@ struct KeeperProtocolTests {
     #expect(listAsStranger == "this connection has not said hello")
     #expect(helloAsStranger == nil)
     #expect(removeAfterHello == nil)
+  }
+
+  @Test("A start of the restore that did not work is tried again twice, and not once an agent is back or no display is left")
+  func aFailedStartOfTheRestoreIsTriedAgain() {
+    // Act: the first, second and third try failed while the keeper holds four displays and no agent is connected;
+    // then the first try failed and an agent connected, and the first try failed and the displays are gone.
+    let afterEachTry = [1, 2, 3].map { KeeperPolicy.restoreStartIsTriedAgain(after: $0, agentConnected: false, heldDisplays: 4) }
+    let withAnAgent = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: true, heldDisplays: 4)
+    let withoutDisplays = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: false, heldDisplays: 0)
+
+    // Assert
+    #expect(afterEachTry == [true, true, false])
+    #expect(withAnAgent == false)
+    #expect(withoutDisplays == false)
   }
 
   @Test("A display request that took twelve seconds does not end the agent: an answered request on the agent's connection counts as a heartbeat")
@@ -661,15 +697,15 @@ struct ErrorContractTests {
   func exitCodesFollowTheFailureClass() {
     // Arrange
     let codes: [MSCode] = [
-      .noSuchApp, .notAZoomStep, .accessibilityNotGranted, .virtualDisplayUnavailable, .agentNotRunning, .appWillNotShrink, .appDidNotAnswer, .partialRestore,
-      .unexpected,
+      .noSuchApp, .notAZoomStep, .accessibilityNotGranted, .virtualDisplayUnavailable, .agentNotRunning, .appWillNotShrink, .appDidNotAnswer, .sizeStillOwed,
+      .partialRestore, .unexpected,
     ]
 
     // Act
     let exitCodes = codes.map(\.exitCode)
 
     // Assert
-    #expect(exitCodes == [2, 2, 3, 3, 4, 5, 5, 1, 1])
+    #expect(exitCodes == [2, 2, 3, 3, 4, 5, 5, 5, 1, 1])
   }
 
   @Test("Every code has a fix, a statement of what is left changed, and an entry in docs/errors.md")
@@ -1291,6 +1327,46 @@ struct FilesAndSocketsTests {
 
     // Assert
     #expect(shown == ["~/Library/Logs/multi-scale/agent.log", "recovery (in a folder outside the home folder)"])
+  }
+
+  @Test("A window that is dragged for longer than the engine needs gets one look at a time, and one more for its last frame")
+  func aDragDoesNotPileUpLooks() {
+    // Arrange
+    var looks = PendingLooks<Int32>()
+
+    // Act: three changes during the wait, three more while the engine is at the look, then the engine is done twice.
+    let duringTheWait = [looks.changed(7), looks.changed(7), looks.changed(7)]
+    looks.started(7)
+    let whileTheEngineWorks = [looks.changed(7), looks.changed(7), looks.changed(7)]
+    let afterTheFirstLook = looks.finished(7)
+    looks.started(7)
+    let afterTheSecondLook = looks.finished(7)
+    let afterEverything = looks.changed(7)
+
+    // Assert: one wait is started for the first change, one more after the first look, and none after the second.
+    #expect(duringTheWait == [true, false, false])
+    #expect(whileTheEngineWorks == [false, false, false])
+    #expect(afterTheFirstLook == true)
+    #expect(afterTheSecondLook == false)
+    #expect(afterEverything == true)
+  }
+
+  @Test("An app that is no longer watched gets no further look, and two apps do not hold each other up")
+  func looksOfOneAppDoNotConcernAnother() {
+    // Arrange: a look at app 7 is with the engine, and its window changed again.
+    var looks = PendingLooks<Int32>()
+    _ = looks.changed(7)
+    looks.started(7)
+    _ = looks.changed(7)
+
+    // Act: app 8 changes, and app 7 is no longer watched before its look ends.
+    let otherApp = looks.changed(8)
+    looks.forget(7)
+    let afterForgetting = looks.finished(7)
+
+    // Assert
+    #expect(otherApp == true)
+    #expect(afterForgetting == false)
   }
 
   @Test("The agent answers a fixed number of requests at once: the next one is turned away, and a place is free again when a request ends")

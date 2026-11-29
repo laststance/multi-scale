@@ -52,6 +52,9 @@ public enum Strings {
     public static let captureEnded = "Zoom stopped: screen capture ended. Your windows are back."
     public static let displaysChanging = "The displays are changing. Try again in a moment."
     public static func notResponding(_ app: String) -> String { "\(app) isn't responding. Nothing was moved." }
+    public static func sizeStillOwed(_ app: String) -> String {
+      "\(app)'s window is still smaller than it was. Resize it by hand, then zoom."
+    }
     public static let needsPermissions = "multi-scale needs two permissions. Open it from the menu bar."
     public static func selfZoomHint(_ app: String) -> String {
       "\(app) zooms itself. \(Keys.alwaysZoomIn) zooms the whole app."
@@ -328,6 +331,20 @@ public enum Strings {
       "the record of moved windows at \(path) could not be read"
     }
     public static let couldNotStart = "multi-scale could not start"
+    // What a failure left changed, where the code's own statement says too little.
+    public static let nothingChanged = "nothing"
+    public static let noWindowMoved = "nothing; no window was moved"
+    public static let didNotStart = "nothing; multi-scale did not start"
+    public static let recordNotClaimed = "unknown; the record of moved windows could not be claimed"
+    public static let agentMayStillWork = "unknown; the agent may still be at work"
+    public static let recordUnreadableLeft = "unknown; the record cannot be read"
+    public static let recordUnreadableNoRestoreLeft = "unknown; the record cannot be read and the restore did not run"
+    /// The fix when `multi-scale status` finds a record it cannot read.
+    public static let recordUnreadableStatusFix =
+      "run `multi-scale restore`, which brings back every window it finds on the tool's displays"
+    /// A command the command line does not know.
+    public static func unknownCommand(_ name: String) -> String { "unknown command \"\(name)\"" }
+    public static let unknownCommandFix = "run `multi-scale --help` to list the commands"
     public static func stateFolderUnusable(_ detail: String) -> String { "multi-scale cannot use its folder: \(detail)" }
     public static func stateFolderUnusableFix(_ folder: String) -> String {
       "check that \(folder) exists, belongs to you and can be written to, then start multi-scale again"
@@ -348,13 +365,36 @@ public enum Strings {
     public static let windowsLeftOnDisplaysLeft =
       "the displays are kept, so the windows stay where a later restore finds them; their record is gone, so they may keep their zoomed size"
     public static let windowsLeftOnDisplaysFix =
-      "wait until the app answers again, then run `multi-scale restore` once more; resize a window that came back too small by hand"
+      "bring the app forward so that its desktop shows, or wait until it answers again, then run `multi-scale restore` once more; "
+      + "resize a window that came back too small by hand"
     /// The restore is still running after the time a request may take.
     public static let restoreDidNotFinish = "the restore did not finish within 60 seconds"
+    public static let restoreDidNotFinishLeft = "unknown; the restore is still running"
+    public static let restoreDidNotFinishFix = "run `multi-scale status` to see which windows are still away"
+    /// A zoom is still running after the time a request may take.
+    public static let zoomDidNotFinishLeft = "unknown; the step may still finish"
+    public static let zoomDidNotFinishFix =
+      "run `multi-scale status` to see where the app is; `multi-scale restore` puts every window back"
     /// More requests are waiting than the agent takes at once.
     public static let agentBusy = "the multi-scale agent has too many requests waiting"
     /// A second `multi-scale quit` while the first is at work.
     public static let quitUnderWay = "the multi-scale agent is already quitting, and putting its windows back"
+    public static let quitUnderWayLeft = "nothing; the first quit goes on"
+    public static let quitUnderWayFix = "wait for the first `multi-scale quit` to end; its answer says which windows are back"
+    /// A window that came back with the smaller size of an earlier zoom and
+    /// does not take its real size: the app is not zoomed from that size.
+    public static func sizeStillOwed(_ app: AppIdentity, percent: Int) -> String {
+      "zoom \(named(app)) to \(percent)% stopped: a window still has the smaller size of an earlier zoom, and did not take its real size back"
+    }
+    /// `multi-scale restore` ran for a keeper's displays alone, and the run left no result.
+    public static let restoreLeftNoResult = "the restore ended without saying what it did"
+    public static let restoreLeftNoResultLeft =
+      "unknown; a window without a record may still be on one of multi-scale's displays"
+    /// Restore-only could not ask the keeper which displays it holds.
+    public static let displaysNotLookedAt =
+      "nobody could say what is on multi-scale's displays: the keeper or the window server did not answer"
+    public static let displaysNotLookedAtLeft =
+      "the displays are kept; a window without a record may still be on one of them"
     /// A damaged record that could not be moved aside: nothing is written over it.
     public static func journalInTheWay(_ path: String) -> String {
       "the damaged record of moved windows at \(path) could not be moved aside, and nothing is written over it"

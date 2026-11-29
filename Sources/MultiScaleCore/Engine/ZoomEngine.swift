@@ -196,7 +196,7 @@ public final class ZoomEngine {
       requested = ZoomSteps.base
     case .zoomIn:
       guard let next = ZoomSteps.next(above: previous) else {
-        return .failure(MSFailure(.appWillNotShrink, what: Strings.Failures.atLargestStep(app), leftChanged: "nothing"))
+        return .failure(MSFailure(.appWillNotShrink, what: Strings.Failures.atLargestStep(app), leftChanged: Strings.Failures.nothingChanged))
       }
       requested = next
     case .zoomOut:
@@ -302,7 +302,7 @@ public final class ZoomEngine {
       let step = settings.step(for: app.bundleID)
       let hasRecords = journal.entries.contains { $0.bundleID == app.bundleID && $0.state == .record }
       guard step > ZoomSteps.base || hasRecords else { continue }
-      correctAfterRelaunch(app)
+      _ = correctAfterRelaunch(app)
       guard step > ZoomSteps.base else { continue }
       if case .success(let outcome) = zoom(app, to: step) { notices.append(.rezoomed(outcome)) }
     }
@@ -420,7 +420,7 @@ public final class ZoomEngine {
     if let path = damagedJournalPath, !damagedJournalIsAside() {
       return .failure(
         MSFailure(
-          .unexpected, what: Strings.Failures.journalInTheWay(path), leftChanged: "nothing; no window was moved",
+          .unexpected, what: Strings.Failures.journalInTheWay(path), leftChanged: Strings.Failures.noWindowMoved,
           fix: Strings.Failures.journalInTheWayFix(path)))
     }
     // While the displays or the session change, the sizes a level would be
@@ -432,7 +432,11 @@ public final class ZoomEngine {
     // before anything is measured: zoomed from a shrunken size, a window
     // would keep that size for good. The remembered zoom does this at a
     // launch; a zoom the user asks for must not skip it.
-    if apps[app.pid] == nil { correctAfterRelaunch(app) }
+    if apps[app.pid] == nil, !correctAfterRelaunch(app) {
+      // A window is there with its shrunken size and did not take the real
+      // one. Zoomed now, that size would go on record as the real one.
+      return .failure(MSFailure(.sizeStillOwed, what: Strings.Failures.sizeStillOwed(app, percent: requested)))
+    }
 
     // 3. The app's windows on this desktop.
     let all: [WindowInfo]
@@ -480,7 +484,7 @@ public final class ZoomEngine {
       created = try writeAhead(members, app: app)
     } catch {
       return .failure(
-        MSFailure(.unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(error)"), leftChanged: "nothing; no window was moved"))
+        MSFailure(.unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(error)"), leftChanged: Strings.Failures.noWindowMoved))
     }
 
     // 6. No window moves before its still is on screen.
@@ -489,7 +493,7 @@ public final class ZoomEngine {
     } catch {
       discardStep(members, created: created)
       return .failure(
-        MSFailure(.captureFailed, what: Strings.Failures.captureFailed(app, detail: describe(error)), leftChanged: "nothing; no window was moved"))
+        MSFailure(.captureFailed, what: Strings.Failures.captureFailed(app, detail: describe(error)), leftChanged: Strings.Failures.noWindowMoved))
     }
     covered = members.map(\.onScreen)
     publish()
@@ -661,7 +665,7 @@ public final class ZoomEngine {
         return .failed(
           MSFailure(
             .unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(error)"),
-            leftChanged: "nothing; no window was moved"))
+            leftChanged: Strings.Failures.noWindowMoved))
       }
     }
 
@@ -1459,15 +1463,22 @@ public final class ZoomEngine {
   /// For an app that has been running for a while: every window it has is
   /// there, so a record that matches none is spent. An app that was launched
   /// a moment ago keeps the records of windows that are not back yet.
-  private func correctAfterRelaunch(_ app: AppIdentity) {
-    guard hasRecords(of: app) else { return }
-    // An app that does not answer keeps its records for the next look.
-    guard let windows = try? ports.windows.windows(of: app.pid) else { return }
+  ///
+  /// - Returns: `false` when a window is there and did not take its real
+  ///   size. Its record stays, and the app must not be zoomed from that size.
+  @discardableResult
+  private func correctAfterRelaunch(_ app: AppIdentity) -> Bool {
+    guard hasRecords(of: app) else { return true }
+    // An app that does not answer keeps its records for the next look. Its
+    // zoom fails by itself a moment later, for the same reason.
+    guard let windows = try? ports.windows.windows(of: app.pid) else { return true }
     let everySizeTaken = correct(windows, of: app, placing: true)
     // A window that is there and refused its real size keeps its record.
-    guard pendingRezoom[app.pid] == nil, everySizeTaken else { return }
+    guard everySizeTaken else { return false }
+    guard pendingRezoom[app.pid] == nil else { return true }
     journal.entries.removeAll { $0.bundleID == app.bundleID && $0.state == .record }
     saveJournal()
+    return true
   }
 
   /// Applies the corrections that match an app's windows, and spends the
@@ -1495,6 +1506,16 @@ public final class ZoomEngine {
       let taken = try? ports.windows.setFrame(CGRect(origin: origin, size: correction.size), window: correction.window.id, pid: app.pid)
       guard let taken, RestorePlanner.sizesMatch(taken.size, correction.size) else {
         everySizeTaken = false
+        // A window that took a part of its size no longer has the size it
+        // is known by. Its record follows it, so that the next look finds
+        // the window again and asks once more: a record that lost its
+        // window would be dropped, and the part would pass for the real size.
+        if let taken, let index = journal.entries.firstIndex(where: { $0.state == .record && $0 == correction.record }),
+          var known = journal.entries[index].zoomedFrame
+        {
+          known.size = taken.size
+          journal.entries[index].zoomedFrame = known
+        }
         continue
       }
       if let index = journal.entries.firstIndex(where: { $0.state == .record && $0 == correction.record }) {
@@ -1608,19 +1629,23 @@ public final class ZoomEngine {
   /// failed, the file is still where the next record would go, and it is the
   /// only record of windows that are away: a write over it would lose them
   /// for good. So nothing is written and no zoom starts until the file is
-  /// out of the way. The move is tried again whenever something wants to
-  /// write. Called by ``zoom(_:to:repeatIsNoOp:)`` and ``saveJournal()``.
+  /// out of the way. Whenever something wants to write, the file is read
+  /// again, because somebody may have repaired or removed it, and only a file
+  /// that still cannot be read is moved aside.
+  /// Called by ``zoom(_:to:repeatIsNoOp:)`` and ``saveJournal()``.
   private func damagedJournalIsAside() -> Bool {
     guard damagedJournalPath != nil else { return true }
-    if ports.journal.quarantine() != nil {
+    // Somebody removed the file, or repaired it: then it can be read, and
+    // what it holds is taken over. Nothing was recorded in the meantime.
+    // This comes first: moving the file aside would take a repaired record
+    // out of reach again.
+    if let readable = try? ports.journal.load() {
+      journal = readable
+      for record in journal.levels { levels[record.key] = record }
       damagedJournalPath = nil
       return true
     }
-    // Somebody removed the file, or repaired it: then it can be read, and
-    // what it holds is taken over. Nothing was recorded in the meantime.
-    guard let readable = try? ports.journal.load() else { return false }
-    journal = readable
-    for record in journal.levels { levels[record.key] = record }
+    guard ports.journal.quarantine() != nil else { return false }
     damagedJournalPath = nil
     return true
   }
