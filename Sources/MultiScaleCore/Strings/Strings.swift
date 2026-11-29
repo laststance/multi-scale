@@ -308,6 +308,7 @@ public enum Strings {
     public static func displaysChanging(_ app: AppIdentity) -> String {
       "zoom \(named(app)) refused: the displays or the login session are changing right now"
     }
+    public static let streamStopped = "the stream stopped"
     public static func captureFailedOnLevel(percent: Int, detail: String) -> String {
       "zoom at \(percent)% stopped: the capture stream failed (\(detail))"
     }

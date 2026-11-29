@@ -131,6 +131,48 @@ struct EngineZoomTests {
     #expect(world.windows.moves.count == movesBefore)
   }
 
+  @Test("A bundle id names the app with that id, not an app whose name reads the same")
+  func aBundleIDNamesTheAppWithThatID() {
+    // Arrange: an app that calls itself "com.example.editor" was started before the app with that bundle id.
+    let world = World()
+    let impostor = AppIdentity(pid: 300, bundleID: "com.example.prank", name: "com.example.editor")
+    let editor = AppIdentity(pid: 301, bundleID: "com.example.editor", name: "Editor")
+    world.launch(impostor, window: 31, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.launch(editor, window: 41, frame: CGRect(x: 200, y: 150, width: 800, height: 600))
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.bundleID("com.example.editor"), .percent(125))
+
+    // Assert
+    #expect(World.outcome(reply)?.app.pid == 301)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [41])
+  }
+
+  @Test("When a fitted percentage is in use, the command the refusal suggests names its step")
+  func theSuggestedCommandNamesAStep() {
+    // Arrange: three free corners. Homebrew's window fills the screen and cannot get lower than 732 points: it sits
+    // at 148% for the step 150%.
+    let world = World()
+    world.displays.capacity = 3
+    let mail = AppIdentity(pid: 300, bundleID: "com.example.mail", name: "Mail")
+    world.launch(homebrew, window: 11, frame: CGRect(x: 0, y: 33, width: 1728, height: 1084))
+    world.launch(notes, window: 21, frame: CGRect(x: 200, y: 150, width: 800, height: 600))
+    world.launch(mail, window: 31, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.windows.minimumSizes[11] = CGSize(width: 1000, height: 732)
+    let engine = world.makeEngine()
+    let fitted = engine.apply(.pid(100), .percent(150))
+    _ = engine.apply(.pid(200), .percent(110))
+
+    // Act
+    let reply = engine.apply(.pid(300), .percent(125))
+
+    // Assert: 150, which `multi-scale zoom` takes, and not 148, which it refuses.
+    #expect(World.outcome(fitted)?.appliedPercent == 148)
+    #expect(World.failure(reply)?.code == .tooManyLevels)
+    #expect(World.failure(reply)?.fix == "reset another zoomed app, or use a percentage that is already in use: `multi-scale zoom com.example.mail 150`")
+  }
+
   @Test("With two percentages in use, an app that is alone on its level can still move to another percentage")
   func theSpareCornerServesTransitions() {
     // Arrange
