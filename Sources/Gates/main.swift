@@ -259,6 +259,35 @@ final class Input {
   init() {
     start = CGEvent(source: nil)?.location ?? .zero
     onScreen = start
+    // Whatever an earlier run left held down is let go of first: a click
+    // with Option held hides the app that was in front.
+    releaseModifiers()
+  }
+
+  /// The modifier keys a gate presses: Control, Option, Command, Shift.
+  private static let modifierKeys: [(code: CGKeyCode, flag: CGEventFlags)] = [
+    (59, .maskControl), (58, .maskAlternate), (55, .maskCommand), (56, .maskShift),
+  ]
+
+  /// Posts one key event with the modifiers that are down at that moment.
+  private func post(_ code: CGKeyCode, down: Bool, flags: CGEventFlags) {
+    let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+    event?.flags = flags
+    event?.post(tap: .cghidEventTap)
+  }
+
+  /// Lets go of every modifier key, whether this gate pressed it or not.
+  ///
+  /// macOS keeps the modifiers of the last posted key event as "held down"
+  /// until an event says otherwise: the keys count as down for every click
+  /// and key that follows, in this process and in any other, for as long as
+  /// nobody touches a real modifier key. A gate that ended on Command-0
+  /// left Command held, and every click after it was a Command-click.
+  func releaseModifiers() {
+    for modifier in Self.modifierKeys {
+      post(modifier.code, down: false, flags: [])
+      nap(0.005)
+    }
   }
 
   private var pointer: CGPoint { CGEvent(source: nil)?.location ?? .zero }
@@ -343,35 +372,55 @@ final class Input {
     for character in text {
       guard isInFront() else { return false }
       guard let key = Key.producing(String(character)) else { continue }
+      // Shift goes down before a character that needs it and up after it,
+      // as on a keyboard, so that it is not left held.
+      if key.shift { post(56, down: true, flags: .maskShift) }
       for down in [true, false] {
-        let event = CGEvent(keyboardEventSource: source, virtualKey: key.code, keyDown: down)
-        event?.flags = key.shift ? .maskShift : []
-        event?.post(tap: .cghidEventTap)
+        post(key.code, down: down, flags: key.shift ? .maskShift : [])
         nap(0.01)
       }
+      if key.shift { post(56, down: false, flags: []) }
       nap(0.03)
     }
     nap(0.2)
     return true
   }
 
-  /// Presses a key with modifiers.
+  /// Presses a key with modifiers, as a keyboard does: the modifiers go
+  /// down one after the other, the key is pressed and released, and the
+  /// modifiers go up again.
+  ///
+  /// A key event that only carries its modifiers as flags, with no event
+  /// for the modifier keys themselves, leaves them held down afterwards
+  /// (see ``releaseModifiers()``).
   func press(_ key: Key, command: Bool = true, control: Bool = false, option: Bool = false) {
+    var wanted: CGEventFlags = []
+    if command { wanted.insert(.maskCommand) }
+    if control { wanted.insert(.maskControl) }
+    if option { wanted.insert(.maskAlternate) }
+    if key.shift { wanted.insert(.maskShift) }
+    let held = Self.modifierKeys.filter { wanted.contains($0.flag) }
     var flags: CGEventFlags = []
-    if command { flags.insert(.maskCommand) }
-    if control { flags.insert(.maskControl) }
-    if option { flags.insert(.maskAlternate) }
-    if key.shift { flags.insert(.maskShift) }
+    for modifier in held {
+      flags.insert(modifier.flag)
+      post(modifier.code, down: true, flags: flags)
+      nap(0.005)
+    }
     for down in [true, false] {
-      let event = CGEvent(keyboardEventSource: source, virtualKey: key.code, keyDown: down)
-      event?.flags = flags
-      event?.post(tap: .cghidEventTap)
+      post(key.code, down: down, flags: flags)
       nap(0.02)
+    }
+    for modifier in held.reversed() {
+      flags.remove(modifier.flag)
+      post(modifier.code, down: false, flags: flags)
+      nap(0.005)
     }
   }
 
-  /// Puts the pointer back where the gate found it.
+  /// Puts the pointer back where the gate found it, and leaves no modifier
+  /// key held.
   func restore() {
+    releaseModifiers()
     CGWarpMouseCursorPosition(start)
     CGAssociateMouseAndMouseCursorPosition(1)
   }
@@ -746,6 +795,8 @@ func gateKeys(_ harness: Harness) throws -> [String] {
     throw GateFailure(message: "the keyboard layout has no key for +, - or 0")
   }
   let input = Input()
+  // Also when the gate fails half way: no modifier stays held on this Mac.
+  defer { input.releaseModifiers() }
   try bringToFront(fixture)
   // The fixture's menus are read in the background when it comes to the front.
   nap(1.5)
@@ -795,6 +846,11 @@ func gateKeys(_ harness: Harness) throws -> [String] {
     wait(upTo: 4) { percent() == 100 && fixture.frame() == home },
     "Control-Option-Command-0 did not put the zoomed window back; the fixture is at \(percent())%, at \(String(describing: fixture.frame()))")
   evidence.append("Control-Option-Command-0: the zoomed window back at its exact frame")
+  // What the gate pressed, it let go of: a modifier that stays held turns
+  // every later click on this Mac into a Command-click or an Option-click.
+  let held = CGEventSource.flagsState(.hidSystemState).intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift])
+  try expect(held.isEmpty, "a modifier key is still held after the gate's presses (flags \(held.rawValue))")
+  evidence.append("no modifier key left held")
   return evidence
 }
 
@@ -870,9 +926,12 @@ func gateBridge(_ harness: Harness) throws -> [String] {
   evidence.append("\(sent.a + sent.b) of \(sent.a + sent.b) clicks on the pictures reached the two zoomed windows, across 5 crossings between levels")
 
   // Typing follows a click on the picture of the text field. The field is
-  // B's: B was started last and is the app in front. A posted click does not
-  // bring another app forward as a real click does, and typed text goes to
-  // whichever app is in front.
+  // B's, and B is the app in front after that click: a click on a picture
+  // brings the app of its window forward, as a click on the window would.
+  // (For a long time it did not in this gate, and a comment here said that
+  // posted clicks never do. The keys gate before it had left Command held,
+  // so these were Command-clicks, which leave the order of apps alone.)
+  // Typed text goes to whichever app is in front, so that is checked.
   input.move(to: try point(b, frameB, role: kAXTextFieldRole as String, placeholder: "type here"))
   try expect(
     wait(upTo: 1) { pointerIsOnLevel(of: b) },
