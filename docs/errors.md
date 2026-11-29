@@ -161,6 +161,8 @@ A zoom is also refused with this code when Accessibility is enabled and macOS st
 
 **Unexpected failure.** Something failed that has no code of its own.
 
+`multi-scale quit` answers with it when every window on record is back and the record of that could not be written: the disk is full, or the state folder cannot be written to. The record on disk then still lists the windows as moved, so they are put back once more, by multi-scale's helper right away or by multi-scale at its next start. The message's fix is the one for that case: make room, or make the folder writable (`multi-scale doctor` shows where it is), then run `multi-scale restore`. A record that names no window any more needs no room: its file is removed instead, and the quit ends as usual.
+
 - Fix: run `multi-scale restore`, which is always safe, and attach the log named in the message to an issue.
 - Left changed: windows were restored where possible.
 - Exit code: 1.

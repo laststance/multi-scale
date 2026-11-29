@@ -260,6 +260,13 @@ public enum Strings {
       // restore that is started before the notice is closed finds it taken.
       "\(code.title) (\(code.rawValue)). Close this notice, then run `multi-scale restore` in a terminal to see the fix."
     }
+    /// Every window is where it belongs, and the record of moved windows
+    /// could not be written. Not "could not put your windows back": they
+    /// are back, by the agent's own quit or by this restore.
+    public static let recordNotSaved = "multi-scale could not save its record of moved windows."
+    public static let recordNotSavedDetail =
+      "Your windows are back. Until the record is saved, multi-scale may move them once more when it starts. "
+      + "Close this notice, then run `multi-scale restore` in a terminal to see the fix."
     public static let restartByHand = "multi-scale could not restart itself. Quit it from its menu bar item and open it again."
     public static let tryAgain = "Try again"
     public static let lookOnFirstDesktop = "A window that is still missing may be on your first desktop."
@@ -514,9 +521,11 @@ public enum Strings {
       "free some disk space, or run `multi-scale doctor` to check the state folder; until then, quit multi-scale with its own Quit command"
     public static let journalNotWrittenAtQuit = "the record of moved windows could not be written before multi-scale quit"
     public static let journalNotWrittenAtQuitLeft =
-      "every window is back; the record on disk still lists windows as moved, so they are put back once more right away, and the record is tried again"
+      "the windows on record are back; the record on disk still lists them as moved, so they are put back once more "
+      + "by multi-scale's helper now, or by multi-scale when it starts"
     public static let journalNotWrittenAtQuitFix =
-      "free some disk space, or run `multi-scale doctor` to check the state folder, then run `multi-scale restore`"
+      "make sure the disk has free space and the state folder can be written to (`multi-scale doctor` shows where it is), "
+      + "then run `multi-scale restore`"
     public static let zoomDidNotFinish = "the zoom did not finish within 30 seconds"
     public static let agentDidNotAnswer = "the multi-scale agent took the request and did not answer within 60 seconds"
     public static let agentDidNotAnswerFix =

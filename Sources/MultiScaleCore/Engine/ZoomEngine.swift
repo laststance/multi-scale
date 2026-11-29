@@ -570,6 +570,44 @@ public final class ZoomEngine {
     return journalFileIsCurrent()
   }
 
+  /// Whether every window the journal names is where a restore would put
+  /// it: nothing is away, whatever the journal says.
+  ///
+  /// For restore-only mode, before it restores. The keeper starts that mode
+  /// whenever the agent ended without saying that all is well: after a
+  /// crash, and after a quit that put every window back and could not write
+  /// the record of it. In the second case there is nothing to bring back
+  /// and nothing to tell the user about windows; only the record is owed.
+  ///
+  /// An app that does not answer, and a window that exists and is not
+  /// listed (it is on another desktop), count as away: nobody can say where
+  /// that window is. A window that is closed, and one whose app has ended,
+  /// are not away.
+  ///
+  /// - Returns: `true` when a restore has no window to move.
+  public func windowsOnRecordAreInPlace() -> Bool {
+    let displays = ports.displays.realDisplays()
+    let running = ports.apps.runningApps()
+    var listings: [Int32: [WindowInfo]] = [:]
+    for entry in journal.outstanding {
+      // Its app ended: no window of it is anywhere.
+      guard running.contains(where: { $0.pid == entry.pid && $0.bundleID == entry.bundleID }) else { continue }
+      if listings[entry.pid] == nil {
+        guard let listed = try? ports.windows.windows(of: entry.pid) else { return false }
+        listings[entry.pid] = listed
+      }
+      guard let window = RestorePlanner.match(entry, in: listings[entry.pid] ?? []) else {
+        // Not listed: on another desktop when the window server still has it, closed otherwise.
+        if ports.windows.exists(window: entry.windowNumber) { return false }
+        continue
+      }
+      let geometry = levels[LevelKey(realDisplayID: entry.realDisplayID, percent: entry.percent)]?.geometry
+      let goal = RestorePlanner.target(for: entry, currentFrame: window.frame, geometry: geometry, displays: displays)
+      guard RestorePlanner.isRestored(actual: window.frame, target: goal.frame, exact: goal.exact, displays: displays) else { return false }
+    }
+    return true
+  }
+
   /// Whether the journal file says what the engine knows although the last
   /// write failed, because nothing had changed since the write before.
   ///

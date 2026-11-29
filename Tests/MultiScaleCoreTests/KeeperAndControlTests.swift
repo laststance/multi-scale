@@ -1158,6 +1158,47 @@ struct FilesAndSocketsTests {
     #expect(journal.entries.map(\.windowNumber) == [11])
   }
 
+  @Test("On a disk that takes no write, a journal that names nothing any more is removed, and reads as empty")
+  func anEmptyJournalIsSaidByNoFile() throws {
+    // Arrange: the journal file names one window. From now on the disk is full: no new file can be written.
+    struct DiskFull: Error {}
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: url).save(Journal(entries: [entry]))
+    let store = FileJournalStore(url: url) { _, _ in throw DiskFull() }
+
+    // Act: every window is back, and the journal that names none is saved.
+    try store.save(Journal())
+    let existsAfterwards = FileManager.default.fileExists(atPath: url.path)
+    let loaded = try store.load()
+
+    // Assert
+    #expect(existsAfterwards == false)
+    #expect(loaded.entries.isEmpty)
+  }
+
+  @Test("On a disk that takes no write, a journal that still names a window keeps its file and says that it was not saved")
+  func aJournalThatNamesAWindowIsNeverRemoved() throws {
+    // Arrange: as above, with two windows on record. One is put back, and the journal with the other is saved.
+    struct DiskFull: Error {}
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    func entry(window: WindowID) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+        stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    try FileJournalStore(url: url).save(Journal(entries: [entry(window: 11), entry(window: 12)]))
+    let store = FileJournalStore(url: url) { _, _ in throw DiskFull() }
+
+    // Act / Assert
+    #expect(throws: DiskFull.self) { try store.save(Journal(entries: [entry(window: 12)])) }
+    #expect(try store.load().entries.map(\.windowNumber) == [11, 12])
+  }
+
   @Test("One frame that is not a number does not stop the journal from being written and read")
   func aNumberThatIsNoneDoesNotStopTheJournal() throws {
     // Arrange: two entries. The frame the first window took on its level is not a number.

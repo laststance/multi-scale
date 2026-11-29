@@ -370,7 +370,8 @@ enum GalleryShots {
     }
   }
 
-  /// The notices: after an unclean exit, a full restore, and a partial one.
+  /// The notices: after an unclean exit, a full restore, a partial one, and
+  /// a record that could not be written.
   static var notices: [GalleryShot] {
     let cases: [(String, NoticeContent)] = [
       ("unexpected-quit", NoticeContent(text: Strings.Notices.unexpectedQuit, detail: nil, action: nil, isSticky: false)),
@@ -380,6 +381,11 @@ enum GalleryShots {
         NoticeContent(
           text: Strings.Notices.partialRestore(restored: 2, total: 3, app: "Homebrew", title: "Untitled"), detail: Strings.Notices.lookOnFirstDesktop,
           action: Strings.Notices.tryAgain, isSticky: true)
+      ),
+      // Every window is where it belongs, and the record of it could not be written.
+      (
+        "record-not-saved",
+        NoticeContent(text: Strings.Notices.recordNotSaved, detail: Strings.Notices.recordNotSavedDetail, action: nil, isSticky: true)
       ),
     ]
     return cases.map { state, content in

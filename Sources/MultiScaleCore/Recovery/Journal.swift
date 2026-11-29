@@ -250,10 +250,20 @@ public protocol JournalStore: AnyObject {
 /// The journal as a JSON file with mode 0600.
 public final class FileJournalStore: JournalStore {
   private let url: URL
+  /// Puts the new content in place of the file. ``AtomicFile/write(_:to:)``,
+  /// except in a test of a disk that takes no write.
+  private let write: (Data, URL) throws -> Void
 
   /// - Parameter url: The journal file, normally ``PathLayout/journalURL``.
   public init(url: URL) {
     self.url = url
+    self.write = AtomicFile.write
+  }
+
+  /// A store whose writes go through `write`, for a test of a disk that is full.
+  init(url: URL, write: @escaping (Data, URL) throws -> Void) {
+    self.url = url
+    self.write = write
   }
 
   public func load() throws -> Journal {
@@ -300,7 +310,20 @@ public final class FileJournalStore: JournalStore {
     encoder.dateEncodingStrategy = .iso8601
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     encoder.nonConformingFloatEncodingStrategy = Self.numbersThatAreNone.encoding
-    try AtomicFile.write(try encoder.encode(journal), to: url)
+    let data = try encoder.encode(journal)
+    do {
+      try write(data, url)
+    } catch {
+      // A journal without an entry and without a level is also what no file
+      // at all says (``load()``). On a disk that is full a new file cannot be
+      // written, and the old one can still be removed: that needs no space,
+      // and leaves the record true. The usual case is the last write of a
+      // quit or a restore, after every window is back. A journal that names
+      // anything is never removed: the failure is the caller's to deal with.
+      guard journal.entries.isEmpty, journal.levels.isEmpty else { throw error }
+      try? FileManager.default.removeItem(at: url)
+      guard !FileManager.default.fileExists(atPath: url.path) else { throw error }
+    }
   }
 
   /// How a number that JSON has no way to write (infinite, or "not a

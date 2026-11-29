@@ -24,6 +24,21 @@ enum RestoreOnly {
   /// closes, and the second try writes the journal too.
   nonisolated(unsafe) private static var journalLock: FileLock?
 
+  /// What one try of the restore did, with what the notice needs to say it
+  /// as it was.
+  private struct Outcome {
+    var result: Result<RestoreReport, MSFailure>
+    /// Whether every window on record was in its place before this run
+    /// moved anything. The keeper starts this mode whenever the agent ended
+    /// without a goodbye: after a crash, and after a quit that put every
+    /// window back and could not write the record of it. Then this is so,
+    /// and nothing happened that the user has to be told about windows.
+    var nothingWasAway = false
+    /// Whether the record is the only thing that is owed: every window is
+    /// where it belongs, and the journal could not be written.
+    var onlyTheRecordIsOwed = false
+  }
+
   /// Runs the restore and ends the process.
   ///
   /// - Parameters:
@@ -78,9 +93,9 @@ enum RestoreOnly {
   }
 
   /// The restore itself, off the main thread.
-  private static func restore(layout: PathLayout, afterCrash: Bool) -> Result<RestoreReport, MSFailure> {
+  private static func restore(layout: PathLayout, afterCrash: Bool) -> Outcome {
     guard AXIsProcessTrusted() else {
-      return .failure(MSFailure(.accessibilityNotGranted, what: Strings.Failures.accessibilityMissing))
+      return Outcome(result: .failure(MSFailure(.accessibilityNotGranted, what: Strings.Failures.accessibilityMissing)))
     }
     let keeper = KeeperClient(layout: layout)
     try? keeper.connect(role: .restore, startIfNeeded: false)
@@ -106,10 +121,12 @@ enum RestoreOnly {
         "restore-only: brought \(result?.moved ?? 0) windows back from the tool's displays, without their record; "
           + "\(result.map { String($0.left) } ?? "an unknown number") are still there")
       keeper.disconnect()
-      return .failure(failure)
+      return Outcome(result: .failure(failure))
     }
+    // Asked before anything moves: afterwards every window is in place.
+    let nothingWasAway = engine.windowsOnRecordAreInPlace()
     let outcome = engine.restoreAll(reason: afterCrash ? .afterCrash : .userRequest)
-    Log.info("restore-only: restored \(outcome.restored) of \(outcome.total) windows")
+    Log.info("restore-only: restored \(outcome.restored) of \(outcome.total) windows\(nothingWasAway ? "; every one was in its place already" : "")")
     // With every window of the record back, the displays are looked at
     // before they go. A window without a record can still sit on one: the
     // record was lost in an earlier run and its app did not answer then, or
@@ -120,12 +137,15 @@ enum RestoreOnly {
     // that still names a window that is back would have the next start
     // move that window once more.
     let unwritten = journalNotWritten(by: engine)
-    if let stranded = looked.failure { return .failure(stranded) }
-    if let unwritten { return .failure(unwritten) }
+    if let stranded = looked.failure { return Outcome(result: .failure(stranded), nothingWasAway: nothingWasAway) }
+    if let unwritten {
+      return Outcome(result: .failure(unwritten), nothingWasAway: nothingWasAway, onlyTheRecordIsOwed: outcome.isComplete)
+    }
     // A window without a record that came back from a display was brought
     // back by this restore, and is counted: "nothing to restore" would not
     // be what happened.
-    return .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing))
+    let report = RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing)
+    return Outcome(result: .success(report), nothingWasAway: nothingWasAway && looked.moved == 0)
   }
 
   /// The failure to report when the journal on disk does not hold what the
@@ -201,8 +221,8 @@ enum RestoreOnly {
   ///   - byCommandLine: Whether `multi-scale restore` started this run. Its
   ///     answer is the terminal's, so nothing is shown on screen and the
   ///     process ends at once.
-  private static func finish(_ outcome: Result<RestoreReport, MSFailure>, afterCrash: Bool, byCommandLine: Bool) {
-    switch outcome {
+  private static func finish(_ outcome: Outcome, afterCrash: Bool, byCommandLine: Bool) {
+    switch outcome.result {
     case .failure(let failure):
       leaveResult(.failed(failure))
       FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
@@ -212,8 +232,14 @@ enum RestoreOnly {
       // output: the user is told on screen, and the process ends with the
       // notice. That also holds for the second try of such a run.
       guard !byCommandLine else { exit(failure.exitCode) }
-      let content = NoticeContent(
-        text: Strings.Notices.restoreFailed, detail: Strings.Notices.restoreFailedDetail(failure.code), action: nil, isSticky: true)
+      // With every window where it belongs and only the record unwritten,
+      // "could not put your windows back" would be untrue: the notice is
+      // about the record.
+      let content =
+        outcome.onlyTheRecordIsOwed
+        ? NoticeContent(text: Strings.Notices.recordNotSaved, detail: Strings.Notices.recordNotSavedDetail, action: nil, isSticky: true)
+        : NoticeContent(
+          text: Strings.Notices.restoreFailed, detail: Strings.Notices.restoreFailedDetail(failure.code), action: nil, isSticky: true)
       NoticePresenter.shared.show(content) { _ in exit(failure.exitCode) }
     case .success(let report):
       leaveResult(reply(for: report))
@@ -229,6 +255,15 @@ enum RestoreOnly {
       }
       // A second try that brought every window back has nothing left to say.
       guard afterCrash || !report.isComplete else {
+        Log.flush()
+        exit(0)
+      }
+      // Neither has a run that found every window in its place: the agent
+      // put them back itself before it ended, and what it could not do, the
+      // record, is done now. "multi-scale quit unexpectedly. Your windows
+      // are back." would tell of a crash to a user who chose Quit.
+      if outcome.nothingWasAway, report.isComplete {
+        Log.info("restore-only: every window was in its place and the record is written; nothing to tell")
         Log.flush()
         exit(0)
       }
@@ -255,7 +290,7 @@ enum RestoreOnly {
   /// - Returns: What the second try did, or the failure when the record of
   ///   moved windows could not be read this time: then nobody knows what is
   ///   away, and "nothing left" must not be the answer.
-  private static func retryStranded() -> Result<RestoreReport, MSFailure> {
+  private static func retryStranded() -> Outcome {
     let layout = PathLayout.current
     let keeper = KeeperClient(layout: layout)
     try? keeper.connect(role: .restore, startIfNeeded: false)
@@ -272,7 +307,7 @@ enum RestoreOnly {
       Log.info(
         "restore-only: second try without a record: brought \(result?.moved ?? 0) windows back; "
           + "\(result.map { String($0.left) } ?? "an unknown number") are still there")
-      return .failure(failure)
+      return Outcome(result: .failure(failure))
     }
     // In this mode no app is zoomed and every entry is owed, also one whose
     // "waiting" mark the first try could not write.
@@ -283,9 +318,9 @@ enum RestoreOnly {
     let looked: (failure: MSFailure?, moved: Int) = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : (nil, 0)
     // As at the first try: the journal is written again in any case.
     let unwritten = journalNotWritten(by: engine)
-    if let stranded = looked.failure { return .failure(stranded) }
-    if let unwritten { return .failure(unwritten) }
-    return .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing))
+    if let stranded = looked.failure { return Outcome(result: .failure(stranded)) }
+    if let unwritten { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: outcome.isComplete) }
+    return Outcome(result: .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing)))
   }
 
   /// A restore's report as the reply the command line prints: a failure with

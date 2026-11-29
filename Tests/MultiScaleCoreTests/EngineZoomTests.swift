@@ -1648,6 +1648,46 @@ struct EngineRestoreTests {
     #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
   }
 
+  @Test("After a quit that put every window back and could not write its record, a restore finds every window in place")
+  func afterAQuitTheWindowsOnRecordAreInPlace() {
+    // Arrange: Homebrew at 125%. The disk takes no write while the quit puts the window back, so the journal
+    // file still says that the window is zoomed. Then restore-only mode starts, with a new engine.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let agent = world.makeEngine()
+    _ = agent.apply(.frontmost, .percent(125))
+    world.journal.failSaves = true
+    _ = agent.restoreAll(reason: .quit)
+    world.journal.failSaves = false
+    let restoreOnly = world.makeEngine()
+
+    // Act
+    let inPlace = restoreOnly.windowsOnRecordAreInPlace()
+
+    // Assert: the record names one window, and that window is at its real frame.
+    #expect(restoreOnly.currentJournal.outstanding.map(\.windowNumber) == [11])
+    #expect(inPlace == true)
+  }
+
+  @Test("After a crash a restore finds the zoomed window away from its place")
+  func afterACrashAWindowOnRecordIsAway() {
+    // Arrange: Homebrew at 125%, and the agent is gone without a restore. Restore-only mode starts, with a new engine.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let agent = world.makeEngine()
+    _ = agent.apply(.frontmost, .percent(125))
+    let restoreOnly = world.makeEngine()
+
+    // Act
+    let inPlace = restoreOnly.windowsOnRecordAreInPlace()
+    world.windows.silentPIDs = [100]
+    let whileTheAppDoesNotAnswer = restoreOnly.windowsOnRecordAreInPlace()
+
+    // Assert: away, and an app that does not say where its windows are counts as away too.
+    #expect(inPlace == false)
+    #expect(whileTheAppDoesNotAnswer == false)
+  }
+
   @Test("A quit with no window away is not held up by a disk that takes no write")
   func aQuitWithNothingAwayNeedsNoWrite() {
     // Arrange: nothing was ever zoomed, and the disk takes no write.
