@@ -398,11 +398,9 @@ final class AgentRuntime {
   /// Puts every window back, on request.
   ///
   /// - Parameters:
-  ///   - retry: Only try again what is owed its place, with each of those
-  ///     apps brought forward first. That is "Try again" of a notice: it
-  ///     names windows that could not be put back, and an app that is
-  ///     zoomed (it may have been zoomed since) is none of its business.
-  ///     Without it, every window goes back.
+  ///   - retry: When a window could not be put back, bring its app forward
+  ///     and try that window once more. For "Restore all windows" and its
+  ///     shortcut, where the user is there to see apps come forward.
   ///   - completion: Called on the engine's queue with what the restore
   ///     did, what became of displays that carry no level, and the failure
   ///     to answer with when a damaged record is still in the way. All three
@@ -410,23 +408,47 @@ final class AgentRuntime {
   ///     the last one would wait behind whatever was queued meanwhile.
   func restoreAll(retry: Bool, completion: ((RestoreReport, DisplayAdapter.Release, MSFailure?) -> Void)? = nil) {
     engineQueue.async { [self] in
-      var outcome = retry ? engine.retryUnresolved() : engine.restoreAll(reason: .userRequest)
-      // With every window on record back, displays that an earlier run left
-      // are tried once more: a window that could not be brought off them
-      // keeps zoom from starting, and its refusal sends the user here.
-      var leftover = DisplayAdapter.Release.gone
-      if outcome.isComplete, engine.currentJournal.outstanding.isEmpty {
-        let looked = displays.letGoOfLeftoverDisplays()
-        leftover = looked.release
-        if leftover == .gone || leftover == .empty { earlierDisplaysInTheWay = false }
-        // A window that was on no record and came back from a display is a
-        // window this restore brought back: counted, so that the answer is
-        // not "nothing to restore" after one was moved onto the screen.
-        if looked.moved > 0 { outcome = RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing) }
+      var outcome = engine.restoreAll(reason: .userRequest)
+      if retry && !outcome.isComplete {
+        let second = engine.retryUnresolved()
+        outcome = RestoreReport(restored: outcome.restored + second.restored, missing: second.missing)
       }
-      report([.restored(outcome, .userRequest)])
-      completion?(outcome, leftover, engine.unreadableRecordFailure())
+      finishRestore(outcome, completion: completion)
     }
+  }
+
+  /// Tries again what is owed its place, and nothing else. "Try again" of a
+  /// notice: it names windows that could not be put back. An app that is
+  /// zoomed (it may have been zoomed since the notice came up) is none of
+  /// its business and stays zoomed; ``restoreAll(retry:completion:)`` would
+  /// reset it.
+  func retryOwedWindows() {
+    engineQueue.async { [self] in
+      finishRestore(engine.retryUnresolved(), completion: nil)
+    }
+  }
+
+  /// What a restore the user asked for ends with: a look at the displays
+  /// that carry no level, and the report. On the engine's queue.
+  private func finishRestore(
+    _ restored: RestoreReport, completion: ((RestoreReport, DisplayAdapter.Release, MSFailure?) -> Void)?
+  ) {
+    var outcome = restored
+    // With every window on record back, displays that an earlier run left
+    // are tried once more: a window that could not be brought off them
+    // keeps zoom from starting, and its refusal sends the user here.
+    var leftover = DisplayAdapter.Release.gone
+    if outcome.isComplete, engine.currentJournal.outstanding.isEmpty {
+      let looked = displays.letGoOfLeftoverDisplays()
+      leftover = looked.release
+      if leftover == .gone || leftover == .empty { earlierDisplaysInTheWay = false }
+      // A window that was on no record and came back from a display is a
+      // window this restore brought back: counted, so that the answer is
+      // not "nothing to restore" after one was moved onto the screen.
+      if looked.moved > 0 { outcome = RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing) }
+    }
+    report([.restored(outcome, .userRequest)])
+    completion?(outcome, leftover, engine.unreadableRecordFailure())
   }
 
   /// The failure to answer with when displays were kept, or `nil` when

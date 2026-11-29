@@ -259,7 +259,8 @@ final class Interface {
     // notice names them and stays until the user has dealt with it.
     if let report = failure.restore, !report.isComplete {
       NoticePresenter.shared.showRestoreNotice(report, afterCrash: false) { [weak self] retry in
-        if retry { self?.runtime.restoreAll(retry: true) }
+        // "Try again" is about the windows the notice names. What is zoomed stays zoomed.
+        if retry { self?.runtime.retryOwedWindows() }
       }
       return
     }
@@ -335,7 +336,7 @@ final class Interface {
         // caused, speaks for itself. A lost capture is told by its failure.
         guard report.total > 0, reason != .captureFailed, !report.isComplete || reason == .afterCrash else { continue }
         NoticePresenter.shared.showRestoreNotice(report, afterCrash: reason == .afterCrash) { [weak self] retry in
-          if retry { self?.runtime.restoreAll(retry: true) }
+          if retry { self?.runtime.retryOwedWindows() }
         }
       case .failure(let failure):
         showFailure(failure, for: lastExternalApp)

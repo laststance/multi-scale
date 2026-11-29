@@ -356,10 +356,11 @@ final class Input {
   }
 
   /// Presses a key with modifiers.
-  func press(_ key: Key, command: Bool = true, control: Bool = false) {
+  func press(_ key: Key, command: Bool = true, control: Bool = false, option: Bool = false) {
     var flags: CGEventFlags = []
     if command { flags.insert(.maskCommand) }
     if control { flags.insert(.maskControl) }
+    if option { flags.insert(.maskAlternate) }
     if key.shift { flags.insert(.maskShift) }
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: source, virtualKey: key.code, keyDown: down)
@@ -750,9 +751,9 @@ func gateKeys(_ harness: Harness) throws -> [String] {
   nap(1.5)
   var evidence: [String] = []
   // Every press goes to the app in front, so the fixture must be that app each time.
-  func press(_ key: Key, control: Bool = false) throws {
+  func press(_ key: Key, control: Bool = false, option: Bool = false) throws {
     try bringToFront(fixture)
-    input.press(key, control: control)
+    input.press(key, control: control, option: option)
   }
 
   func percent() -> Int {
@@ -785,6 +786,15 @@ func gateKeys(_ harness: Harness) throws -> [String] {
   try press(zero)
   try expect(wait(upTo: 4) { percent() == 100 && fixture.frame() == home }, "Command-0 did not reset the fixture; it is at \(percent())%")
   evidence.append("Command-0: back at 100%, window at its exact frame")
+  // The key that puts every window back, with a zoomed app: it has to
+  // restore what is zoomed, and not only what an earlier restore left away.
+  try press(plus)
+  try expect(wait(upTo: 6) { percent() == 110 }, "Command-plus did not zoom the fixture again; it is at \(percent())%")
+  try press(zero, control: true, option: true)
+  try expect(
+    wait(upTo: 4) { percent() == 100 && fixture.frame() == home },
+    "Control-Option-Command-0 did not put the zoomed window back; the fixture is at \(percent())%, at \(String(describing: fixture.frame()))")
+  evidence.append("Control-Option-Command-0: the zoomed window back at its exact frame")
   return evidence
 }
 
