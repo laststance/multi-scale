@@ -262,6 +262,17 @@ public enum Strings {
     public static let dismiss = "Dismiss"
   }
 
+  // MARK: Doctor report
+
+  public enum Doctor {
+    public static func displays(real: Int, virtual: Int, main: String) -> String { "\(real) real (main \(main)), \(virtual) virtual" }
+    /// macOS gave no list of displays: a number would be a guess.
+    public static func displaysNotListed(main: String) -> String { "macOS did not list the displays (main \(main))" }
+    public static func cornerWithoutAction(_ corner: String) -> String { "\(corner), the first without a hot-corner action" }
+    /// Every corner has an action: the one that is used is not a free one.
+    public static func cornerAlthoughAllHaveActions(_ corner: String) -> String { "\(corner), although every corner has a hot-corner action" }
+  }
+
   // MARK: Failures: what failed, with the real values
 
   public enum Failures {

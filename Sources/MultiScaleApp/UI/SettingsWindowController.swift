@@ -29,9 +29,12 @@ final class SettingsWindowController: NSObject {
 
   private let window: NSWindow
   private let hosting: NSHostingView<SettingsView>
-  /// Apps whose Remove left a window away: their rows stay until the window
-  /// is back, so that Remove can be tried again. Main thread only.
-  private var removalOwed: Set<String> = []
+  /// Apps whose Remove left a window away, with their names: their rows
+  /// stay until the window is back, so that Remove can be tried again. The
+  /// name is kept here because the settings may hold nothing about the app
+  /// any more: the reset that failed remembers 100%, and an entry with
+  /// nothing but that is dropped. Main thread only.
+  private var removalOwed: [String: String] = [:]
 
   override init() {
     hosting = NSHostingView(
@@ -80,16 +83,21 @@ final class SettingsWindowController: NSObject {
     // entry that only remembers that a hint was shown says nothing here: its
     // row would read "100%, Automatic".
     // Once no window is owed its place, no Remove is waiting to be tried again.
-    if !snapshot.hasUnresolvedWindows { removalOwed = [] }
-    let rows = settings.apps.compactMap { bundleID, app -> SettingsAppRow? in
+    if !snapshot.hasUnresolvedWindows { removalOwed = [:] }
+    var rows = settings.apps.compactMap { bundleID, app -> SettingsAppRow? in
       let running = snapshot.apps.first { $0.app.bundleID == bundleID }
       // An app whose Remove left a window away has neither a zoom nor a
       // choice any more, and still needs its row: Remove is tried again there.
-      guard app.step > ZoomSteps.base || app.keyOwner != .automatic || running != nil || removalOwed.contains(bundleID) else { return nil }
+      guard app.step > ZoomSteps.base || app.keyOwner != .automatic || running != nil || removalOwed[bundleID] != nil else { return nil }
       return SettingsAppRow(
         bundleID: bundleID, name: app.name, icon: Self.icon(forBundleID: bundleID), percent: running?.appliedPercent ?? app.step,
         keyOwner: app.keyOwner)
-    }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+    // And the apps of that kind the settings no longer name at all.
+    for (bundleID, name) in removalOwed where settings.apps[bundleID] == nil {
+      rows.append(SettingsAppRow(bundleID: bundleID, name: name, icon: Self.icon(forBundleID: bundleID), percent: ZoomSteps.base, keyOwner: .automatic))
+    }
+    rows.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     // Read once: the two values below must describe the same moment. A
     // login item that waits for approval is registered, so the switch is on
     // (with the hint), and switching it off takes the registration back.
@@ -125,13 +133,16 @@ final class SettingsWindowController: NSObject {
       // A running app goes back to 100% first, and its entry goes only when
       // that worked. With a window still away the row has to stay: it is
       // where the user sees the app and can try again.
+      // The name as the row shows it now: after a reset that failed, the
+      // settings may not have it any more.
+      let name = self?.state().0.apps[bundleID]?.name ?? self?.removalOwed[bundleID] ?? bundleID
       self?.onRemove(bundleID) { back in
         guard back else {
-          self?.removalOwed.insert(bundleID)
+          self?.removalOwed[bundleID] = name
           self?.refresh()
           return
         }
-        self?.removalOwed.remove(bundleID)
+        self?.removalOwed[bundleID] = nil
         self?.edit { $0.apps[bundleID] = nil }
       }
     }

@@ -141,7 +141,7 @@ final class DisplayAdapter: DisplayPort {
           }
           // An idle slot can still hold a window of another app, as at the
           // idle removal: the set goes only when nothing sits on it.
-          guard bringStraysHome() == 0 else {
+          guard bringStraysHome()?.left == 0 else {
             throw DisplayPortError.blocked(Strings.Failures.slotsStillHoldAWindow, fix: Strings.Failures.zoomAgainSoonFix)
           }
           try keeper.request(.removeAllDisplays)
@@ -279,6 +279,12 @@ final class DisplayAdapter: DisplayPort {
   ///   not tell the keeper goodbye, so that the keeper's restore-only mode
   ///   looks at them once more, and says so in its answer to the quit.
   func removeAllSlots() -> Release {
+    releaseEveryDisplay().release
+  }
+
+  /// ``removeAllSlots()``, with how many windows that were on no record
+  /// came back from the displays on the way.
+  private func releaseEveryDisplay() -> (release: Release, moved: Int) {
     lock.lock()
     defer { lock.unlock() }
     cancelRemoval()
@@ -287,7 +293,7 @@ final class DisplayAdapter: DisplayPort {
       // Nobody answered. Without a keeper nothing holds a display.
       guard keeper.keeperIsRunning else {
         slots = []
-        return .gone
+        return (.gone, 0)
       }
       // A keeper runs, and this agent has no connection to it: it was lost,
       // or never made because the keeper did not answer at the start. That
@@ -298,12 +304,12 @@ final class DisplayAdapter: DisplayPort {
     }
     guard let result else {
       Log.error("nobody could say what is on the tool's displays; they are kept for the keeper's restore")
-      return .unknown
+      return (.unknown, 0)
     }
     if result.moved > 0 { Log.info("brought \(result.moved) windows back from the tool's displays before removing them") }
     guard result.left == 0 else {
       Log.error("\(result.left) windows are still on the tool's displays; the displays are kept for the keeper's restore")
-      return .occupied(result.left)
+      return (.occupied(result.left), result.moved)
     }
     slots = []
     // An empty count alone is not "gone": the keeper has to have said so.
@@ -311,9 +317,9 @@ final class DisplayAdapter: DisplayPort {
     // nobody left to ask for their removal.
     guard result.removed else {
       Log.error("the keeper did not confirm that the displays are gone; it is left to look at them itself")
-      return .empty
+      return (.empty, result.moved)
     }
-    return .gone
+    return (.gone, result.moved)
   }
 
   /// Brings windows that still sit on one of this agent's displays onto the
@@ -324,9 +330,10 @@ final class DisplayAdapter: DisplayPort {
   /// answer when its level went away. A display that goes with a window on
   /// it sends that window to the first desktop, at a place macOS picks.
   ///
-  /// - Returns: How many windows are still on the displays afterwards, or
-  ///   `nil` when the window server did not say: then nothing may go.
-  private func bringStraysHome() -> Int? {
+  /// - Returns: How many windows came back and how many are still on the
+  ///   displays afterwards, or `nil` when the window server did not say:
+  ///   then nothing may go.
+  private func bringStraysHome() -> (moved: Int, left: Int)? {
     guard let result = Self.evacuate(slots.map(\.id)) else {
       Log.error("the windows on the tool's displays could not be listed")
       return nil
@@ -335,7 +342,7 @@ final class DisplayAdapter: DisplayPort {
     // brings them back too, and leaves the idle slots where they are.
     if result.moved > 0 { Log.info("brought \(result.moved) windows of other apps back from the tool's displays") }
     if result.left > 0 { Log.error("\(result.left) windows could not be brought back from the tool's displays") }
-    return result.left
+    return result
   }
 
   /// For a restore the user asked for: looks at the displays that carry no
@@ -353,18 +360,20 @@ final class DisplayAdapter: DisplayPort {
   /// tried again. The slots themselves stay: they go by the idle removal.
   ///
   /// - Returns: `.gone` or `.empty` when nothing is on such a display any
-  ///   more; otherwise how many windows are, or that nobody could say.
-  func letGoOfLeftoverDisplays() -> Release {
+  ///   more; otherwise how many windows are, or that nobody could say. And
+  ///   how many windows came back on the way: they were on no record, and
+  ///   a restore that brought one back must not answer "nothing to restore".
+  func letGoOfLeftoverDisplays() -> (release: Release, moved: Int) {
     lock.lock()
     guard !slots.isEmpty else {
       lock.unlock()
-      return removeAllSlots()
+      return releaseEveryDisplay()
     }
     defer { lock.unlock() }
     // A slot with a level on it is not looked at: its windows are on record.
-    guard slots.allSatisfy({ !$0.inUse }) else { return .gone }
-    guard let left = bringStraysHome() else { return .unknown }
-    return left == 0 ? .empty : .occupied(left)
+    guard slots.allSatisfy({ !$0.inUse }) else { return (.gone, 0) }
+    guard let strays = bringStraysHome() else { return (.unknown, 0) }
+    return (strays.left == 0 ? .empty : .occupied(strays.left), strays.moved)
   }
 
   /// The displays the keeper of this state folder holds, or `nil` when the
@@ -502,7 +511,7 @@ final class DisplayAdapter: DisplayPort {
     guard !slots.isEmpty, slots.allSatisfy({ !$0.inUse }) else { return }
     // A window that would not move stays on a display that stays: the slots
     // are kept for another round, and the window is tried again then.
-    guard bringStraysHome() == 0 else {
+    guard bringStraysHome()?.left == 0 else {
       removeSlotsLaterIfIdle()
       return
     }

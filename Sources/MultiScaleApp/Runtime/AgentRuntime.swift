@@ -416,8 +416,13 @@ final class AgentRuntime {
       // keeps zoom from starting, and its refusal sends the user here.
       var leftover = DisplayAdapter.Release.gone
       if outcome.isComplete, engine.currentJournal.outstanding.isEmpty {
-        leftover = displays.letGoOfLeftoverDisplays()
+        let looked = displays.letGoOfLeftoverDisplays()
+        leftover = looked.release
         if leftover == .gone || leftover == .empty { earlierDisplaysInTheWay = false }
+        // A window that was on no record and came back from a display is a
+        // window this restore brought back: counted, so that the answer is
+        // not "nothing to restore" after one was moved onto the screen.
+        if looked.moved > 0 { outcome = RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing) }
       }
       report([.restored(outcome, .userRequest)])
       completion?(outcome, leftover, engine.unreadableRecordFailure())

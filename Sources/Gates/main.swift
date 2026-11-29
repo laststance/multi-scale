@@ -618,6 +618,12 @@ func toolDisplayCount() -> Int? {
   toolDisplays()?.count
 }
 
+/// Whether the middle of a frame is on one of the tool's own displays.
+func isOnToolDisplay(_ frame: CGRect) -> Bool {
+  guard let displays = toolDisplays() else { return false }
+  return displays.contains { CGDisplayBounds($0).contains(CGPoint(x: frame.midX, y: frame.midY)) }
+}
+
 /// The tool's own displays that exist right now, by their numbers, or `nil`
 /// when the list of displays could not be read.
 func toolDisplays() -> Set<CGDirectDisplayID>? {
@@ -661,19 +667,20 @@ func gateSteps(_ harness: Harness) throws -> [String] {
     let reply = harness.cli(["zoom", "multi-scale-fixture", "\(percent)"])
     let took = Int(Date().timeIntervalSince(started) * 1000)
     try expect(reply.code == 0, "zoom \(percent) failed: \(reply.output)")
-    // On this step's level, not left on the one before: the window is off
-    // the main display and has the size of this percentage. The fixture
-    // does not get smaller than 500 by 360 points.
+    // On this step's level, not left on the one before: the window is on
+    // one of the tool's own displays (off the main display would also be
+    // true on a second real one) and has the size of this percentage. The
+    // fixture does not get smaller than 500 by 360 points.
     let wanted = CGSize(width: max(home.width * 100 / CGFloat(percent), 500), height: max(home.height * 100 / CGFloat(percent), 360))
     var frame = fixture.frame()
     let placed = wait(upTo: 2) {
       frame = fixture.frame()
       guard let frame else { return false }
-      return !isOnMainDisplay(frame) && abs(frame.width - wanted.width) <= 2 && abs(frame.height - wanted.height) <= 2
+      return isOnToolDisplay(frame) && abs(frame.width - wanted.width) <= 2 && abs(frame.height - wanted.height) <= 2
     }
     try expect(
       placed,
-      "at \(percent)% the window is at \(String(describing: frame)), not on its level's display at \(Int(wanted.width))x\(Int(wanted.height))")
+      "at \(percent)% the window is at \(String(describing: frame)), not on one of the tool's displays at \(Int(wanted.width))x\(Int(wanted.height))")
     // The picture must be there, and it must be live. Red alone would not
     // say so: a still of the step before is red too. So the fixture changes
     // its colour now, after the step, and the screen has to show the new one.

@@ -114,15 +114,18 @@ enum RestoreOnly {
     // before they go. A window without a record can still sit on one: the
     // record was lost in an earlier run and its app did not answer then, or
     // it is a window of another app. This is the retry for such a window.
-    let stranded = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : nil
+    let looked: (failure: MSFailure?, moved: Int) = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : (nil, 0)
     keeper.disconnect()
     // The journal is written again whatever became of the displays: a file
     // that still names a window that is back would have the next start
     // move that window once more.
     let unwritten = journalNotWritten(by: engine)
-    if let stranded { return .failure(stranded) }
+    if let stranded = looked.failure { return .failure(stranded) }
     if let unwritten { return .failure(unwritten) }
-    return .success(outcome)
+    // A window without a record that came back from a display was brought
+    // back by this restore, and is counted: "nothing to restore" would not
+    // be what happened.
+    return .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing))
   }
 
   /// The failure to report when the journal on disk does not hold what the
@@ -145,20 +148,22 @@ enum RestoreOnly {
   /// and lets them go when nothing sits on them. Called by both tries of a
   /// restore.
   ///
-  /// - Returns: `nil` when the displays are gone, or there were none.
+  /// - Returns: No failure when the displays are gone, or there were none.
   ///   Otherwise what to report: a window is still on one of them, or nobody
   ///   could say what is on them. Either way the displays are kept, and
-  ///   "every window is back" must not be the answer.
-  private static func lookAtDisplays(heldBy keeper: KeeperClient, layout: PathLayout) -> MSFailure? {
+  ///   "every window is back" must not be the answer. With it, how many
+  ///   windows without a record came back from the displays.
+  private static func lookAtDisplays(heldBy keeper: KeeperClient, layout: PathLayout) -> (failure: MSFailure?, moved: Int) {
     guard let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper) else {
       // No keeper, no displays: they went with it, and nothing is left to look at.
-      guard KeeperClient.isRunning(layout: layout) else { return nil }
+      guard KeeperClient.isRunning(layout: layout) else { return (nil, 0) }
       // A keeper that runs and did not say what it holds, or a window list
       // that could not be read: an unknown number of windows is not zero.
       Log.error("restore-only: nobody could say what is on the tool's displays; they are kept")
-      return MSFailure(
+      let unknown = MSFailure(
         .partialRestore, what: Strings.Failures.displaysNotLookedAt, leftChanged: Strings.Failures.displaysNotLookedAtLeft,
         fix: Strings.Failures.windowsLeftOnDisplaysFix)
+      return (unknown, 0)
     }
     if result.moved > 0 || result.left > 0 {
       Log.info("restore-only: brought \(result.moved) windows without a record back from the tool's displays; \(result.left) are still there")
@@ -168,15 +173,17 @@ enum RestoreOnly {
       // when no keeper runs any more: they went with it. A keeper that runs
       // and did not confirm may still hold them, and "the displays are gone"
       // is not known.
-      guard !result.removed, KeeperClient.isRunning(layout: layout) else { return nil }
+      guard !result.removed, KeeperClient.isRunning(layout: layout) else { return (nil, result.moved) }
       Log.error("restore-only: the keeper did not confirm that the empty displays are gone")
-      return MSFailure(
+      let unconfirmed = MSFailure(
         .partialRestore, what: Strings.Failures.displaysNotConfirmedGone, leftChanged: Strings.Failures.displaysNotConfirmedGoneLeft,
         fix: Strings.Failures.displaysNotConfirmedGoneFix)
+      return (unconfirmed, result.moved)
     }
-    return MSFailure(
+    let stillThere = MSFailure(
       .partialRestore, what: Strings.Failures.windowsLeftOnDisplays(result.left), leftChanged: Strings.Failures.windowsLeftOnDisplaysLeft,
       fix: Strings.Failures.windowsLeftOnDisplaysFix)
+    return (stillThere, result.moved)
   }
 
   /// Tells the user what happened; the process ends when the notice closes.
@@ -272,12 +279,12 @@ enum RestoreOnly {
     // With every window back, the displays go, once nothing sits on them. A
     // window that is on no record and still sits there keeps them, and is
     // told like at the first try: "every window is back" would be wrong.
-    let stranded = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : nil
+    let looked: (failure: MSFailure?, moved: Int) = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : (nil, 0)
     // As at the first try: the journal is written again in any case.
     let unwritten = journalNotWritten(by: engine)
-    if let stranded { return .failure(stranded) }
+    if let stranded = looked.failure { return .failure(stranded) }
     if let unwritten { return .failure(unwritten) }
-    return .success(outcome)
+    return .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing))
   }
 
   /// A restore's report as the reply the command line prints: a failure with

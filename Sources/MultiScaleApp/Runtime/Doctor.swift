@@ -80,14 +80,15 @@ enum Doctor {
         fix: "run `make install` again", code: MSCode.virtualDisplayUnavailable.rawValue))
 
     let main = CGDisplayBounds(CGMainDisplayID())
+    let mainSize = "\(Int(main.width))x\(Int(main.height))"
     // Both numbers from one list: counted one after the other, a display of
     // the tool's that appears in between made the report say "-1 real".
     let counts = DisplayAdapter.displayCounts()
     checks.append(
       DoctorCheck(
         name: "Displays", ok: true,
-        detail: counts.map { "\($0.real) real (main \(Int(main.width))x\(Int(main.height))), \($0.virtual) virtual" }
-          ?? "macOS did not list the displays (main \(Int(main.width))x\(Int(main.height)))"))
+        detail: counts.map { Strings.Doctor.displays(real: $0.real, virtual: $0.virtual, main: mainSize) }
+          ?? Strings.Doctor.displaysNotListed(main: mainSize)))
 
     let spansDisplays = CFPreferencesCopyAppValue("spans-displays" as CFString, "com.apple.spaces" as CFString) as? Bool ?? false
     checks.append(
@@ -104,7 +105,7 @@ enum Doctor {
       DoctorCheck(
         name: "Virtual display corner", ok: true,
         detail: everyCornerIsHot
-          ? "\(corner.rawValue), although every corner has a hot-corner action" : "\(corner.rawValue), the first without a hot-corner action"))
+          ? Strings.Doctor.cornerAlthoughAllHaveActions(corner.rawValue) : Strings.Doctor.cornerWithoutAction(corner.rawValue)))
 
     // This report is pasted into issues: a folder outside the home folder is
     // named by its last part only (``Redaction/pathForReport(_:)``).

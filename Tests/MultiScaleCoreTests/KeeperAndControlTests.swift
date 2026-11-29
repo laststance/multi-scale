@@ -367,6 +367,21 @@ struct KeeperProtocolTests {
     #expect(removeAfterHello == nil)
   }
 
+  @Test("The doctor report gives no number of displays when macOS gave no list, and does not call a corner free when none is")
+  func theDoctorSaysWhatItDoesNotKnow() {
+    // Act
+    let counted = Strings.Doctor.displays(real: 1, virtual: 3, main: "1728x1117")
+    let notListed = Strings.Doctor.displaysNotListed(main: "1728x1117")
+    let free = Strings.Doctor.cornerWithoutAction("bottomRight")
+    let noneFree = Strings.Doctor.cornerAlthoughAllHaveActions("bottomRight")
+
+    // Assert
+    #expect(counted == "1 real (main 1728x1117), 3 virtual")
+    #expect(notListed == "macOS did not list the displays (main 1728x1117)")
+    #expect(free == "bottomRight, the first without a hot-corner action")
+    #expect(noneFree == "bottomRight, although every corner has a hot-corner action")
+  }
+
   @Test("With a hot-corner action at every corner, the corner that is used is not reported as a free one")
   func noCornerIsCalledFreeWhenNoneIs() {
     // Arrange
