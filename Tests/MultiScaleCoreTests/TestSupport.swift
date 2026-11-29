@@ -235,8 +235,16 @@ final class MemoryJournal: JournalStore {
 
 final class MemorySettings: SettingsStore {
   var settings = Settings()
+  /// How many of the next saves fail; counted down.
+  var failNextSaves = 0
   func load() -> Settings { settings }
-  func save(_ settings: Settings) throws { self.settings = settings }
+  func save(_ settings: Settings) throws {
+    if failNextSaves > 0 {
+      failNextSaves -= 1
+      throw CocoaError(.fileWriteOutOfSpace)
+    }
+    self.settings = settings
+  }
 }
 
 final class FakeClock: EngineClock {

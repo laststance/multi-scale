@@ -82,6 +82,10 @@ public final class ZoomEngine {
   /// Whether the journal on disk is older than the one in memory, because a
   /// write failed. It is written again at every periodic check.
   private var journalUnsaved = false
+  /// Set when the settings could not be written. They are written again at
+  /// the next change and at every periodic check until that works: what the
+  /// user chose must not be gone at the next start.
+  private var settingsUnsaved = false
   /// Whether the user was told that the journal could not be written.
   private var journalFailureTold = false
 
@@ -331,6 +335,11 @@ public final class ZoomEngine {
     case .tick:
       var notices = expireClosingEntries()
       notices += retryUnsavedJournal()
+      if settingsUnsaved {
+        saveSettings()
+        // Written: the periodic check is no longer needed for this.
+        if !settingsUnsaved { publish() }
+      }
       // Before any window is taken in: a window that just came back with its
       // shrunken size must get its real size first.
       correctRelaunchedApps()
@@ -399,8 +408,18 @@ public final class ZoomEngine {
   /// - Parameter change: The edit to make.
   public func updateSettings(_ change: (inout Settings) -> Void) {
     change(&settings)
-    try? ports.settings.save(settings)
+    saveSettings()
     publish()
+  }
+
+  /// Writes the settings, and notes it when that fails.
+  private func saveSettings() {
+    do {
+      try ports.settings.save(settings)
+      settingsUnsaved = false
+    } catch {
+      settingsUnsaved = true
+    }
   }
 
   /// Whether a zoom would be refused right now because of a missing permission.
@@ -1732,7 +1751,7 @@ public final class ZoomEngine {
 
   private func remember(_ app: AppIdentity, step: Int) {
     settings.update(app.bundleID, name: app.name) { $0.step = step }
-    try? ports.settings.save(settings)
+    saveSettings()
   }
 
   /// Whether nothing unreadable is at the journal's path any more.
@@ -1888,7 +1907,7 @@ public final class ZoomEngine {
     snapshot = ZoomSnapshot(
       revision: revision, levels: levelSnapshots, apps: appSnapshots, covered: covered, hasUnresolvedWindows: unresolved,
       hasWindowsAway: !journal.outstanding.isEmpty,
-      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || journalUnsaved)
+      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || journalUnsaved || settingsUnsaved)
     onSnapshot?(snapshot)
   }
 }

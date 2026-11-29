@@ -243,9 +243,16 @@ public final class FileJournalStore: JournalStore {
   }
 
   public func load() throws -> Journal {
-    guard FileManager.default.fileExists(atPath: url.path) else { return Journal() }
     do {
-      let data = try Data(contentsOf: url)
+      let data: Data
+      do {
+        data = try Data(contentsOf: url)
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        // No file: nothing was ever moved. Only this is "nothing is away".
+        // A file that is there and cannot be reached (a folder that may not
+        // be entered, a file without the right to read it) is not.
+        return Journal()
+      }
       // The writer renames a complete file into place, so it never leaves an
       // empty one: a file of zero bytes is damage, and "nothing is away"
       // would be a guess that lets the displays go with windows on them.

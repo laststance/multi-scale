@@ -144,7 +144,19 @@ public final class FileSettingsStore: SettingsStore {
     // with the defaults, and writing them over the file would destroy the
     // rest without a trace. So the file is kept beside the new one, and
     // when it cannot be kept, nothing is written: the save fails instead.
-    if let data = try? Data(contentsOf: url), (try? JSONDecoder().decode(Settings.self, from: data)) == nil {
+    // Only a file that is not there is free to be made. One that is there
+    // and cannot be read at all (no right to read it) is kept like one that
+    // cannot be understood: writing over it would lose it just the same.
+    let understood: Bool
+    do {
+      let data = try Data(contentsOf: url)
+      understood = (try? JSONDecoder().decode(Settings.self, from: data)) != nil
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      understood = true
+    } catch {
+      understood = false
+    }
+    if !understood {
       // An older kept file makes room. If it cannot, the move below fails.
       try? FileManager.default.removeItem(at: unreadableURL)
       try FileManager.default.moveItem(at: url, to: unreadableURL)

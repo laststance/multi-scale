@@ -37,7 +37,14 @@ public struct UsageError: Error, Equatable, Sendable {
   /// and where the code is explained. Nothing was started, so nothing is
   /// left changed and there is no such line.
   public func terminalLines() -> [String] {
+    terminalLines(home: Redaction.homeDirectory)
+  }
+
+  /// ``terminalLines()`` for a given home folder. The message repeats what
+  /// was typed, and that can be a path: it is shortened like every other line.
+  func terminalLines(home: String) -> [String] {
     ["multi-scale: \(message) (\(MSCode.usage.rawValue))", "  fix: \(fix)", "  docs: \(MSCode.usage.docsURL)"]
+      .map { Redaction.shorten($0, home: home) }
   }
 
   public static let exitCode: Int32 = MSCode.usage.exitCode
@@ -209,23 +216,39 @@ public enum CLI {
 public enum CLIRenderer {
   /// The reply as JSON, with sorted keys so that output is stable.
   public static func json(_ reply: ControlReply) -> String {
+    json(reply, home: Redaction.homeDirectory)
+  }
+
+  /// ``json(_:)`` for a given home folder.
+  static func json(_ reply: ControlReply, home: String) -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     let data = (try? encoder.encode(reply)) ?? Data("{}".utf8)
-    return Redaction.homeAsTilde(String(decoding: data, as: UTF8.self))
+    return Redaction.shorten(String(decoding: data, as: UTF8.self), home: home)
   }
 
   /// The reply as lines for a terminal.
   ///
   /// - Returns: Lines for stdout and lines for stderr. A failure goes to stderr.
   public static func text(_ reply: ControlReply) -> (out: [String], err: [String]) {
+    text(reply, home: Redaction.homeDirectory)
+  }
+
+  /// ``text(_:)`` for a given home folder.
+  static func text(_ reply: ControlReply, home: String) -> (out: [String], err: [String]) {
     var out: [String] = []
     if let status = reply.status { out += lines(for: status) }
     if let zoom = reply.zoom { out.append(line(for: zoom)) }
-    if let restore = reply.restore, reply.failure == nil { out.append(line(for: restore)) }
+    if let restore = reply.restore {
+      // With a failure beside it, the count is said here unless the failure
+      // says it itself: a quit that brought every window on record back and
+      // left one of another app on a display is both things.
+      let saidByTheFailure = reply.failure.map { $0.what == Strings.Failures.partialRestore(restore) } ?? false
+      if reply.failure == nil || (restore.total > 0 && !saidByTheFailure) { out.append(line(for: restore)) }
+    }
     if let doctor = reply.doctor { out += lines(for: doctor) }
-    let err = reply.failure?.terminalLines() ?? []
-    return (out.map(Redaction.homeAsTilde), err)
+    let err = reply.failure?.terminalLines(home: home) ?? []
+    return (out.map { Redaction.shorten($0, home: home) }, err)
   }
 
   static func line(for zoom: ZoomOutcome) -> String {

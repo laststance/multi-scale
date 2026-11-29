@@ -9,6 +9,20 @@ private let repositoryRoot = URL(fileURLWithPath: #filePath)
   .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
 /// A fresh folder for one test.
+/// Takes a lock that was just let go, trying for up to a second.
+///
+/// Tests run side by side, and a program that another test starts holds a
+/// copy of every descriptor of this process from its start until it becomes
+/// that program, the lock with it. For that instant the lock is not free
+/// although its holder let it go.
+private func takeOnceFree(_ url: URL) throws -> FileLock? {
+  for _ in 0..<100 {
+    if let lock = try FileLock.take(url: url) { return lock }
+    usleep(10_000)
+  }
+  return nil
+}
+
 private func temporaryFolder() -> URL {
   let url = FileManager.default.temporaryDirectory.appendingPathComponent("multi-scale-tests-\(UUID().uuidString)")
   try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -604,19 +618,50 @@ struct CommandLineTests {
   @Test("JSON output carries the same failure as the text and shows the home folder as a tilde")
   func jsonIsRedacted() {
     // Arrange
-    Redaction.homeDirectory = "/Users/someone"
-    defer { Redaction.homeDirectory = NSHomeDirectory() }
     let failure = MSFailure(.unexpected, what: "unexpected failure: boom", logPath: "/Users/someone/Library/Logs/multi-scale/agent.log")
 
     // Act
-    let json = CLIRenderer.json(.failed(failure))
-    let text = CLIRenderer.text(.failed(failure))
+    let json = CLIRenderer.json(.failed(failure), home: "/Users/someone")
+    let text = CLIRenderer.text(.failed(failure), home: "/Users/someone")
 
     // Assert
     #expect(json.contains("\"logPath\" : \"~/Library/Logs/multi-scale/agent.log\""))
     #expect(json.contains("\"exitCode\" : 1"))
     #expect(!json.contains("/Users/someone"))
     #expect(text.err.last == "  log: ~/Library/Logs/multi-scale/agent.log")
+  }
+
+  @Test("A path typed on the command line is shown with a tilde in the complaint about it")
+  func aUsageErrorDoesNotShowTheHomeFolder() {
+    // Arrange: `multi-scale status /Users/someone/project`.
+    let error = UsageError("status takes no argument, got \"/Users/someone/project\"", fix: "run `multi-scale status --help`")
+
+    // Act
+    let lines = error.terminalLines(home: "/Users/someone")
+
+    // Assert
+    #expect(lines.first == "multi-scale: status takes no argument, got \"~/project\" (MS2000)")
+  }
+
+  @Test("A quit that brought every window on record back and left another on a display says both")
+  func aFailedQuitStillSaysWhatCameBack() {
+    // Arrange: two windows restored; a window of another app is still on one of the tool's displays.
+    var reply = ControlReply.failed(
+      MSFailure(.partialRestore, what: "a window is still on one of multi-scale's displays, and could not be moved"))
+    reply.restore = RestoreReport(restored: 2, missing: [])
+    // And the ordinary partial restore, whose failure names the count itself.
+    let missing = RestoreReport(restored: 1, missing: [RestoreReport.Missing(appName: "Notes", bundleID: "com.example.notes", title: "")])
+    var partial = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(missing)))
+    partial.restore = missing
+
+    // Act
+    let text = CLIRenderer.text(reply, home: "/Users/someone")
+    let partialText = CLIRenderer.text(partial, home: "/Users/someone")
+
+    // Assert
+    #expect(text.out == ["restored 2 of 2 windows"])
+    #expect(text.err.first == "multi-scale: a window is still on one of multi-scale's displays, and could not be moved (MS5001)")
+    #expect(partialText.out == [])
   }
 
   @Test("restore-only takes the number of the process that asked for it, and nothing else")
@@ -1043,7 +1088,7 @@ struct FilesAndSocketsTests {
     // Act
     let secondWhileHeld = try FileLock.take(url: url)
     first = nil
-    let secondAfterRelease = try FileLock.take(url: url)
+    let secondAfterRelease = try takeOnceFree(url)
 
     // Assert
     #expect(secondWhileHeld == nil)
@@ -1072,7 +1117,7 @@ struct FilesAndSocketsTests {
 
     // Act: the holder goes away while the child lives on.
     holder = nil
-    let next = try FileLock.take(url: url)
+    let next = try takeOnceFree(url)
 
     // Assert
     #expect(next != nil)
@@ -1327,6 +1372,95 @@ struct FilesAndSocketsTests {
 
     // Assert
     #expect(shown == ["~/Library/Logs/multi-scale/agent.log", "recovery (in a folder outside the home folder)"])
+  }
+
+  @Test("A folder whose name only begins like the home folder is not shown as if it were inside it")
+  func aFolderBesideTheHomeFolderIsNotShortened() {
+    // Arrange: the home folder is /Users/bob; the state folder is in /Users/bob+Client.
+    let beside = "/Users/bob+Client/Project/state"
+
+    // Act
+    let inAReport = Redaction.pathForReport(beside, home: "/Users/bob")
+    let inASentence = Redaction.shorten("the folder \(beside) cannot be written to", home: "/Users/bob")
+    let homeItself = Redaction.shorten("the folder \"/Users/bob\" cannot be written to", home: "/Users/bob")
+
+    // Assert: the last part only in a report, and untouched in a sentence. The home folder itself is still shortened.
+    #expect(inAReport == "state (in a folder outside the home folder)")
+    #expect(inASentence == "the folder /Users/bob+Client/Project/state cannot be written to")
+    #expect(homeItself == "the folder \"~\" cannot be written to")
+  }
+
+  @Test("A journal in a folder that may not be entered is not taken for no journal")
+  func aJournalThatCannotBeReachedIsNotMissing() throws {
+    // Arrange: a journal with one entry, in a folder without any permission; and a folder with no journal at all.
+    let locked = temporaryFolder().appendingPathComponent("locked")
+    try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+    try Data("{\"entries\":[],\"levels\":[]}".utf8).write(to: locked.appendingPathComponent("journal.json"))
+    #expect(chmod(locked.path, 0o000) == 0)
+    defer { chmod(locked.path, 0o700) }
+    let empty = temporaryFolder()
+
+    // Act
+    let unreachable = Result { try FileJournalStore(url: locked.appendingPathComponent("journal.json")).load() }
+    let missing = try FileJournalStore(url: empty.appendingPathComponent("journal.json")).load()
+
+    // Assert
+    #expect(throws: JournalError.unreadable(path: locked.appendingPathComponent("journal.json").path)) { try unreachable.get() }
+    #expect(missing.entries.isEmpty)
+  }
+
+  @Test("Settings that cannot be read at all are kept beside the new file, not written over")
+  func settingsWithoutTheRightToReadAreKept() throws {
+    // Arrange: a settings file that this user may not read.
+    let url = temporaryFolder().appendingPathComponent("settings.json")
+    try Data("{\"showHUD\":false}".utf8).write(to: url)
+    #expect(chmod(url.path, 0o000) == 0)
+    let store = FileSettingsStore(url: url)
+
+    // Act
+    try store.save(store.load())
+    chmod(store.unreadableURL.path, 0o600)
+
+    // Assert: the old file is still there, under the other name, with what it held.
+    #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == "{\"showHUD\":false}")
+    #expect(FileManager.default.fileExists(atPath: url.path))
+  }
+
+  @Test("A sender that goes silent after one byte is cut off when the time for the request is over, not when the connection's own timeout is")
+  func aSenderThatGoesSilentIsCutOff() throws {
+    // Arrange: one byte after 150 ms, then nothing. The connection itself would wait five seconds for each read.
+    var pair: [Int32] = [0, 0]
+    #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    let reader = pair[0]
+    let sender = pair[1]
+    defer {
+      close(reader)
+      close(sender)
+    }
+    UnixSocket.setTimeout(5, on: reader)
+    let silent = Thread {
+      usleep(150_000)
+      var byte = UInt8(ascii: "x")
+      _ = write(sender, &byte, 1)
+    }
+    silent.start()
+    let started = ProcessInfo.processInfo.systemUptime
+
+    // Act / Assert
+    #expect(throws: SocketError.timedOut) { try UnixSocket.readLine(from: reader, within: 0.4) }
+    #expect(ProcessInfo.processInfo.systemUptime - started < 1.5)
+  }
+
+  @Test("A link that another account made is no folder for the tool's sockets, also when it leads into this user's own folder")
+  func aForeignLinkIsNoSocketFolder() {
+    // Act: this user is 501. A link made by 502 into a folder of 501's; a link 501 made; a folder of 502's; a file.
+    let foreignLink = SocketFolderRule.accepts(entryOwner: 502, targetOwner: 501, targetIsDirectory: true, user: 501)
+    let ownLink = SocketFolderRule.accepts(entryOwner: 501, targetOwner: 501, targetIsDirectory: true, user: 501)
+    let foreignFolder = SocketFolderRule.accepts(entryOwner: 502, targetOwner: 502, targetIsDirectory: true, user: 501)
+    let aFile = SocketFolderRule.accepts(entryOwner: 501, targetOwner: 501, targetIsDirectory: false, user: 501)
+
+    // Assert
+    #expect([foreignLink, ownLink, foreignFolder, aFile] == [false, true, false, false])
   }
 
   @Test("A window that is dragged for longer than the engine needs gets one look at a time, and one more for its last frame")

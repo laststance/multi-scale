@@ -14,6 +14,25 @@ public enum SocketError: Error, Equatable {
   case closed
 }
 
+/// Whether a folder may hold the tool's sockets.
+///
+/// The sockets live in the state folder, or, when that path is too long for
+/// a socket, in a folder under `/tmp` that anybody could have made first. A
+/// folder of another account is refused: its owner can replace what is in
+/// it. So is a link another account made, also when it leads into a folder
+/// of this user's: the tool would remove and create files where that
+/// account pointed it. A link this user made is followed.
+public enum SocketFolderRule {
+  /// - Parameters:
+  ///   - entryOwner: Who owns the entry at the path itself; a link is not followed.
+  ///   - targetOwner: Who owns what the path leads to.
+  ///   - targetIsDirectory: Whether that is a folder.
+  ///   - user: The user the tool runs as.
+  public static func accepts(entryOwner: UInt32, targetOwner: UInt32, targetIsDirectory: Bool, user: UInt32) -> Bool {
+    entryOwner == user && targetOwner == user && targetIsDirectory
+  }
+}
+
 /// Small helpers for the two local sockets: command line to agent, and agent
 /// to keeper.
 ///
@@ -38,9 +57,14 @@ public enum UnixSocket {
       atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     // The folder must be this user's own. Under /tmp anybody can make a
     // folder first, and the owner of a folder can replace what is in it.
-    // A link is followed: what counts is who owns the folder it leads to.
-    var info = stat()
-    guard stat(folder, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid() else {
+    // Anybody can also make a link there that leads into a folder of this
+    // user's, so the entry itself is looked at as well as what it leads to.
+    var entry = stat()
+    var target = stat()
+    guard lstat(folder, &entry) == 0, stat(folder, &target) == 0,
+      SocketFolderRule.accepts(
+        entryOwner: entry.st_uid, targetOwner: target.st_uid, targetIsDirectory: (target.st_mode & S_IFMT) == S_IFDIR, user: getuid())
+    else {
       throw SocketError.foreignFolder(folder)
     }
     unlink(path)
@@ -169,10 +193,22 @@ public enum UnixSocket {
   ///   when a limit passes, ``SocketError/messageTooLong`` past the length limit.
   public static func readLine(from descriptor: Int32, within limit: TimeInterval? = nil) throws -> Data {
     let deadline = limit.map { ProcessInfo.processInfo.systemUptime + $0 }
+    // With a limit, a read waits for what is left of it at most. The
+    // connection's own timeout bounds each single read, and can be longer
+    // than the rest of the limit, or absent: a sender that goes silent after
+    // one byte would hold its reader for that long. It is put back afterwards.
+    let own = deadline == nil ? nil : receiveTimeout(of: descriptor)
+    defer { if var own { setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &own, socklen_t(MemoryLayout<timeval>.size)) } }
     var line = Data()
     var byte: UInt8 = 0
     while true {
-      if let deadline, ProcessInfo.processInfo.systemUptime > deadline { throw SocketError.timedOut }
+      if let deadline {
+        let left = deadline - ProcessInfo.processInfo.systemUptime
+        guard left > 0 else { throw SocketError.timedOut }
+        // A timeout of zero would mean "no timeout": at least a microsecond.
+        var time = timeval(tv_sec: Int(left), tv_usec: max(1, Int32((left - floor(left)) * 1_000_000)))
+        setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &time, socklen_t(MemoryLayout<timeval>.size))
+      }
       let count = read(descriptor, &byte, 1)
       if count == 0 { throw SocketError.closed }
       if count < 0 {
@@ -183,6 +219,14 @@ public enum UnixSocket {
       line.append(byte)
       if line.count > maximumMessageBytes { throw SocketError.messageTooLong }
     }
+  }
+
+  /// The timeout a connection has for a single read.
+  private static func receiveTimeout(of descriptor: Int32) -> timeval {
+    var time = timeval()
+    var size = socklen_t(MemoryLayout<timeval>.size)
+    getsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &time, &size)
+    return time
   }
 
   /// Sends a value as one JSON line.

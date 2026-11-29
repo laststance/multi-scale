@@ -179,6 +179,25 @@ struct FitPlannerTests {
     #expect(verdict == .tooLarge(fittedPercent: 148))
   }
 
+  @Test("A window whose least height is the level's height to the point fits the step")
+  func aMinimumThatMeetsTheRoundedHeightFits() {
+    // Arrange: 150% of a usable height of 1084 is 722.67 points, and the level's display has 723. A window that
+    // cannot get lower than 723 fills it exactly.
+    let level150 = LevelGeometry(
+      percent: 150,
+      realBounds: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+      realUsable: CGRect(x: 0, y: 33, width: 1728, height: 1084),
+      virtualBounds: CGRect(x: 1728, y: 1117, width: 1152, height: 753),
+      virtualUsable: CGRect(x: 1728, y: 1147, width: 1152, height: 723))
+    let actual: [WindowID: CGRect] = [7: CGRect(x: 1728, y: 1147, width: 1152, height: 723)]
+
+    // Act
+    let verdict = FitPlanner.verdict(actual: actual, geometry: level150)
+
+    // Assert: it fits, with nothing to shift. Compared without rounding it would be 149%.
+    #expect(verdict == .fits(shifted: [:]))
+  }
+
   @Test("A window that is already larger than the screen cannot be zoomed at all")
   func oversizedWindowHasNoZoom() {
     // Arrange

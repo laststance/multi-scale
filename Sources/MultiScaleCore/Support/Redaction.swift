@@ -6,8 +6,10 @@ import Foundation
 /// (decision R8). Window titles and keys are never printed at all, so there is
 /// nothing else to redact.
 public enum Redaction {
-  /// The home folder to hide. A variable so that tests can set it.
-  nonisolated(unsafe) public static var homeDirectory: String = NSHomeDirectory()
+  /// The home folder to hide. A test names its own home through the
+  /// variants that take one: tests run side by side, and a setting they
+  /// changed here would be read by all of them.
+  public static let homeDirectory: String = NSHomeDirectory()
 
   /// Replaces the home folder with `~`.
   ///
@@ -36,8 +38,15 @@ public enum Redaction {
 
   /// The rule of ``pathForReport(_:)`` for a given home folder.
   static func pathForReport(_ path: String, home: String) -> String {
-    let shortened = shorten(path, home: home)
-    guard shortened.hasPrefix("/") else { return shortened }
+    // Not a path from the root: text, which is shortened like any other.
+    guard path.hasPrefix("/") else { return shorten(path, home: home) }
+    // Inside the home folder means: the folder itself, or what follows it
+    // after a "/". "/Users/bob+Client" is another folder than "/Users/bob",
+    // and what it is called is nobody's business.
+    if home.count > 1 {
+      if path == home { return "~" }
+      if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+    }
     let last = URL(fileURLWithPath: path).lastPathComponent
     return "\(last) (in a folder outside the home folder)"
   }
@@ -55,7 +64,9 @@ public enum Redaction {
       let before = rest[..<range.lowerBound].last
       let after = rest[range.upperBound...].first
       let startsAPath = before.map { !$0.isLetter && !$0.isNumber && $0 != "/" && $0 != "." && $0 != "_" && $0 != "-" } ?? true
-      let endsTheFolder = after.map { $0 == "/" || !($0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-") } ?? true
+      // What may follow the folder's name in a sentence or in JSON. Anything
+      // else can be part of another folder's name ("/Users/bob+Client").
+      let endsTheFolder = after.map { "/ \n\t\"')]}>:,;".contains($0) } ?? true
       result += rest[..<range.lowerBound]
       result += startsAPath && endsTheFolder ? "~" : home
       rest = rest[range.upperBound...]

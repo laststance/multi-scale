@@ -235,11 +235,16 @@ public struct MSFailure: Error, Equatable, Codable, Sendable {
   ///   docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2001
   /// ```
   public func terminalLines() -> [String] {
+    terminalLines(home: Redaction.homeDirectory)
+  }
+
+  /// ``terminalLines()`` for a given home folder.
+  func terminalLines(home: String) -> [String] {
     var lines = ["multi-scale: \(what) (\(code.rawValue))", "  left changed: \(leftChanged)"]
     if let context { lines.append("  context: \(context)") }
     lines.append("  fix: \(fix)")
     lines.append("  docs: \(code.docsURL)")
     if let logPath { lines.append("  log: \(logPath)") }
-    return lines.map(Redaction.homeAsTilde)
+    return lines.map { Redaction.shorten($0, home: home) }
   }
 }

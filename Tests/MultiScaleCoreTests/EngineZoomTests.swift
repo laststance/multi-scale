@@ -1369,13 +1369,14 @@ struct EngineRestoreTests {
   }
 
   @Test("A retry of every entry also brings back a window whose entry said that it had just disappeared")
-  func aRetryOfEveryEntryTakesAClosingOneToo() {
+  func aRetryOfEveryEntryTakesAClosingOneToo() throws {
     // Arrange: the record on disk says "closing": the window was not listed for a moment when the agent ended.
     let world = World()
     world.launch(homebrew, window: 11, frame: fixtureFrame)
     let first = world.makeEngine()
     _ = first.apply(.frontmost, .percent(125))
-    world.journal.journal.entries[0].state = .closing
+    let index = try #require(world.journal.journal.entries.firstIndex { $0.windowNumber == 11 })
+    world.journal.journal.entries[index].state = .closing
     let engine = world.makeEngine()
 
     // Act

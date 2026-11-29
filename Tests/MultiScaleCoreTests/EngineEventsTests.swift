@@ -635,10 +635,12 @@ struct EngineReconcileTests {
     _ = engine.handle(.tick)
     let recordsAfterTheWait = world.journal.journal.entries.filter { $0.state == .record }.count
     world.windows.stuckWindows = []
-    _ = engine.apply(.pid(101), .percent(125))
+    let zoomed = engine.apply(.pid(101), .percent(125))
 
-    // Assert: zoomed from its real size, not from the shrunken one.
+    // Assert: zoomed, and from its real size, not from the shrunken one.
     #expect(recordsAfterTheWait == 1)
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(world.journal.journal.entries.map(\.state) == [.active])
     #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
   }
 
@@ -701,6 +703,48 @@ struct EngineReconcileTests {
     let real = world.journal.journal.entries.sorted { $0.windowNumber < $1.windowNumber }.map { [$0.realFrame.width, $0.realFrame.height] }
     #expect(world.journal.journal.entries.map(\.windowNumber).sorted() == [31, 32])
     #expect(real == [[900, 632], [800, 560]])
+  }
+
+  @Test("A setting that could not be saved is saved at the next periodic check")
+  func settingsAreSavedAgain() {
+    // Arrange: the disk is full for one write.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    world.settings.failNextSaves = 1
+
+    // Act
+    engine.updateSettings { $0.showHUD = false }
+    let onDiskAfterTheChange = world.settings.settings.showHUD
+    let checksWhileUnsaved = engine.snapshot.needsPeriodicCheck
+    _ = engine.handle(.tick)
+
+    // Assert
+    #expect(onDiskAfterTheChange == true)
+    #expect(checksWhileUnsaved == true)
+    #expect(world.settings.settings.showHUD == false)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
+  @Test("A capture that ends while a window cannot be put back does not say that the windows were restored")
+  func aLostCaptureSaysWhatIsStillAway() {
+    // Arrange: Homebrew at 125%, and its window does not move.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.stuckWindows = [11]
+
+    // Act
+    let notices = engine.handle(.captureFailed(LevelKey(realDisplayID: 1, percent: 125)))
+
+    // Assert
+    guard case .failure(let failure)? = notices.first else {
+      Issue.record("the first notice is not the failure of the capture")
+      return
+    }
+    #expect(failure.code == .captureFailed)
+    #expect(failure.leftChanged == "restore finished for 0 of 1 windows; not back yet: 1 of Homebrew")
   }
 
   @Test("A window that is back when its three seconds are over is not dropped from the record")
