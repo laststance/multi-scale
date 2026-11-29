@@ -1913,11 +1913,15 @@ public final class ZoomEngine {
         switch zoom(relaunch.app, to: step) {
         case .success(let outcome):
           notices.append(.rezoomed(outcome))
-        case .failure(let failure) where failure.code == .appDidNotAnswer || failure.code == .captureFailed:
-          // A passing reason: the app was slow to answer, or the picture did
-          // not come in time. The launch stays unserved, and the next check
-          // tries again, until the wait for the launch ends. Counted as
-          // served, the remembered zoom would be lost for this run of the app.
+        case .failure(let failure)
+        where failure.code == .appDidNotAnswer || failure.code == .captureFailed || failure.code == .grantRefusedForThisBuild:
+          // A passing reason: the app was slow to answer, the picture did
+          // not come in time, or the keys and the pointer do not reach the
+          // tool at this moment (the event tap is created again after a
+          // pause, ``PointerPort/isRunning``). The launch stays unserved,
+          // and the next check tries again, until the wait for the launch
+          // ends. Counted as served, the remembered zoom would be lost for
+          // this run of the app.
           continue
         case .failure:
           // A reason that the next check would meet again.

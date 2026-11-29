@@ -1497,6 +1497,66 @@ struct EngineReconcileTests {
     #expect(engine.snapshot.apps.map(\.appliedPercent) == [125])
   }
 
+  @Test("A remembered zoom that is refused at a launch because the keys and the pointer do not reach the tool yet is applied once they do")
+  func aRememberedZoomWaitsForTheKeysAndThePointer() {
+    // Arrange: Homebrew quit at 125% and is launched again. The event tap is off at the first try: it could not
+    // be created a moment ago, and is created again after a pause.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.pointer.running = false
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    let afterTheFirstTry = engine.snapshot.apps.map(\.appliedPercent)
+    let frameAfterTheFirstTry = world.windows.frame(of: 31)
+
+    // Act: the event tap is on, and the next check comes.
+    world.pointer.running = true
+    _ = engine.handle(.tick)
+
+    // Assert: nothing was zoomed while no click could have reached the window, and the window had its real
+    // frame back by then. With the tap on, the app has the zoom it had when it quit.
+    #expect(afterTheFirstTry == [])
+    #expect(frameAfterTheFirstTry == fixtureFrame)
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [125])
+  }
+
+  @Test("A remembered zoom is given up when the keys and the pointer still do not reach the tool half a minute after the launch")
+  func aRememberedZoomIsNotWaitedForWithoutEnd() {
+    // Arrange: as above, and the event tap stays off.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.pointer.running = false
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    let checkedWhileItWaits = engine.snapshot.needsPeriodicCheck
+
+    // Act: the wait for the launch ends, and only then is the event tap on.
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+    world.pointer.running = true
+    _ = engine.handle(.tick)
+
+    // Assert: the app is left at its real size, and nothing keeps the periodic check running for it.
+    #expect(checkedWhileItWaits == true)
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [])
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+    #expect(world.windows.frame(of: 31) == fixtureFrame)
+  }
+
   @Test("A window that comes back only at the second try of an undo is not left on record as still away")
   func aWindowBackAtTheSecondTryIsNotOwed() {
     // Arrange: a window that fills the screen and cannot get lower than 732 points, so 150% does not fit and 148%
