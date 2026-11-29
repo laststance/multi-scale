@@ -3418,7 +3418,24 @@ One item that the section before left open in #26 is repaired here: a crash in t
 
 Not changed, each with its reason in the pull request: the size hint that outlives its cause until the key is pressed a second time (#26), the place macOS insists on for a slot in use (#23), keyboard access to the notice's buttons (the same action leads the popover, and is on ⌃ ⌥ ⌘ 0), and three comments on the spikes, which are kept as they ran.
 
-Checked after these changes: the unit tests (243, 22 more; each new test of a repair was run once with the repair taken out, and failed), `make lint`, and the six gates in the virtual machine.
+The reviewers read the repairs and the commits before them, and left 16 more comments. Repaired from those:
+
+| Where | Before | Now |
+|---|---|---|
+| A display request that takes longer than ten seconds | Allowed since the reply limit for such requests became 30 seconds, and the agent can send no heartbeat while it waits: the keeper would have ended a healthy agent | An answered request on the agent's connection counts as a heartbeat |
+| A window that is resized and whose app quits within two seconds | Its record still had the old size (the periodic check had not looked yet) | The app tells the tool about moves and resizes, and the engine looks a quarter of a second later |
+| A zoom the user asks for, in an app whose windows still have the shrunken sizes of an earlier run | Zoomed from the shrunken size; only the remembered zoom at a launch gave the real size back first | The real sizes come first here too |
+| A relaunched window that refuses its real size for longer than the tool waits | Its record was dropped with the others | Kept for the next zoom |
+| A record without a title beside a record with one | Could take the window that the other one names | Titles are matched first, across all records |
+| A held key after a modifier is let go (⌃ ⌘ ⇧ =, then only ⌘ =) | The repeats went to the app: the key types another character | The key is known by its number on the keyboard |
+| Displays that a keeper still holds when the record names no window | Removed without a look, at the agent's start and by restore-only mode; `multi-scale restore` did not even start | Looked at first: windows on them come back, and the displays go only empty. They are the lasting sign that a window may be away, also when its record was lost |
+| A keeper that does not say which displays it holds | Counted as "none" | Nothing is removed |
+| A retry of every entry in restore-only mode | Skipped an entry whose window had just disappeared | Takes it too |
+| The first message on a connection to the keeper | Five seconds for each read | Five seconds as a whole |
+| `make install` after an install that was interrupted | Put the old app back only after the build | Before anything else |
+| The bridge gate between two levels | Took the display the pointer came from for the one it aimed at | Checks the level of the fixture it is about to click |
+
+Checked after these changes: the unit tests (248, 27 more than before the review; each new test of a repair was run once with the repair taken out, and failed), `make lint`, and the six gates in the virtual machine.
 
 ### Switches for development
 

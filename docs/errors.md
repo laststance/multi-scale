@@ -116,9 +116,9 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 
 **The capture stream failed.** The picture of a zoomed window could not be shown. The message says what was missing: the capture delivered no frame, a window did not arrive on its level's display, or the frames show nothing where a window is.
 
-"The capture delivered no frame" usually means that Screen Recording was switched off or that macOS asked for it again. When it is on and no zoom gets a picture any more, the capture service of macOS (`replayd`) has no open file left: it can hold 256, and a program that stops its captures in an unlucky order leaves nine behind each time. Then no app on the Mac gets a frame until you log out. multi-scale stops its captures in an order that leaves none behind ([how-it-works.md](how-it-works.md#the-capture-service)); another program still can.
+"The capture delivered no frame" usually means that Screen Recording was switched off or that macOS asked for it again. When it is on and no zoom gets a picture any more, the capture service of macOS (`replayd`) may have no open file left: it can hold 256, and a program that stops its captures in an unlucky order leaves nine behind each time. Then no app on the Mac gets a frame until you log out. [troubleshooting.md](troubleshooting.md#a-zoom-gets-no-picture-although-screen-recording-is-on-ms3002) says how to count them first. multi-scale stops its captures in an order that leaves none behind ([how-it-works.md](how-it-works.md#the-capture-service)); another program still can.
 
-- Fix: check Screen Recording in System Settings, then zoom again; if it is on and no zoom gets a picture, log out and log in again.
+- Fix: check Screen Recording in System Settings, then zoom again; if it is on and the zoom keeps failing, see "A zoom gets no picture" in [troubleshooting.md](troubleshooting.md#a-zoom-gets-no-picture-although-screen-recording-is-on-ms3002).
 - Left changed: nothing; the windows were restored.
 - Exit code: 3.
 

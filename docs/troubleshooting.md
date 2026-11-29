@@ -56,9 +56,9 @@ This is a deliberate trade: macOS moves displays and windows around whenever the
 
 ## A zoom gets no picture although Screen Recording is on (MS3002)
 
-The message ends with what was missing. "the capture delivered no frame", with Screen Recording switched on, means that the capture service of macOS (`replayd`) has no open file left. It can hold 256, and a program that stops its captures in an unlucky order leaves nine behind each time. No app on the Mac gets a frame then, and a screen recording stays empty too.
+The message ends with what was missing. "the capture delivered no frame" says that no live frame reached the picture within a second, and no more than that. With Screen Recording switched off it is the expected message. With it switched on, one possible cause is the capture service of macOS (`replayd`): it can hold 256 open files, a program that stops its captures in an unlucky order leaves nine behind each time, and with none left no app on the Mac gets a frame.
 
-Log out and log in again: that starts the service anew. To see how many pipes it holds, run `lsof -p $(pgrep -x replayd) | grep -c PIPE`. On a Mac that captures nothing the answer is 0, and each running capture adds nine. Why multi-scale itself leaves none behind is in [how-it-works.md](how-it-works.md#the-capture-service).
+Count before you do anything else: `lsof -p $(pgrep -x replayd) | grep -c PIPE`. On a Mac that captures nothing the answer is 0, and each running capture adds nine. An answer in the hundreds while nothing is captured is the service out of files: log out and log in again, which starts it anew. With a small number the service is not the cause; then run `multi-scale doctor`, and open an issue with its output and the last lines of the log if the zoom keeps failing. Why multi-scale itself leaves no pipe behind is in [how-it-works.md](how-it-works.md#the-capture-service).
 
 ## The capture indicator is on
 
