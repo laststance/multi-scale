@@ -254,10 +254,12 @@ public struct BridgeLogic {
     }
 
     // Inside a session the bridge keeps the pointer on the level's display.
-    // An event on the real display, away from where the session began, means
+    // An event on a real display, away from where the session began, means
     // that another program moved the pointer: the session ends where it is,
-    // and the pointer is not pulled back.
-    let onRealDisplay = level.geometry.realBounds.contains(location)
+    // and the pointer is not pulled back. Any real display counts, not only
+    // the one the level belongs to: what is on none of the tool's displays
+    // is on a real one.
+    let onRealDisplay = !isOnToolDisplay(location, world: world)
     if onRealDisplay, !isNearEntry(location) {
       state = .outside
       lastRealPoint = location

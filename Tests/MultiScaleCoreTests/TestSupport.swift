@@ -43,6 +43,9 @@ final class FakeWindows: WindowPort {
   /// Every frame that was set, in order.
   var moves: [(window: WindowID, frame: CGRect)] = []
   var broughtForward: [Int32] = []
+  /// Windows that Accessibility lists only once their app was brought
+  /// forward: they were on another desktop.
+  var listedOnceInFront: [Int32: [WindowInfo]] = [:]
   var leftFullScreen: [WindowID] = []
   /// Runs before each move. Lets a test look at the journal at that moment.
   var beforeMove: (() -> Void)?
@@ -84,7 +87,12 @@ final class FakeWindows: WindowPort {
     windowsByPID[pid]![index] = WindowInfo(id: old.id, pid: old.pid, title: old.title, frame: old.frame, isFullScreen: false)
   }
 
-  func bringForward(pid: Int32) { broughtForward.append(pid) }
+  func bringForward(pid: Int32) {
+    broughtForward.append(pid)
+    guard let windows = listedOnceInFront.removeValue(forKey: pid) else { return }
+    windowsByPID[pid] = windows
+    elsewhere.subtract(windows.map(\.id))
+  }
 
   /// The frame a window has right now.
   func frame(of window: WindowID) -> CGRect? {
@@ -172,6 +180,8 @@ final class MemoryJournal: JournalStore {
   var failSaves = false
   /// How many of the next saves fail; counted down. For a disk that is full for a moment.
   var failNextSaves = 0
+  /// This many more saves succeed, and the one after them fails, once.
+  var savesBeforeOneFailure: Int?
   var loadError: Error?
   /// Where a damaged journal was moved to, and how often that was asked for.
   var quarantinedTo: String?
@@ -194,6 +204,10 @@ final class MemoryJournal: JournalStore {
     if failNextSaves > 0 {
       failNextSaves -= 1
       throw CocoaError(.fileWriteOutOfSpace)
+    }
+    if let left = savesBeforeOneFailure {
+      savesBeforeOneFailure = left > 0 ? left - 1 : nil
+      if left == 0 { throw CocoaError(.fileWriteOutOfSpace) }
     }
     self.journal = journal
     saves += 1

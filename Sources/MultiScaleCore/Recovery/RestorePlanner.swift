@@ -120,7 +120,10 @@ public enum RestorePlanner {
   public static func isRestored(actual: CGRect, target: CGRect, exact: Bool, displays: [RealDisplay]) -> Bool {
     guard sizesMatch(actual.size, target.size) else { return false }
     if exact { return framesMatch(actual, target) }
-    return displays.contains { $0.bounds.contains(center(of: actual)) }
+    // At the place it was sent to: that is where its corner, with the title
+    // bar, is on the display. A window larger than its display has its
+    // centre off it there, and is still in place.
+    return framesMatch(actual, target) || displays.contains { $0.bounds.contains(center(of: actual)) }
   }
 
   /// One window of a relaunched app and the frame it should get back.
@@ -173,10 +176,18 @@ public enum RestorePlanner {
       }
     }
 
+    // Whether a window has a group's shrunken size, within the tolerance.
+    func hasSize(_ index: Int, of group: [JournalEntry]) -> Bool {
+      sizesMatch(windows[index].frame.size, group[0].zoomedFrame!.size)
+    }
     // Pairs a group's records with windows, in order. With look-alikes only
-    // the size is safe to restore.
+    // the size is safe to restore. Records whose sizes differ by less than
+    // the tolerance are look-alikes too, although they are two groups: a
+    // window between them has the size of both.
     func pair(_ group: [JournalEntry], with candidates: [Int], placing: Bool) {
-      let unique = placing && group.count == 1 && candidates.count == 1
+      let unique =
+        placing && group.count == 1 && candidates.count == 1
+        && groups.filter { ($0[0].title.isEmpty || group[0].title.isEmpty || $0[0].title == group[0].title) && hasSize(candidates[0], of: $0) }.count == 1
       for (record, index) in zip(group, candidates) {
         used.insert(index)
         corrections.append(

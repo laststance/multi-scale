@@ -78,8 +78,9 @@ struct NoticeView: View {
 struct NoticePrimaryButtonStyle: ButtonStyle {
   var options = DisplayOptions.current
 
-  /// White, as on the system's own filled buttons, unless the user's accent
-  /// colour is so light that white cannot be read on it (Yellow).
+  /// White, as on the system's own filled buttons, where white can be read
+  /// on the user's accent colour; dark on Yellow, Orange and Green
+  /// (``ContrastRule``).
   private static var labelColor: Color {
     guard let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return .white }
     let dark = ContrastRule.prefersDarkLabel(

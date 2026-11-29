@@ -142,10 +142,12 @@ public final class FileSettingsStore: SettingsStore {
     // A file that is there and cannot be read holds somebody's settings: a
     // hand edit gone wrong, or a newer version's format. ``load()`` answered
     // with the defaults, and writing them over the file would destroy the
-    // rest without a trace. So the file is kept beside the new one.
+    // rest without a trace. So the file is kept beside the new one, and
+    // when it cannot be kept, nothing is written: the save fails instead.
     if let data = try? Data(contentsOf: url), (try? JSONDecoder().decode(Settings.self, from: data)) == nil {
+      // An older kept file makes room. If it cannot, the move below fails.
       try? FileManager.default.removeItem(at: unreadableURL)
-      try? FileManager.default.moveItem(at: url, to: unreadableURL)
+      try FileManager.default.moveItem(at: url, to: unreadableURL)
     }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

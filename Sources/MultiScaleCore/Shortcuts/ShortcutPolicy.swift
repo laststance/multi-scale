@@ -193,27 +193,22 @@ public enum ShortcutPolicy {
   /// Command alone: the tool's only where the app has no item of its own.
   private static func plain(_ command: ShortcutCommand, context: ShortcutContext) -> ShortcutDecision {
     guard context.hasFrontmostApp else { return .pass }
-    let toolTakesZoomKeys: Bool
-    switch context.owner {
-    case .tool:
-      toolTakesZoomKeys = true
-    case .app:
-      return .pass
-    case .automatic:
-      switch context.menus.zoomKeys {
-      case .free: toolTakesZoomKeys = true
-      case .owns: return command == .zoomIn ? .passWithHint : .pass
-      // Not read yet, or the reading failed: never take a key on a guess.
-      case .unknown: return .pass
-      }
-    }
-    guard toolTakesZoomKeys else { return .pass }
+    // The user gave every plain key to the app.
+    if context.owner == .app { return .pass }
     if command == .reset {
-      // Command-0 is taken only while the app is zoomed and has no item of its own for it.
-      let appHasNoReset = context.menus.resetKey == .free
-      return context.frontmostIsZoomed && appHasNoReset ? .take(.reset) : .pass
+      // Command-0 is judged by its own menu item, not by the zoom keys: an
+      // app can have "Zoom In" on Command-plus and nothing on Command-0. It
+      // is taken only while the app is zoomed and has no item of its own for
+      // it; a reading that failed leaves it with the app.
+      return context.frontmostIsZoomed && context.menus.resetKey == .free ? .take(.reset) : .pass
     }
-    return .take(command)
+    if context.owner == .tool { return .take(command) }
+    switch context.menus.zoomKeys {
+    case .free: return .take(command)
+    case .owns: return command == .zoomIn ? .passWithHint : .pass
+    // Not read yet, or the reading failed: never take a key on a guess.
+    case .unknown: return .pass
+    }
   }
 }
 
@@ -305,6 +300,11 @@ public struct IntentMerger: Equatable, Sendable {
       return repeatsZoomInAtTop && actions.last == .zoomIn ? .zoomIn : nil
     }
     if percent == ZoomSteps.base { return .reset }
+    // One step in, all told: said as "in". At a fitted maximum (148% of a
+    // requested 150%) the percentage would be the one the app already has on
+    // record, and the engine takes a repeated percentage for done; "in" is
+    // tried again, because the window may have been made larger since.
+    if percent == ZoomSteps.next(above: appliedPercent) { return .zoomIn }
     return .percent(percent)
   }
 }

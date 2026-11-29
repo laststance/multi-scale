@@ -616,6 +616,51 @@ struct EngineZoomTests {
     #expect(whileZoomed == true)
     #expect(engine.snapshot.hasWindowsAway == false)
   }
+
+  @Test("When the new level cannot be put on record, the zoom stops before any window moves")
+  func aLevelThatIsNotOnRecordEndsTheStep() {
+    // Arrange: the write of the windows' frames works, the write of the new level does not.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    world.journal.savesBeforeOneFailure = 1
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert: a window on a display that no record names could not be brought back after a crash.
+    let failure = World.failure(reply)
+    #expect(failure?.code == .unexpected)
+    #expect(failure?.leftChanged == "nothing; no window was moved")
+    #expect(world.windows.moves.isEmpty)
+    #expect(engine.snapshot.levels.isEmpty)
+    #expect(world.displays.removed == [1001])
+  }
+
+  @Test("A window that does not move in from the edge of its level undoes the step: no part of a zoomed window is left without a picture")
+  func aWindowThatRefusesTheShiftUndoesTheStep() {
+    // Arrange: the second window cannot get narrower than 500 points, so at 110% it sticks out of its level
+    // and is shifted. It takes that shift without moving. The two moves back find it willing again.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 1200, y: 100, width: 500, height: 600))
+    world.windows.minimumSizes[12] = CGSize(width: 500, height: 100)
+    world.windows.beforeMove = {
+      if world.windows.moves.count == 2 { world.windows.stuckWindows = [12] }
+      if world.windows.moves.count == 3 { world.windows.stuckWindows = [] }
+    }
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .zoomIn)
+
+    // Assert
+    #expect(World.failure(reply)?.code == .unexpected)
+    #expect(world.windows.frame(of: 11) == CGRect(x: 100, y: 100, width: 800, height: 600))
+    #expect(world.windows.frame(of: 12) == CGRect(x: 1200, y: 100, width: 500, height: 600))
+    #expect(world.journal.journal.entries.isEmpty)
+    #expect(engine.snapshot.apps.isEmpty)
+  }
 }
 
 @Suite("Resetting and restoring")
@@ -732,9 +777,11 @@ struct EngineRestoreTests {
 
     // Act
     let first = engine.restoreAll(reason: .userRequest)
-    // Bringing the app forward makes the window visible again, shrunken.
-    world.windows.elsewhere = []
-    world.windows.windowsByPID[100] = [WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 220, y: 225, width: 720, height: 505))]
+    // Only bringing the app forward makes the window visible again, shrunken:
+    // a retry that looked for it first would not find it.
+    world.windows.listedOnceInFront[100] = [
+      WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    ]
     let second = engine.retryUnresolved()
 
     // Assert
@@ -1144,5 +1191,90 @@ struct EngineRestoreTests {
     #expect(onlyMarked == RestoreReport(restored: 0, missing: []))
     #expect(every == RestoreReport(restored: 1, missing: []))
     #expect(world.windows.frame(of: 11) == fixtureFrame)
+  }
+
+  @Test("A damaged journal that could not be moved aside is not written over: no zoom starts until it is out of the way")
+  func aDamagedJournalInPlaceIsNotWrittenOver() {
+    // Arrange: the journal cannot be read, and moving it aside fails too. It is the only record of windows that are away.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+
+    // Act
+    let refused = engine.apply(.frontmost, .percent(125))
+    let savesWhileInTheWay = world.journal.saves
+    let movesWhileInTheWay = world.windows.moves.count
+    world.journal.quarantinedTo = "/state/journal.unreadable-1.json"
+    let allowed = engine.apply(.frontmost, .percent(125))
+
+    // Assert
+    #expect(World.failure(refused)?.code == .unexpected)
+    #expect(World.failure(refused)?.leftChanged == "nothing; no window was moved")
+    #expect(savesWhileInTheWay == 0)
+    #expect(movesWhileInTheWay == 0)
+    #expect(World.outcome(allowed)?.appliedPercent == 125)
+  }
+
+  @Test("A crash in the middle of a second zoom step finds on record where the picture was, not where it was before the user moved it")
+  func theRecordFollowsThePictureBeforeASecondStep() {
+    // Arrange: Homebrew at 125%. The user drags the picture 100 points right and down on the level's display,
+    // and asks for 150% before the next periodic check has seen the move.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 10276, y: 2284, width: 720, height: 505)))
+    var onRecordAtTheFirstMove: [CGRect] = []
+    world.windows.beforeMove = {
+      if onRecordAtTheFirstMove.isEmpty { onRecordAtTheFirstMove = world.journal.journal.entries.map(\.realFrame) }
+    }
+
+    // Act
+    _ = engine.apply(.frontmost, .percent(150))
+
+    // Assert: 100 points on the level's display are 125 on screen, in whole points.
+    #expect(onRecordAtTheFirstMove == [CGRect(x: 345, y: 351, width: 900, height: 631)])
+  }
+
+  @Test("A window wider than the display it falls back to counts as restored at the place it was sent to")
+  func anOversizedWindowAtItsFallbackPlaceIsRestored() {
+    // Arrange: 900 points wide, sent to the corner of a display that is 400 wide. Its centre is off that display.
+    let narrow = RealDisplay(
+      id: 2, uuid: "DISPLAY-2", bounds: CGRect(x: 0, y: 0, width: 400, height: 900), usable: CGRect(x: 0, y: 25, width: 400, height: 875))
+    let sentTo = CGRect(x: 0, y: 25, width: 900, height: 632)
+
+    // Act
+    let inPlace = RestorePlanner.isRestored(actual: sentTo, target: sentTo, exact: false, displays: [narrow])
+    let offEveryDisplay = RestorePlanner.isRestored(
+      actual: CGRect(x: 5000, y: 5000, width: 900, height: 632), target: sentTo, exact: false, displays: [narrow])
+
+    // Assert: before, the entry stayed "owed" for ever, and no retry could clear it.
+    #expect(inPlace == true)
+    #expect(offEveryDisplay == false)
+  }
+
+  @Test("A relaunched window between two records of nearly one size gets its size back and keeps its place")
+  func recordsOfNearlyOneSizeAreLookAlikes() {
+    // Arrange: two windows called "Main" were 720 and 722 points wide on their level. One window comes back,
+    // 721 wide: within a point of both, so nobody can say whose place it should get.
+    func record(window: WindowID, zoomedWidth: CGFloat, realX: CGFloat) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "Main",
+        realFrame: CGRect(x: realX, y: 225, width: 900, height: 632), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+        relativeFrame: CGRect(x: realX, y: 192, width: 900, height: 632), percent: 125,
+        zoomedFrame: CGRect(x: 10176, y: 2184, width: zoomedWidth, height: 505), state: .record,
+        stateSince: Date(timeIntervalSince1970: 0))
+    }
+    let records = [record(window: 11, zoomedWidth: 720, realX: 220), record(window: 12, zoomedWidth: 722, realX: 640)]
+    let back = WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 50, y: 60, width: 721, height: 505))
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: records, windows: [back])
+
+    // Assert
+    #expect(corrections.map(\.size) == [CGSize(width: 900, height: 632)])
+    #expect(corrections.map(\.origin) == [nil])
   }
 }

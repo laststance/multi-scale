@@ -656,7 +656,7 @@ struct ErrorContractTests {
   func theCoreStaysPure() throws {
     // Arrange
     let core = repositoryRoot.appendingPathComponent("Sources/MultiScaleCore")
-    let forbidden = ["import AppKit", "import ApplicationServices", "import ScreenCaptureKit", "import Cocoa", "import SwiftUI", "import CPrivateAPI"]
+    let forbidden = ["AppKit", "ApplicationServices", "ScreenCaptureKit", "Cocoa", "SwiftUI", "CPrivateAPI"]
     let files =
       FileManager.default.enumerator(at: core, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
 
@@ -664,7 +664,7 @@ struct ErrorContractTests {
     var offenders: [String] = []
     for file in files {
       let source = try String(contentsOf: file, encoding: .utf8)
-      for line in source.split(separator: "\n") where forbidden.contains(where: { line.trimmingCharacters(in: .whitespaces).hasPrefix($0) }) {
+      for line in source.split(separator: "\n") where forbiddenImport(in: line, of: forbidden) != nil {
         offenders.append("\(file.lastPathComponent): \(line)")
       }
     }
@@ -673,6 +673,42 @@ struct ErrorContractTests {
     #expect(files.count >= 15)
     #expect(offenders == [])
   }
+
+  @Test("The check for imports the core must not have sees one behind an attribute, and one of a single declaration")
+  func aForbiddenImportIsSeenInEveryForm() {
+    // Arrange
+    let lines: [Substring] = [
+      "import AppKit", "@preconcurrency import AppKit", "  @_exported import SwiftUI", "import struct AppKit.NSRect", "import Foundation",
+      "// import AppKit is what the core must not do", "let importAppKit = 1",
+    ]
+
+    // Act
+    let found = lines.map { forbiddenImport(in: $0, of: ["AppKit", "SwiftUI"]) }
+
+    // Assert
+    #expect(found == ["AppKit", "AppKit", "SwiftUI", "AppKit", nil, nil, nil])
+  }
+}
+
+/// The forbidden module a line of Swift imports, if it imports one.
+///
+/// A line can import in several ways: plainly, behind an attribute
+/// (`@preconcurrency import AppKit`), or one declaration of a module
+/// (`import struct AppKit.NSRect`). Each makes the core depend on the module.
+///
+/// - Parameters:
+///   - line: One line of a source file.
+///   - modules: The modules the core must not import.
+private func forbiddenImport(in line: Substring, of modules: [String]) -> String? {
+  var words = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+  // Attributes stand before the keyword.
+  while let first = words.first, first.hasPrefix("@") { words.removeFirst() }
+  guard words.first == "import", words.count >= 2 else { return nil }
+  // "import struct AppKit.NSRect": the kind of declaration stands before the module.
+  let kinds: Set<Substring> = ["class", "struct", "enum", "protocol", "func", "var", "let", "typealias"]
+  let named = kinds.contains(words[1]) && words.count >= 3 ? words[2] : words[1]
+  let module = named.split(separator: ".").first.map(String.init) ?? ""
+  return modules.contains(module) ? module : nil
 }
 
 @Suite("Journal file and local sockets")
@@ -886,19 +922,42 @@ struct FilesAndSocketsTests {
       ])
   }
 
-  @Test("A label on the accent colour stays white, except on an accent as light as Yellow, where white cannot be read")
-  func theLabelTurnsDarkOnlyOnALightAccent() {
-    // Arrange: the system's accent colours in sRGB.
+  @Test("A label on the accent colour is white where white can be read, and dark on Yellow, Orange and Green")
+  func theLabelIsWhiteWhereWhiteCanBeRead() {
+    // Arrange: the system's accent colours in sRGB. White on them has a contrast of 1.5, 2.2 and 2.2 to 1 on the
+    // first three, and of 4.0, 3.6, 3.6 and 3.3 on the others.
     let yellow = (red: 1.0, green: 0.8, blue: 0.0)
     let orange = (red: 1.0, green: 0.584, blue: 0.0)
+    let green = (red: 0.204, green: 0.78, blue: 0.349)
     let blue = (red: 0.0, green: 0.478, blue: 1.0)
+    let red = (red: 1.0, green: 0.231, blue: 0.188)
+    let pink = (red: 1.0, green: 0.176, blue: 0.333)
     let graphite = (red: 0.557, green: 0.557, blue: 0.576)
 
     // Act
-    let dark = [yellow, orange, blue, graphite].map { ContrastRule.prefersDarkLabel(red: $0.red, green: $0.green, blue: $0.blue) }
+    let dark = [yellow, orange, green, blue, red, pink, graphite].map {
+      ContrastRule.prefersDarkLabel(red: $0.red, green: $0.green, blue: $0.blue)
+    }
 
     // Assert
-    #expect(dark == [true, false, false, false])
+    #expect(dark == [true, true, true, false, false, false, false])
+  }
+
+  @Test("The contrast of two luminances is 21 to 1 between black and white and 1 to 1 between equals")
+  func contrastFollowsTheWCAGFormula() {
+    // Arrange
+    let white = 1.0
+    let black = 0.0
+
+    // Act
+    let extremes = ContrastRule.contrast(white, black)
+    let reversed = ContrastRule.contrast(black, white)
+    let equals = ContrastRule.contrast(0.4, 0.4)
+
+    // Assert
+    #expect(extremes == 21)
+    #expect(reversed == 21)
+    #expect(equals == 1)
   }
 
   @Test("Only one process can hold the lock; it is free again when the holder lets go")
@@ -927,15 +986,21 @@ struct FilesAndSocketsTests {
     var child: pid_t = 0
     let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("5"), nil]
     defer { for argument in arguments { free(argument) } }
-    posix_spawn(&child, "/bin/sleep", nil, nil, arguments, nil)
-    defer { kill(child, SIGKILL) }
+    // Only a child that exists is ended afterwards: the process number 0
+    // would mean every process of this test run.
+    try #require(posix_spawn(&child, "/bin/sleep", nil, nil, arguments, nil) == 0)
+    try #require(child > 0)
+    defer {
+      kill(child, SIGKILL)
+      var status: Int32 = 0
+      waitpid(child, &status, 0)
+    }
 
     // Act: the holder goes away while the child lives on.
     holder = nil
     let next = try FileLock.take(url: url)
 
     // Assert
-    #expect(child > 0)
     #expect(next != nil)
     _ = holder
   }
@@ -1066,6 +1131,10 @@ struct FilesAndSocketsTests {
     #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
     let reader = pair[0]
     let sender = pair[1]
+    // The reader closes while the sender still writes. Without this the
+    // signal for that write would end the whole test run, not this test.
+    var noSignal: Int32 = 1
+    #expect(setsockopt(sender, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size)) == 0)
     defer { close(reader) }
     let trickle = Thread {
       var byte = UInt8(ascii: "x")
@@ -1140,5 +1209,23 @@ struct FilesAndSocketsTests {
 
     // Act / Assert: "nothing is away" would let the displays go with windows on them.
     #expect(throws: JournalError.unreadable(path: url.path)) { try store.load() }
+  }
+
+  @Test("Settings that cannot be read are not written over when no copy of them can be kept")
+  func unreadableSettingsAreNotLostWithoutACopy() throws {
+    // Arrange: a hand edit gone wrong, and the place for its copy is taken by a file that cannot be removed.
+    let url = temporaryFolder().appendingPathComponent("settings.json")
+    try Data("{ \"showHUD\": \"yes\" ".utf8).write(to: url)
+    let store = FileSettingsStore(url: url)
+    try Data("an older copy".utf8).write(to: store.unreadableURL)
+    #expect(chflags(store.unreadableURL.path, UInt32(UF_IMMUTABLE)) == 0)
+    defer { chflags(store.unreadableURL.path, 0) }
+
+    // Act
+    let saved = Result { try store.save(Settings()) }
+
+    // Assert: the save fails, and the file still holds what the user wrote.
+    #expect(throws: (any Error).self) { try saved.get() }
+    #expect(try String(contentsOf: url, encoding: .utf8) == "{ \"showHUD\": \"yes\" ")
   }
 }

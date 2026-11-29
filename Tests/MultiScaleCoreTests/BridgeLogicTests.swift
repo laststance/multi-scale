@@ -216,6 +216,23 @@ struct BridgeLogicTests {
     #expect(bridge.state == .outside)
   }
 
+  @Test("A pointer that another program moved to a second real display ends the session without being pulled back")
+  func aPointerMovedToAnotherRealDisplayIsLeftAlone() {
+    // Arrange: the level belongs to the display at the origin, 1728 points wide. A second real display is to its right.
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel], speedCompensation: true)
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act: an absolute move onto the second display, which is none of the tool's.
+    let output = bridge.handle(.moved(location: CGPoint(x: 2500, y: 400), delta: .zero, time: 2), world: world, facts: facts)
+
+    // Assert
+    #expect(output.warp == nil)
+    #expect(output.cursor == .hidden)
+    #expect(bridge.state == .outside)
+  }
+
   @Test("A movement that was under way when the pointer entered still counts as the user's")
   func aMovementUnderWayAtEntryIsKept() {
     // Arrange
@@ -483,6 +500,8 @@ struct BridgeLogicTests {
 
     // Assert
     #expect(close(output.warp, CGPoint(x: 670, y: 541)))
+    // The pointer goes back, and the click itself is sent there too: it must not stay aimed at the lost display.
+    #expect(close(output.location, CGPoint(x: 670, y: 541)))
     #expect(output.swallow == false)
     #expect(bridge.state == .outside)
   }

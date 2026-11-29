@@ -169,9 +169,10 @@ struct EngineReconcileTests {
     let notices = engine.handle(.tick)
 
     // Assert
-    let firstMove = world.windows.moves[movesBefore]
-    #expect(firstMove.window == 31)
-    #expect(firstMove.frame == fixtureFrame)
+    // The first move after the launch, if there was one: an index would end the run where an expectation only fails.
+    let firstMove = world.windows.moves.dropFirst(movesBefore).first
+    #expect(firstMove?.window == 31)
+    #expect(firstMove?.frame == fixtureFrame)
     #expect(world.windows.frame(of: 31) == CGRect(x: 20176, y: 2184, width: 720, height: 505))
     #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
     #expect(notices.count == 1)
@@ -199,8 +200,8 @@ struct EngineReconcileTests {
 
     // Assert
     #expect(titlesAfterTheRestart == [""])
-    #expect(world.windows.moves[movesBefore].window == 31)
-    #expect(world.windows.moves[movesBefore].frame == fixtureFrame)
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.window == 31)
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.frame == fixtureFrame)
   }
 
   @Test("Two windows with the same title get their real size back and keep the places the app gave them")
@@ -224,8 +225,8 @@ struct EngineReconcileTests {
     _ = engine.handle(.tick)
 
     // Assert
-    #expect(world.windows.moves[movesBefore].frame == CGRect(x: 50, y: 60, width: 900, height: 632))
-    #expect(world.windows.moves[movesBefore + 1].frame == CGRect(x: 400, y: 300, width: 900, height: 632))
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.frame == CGRect(x: 50, y: 60, width: 900, height: 632))
+    #expect(world.windows.moves.dropFirst(movesBefore + 1).first?.frame == CGRect(x: 400, y: 300, width: 900, height: 632))
   }
 
   @Test("A zoomed window that enters native full screen is taken out of it, put back, and its zoom is turned off")
@@ -382,8 +383,8 @@ struct EngineReconcileTests {
     _ = engine.handle(.tick)
 
     // Assert: its real size first, then the move to the level; no record is left.
-    #expect(world.windows.moves[movesBefore].window == 42)
-    #expect(world.windows.moves[movesBefore].frame == CGRect(x: 300, y: 200, width: 600, height: 400))
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.window == 42)
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.frame == CGRect(x: 300, y: 200, width: 600, height: 400))
     #expect(world.journal.journal.entries.first { $0.windowNumber == 42 }?.realFrame == CGRect(x: 300, y: 200, width: 600, height: 400))
     #expect(world.journal.journal.entries.filter { $0.state == .record }.count == 0)
   }
@@ -485,8 +486,8 @@ struct EngineReconcileTests {
 
     // Assert: first its size on screen, then the zoom from that size. It is not shrunk a second time.
     // Its top edge is where the picture's was: 225.54 on screen, which is 226 in whole points.
-    #expect(world.windows.moves[movesBefore].window == 31)
-    #expect(world.windows.moves[movesBefore].frame == CGRect(x: 220, y: 226, width: 1000, height: 700))
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.window == 31)
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.frame == CGRect(x: 220, y: 226, width: 1000, height: 700))
     #expect(world.windows.frame(of: 31)?.size == CGSize(width: 800, height: 560))
   }
 
@@ -514,7 +515,7 @@ struct EngineReconcileTests {
     _ = engine.handle(.tick)
 
     // Assert: the first move of each window is its correction.
-    let moves = world.windows.moves[movesBefore...]
+    let moves = world.windows.moves.dropFirst(movesBefore)
     #expect(moves.first { $0.window == 41 }?.frame == CGRect(x: 600, y: 300, width: 900, height: 632))
     #expect(moves.first { $0.window == 42 }?.frame == CGRect(x: 100, y: 100, width: 900, height: 632))
   }
@@ -539,8 +540,8 @@ struct EngineReconcileTests {
     _ = engine.handle(.tick)
 
     // Assert: without the correction it would be zoomed from 720 by 505 and shrink at every relaunch.
-    #expect(world.windows.moves[movesBefore].window == 31)
-    #expect(world.windows.moves[movesBefore].frame == fixtureFrame)
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.window == 31)
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.frame == fixtureFrame)
   }
 
   @Test("A window that comes back under its own title gets its own place, also while another window of that size is not back yet")
@@ -563,8 +564,53 @@ struct EngineReconcileTests {
     _ = engine.handle(.tick)
 
     // Assert: the record of "Letter", which found no window of its title, did not take this one.
-    #expect(world.windows.moves[movesBefore].window == 41)
-    #expect(world.windows.moves[movesBefore].frame == CGRect(x: 600, y: 300, width: 900, height: 632))
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.window == 41)
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.frame == CGRect(x: 600, y: 300, width: 900, height: 632))
+  }
+
+  @Test("A level that was made for a window that could not be put on record is removed again")
+  func aLevelMadeForAWindowThatIsNotTakenInGoesAgain() {
+    // Arrange: Homebrew is zoomed while it has no window. Its next window needs a level of its own,
+    // and the journal cannot be written at that moment.
+    let world = World()
+    world.apps.running = [homebrew]
+    world.apps.front = homebrew
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.launch(homebrew, window: 12, frame: fixtureFrame)
+    world.journal.failNextSaves = 1
+
+    // Act
+    _ = engine.handle(.windowsChanged(pid: 100))
+
+    // Assert: the window did not move, and no empty display is held for it.
+    #expect(world.windows.frame(of: 12) == fixtureFrame)
+    #expect(engine.snapshot.levels.isEmpty)
+    #expect(world.displays.removed == [1001])
+  }
+
+  @Test("A new window of a zoomed app that does not move in from the edge of its level is not taken in")
+  func aNewWindowThatRefusesTheShiftIsNotTakenIn() {
+    // Arrange: Homebrew at 110%. Its new window cannot get narrower than 500 points, so on the level it sticks
+    // out and is shifted. It takes that shift without moving; the move back finds it willing again.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(110))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 1200, y: 100, width: 500, height: 600))
+    world.windows.minimumSizes[12] = CGSize(width: 500, height: 100)
+    let movesBefore = world.windows.moves.count
+    world.windows.beforeMove = {
+      if world.windows.moves.count == movesBefore + 1 { world.windows.stuckWindows = [12] }
+      if world.windows.moves.count == movesBefore + 2 { world.windows.stuckWindows = [] }
+    }
+
+    // Act
+    _ = engine.handle(.windowsChanged(pid: 100))
+
+    // Assert: it is back where it was and not on record as zoomed.
+    #expect(world.windows.frame(of: 12) == CGRect(x: 1200, y: 100, width: 500, height: 600))
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
   }
 }
 
@@ -731,8 +777,48 @@ struct EngineSystemEventsTests {
 
     // Assert: the window gets its real size back before it is zoomed again.
     #expect(recordsAfterTheSilence == 1)
-    #expect(world.windows.moves[movesBefore].window == 31)
-    #expect(world.windows.moves[movesBefore].frame == fixtureFrame)
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.window == 31)
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.frame == fixtureFrame)
+  }
+
+  @Test("Displays that settle while the session is still paused zoom nothing; the remembered zoom comes back when the session does")
+  func settledDisplaysDoNotEndASessionPause() {
+    // Arrange: Homebrew's 125% is remembered. The session is switched away, and the displays change and settle meanwhile.
+    let world = World()
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.handle(.sessionWillPause)
+    _ = engine.handle(.displaysChanging)
+
+    // Act
+    _ = engine.handle(.displaysSettled)
+    let frameWhilePaused = world.windows.frame(of: 11)
+    _ = engine.handle(.sessionResumed)
+
+    // Assert
+    #expect(frameWhilePaused == fixtureFrame)
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [125])
+  }
+
+  @Test("An app that does not answer when its level's picture fails is no longer zoomed: a window it opens later stays where it is")
+  func anAppThatDoesNotAnswerAtACaptureFailureIsNotZoomedAnyMore() {
+    // Arrange: Homebrew at 125% stops answering, and then the capture of its level ends.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.silentPIDs = [100]
+    _ = engine.handle(.captureFailed(LevelKey(realDisplayID: 1, percent: 125)))
+    world.windows.silentPIDs = []
+    world.launch(homebrew, window: 12, title: "Settings", frame: CGRect(x: 300, y: 300, width: 600, height: 400))
+
+    // Act
+    _ = engine.handle(.tick)
+
+    // Assert: taken in, it would sit on a level whose picture is gone.
+    #expect(world.windows.frame(of: 12) == CGRect(x: 300, y: 300, width: 600, height: 400))
+    #expect(engine.snapshot.apps.isEmpty)
   }
 }
 
@@ -833,6 +919,21 @@ struct EngineHeldRevealTests {
     let merged = merger.merged(for: 100, appliedPercent: 148)
 
     // Assert
+    #expect(merged == .zoomIn)
+  }
+
+  @Test("Presses that add up to one step in are tried as a step in, also at a fitted maximum where the percentage is already on record")
+  func pressesThatAddUpToOneStepInAreAStepIn() {
+    // Arrange: 150% was asked for and fitted to 148%. In, out and in again arrive while a step runs.
+    var merger = IntentMerger()
+    merger.push(.zoomIn, for: 100)
+    merger.push(.zoomOut, for: 100)
+    merger.push(.zoomIn, for: 100)
+
+    // Act
+    let merged = merger.merged(for: 100, appliedPercent: 148)
+
+    // Assert: `.percent(150)` would be taken for a repeat of what the app has, and nothing would be tried.
     #expect(merged == .zoomIn)
   }
 }

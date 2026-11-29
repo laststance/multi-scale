@@ -41,8 +41,11 @@ public enum Strings {
     }
     public static func giveItBackLabel(_ app: String) -> String { "Give \(Keys.zoomIn) back to \(app)" }
     public static func atLargest(_ app: String) -> String { "\(app) is at its largest zoom for this window" }
-    /// The app is not zoomed and its window leaves no room for the first step.
-    public static func windowTooLarge(_ app: String) -> String { "Make \(app)'s window smaller to zoom it" }
+    /// The app is not zoomed and its window cannot shrink enough for the
+    /// first step. The window's smallest size is what stands in the way, so
+    /// nothing the user does to the window changes it: the line says what
+    /// is so, and asks for nothing.
+    public static func windowTooLarge(_ app: String) -> String { "\(app)'s window can't get small enough to zoom here" }
     public static func atLargestStep(_ app: String) -> String { "\(app) is at the largest zoom" }
     public static func fullScreen(_ app: String) -> String { "Leave full screen to zoom \(app)" }
     public static let notAvailable = "Zoom isn't available on this macOS version. Nothing was moved."
@@ -330,6 +333,17 @@ public enum Strings {
       "check that \(folder) exists, belongs to you and can be written to, then start multi-scale again"
     }
     public static let agentQuitting = "the multi-scale agent is quitting"
+    /// A damaged record that could not be moved aside: nothing is written over it.
+    public static func journalInTheWay(_ path: String) -> String {
+      "the damaged record of moved windows at \(path) could not be moved aside, and nothing is written over it"
+    }
+    public static func journalInTheWayFix(_ path: String) -> String {
+      "move \(path) to another folder (it holds where windows belong that are away), then zoom again"
+    }
+    /// A window that fits its level by size but did not move inside the usable area.
+    public static func windowDidNotMoveIn(_ app: AppIdentity, percent: Int) -> String {
+      "zoom \(named(app)) to \(percent)% stopped: a window did not move to where all of it can be shown"
+    }
     public static let journalNotWritten = "the record of moved windows could not be written"
     public static let journalNotWrittenLeft =
       "your windows are where they should be; the record on disk is older, and is written again every two seconds"

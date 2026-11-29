@@ -225,6 +225,21 @@ struct ShortcutPolicyTests {
     // Assert
     #expect(decision == .pass)
   }
+
+  @Test("Command-0 resets a zoomed app that has its own Command-plus but nothing on Command-0")
+  func resetIsJudgedByItsOwnMenuItem() {
+    // Arrange: the app was zoomed with Control-Command-plus, because Command-plus is its own.
+    let key = KeyStroke(character: "0", command: true)
+    let noItemOnZero = context(menus: MenuReading(zoomKeys: .owns, resetKey: .free), zoomed: true, anythingZoomed: true)
+    let ownsZero = context(menus: MenuReading(zoomKeys: .owns, resetKey: .owns), zoomed: true, anythingZoomed: true)
+    let notRead = context(menus: MenuReading(zoomKeys: .owns, resetKey: .unknown), zoomed: true, anythingZoomed: true)
+
+    // Act
+    let decisions = [noItemOnZero, ownsZero, notRead].map { ShortcutPolicy.decide(key, context: $0) }
+
+    // Assert
+    #expect(decisions == [.take(.reset), .pass, .pass])
+  }
 }
 
 @Suite("Reading an app's menus")

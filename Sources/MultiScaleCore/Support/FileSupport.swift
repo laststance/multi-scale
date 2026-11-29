@@ -53,6 +53,16 @@ public enum AtomicFile {
       unlink(temporary.path)
       throw POSIXError(code)
     }
+    // The new name is in the folder's own data, which has to reach the drive
+    // too: without it a crash of the system right after the rename can bring
+    // the old file back, or none. A failure here is not a failure of the
+    // write: every reader has the new file already, and only its surviving
+    // such a crash in the next moment is not certain.
+    let folder = open(directory.path, O_RDONLY | O_CLOEXEC)
+    if folder >= 0 {
+      fsync(folder)
+      close(folder)
+    }
   }
 }
 
