@@ -44,10 +44,26 @@ final class Frames: NSObject, SCStreamOutput, SCStreamDelegate {
 }
 
 /// Runs a call that reports its end, and waits for that.
-func wait(_ call: (@escaping (Error?) -> Void) -> Void) {
+///
+/// A call that fails, or does not report within five seconds, ends the
+/// whole run: the numbers of a round that did not do what its name says
+/// would be read as a result. "waiting" in particular must not go on to
+/// the stop before the filter was answered.
+func wait(_ what: String, _ call: (@escaping (Error?) -> Void) -> Void) {
   let done = DispatchSemaphore(value: 0)
-  call { _ in done.signal() }
-  _ = done.wait(timeout: .now() + 5)
+  var failure: Error?
+  call { error in
+    failure = error
+    done.signal()
+  }
+  guard done.wait(timeout: .now() + 5) == .success else {
+    print("INVALID_RUN: \(what) did not report within 5 seconds; no result")
+    exit(4)
+  }
+  if let failure {
+    print("INVALID_RUN: \(what) failed: \(failure.localizedDescription); no result")
+    exit(4)
+  }
 }
 
 let order = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "overtaking"
@@ -80,7 +96,7 @@ for _ in 0..<rounds {
   let output = Frames()
   let stream = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration, delegate: output)
   try? stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: queue)
-  wait { stream.startCapture(completionHandler: $0) }
+  wait("the start of the capture") { stream.startCapture(completionHandler: $0) }
   usleep(400_000)
   switch order {
   case "overtaking":
@@ -88,10 +104,10 @@ for _ in 0..<rounds {
     stream.stopCapture { _ in }
     usleep(500_000)
   case "waiting":
-    wait { stream.updateContentFilter(other, completionHandler: $0) }
-    wait { stream.stopCapture(completionHandler: $0) }
+    wait("the new filter") { stream.updateContentFilter(other, completionHandler: $0) }
+    wait("the stop of the capture") { stream.stopCapture(completionHandler: $0) }
   default:
-    wait { stream.stopCapture(completionHandler: $0) }
+    wait("the stop of the capture") { stream.stopCapture(completionHandler: $0) }
   }
 }
 usleep(1_500_000)

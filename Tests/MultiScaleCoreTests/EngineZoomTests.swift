@@ -1277,4 +1277,46 @@ struct EngineRestoreTests {
     #expect(corrections.map(\.size) == [CGSize(width: 900, height: 632)])
     #expect(corrections.map(\.origin) == [nil])
   }
+
+  @Test("A retry of every entry also brings back a window whose entry said that it had just disappeared")
+  func aRetryOfEveryEntryTakesAClosingOneToo() {
+    // Arrange: the record on disk says "closing": the window was not listed for a moment when the agent ended.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.journal.journal.entries[0].state = .closing
+    let engine = world.makeEngine()
+
+    // Act
+    let report = engine.retryUnresolved(includingActive: true)
+
+    // Assert
+    #expect(report == RestoreReport(restored: 1, missing: []))
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+  }
+
+  @Test("A record without a title does not take a window whose title names another record")
+  func titlesAreMatchedBeforeRecordsWithoutOne() {
+    // Arrange: two windows that were 720 by 505 on their levels, one at 125% and one at 150%. The first
+    // record lost its title when the tool was started again; the second is called "Invoice". "Invoice" comes back first.
+    func record(window: WindowID, title: String, real: CGRect, percent: Int) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: title, realFrame: real,
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: real, percent: percent,
+        zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), state: .record, stateSince: Date(timeIntervalSince1970: 0))
+    }
+    let records = [
+      record(window: 11, title: "", real: CGRect(x: 100, y: 100, width: 900, height: 632), percent: 125),
+      record(window: 12, title: "Invoice", real: CGRect(x: 300, y: 200, width: 1080, height: 758), percent: 150),
+    ]
+    let back = WindowInfo(id: 31, pid: 101, title: "Invoice", frame: CGRect(x: 50, y: 60, width: 720, height: 505))
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: records, windows: [back])
+
+    // Assert: its own size and place, not those of the record that happened to come first.
+    #expect(corrections.map(\.size) == [CGSize(width: 1080, height: 758)])
+    #expect(corrections.map(\.origin) == [CGPoint(x: 300, y: 200)])
+  }
 }

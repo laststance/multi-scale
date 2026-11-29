@@ -612,6 +612,35 @@ struct EngineReconcileTests {
     #expect(world.windows.frame(of: 12) == CGRect(x: 1200, y: 100, width: 500, height: 600))
     #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
   }
+
+  @Test("A relaunched window that still refuses its real size when the wait ends keeps its record, and gets the size before the next zoom")
+  func aSizeStillOwedAtTheEndOfTheWaitKeepsItsRecord() {
+    // Arrange: Homebrew quit at 125% and is back with the shrunken size. Its window cannot be resized for longer
+    // than the tool waits for a launch.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.stuckWindows = [31]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Act: the wait of 30 seconds ends, and later the window can be resized again and the user zooms the app.
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+    let recordsAfterTheWait = world.journal.journal.entries.filter { $0.state == .record }.count
+    world.windows.stuckWindows = []
+    _ = engine.apply(.pid(101), .percent(125))
+
+    // Assert: zoomed from its real size, not from the shrunken one.
+    #expect(recordsAfterTheWait == 1)
+    #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
+  }
 }
 
 @Suite("Displays and the session")

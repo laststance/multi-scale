@@ -218,14 +218,37 @@ final class DisplayAdapter: DisplayPort {
     return result.left
   }
 
-  /// The displays the keeper of this state folder holds, as far as it says.
+  /// The displays the keeper of this state folder holds, or `nil` when the
+  /// keeper did not say: "it holds none" and "nobody knows" are two things,
+  /// and after the second nothing may be removed.
   ///
   /// These, and no others, are this instance's: another agent that runs from
   /// another state folder (a development build beside an installed one) has
   /// a keeper and displays of its own, with its windows on them.
-  static func displays(heldBy keeper: KeeperClient) -> [CGDirectDisplayID] {
-    guard case .displays(let held)? = try? keeper.request(.listDisplays) else { return [] }
+  static func displays(heldBy keeper: KeeperClient) -> [CGDirectDisplayID]? {
+    guard case .displays(let held)? = try? keeper.request(.listDisplays) else { return nil }
     return held.map(\.id)
+  }
+
+  /// Lets go of the displays a keeper holds, once nothing sits on them.
+  ///
+  /// The displays are the lasting sign that windows may still be away. A
+  /// keeper holds them until somebody removes them, across restarts of the
+  /// tool and also when the record of moved windows was lost. So whoever is
+  /// about to let them go looks at them first, whatever the record says:
+  /// windows that are still there come onto the real display, and the
+  /// displays go only when none is left. Called by the agent at its start
+  /// and by restore-only mode, when the record names no window any more.
+  ///
+  /// - Returns: How many windows were brought back and how many are still
+  ///   on the displays, or `nil` when the keeper did not say what it holds.
+  ///   Then nothing was moved and nothing removed.
+  static func letGoOfDisplays(heldBy keeper: KeeperClient) -> (moved: Int, left: Int)? {
+    guard let held = displays(heldBy: keeper) else { return nil }
+    guard !held.isEmpty else { return (0, 0) }
+    let result = evacuate(held)
+    if result.left == 0 { _ = try? keeper.request(.removeAllDisplays) }
+    return result
   }
 
   func evacuateForeignWindows(from level: LevelRecord) {
@@ -656,9 +679,15 @@ final class DisplayAdapter: DisplayPort {
       }
       if done == true { moved += 1 }
     }
-    guard moved > 0 else { return (0, stillThere()) }
-    // The window list can lag behind a move by a moment.
-    usleep(150_000)
-    return (moved, stillThere())
+    // What is left is read from the window list, which can lag behind a move
+    // by a moment: behind the moves made here, and behind a restore that
+    // brought a window home just before. A window that still seems to be
+    // there is looked at again, three times at most.
+    var left = stillThere()
+    for _ in 0..<3 where left > 0 {
+      usleep(150_000)
+      left = stillThere()
+    }
+    return (moved, left)
   }
 }

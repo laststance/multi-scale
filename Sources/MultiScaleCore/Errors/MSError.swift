@@ -89,7 +89,8 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
       return
         "run `multi-scale doctor --json` and open an issue with its output at \(MultiScaleVersion.repositoryURL)/issues/new"
     case .captureFailed:
-      return "check Screen Recording in System Settings, then zoom again; if it is on and no zoom gets a picture, log out and log in again"
+      return "check Screen Recording in System Settings, then zoom again; if it is on and the zoom keeps failing, "
+        + "see \"A zoom gets no picture\" in docs/troubleshooting.md"
     case .displaysChanging:
       return "wait a moment until the displays have settled, then zoom again"
     case .agentNotRunning:

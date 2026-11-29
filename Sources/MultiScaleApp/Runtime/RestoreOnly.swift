@@ -101,17 +101,33 @@ enum RestoreOnly {
       // screen, and only then do the displays go: a display that goes with a
       // window on it sends that window to the first desktop. A window that
       // would not move keeps its display.
-      let result = DisplayAdapter.evacuate(DisplayAdapter.displays(heldBy: keeper))
-      Log.info("restore-only: brought \(result.moved) windows back from the tool's displays, without their record; \(result.left) are still there")
-      if result.left == 0 { _ = try? keeper.request(.removeAllDisplays) }
+      let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper)
+      Log.info(
+        "restore-only: brought \(result?.moved ?? 0) windows back from the tool's displays, without their record; "
+          + "\(result.map { String($0.left) } ?? "an unknown number") are still there")
       keeper.disconnect()
       return .failure(failure)
     }
     let outcome = engine.restoreAll(reason: afterCrash ? .afterCrash : .userRequest)
-    // With every window back, displays that are still held are of no use.
-    if engine.currentJournal.outstanding.isEmpty { _ = try? keeper.request(.removeAllDisplays) }
-    keeper.disconnect()
     Log.info("restore-only: restored \(outcome.restored) of \(outcome.total) windows")
+    // With every window of the record back, the displays are looked at
+    // before they go. A window without a record can still sit on one: the
+    // record was lost in an earlier run and its app did not answer then, or
+    // it is a window of another app. This is the retry for such a window.
+    var stranded = 0
+    if engine.currentJournal.outstanding.isEmpty, let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper) {
+      stranded = result.left
+      if result.moved > 0 || result.left > 0 {
+        Log.info("restore-only: brought \(result.moved) windows without a record back from the tool's displays; \(result.left) are still there")
+      }
+    }
+    keeper.disconnect()
+    guard stranded == 0 else {
+      return .failure(
+        MSFailure(
+          .partialRestore, what: Strings.Failures.windowsLeftOnDisplays(stranded), leftChanged: Strings.Failures.windowsLeftOnDisplaysLeft,
+          fix: Strings.Failures.windowsLeftOnDisplaysFix))
+    }
     return .success(outcome)
   }
 
@@ -196,16 +212,17 @@ enum RestoreOnly {
     if let failure = engine.startupFailure {
       // As at the first try: bring back what is on the displays, and let the
       // displays go only when nothing is left on them.
-      let result = DisplayAdapter.evacuate(DisplayAdapter.displays(heldBy: keeper))
-      Log.info("restore-only: second try without a record: brought \(result.moved) windows back; \(result.left) are still there")
-      if result.left == 0 { _ = try? keeper.request(.removeAllDisplays) }
+      let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper)
+      Log.info(
+        "restore-only: second try without a record: brought \(result?.moved ?? 0) windows back; "
+          + "\(result.map { String($0.left) } ?? "an unknown number") are still there")
       return .failure(failure)
     }
     // In this mode no app is zoomed and every entry is owed, also one whose
     // "waiting" mark the first try could not write.
     let outcome = engine.retryUnresolved(includingActive: true)
-    // With every window back, displays that are still held are of no use.
-    if engine.currentJournal.outstanding.isEmpty { _ = try? keeper.request(.removeAllDisplays) }
+    // With every window back, the displays go, once nothing sits on them.
+    if engine.currentJournal.outstanding.isEmpty { _ = DisplayAdapter.letGoOfDisplays(heldBy: keeper) }
     return .success(outcome)
   }
 

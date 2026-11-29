@@ -240,6 +240,23 @@ struct ShortcutPolicyTests {
     // Assert
     #expect(decisions == [.take(.reset), .pass, .pass])
   }
+
+  @Test("A held key stays the tool's when a modifier is let go and the key types another character")
+  func aHeldKeyIsKnownByTheKey() {
+    // Arrange: Control-Command-Shift-= in an app that owns the zoom keys. The tool takes "+". Then Control and
+    // Shift are let go while the key stays down: it repeats as Command-"=", which is the app's.
+    var held = HeldShortcut()
+    let owned = context(menus: MenuReading(zoomKeys: .owns, resetKey: .owns))
+    let press = KeyStroke(character: "+", command: true, control: true, physicalKey: 24)
+    let repeated = KeyStroke(character: "=", command: true, isRepeat: true, physicalKey: 24)
+
+    // Act
+    let first = held.resolve(press, ruled: ShortcutPolicy.decide(press, context: owned))
+    let second = held.resolve(repeated, ruled: ShortcutPolicy.decide(repeated, context: owned))
+
+    // Assert
+    #expect([first, second] == [.take(.zoomIn), .swallow])
+  }
 }
 
 @Suite("Reading an app's menus")

@@ -14,13 +14,19 @@ public struct KeyStroke: Equatable, Sendable {
   public let option: Bool
   /// Whether the key is repeating because it is held down.
   public let isRepeat: Bool
+  /// The number of the key on the keyboard, when the caller knows it. One
+  /// key types several characters: "=" and, with Shift, "+".
+  public let physicalKey: Int?
 
-  public init(character: String, command: Bool, control: Bool = false, option: Bool = false, isRepeat: Bool = false) {
+  public init(
+    character: String, command: Bool, control: Bool = false, option: Bool = false, isRepeat: Bool = false, physicalKey: Int? = nil
+  ) {
     self.character = character
     self.command = command
     self.control = control
     self.option = option
     self.isRepeat = isRepeat
+    self.physicalKey = physicalKey
   }
 }
 
@@ -227,10 +233,15 @@ public enum ShortcutPolicy {
 /// held.resolve(repeated, ruled: .pass)        // .swallow: the same press, still held
 /// ```
 public struct HeldShortcut: Equatable, Sendable {
-  /// The character of the press the tool took, while it can still repeat.
-  private var taken: String?
+  /// The press the tool took, while it can still repeat: the character, and
+  /// the key on the keyboard when it is known.
+  private var taken: (character: String, physicalKey: Int?)?
 
   public init() {}
+
+  public static func == (left: HeldShortcut, right: HeldShortcut) -> Bool {
+    left.taken?.character == right.taken?.character && left.taken?.physicalKey == right.taken?.physicalKey
+  }
 
   /// What to do with a key, given what the rule says about it.
   ///
@@ -241,10 +252,15 @@ public struct HeldShortcut: Equatable, Sendable {
   ///   the rule's decision.
   public mutating func resolve(_ key: KeyStroke, ruled decision: ShortcutDecision) -> ShortcutDecision {
     if key.isRepeat {
-      return taken == key.character ? .swallow : decision
+      guard let taken else { return decision }
+      // The key itself decides when it is known: with Shift let go, the key
+      // that typed "+" goes on repeating as "=", and it is still the press
+      // the tool took.
+      let same = taken.physicalKey != nil && key.physicalKey != nil ? taken.physicalKey == key.physicalKey : taken.character == key.character
+      return same ? .swallow : decision
     }
     // A new press: the key was released in between, so it is judged anew.
-    if case .take = decision { taken = key.character } else { taken = nil }
+    if case .take = decision { taken = (key.character, key.physicalKey) } else { taken = nil }
     return decision
   }
 }

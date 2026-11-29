@@ -28,6 +28,9 @@ final class SystemObserver {
   /// When an app's windows may be asked for an observer again, after the
   /// app did not answer.
   private var observeAgainAfter: [Int32: Date] = [:]
+  /// Moves and resizes of zoomed apps' windows that are on their way to the
+  /// engine, by process. Main thread only.
+  private var frameChanges: [Int32: DispatchWorkItem] = [:]
 
   /// How long the displays must be quiet before zoom is applied again (decision R11).
   static let settleTime: TimeInterval = 0.5
@@ -36,6 +39,10 @@ final class SystemObserver {
   /// How long an app that did not answer is left alone before its windows
   /// are asked for an observer again.
   static let observeRetryPause: TimeInterval = 10
+  /// How long moves and resizes of a zoomed app's windows are gathered
+  /// before the engine looks. A drag sends dozens a second; the engine asks
+  /// the app about every window each time.
+  static let frameChangePause: TimeInterval = 0.25
 
   init(runtime: AgentRuntime) {
     self.runtime = runtime
@@ -226,11 +233,17 @@ final class SystemObserver {
   /// Creates the observer of one app's windows and adds it to the main run loop.
   private func makeObserver(for pid: Int32) -> AXObserver? {
     var observer: AXObserver?
-    let callback: AXObserverCallback = { _, element, _, context in
+    let callback: AXObserverCallback = { _, element, notification, context in
       guard let context else { return }
       var pid: pid_t = 0
       AXUIElementGetPid(element, &pid)
-      Unmanaged<SystemObserver>.fromOpaque(context).takeUnretainedValue().runtime.send(.windowsChanged(pid: pid))
+      let observer = Unmanaged<SystemObserver>.fromOpaque(context).takeUnretainedValue()
+      let name = notification as String
+      if name == kAXWindowMovedNotification as String || name == kAXWindowResizedNotification as String {
+        observer.windowFramesChanged(in: pid)
+      } else {
+        observer.runtime.send(.windowsChanged(pid: pid))
+      }
     }
     guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return nil }
     let app = AXUIElementCreateApplication(pid)
@@ -238,7 +251,14 @@ final class SystemObserver {
     let context = Unmanaged.passUnretained(self).toOpaque()
     var taken = 0
     var unanswered = 0
-    for notification in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification] {
+    // Moves and resizes too: where a zoomed window is has to be on record
+    // when its app quits, and the periodic check alone is up to two seconds
+    // behind (see ``windowFramesChanged(in:)``).
+    let notifications = [
+      kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXWindowMovedNotification,
+      kAXWindowResizedNotification,
+    ]
+    for notification in notifications {
       switch AXObserverAddNotification(observer, app, notification as CFString, context) {
       case .success, .notificationAlreadyRegistered: taken += 1
       // The app will never send it: asking again changes nothing.
@@ -254,7 +274,30 @@ final class SystemObserver {
     return observer
   }
 
+  /// A window of a zoomed app was moved or resized. Main thread (the
+  /// observers' run loop source is on it).
+  ///
+  /// The engine keeps a zoomed window's record in step with the window, so
+  /// that the record an app leaves when it quits has the size the app saves
+  /// (a record with an older size finds no window at the next launch, and
+  /// the window is zoomed from its shrunken size). It looks at the windows
+  /// at its periodic check, two seconds apart; this brings it there a
+  /// quarter of a second after a change. The changes of a drag are gathered:
+  /// one look is on its way at a time, and it sees the frame of that moment.
+  private func windowFramesChanged(in pid: Int32) {
+    guard frameChanges[pid] == nil else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      frameChanges[pid] = nil
+      runtime.send(.windowsChanged(pid: pid), quiet: true)
+    }
+    frameChanges[pid] = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.frameChangePause, execute: work)
+  }
+
   private func stopObservingWindows(of pid: Int32) {
+    // The look that is on its way belongs to the main thread, like the rest of them.
+    DispatchQueue.main.async { [weak self] in self?.frameChanges.removeValue(forKey: pid)?.cancel() }
     observeAgainAfter[pid] = nil
     guard let observer = windowObservers.removeValue(forKey: pid) else { return }
     CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)

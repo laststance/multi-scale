@@ -278,12 +278,16 @@ public final class ZoomEngine {
   /// desktop becomes reachable once its app is in front.
   ///
   /// - Parameter includingActive: Also try entries that are not marked as
-  ///   waiting. For restore-only mode, where no app is zoomed and every entry
-  ///   is owed: an entry whose mark could not be written (a full disk) would
-  ///   otherwise be skipped, and the retry would say that nothing is left.
+  ///   waiting: the ones that say "zoomed", and the ones whose window had
+  ///   just disappeared. For restore-only mode, where no app is zoomed and
+  ///   every entry is owed: an entry whose mark could not be written (a full
+  ///   disk) would otherwise be skipped, and the retry would say that
+  ///   nothing is left.
   @discardableResult
   public func retryUnresolved(includingActive: Bool = false) -> RestoreReport {
-    let report = restore(bringForward: true) { $0.state == .unresolved || (includingActive && $0.state == .active) }
+    let report = restore(bringForward: true) { entry in
+      entry.state == .unresolved || (includingActive && (entry.state == .active || entry.state == .closing))
+    }
     publish()
     return report
   }
@@ -422,6 +426,13 @@ public final class ZoomEngine {
     // While the displays or the session change, the sizes a level would be
     // built from are on their way out. A reset is still allowed: it only moves back.
     guard !paused else { return .failure(MSFailure(.displaysChanging, what: Strings.Failures.displaysChanging(app))) }
+
+    // An app that quit while it was zoomed and is running again has its
+    // windows at the shrunken sizes it saved. They get their real sizes
+    // before anything is measured: zoomed from a shrunken size, a window
+    // would keep that size for good. The remembered zoom does this at a
+    // launch; a zoom the user asks for must not skip it.
+    if apps[app.pid] == nil { correctAfterRelaunch(app) }
 
     // 3. The app's windows on this desktop.
     let all: [WindowInfo]
@@ -1379,8 +1390,11 @@ public final class ZoomEngine {
     for (pid, relaunch) in pendingRezoom {
       let owesSizes = hasRecords(of: relaunch.app)
       if now.timeIntervalSince(relaunch.since) > Self.rezoomPatience {
-        // A window that is not back by now is not waited for: its record is spent.
-        if owesSizes {
+        // A window that is not back by now is not waited for: its record is
+        // spent. A window that is back and has not taken its real size is
+        // another matter: its record stays, and the size is given back
+        // before the app is zoomed the next time (``correctAfterRelaunch(_:)``).
+        if owesSizes, !relaunch.sizeOwed {
           journal.entries.removeAll { $0.bundleID == relaunch.app.bundleID && $0.state == .record }
           saveJournal()
         }
@@ -1449,8 +1463,9 @@ public final class ZoomEngine {
     guard hasRecords(of: app) else { return }
     // An app that does not answer keeps its records for the next look.
     guard let windows = try? ports.windows.windows(of: app.pid) else { return }
-    _ = correct(windows, of: app, placing: true)
-    guard pendingRezoom[app.pid] == nil else { return }
+    let everySizeTaken = correct(windows, of: app, placing: true)
+    // A window that is there and refused its real size keeps its record.
+    guard pendingRezoom[app.pid] == nil, everySizeTaken else { return }
     journal.entries.removeAll { $0.bundleID == app.bundleID && $0.state == .record }
     saveJournal()
   }

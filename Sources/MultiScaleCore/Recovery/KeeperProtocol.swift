@@ -240,6 +240,23 @@ public enum KeeperPolicy {
   /// would take that for the agent's end.
   public static let displayReplyLimit: TimeInterval = 30
 
+  /// Whether a request that the keeper has just answered counts as a
+  /// heartbeat of the agent.
+  ///
+  /// While the keeper works on a request, the agent waits for the answer and
+  /// sends no heartbeat: the time is the keeper's. A request that changes
+  /// the displays may take up to ``displayReplyLimit``, three times the
+  /// silence the watch allows. Counted as silence, such a request would end
+  /// a healthy agent the moment it is answered. So every answered request on
+  /// the agent's own connection moves the watch on.
+  ///
+  /// - Parameters:
+  ///   - peer: The connection the request came on.
+  ///   - agents: The keeper's record of the agent's connections.
+  public static func answeredRequestIsASignOfLife(from peer: KeeperPeer, agents: AgentConnections) -> Bool {
+    agents.isCurrent(peer.agentConnection)
+  }
+
   /// Whether a request changes the displays, and so gets the longer limit.
   public static func changesDisplays(_ request: KeeperRequest) -> Bool {
     switch request {

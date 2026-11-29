@@ -123,17 +123,10 @@ final class AgentRuntime {
       let leftovers = engine.currentJournal.outstanding.count
       let keeperRunning = KeeperClient.isRunning(layout: layout)
       if keeperRunning { try? keeper.connect(role: .agent, startIfNeeded: false) }
-      // Windows that could not be brought off the displays keep them alive.
-      var stranded = 0
       if let failure = engine.startupFailure {
+        // The record could not be read, so nobody knows which windows are away.
         Log.error(failure.what)
         report([.failure(failure)])
-        // The record could not be read, so nobody knows which windows are
-        // away. Those on this state folder's displays come back onto the
-        // screen now, before the displays are let go further down.
-        let result = DisplayAdapter.evacuate(DisplayAdapter.displays(heldBy: keeper))
-        stranded = result.left
-        Log.info("brought \(result.moved) windows back from the tool's displays, without their record; \(result.left) are still there")
       }
       guard leftovers > 0 || keeperRunning else { return }
       if leftovers > 0 {
@@ -141,8 +134,13 @@ final class AgentRuntime {
         Log.info("restored \(outcome.restored) of \(outcome.total) windows left by an earlier run")
         report([.restored(outcome, .afterCrash)])
       }
-      // Displays that hold no window any more are of no use to anyone.
-      if engine.currentJournal.outstanding.isEmpty, stranded == 0 { _ = try? keeper.request(.removeAllDisplays) }
+      // The displays an earlier run left are looked at before they go,
+      // whatever the record says: with the record lost, now or at an earlier
+      // start, a window can still sit on one of them. They go only empty.
+      guard engine.currentJournal.outstanding.isEmpty else { return }
+      if let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper), result.moved > 0 || result.left > 0 {
+        Log.info("brought \(result.moved) windows back from displays an earlier run left; \(result.left) are still there")
+      }
     }
     // The zoom is remembered across restarts of the tool as well as of the
     // apps. An app that was running all along sends no launch event, so its
@@ -283,7 +281,12 @@ final class AgentRuntime {
   }
 
   /// Feeds a system event to the engine.
-  func send(_ event: SystemEvent) {
+  ///
+  /// - Parameters:
+  ///   - event: What happened.
+  ///   - quiet: Leave the event out of the log. For events that come many
+  ///     times a second, like a window that is being dragged.
+  func send(_ event: SystemEvent, quiet: Bool = false) {
     if event == .tick {
       // The periodic check is worth nothing twice in a row. While the engine
       // is still busy with the last one (an app that does not answer costs a
@@ -302,7 +305,7 @@ final class AgentRuntime {
         stateLock.unlock()
       }
       // The periodic check would flood the log; everything else is worth a line.
-      if event != .tick { Log.info("event: \(Self.name(of: event))") }
+      if event != .tick, !quiet { Log.info("event: \(Self.name(of: event))") }
       report(engine.handle(event))
     }
   }

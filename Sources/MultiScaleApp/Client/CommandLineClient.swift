@@ -148,7 +148,13 @@ enum CommandLineClient {
     } catch {
       return .failed(MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)")))
     }
-    guard unreadable || !before.outstanding.isEmpty else { return ControlReply(restore: RestoreReport()) }
+    // A keeper that runs without an agent holds displays, and they are the
+    // lasting sign that a window may still be away, also when the record
+    // names none: the record of such a window can have been lost in an
+    // earlier run. Restore-only looks at the displays before they go.
+    guard unreadable || !before.outstanding.isEmpty || KeeperClient.isRunning(layout: layout) else {
+      return ControlReply(restore: RestoreReport())
+    }
 
     // The run leaves its result in a file of this command's own: a second
     // `multi-scale restore` at nearly the same time has another, and neither

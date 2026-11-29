@@ -344,14 +344,28 @@ func serve(_ connection: Int32) {
   UnixSocket.setTimeout(KeeperPolicy.firstMessageLimit, on: connection)
   var heardFrom = false
   while true {
-    guard let request = try? UnixSocket.receive(KeeperRequest.self, from: connection) else { break }
+    // The first message has five seconds as a whole, not five for each read:
+    // a client that sends a byte now and then must not keep the thread.
+    let received =
+      heardFrom
+      ? try? UnixSocket.receive(KeeperRequest.self, from: connection)
+      : try? UnixSocket.receive(KeeperRequest.self, from: connection, within: KeeperPolicy.firstMessageLimit)
+    guard let request = received else { break }
     if !heardFrom {
       heardFrom = true
       // From here on a connection may stay open for hours; only the heartbeat has a rhythm.
       UnixSocket.setTimeout(0, on: connection)
     }
     var mine = standing
-    let reply = DispatchQueue.main.sync { answer(request, peer: peer, connection: &mine) }
+    let reply = DispatchQueue.main.sync { () -> KeeperReply in
+      let reply = answer(request, peer: peer, connection: &mine)
+      // The time the request took was this process's, and the agent could
+      // send no heartbeat while it waited for the answer.
+      if KeeperPolicy.answeredRequestIsASignOfLife(from: mine, agents: state.agents) {
+        state.watchdog.beat(at: ProcessInfo.processInfo.systemUptime)
+      }
+      return reply
+    }
     standing = mine
     // A heartbeat needs no answer; one byte a second is enough traffic.
     if request == .heartbeat { continue }

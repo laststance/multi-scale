@@ -183,11 +183,10 @@ public enum RestorePlanner {
     // Pairs a group's records with windows, in order. With look-alikes only
     // the size is safe to restore. Records whose sizes differ by less than
     // the tolerance are look-alikes too, although they are two groups: a
-    // window between them has the size of both.
-    func pair(_ group: [JournalEntry], with candidates: [Int], placing: Bool) {
-      let unique =
-        placing && group.count == 1 && candidates.count == 1
-        && groups.filter { ($0[0].title.isEmpty || group[0].title.isEmpty || $0[0].title == group[0].title) && hasSize(candidates[0], of: $0) }.count == 1
+    // window between them has the size of both. `rivals` are the groups
+    // that could claim the same window in this round.
+    func pair(_ group: [JournalEntry], with candidates: [Int], among rivals: [[JournalEntry]]) {
+      let unique = group.count == 1 && candidates.count == 1 && rivals.filter { hasSize(candidates[0], of: $0) }.count == 1
       for (record, index) in zip(group, candidates) {
         used.insert(index)
         corrections.append(
@@ -196,28 +195,29 @@ public enum RestorePlanner {
       }
     }
 
-    // First every group takes the windows that carry its title.
+    // First every group with a title takes the windows that carry it. A
+    // record without a title (one that was read from the journal file) waits
+    // for the second round: by its size alone it would take a window whose
+    // title names another record, and both would get the wrong frame.
     var untitled: [[JournalEntry]] = []
     for group in groups {
-      let zoomed = group[0].zoomedFrame!
-      let candidates = windows.indices.filter {
-        !used.contains($0) && (group[0].title.isEmpty || windows[$0].title == group[0].title)
-          && sizesMatch(windows[$0].frame.size, zoomed.size)
+      guard !group[0].title.isEmpty else {
+        untitled.append(group)
+        continue
       }
-      if candidates.isEmpty, !group[0].title.isEmpty {
+      let candidates = windows.indices.filter { !used.contains($0) && windows[$0].title == group[0].title && hasSize($0, of: group) }
+      if candidates.isEmpty {
         untitled.append(group)
       } else {
-        pair(group, with: candidates, placing: true)
+        pair(group, with: candidates, among: groups.filter { $0[0].title == group[0].title })
       }
     }
-    // Then a group whose title nobody carries takes the windows of its size
-    // that are left. Its place comes back only when no other such group has
-    // that size: two of them could not be told apart.
+    // Then a group without a title, or whose title nobody carries, takes the
+    // windows of its size that are left. Its place comes back only when no
+    // other such group has that size: two of them could not be told apart.
     for group in untitled {
-      let zoomed = group[0].zoomedFrame!
-      let candidates = windows.indices.filter { !used.contains($0) && sizesMatch(windows[$0].frame.size, zoomed.size) }
-      let alone = untitled.filter { sizesMatch($0[0].zoomedFrame!.size, zoomed.size) }.count == 1
-      pair(group, with: candidates, placing: alone)
+      let candidates = windows.indices.filter { !used.contains($0) && hasSize($0, of: group) }
+      pair(group, with: candidates, among: untitled)
     }
     return corrections
   }

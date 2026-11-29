@@ -556,16 +556,32 @@ func captureServicePipes() -> Int? {
   return files.prefix(Int(used) / MemoryLayout<proc_fdinfo>.stride).filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_PIPE) }.count
 }
 
-/// Whether a point lies on one of the tool's own displays.
+/// Whether a point lies on the one of the tool's displays that holds a window.
 ///
 /// "Not on the main display" is not enough on a Mac with a second real
-/// display: a click sent there would land in a real window.
-func isOnToolDisplay(_ point: CGPoint) -> Bool {
+/// display: a click sent there would land in a real window. And "on one of
+/// the tool's displays" is not enough between two levels: coming from
+/// another fixture's level, the pointer is on such a display before it has
+/// moved at all.
+///
+/// - Parameters:
+///   - point: Where the pointer is.
+///   - window: The frame of the window that is to be clicked, on its level's display.
+func isOnDisplay(of window: CGRect, _ point: CGPoint) -> Bool {
   var count: UInt32 = 0
   var ids = [CGDirectDisplayID](repeating: 0, count: 8)
   guard CGGetDisplaysWithPoint(point, 8, &ids, &count) == .success else { return false }
+  let center = CGPoint(x: window.midX, y: window.midY)
   // The vendor and product numbers the keeper gives its displays ("LS", "MS").
-  return ids.prefix(Int(count)).contains { CGDisplayVendorNumber($0) == 0x4C53 && CGDisplayModelNumber($0) == 0x4D53 }
+  return ids.prefix(Int(count)).contains {
+    CGDisplayVendorNumber($0) == 0x4C53 && CGDisplayModelNumber($0) == 0x4D53 && CGDisplayBounds($0).contains(center)
+  }
+}
+
+/// Whether the pointer is on the level that shows a fixture's window.
+func pointerIsOnLevel(of fixture: Fixture) -> Bool {
+  guard let pointer = CGEvent(source: nil)?.location, let window = fixture.frame() else { return false }
+  return isOnDisplay(of: window, pointer)
 }
 
 /// How many of the tool's own displays exist right now, or `nil` when the
@@ -745,11 +761,11 @@ func gateBridge(_ harness: Harness) throws -> [String] {
   for round in 0..<3 {
     for (fixture, picture) in round == 1 ? [(b, frameB), (a, frameA)] : [(a, frameA), (b, frameB)] {
       input.move(to: try point(fixture, picture, role: kAXButtonRole as String, title: "Count"))
-      // No click is sent unless the pointer is on the level, which is one of
-      // the tool's own displays: a click that missed would land on whatever
-      // real window is behind the picture, or on a second real display.
+      // No click is sent unless the pointer is on the level of this very
+      // fixture: a click that missed would land on whatever real window is
+      // behind the picture, on a second real display, or in the other fixture.
       try expect(
-        wait(upTo: 1) { CGEvent(source: nil).map { isOnToolDisplay($0.location) } ?? false },
+        wait(upTo: 1) { pointerIsOnLevel(of: fixture) },
         "the pointer did not enter the level over the picture of a button; it is at \(CGEvent(source: nil)?.location ?? .zero)")
       for _ in 0..<5 { input.click() }
       if fixture === a { sent.a += 5 } else { sent.b += 5 }
@@ -766,7 +782,7 @@ func gateBridge(_ harness: Harness) throws -> [String] {
   // whichever app is in front.
   input.move(to: try point(b, frameB, role: kAXTextFieldRole as String, placeholder: "type here"))
   try expect(
-    wait(upTo: 1) { CGEvent(source: nil).map { isOnToolDisplay($0.location) } ?? false },
+    wait(upTo: 1) { pointerIsOnLevel(of: b) },
     "the pointer did not enter the level over the picture of the text field")
   input.click()
   try bringToFront(b)

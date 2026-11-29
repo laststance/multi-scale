@@ -339,6 +339,16 @@ public enum Strings {
       "the record of moved windows could not be read and was moved aside; the restore did not say what it brought back"
     public static let journalSetAsideNoResultLeft =
       "unknown; windows on the tool's displays were brought back as far as the restore got"
+    /// Windows without a record that could not be brought off the tool's displays.
+    public static func windowsLeftOnDisplays(_ count: Int) -> String {
+      count == 1
+        ? "a window is still on one of multi-scale's displays, and could not be moved"
+        : "\(count) windows are still on multi-scale's displays, and could not be moved"
+    }
+    public static let windowsLeftOnDisplaysLeft =
+      "the displays are kept, so the windows stay where a later restore finds them; their record is gone, so they may keep their zoomed size"
+    public static let windowsLeftOnDisplaysFix =
+      "wait until the app answers again, then run `multi-scale restore` once more; resize a window that came back too small by hand"
     /// The restore is still running after the time a request may take.
     public static let restoreDidNotFinish = "the restore did not finish within 60 seconds"
     /// More requests are waiting than the agent takes at once.

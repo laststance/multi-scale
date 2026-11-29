@@ -306,7 +306,7 @@ final class EventTap: PointerPort {
     guard let character = keys.character(for: code, shift: flags.contains(.maskShift)) else { return false }
     let stroke = KeyStroke(
       character: character, command: true, control: flags.contains(.maskControl), option: flags.contains(.maskAlternate),
-      isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
+      isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0, physicalKey: Int(code))
     if !stroke.control, !stroke.isRepeat { onPlainZoomKey?() }
     switch held.resolve(stroke, ruled: ShortcutPolicy.decide(stroke, context: board.shortcuts)) {
     case .pass:

@@ -40,6 +40,17 @@ fail() {
 
 cd "$root"
 
+# An earlier run that was ended between its two moves (a kill, a power cut)
+# left the app that worked under its hidden name. It goes back before
+# anything else is looked at: step 2 has to find it, to put its windows
+# back, and a build that fails below must not leave the Mac without the app.
+readonly staged="$HOME/Applications/.multi-scale.app.installing"
+readonly replaced="$HOME/Applications/.multi-scale.app.replaced"
+if [[ ! -e "$target" && -e "$replaced" ]]; then
+  mv "$replaced" "$target"
+  echo "==> Put back the app that an interrupted install had moved aside"
+fi
+
 # 1. Tools. check-tools.sh prints its own line and its own failure (exit 3).
 scripts/check-tools.sh
 
@@ -74,12 +85,6 @@ scripts/bundle.sh >/dev/null
 #    takes its place only when the copy is complete: a copy that fails (a
 #    full disk, an interrupted run) must not cost the user the app that worked.
 mkdir -p "$HOME/Applications"
-readonly staged="$HOME/Applications/.multi-scale.app.installing"
-readonly replaced="$HOME/Applications/.multi-scale.app.replaced"
-# An earlier run that was ended between its two moves (a kill, a power cut)
-# left the app that worked under its hidden name: it goes back first, so
-# that the cleaning below does not remove the only copy.
-if [[ ! -e "$target" && -e "$replaced" ]]; then mv "$replaced" "$target"; fi
 if [[ -d "$target" ]]; then kept="nothing; the app that was installed before is still in place"; else kept="nothing"; fi
 rm -rf "$staged" "$replaced"
 if ! ditto "$root/build/multi-scale.app" "$staged"; then

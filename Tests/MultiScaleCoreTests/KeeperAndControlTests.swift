@@ -283,6 +283,28 @@ struct KeeperProtocolTests {
     #expect(helloAsStranger == nil)
     #expect(removeAfterHello == nil)
   }
+
+  @Test("A display request that took twelve seconds does not end the agent: an answered request on the agent's connection counts as a heartbeat")
+  func anAnsweredRequestOfTheAgentIsASignOfLife() {
+    // Arrange: the agent on its newest connection, on an older one, and restore-only mode.
+    var agents = AgentConnections()
+    let old = KeeperPeer(greeted: true, agentConnection: agents.register())
+    let agent = KeeperPeer(greeted: true, agentConnection: agents.register())
+    let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
+    var watched = Watchdog()
+    var unwatched = Watchdog()
+    watched.arm(at: 0)
+    unwatched.arm(at: 0)
+
+    // Act: the request is answered at second 12, and the watch is looked at half a second later.
+    let counts = [agent, old, restoreOnly].map { KeeperPolicy.answeredRequestIsASignOfLife(from: $0, agents: agents) }
+    watched.beat(at: 12)
+
+    // Assert
+    #expect(counts == [true, false, false])
+    #expect(watched.isOverdue(at: 12.5) == false)
+    #expect(unwatched.isOverdue(at: 12.5) == true)
+  }
 }
 
 @Suite("Command line")
