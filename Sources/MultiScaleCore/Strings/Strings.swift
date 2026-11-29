@@ -287,6 +287,8 @@ public enum Strings {
     public static func useLevelInUse(_ bundleID: String, percent: Int) -> String {
       "reset another zoomed app, or use a percentage that is already in use: `multi-scale zoom \(bundleID) \(percent)`"
     }
+    /// The fix for too many levels when no level in use is at a step.
+    public static let resetAnotherApp = "reset another zoomed app"
     public static func didNotAnswer(_ app: AppIdentity, percent: Int) -> String {
       "zoom \(named(app)) to \(percent)% stopped: the app did not answer within 1 second"
     }

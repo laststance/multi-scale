@@ -1616,12 +1616,17 @@ public final class ZoomEngine {
     guard !corrections.isEmpty else { return true }
     var everySizeTaken = true
     let screens = ports.displays.realDisplays().map(\.bounds)
-    // Whether a frame would be on a display that is connected now. A place
-    // on a display that is gone would put the window where nothing shows it,
-    // with its record spent.
+    // Whether a frame can be reached on a display that is connected now: a
+    // piece of its title bar, 80 points wide, is on one. A place on a
+    // display that is gone would put the window where nothing shows it,
+    // with its record spent. The middle of the frame is not asked for: a
+    // window that hung half over the edge of its display belongs there.
     func isOnScreen(_ origin: CGPoint, _ size: CGSize) -> Bool {
-      let center = RestorePlanner.center(of: CGRect(origin: origin, size: size))
-      return screens.contains { $0.contains(center) }
+      let titleBar = CGRect(x: origin.x, y: origin.y, width: size.width, height: 30)
+      return screens.contains { screen in
+        let reachable = screen.intersection(titleBar)
+        return !reachable.isNull && reachable.width >= 80 && reachable.height >= 20
+      }
     }
     for correction in corrections {
       let key = WindowKey(pid: app.pid, window: correction.window.id)
@@ -1708,8 +1713,12 @@ public final class ZoomEngine {
     let space = room ?? max(1, ports.displays.levelCapacity(on: display) - 1)
     return MSFailure(
       .tooManyLevels, what: Strings.Failures.tooManyLevels(app, percent: percent, inUse: inUse, room: space),
-      // A fitted percentage (148) is in use as its step (150): the command takes steps only.
-      fix: inUse.max().map { Strings.Failures.useLevelInUse(app.bundleID, percent: ZoomSteps.step(asking: $0)) })
+      // The command takes steps only, and joins a level only at its own
+      // percentage: a fitted level (148) cannot be asked for, and asking for
+      // its step (150) would need a level of its own. So a step that is in
+      // use is named, and without one only the reset.
+      fix: inUse.filter(ZoomSteps.contains).max().map { Strings.Failures.useLevelInUse(app.bundleID, percent: $0) }
+        ?? Strings.Failures.resetAnotherApp)
   }
 
   /// The percentage the remembered minimum sizes allow, when they rule out

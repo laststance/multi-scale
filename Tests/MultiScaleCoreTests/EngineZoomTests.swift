@@ -164,13 +164,35 @@ struct EngineZoomTests {
     let fitted = engine.apply(.pid(100), .percent(150))
     _ = engine.apply(.pid(200), .percent(110))
 
-    // Act
+    // Act: the refusal, and then the command it suggests.
     let reply = engine.apply(.pid(300), .percent(125))
+    let asSuggested = engine.apply(.bundleID("com.example.mail"), .percent(110))
 
-    // Assert: 150, which `multi-scale zoom` takes, and not 148, which it refuses.
+    // Assert: 110, the step that is in use. Not 148, which the command refuses, and not 150, which would need a
+    // level of its own beside the fitted one.
     #expect(World.outcome(fitted)?.appliedPercent == 148)
     #expect(World.failure(reply)?.code == .tooManyLevels)
-    #expect(World.failure(reply)?.fix == "reset another zoomed app, or use a percentage that is already in use: `multi-scale zoom com.example.mail 150`")
+    #expect(World.failure(reply)?.fix == "reset another zoomed app, or use a percentage that is already in use: `multi-scale zoom com.example.mail 110`")
+    #expect(World.outcome(asSuggested)?.appliedPercent == 110)
+  }
+
+  @Test("With only a fitted percentage in use, the refusal suggests no command that would be refused as well")
+  func noCommandForAFittedLevelAlone() {
+    // Arrange: two free corners, so one level at a time. Homebrew sits at a fitted 148%.
+    let world = World()
+    world.displays.capacity = 2
+    world.launch(homebrew, window: 11, frame: CGRect(x: 0, y: 33, width: 1728, height: 1084))
+    world.launch(notes, window: 21, frame: CGRect(x: 200, y: 150, width: 800, height: 600))
+    world.windows.minimumSizes[11] = CGSize(width: 1000, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(150))
+
+    // Act
+    let reply = engine.apply(.pid(200), .percent(125))
+
+    // Assert
+    #expect(World.failure(reply)?.code == .tooManyLevels)
+    #expect(World.failure(reply)?.fix == "reset another zoomed app")
   }
 
   @Test("With two percentages in use, an app that is alone on its level can still move to another percentage")

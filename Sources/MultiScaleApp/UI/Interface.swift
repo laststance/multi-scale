@@ -189,7 +189,7 @@ final class Interface {
       runtime.send(.captureFailed(key))
       return
     }
-    runtime.restoreAll(retry: false) { [weak self] report in
+    runtime.restoreAll(retry: false) { [weak self] report, _ in
       // An incomplete restore is told by its own notice. Every level reports
       // the loss, and only the first of these restores has windows to put back.
       guard report.isComplete, report.total > 0 else { return }

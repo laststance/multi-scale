@@ -895,6 +895,29 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.map(\.realFrame) == [CGRect(x: 3400, y: 200, width: 900, height: 632)])
   }
 
+  @Test("A relaunched window that hung over the edge of its display gets that place back")
+  func aPlaceOverTheEdgeComesBack() {
+    // Arrange: Homebrew's window is at x 1400 on a display 1728 points wide: 328 points of it are on the display, and
+    // its middle is not. The app quits at 125% and is back at x 100 with the shrunken size.
+    let overTheEdge = CGRect(x: 1400, y: 225, width: 800, height: 600)
+    let world = World()
+    world.launch(homebrew, window: 11, frame: overTheEdge)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 100, y: 225, width: 640, height: 480))
+
+    // Act
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Assert: the frame it had before the quit, which is the frame on record when it is zoomed again.
+    #expect(world.journal.journal.entries.map(\.realFrame) == [CGRect(x: 1400, y: 225, width: 800, height: 600)])
+  }
+
   @Test("A relaunched window that refused its frame at first gets its place back with its size, unless somebody moved it since")
   func thePlaceComesBackWithTheSize() {
     // Arrange: Homebrew quit at 125% with its window at (220, 225). It is back at (400, 200) with the shrunken size,

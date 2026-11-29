@@ -131,12 +131,10 @@ final class SystemObserver {
   /// is left: a Mac that wakes with its screen still locked is not back
   /// with its user (see ``SessionPauses``).
   private func resume(_ reason: SessionPauses.Reason) {
-    var back = pauses.ended(reason)
-    // The word of an unlock travels between processes and can be lost. The
-    // session says whether the screen is locked: when it is not, that
-    // reason is over, whoever said so.
-    if !back, pauses.isPaused, !Self.screenIsLocked() { back = pauses.ended(.lockedScreen) }
-    guard back else { return }
+    // The word of a lock or an unlock travels between processes: it can
+    // come after the wake it belongs to, or be lost. The session itself says
+    // whether the screen is locked, at every end of a reason.
+    guard pauses.ended(reason, screenIsLocked: Self.screenIsLocked()) else { return }
     resumeAfterSettling()
   }
 

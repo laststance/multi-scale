@@ -351,6 +351,31 @@ struct KeeperProtocolTests {
     #expect(aSecondUnlock == false)
   }
 
+  @Test("A Mac that wakes behind a locked screen stays paused, also when nobody has told of the lock yet")
+  func aWakeAsksTheScreenItself() {
+    // Arrange: the Mac sleeps. The screen is locked while it sleeps, and the word of that has not come.
+    var pauses = SessionPauses()
+    pauses.began(.sleep)
+
+    // Act: the wake, with the screen locked; then the unlock is told.
+    let afterTheWake = pauses.ended(.sleep, screenIsLocked: true)
+    let afterTheUnlock = pauses.ended(.lockedScreen, screenIsLocked: false)
+    // And a session whose unlock was never told: the next end of a reason finds the screen open.
+    var lost = SessionPauses()
+    lost.began(.lockedScreen)
+    lost.began(.sleep)
+    let withALostUnlock = lost.ended(.sleep, screenIsLocked: false)
+    // Nothing was paused: an "ended" out of nowhere brings nothing back.
+    var idle = SessionPauses()
+    let outOfNowhere = idle.ended(.sleep, screenIsLocked: false)
+
+    // Assert
+    #expect(afterTheWake == false)
+    #expect(afterTheUnlock == true)
+    #expect(withALostUnlock == true)
+    #expect(outOfNowhere == false)
+  }
+
   @Test("A start of the restore that did not work is tried again twice, and not once an agent is back or no display is left")
   func aFailedStartOfTheRestoreIsTriedAgain() {
     // Act: the first, second and third try failed while the keeper holds four displays and no agent is connected;

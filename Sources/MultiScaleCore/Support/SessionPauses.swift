@@ -43,4 +43,25 @@ public struct SessionPauses: Equatable, Sendable {
     guard reasons.remove(reason) != nil else { return false }
     return reasons.isEmpty
   }
+
+  /// A reason ended, and the session says whether its screen is locked.
+  ///
+  /// The word of a lock or an unlock travels between processes: it can come
+  /// late, or not at all. So whenever a reason ends, the screen itself is
+  /// asked. A Mac that wakes behind a locked screen stays paused although
+  /// nobody has said "locked" yet, and a screen that is open ends that
+  /// reason although nobody has said "unlocked".
+  ///
+  /// - Parameters:
+  ///   - reason: The reason that ended.
+  ///   - screenIsLocked: Whether the screen is locked right now.
+  /// - Returns: Whether the session is back.
+  public mutating func ended(_ reason: Reason, screenIsLocked: Bool) -> Bool {
+    let wasPaused = isPaused
+    reasons.remove(reason)
+    // An unlock that was just told is taken at its word.
+    if screenIsLocked, reason != .lockedScreen { reasons.insert(.lockedScreen) }
+    if !screenIsLocked { reasons.remove(.lockedScreen) }
+    return wasPaused && reasons.isEmpty
+  }
 }

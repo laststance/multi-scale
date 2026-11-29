@@ -321,6 +321,21 @@ final class DisplayAdapter: DisplayPort {
     return result.left
   }
 
+  /// For a restore the user asked for: lets go of displays the keeper still
+  /// holds while this run has no slots of its own.
+  ///
+  /// Those are an earlier run's, with a window that could not be brought off
+  /// them at the start: zoom does not begin beside them, and its refusal
+  /// sends the user to `multi-scale restore`. With slots of this run there
+  /// is nothing of that kind (they were let go before the slots were made),
+  /// and the slots themselves go by the idle removal.
+  func letGoOfLeftoverDisplays() -> Release {
+    lock.lock()
+    let hasSlots = !slots.isEmpty
+    lock.unlock()
+    return hasSlots ? .gone : removeAllSlots()
+  }
+
   /// The displays the keeper of this state folder holds, or `nil` when the
   /// keeper did not say: "it holds none" and "nobody knows" are two things,
   /// and after the second nothing may be removed.
@@ -817,19 +832,27 @@ final class DisplayAdapter: DisplayPort {
     // before counts like any other. The window list can lag behind a move
     // by a moment (behind the moves made here, and behind a restore that
     // brought a window home just before), so a window that still seems to
-    // be there is looked at again, four times in all.
+    // be there is looked at again: four looks that move, and a last one
+    // that only counts, so that the answer is about what is there after the
+    // last move and not before it.
     var moved = 0
     var left = 0
-    for look in 0..<4 {
+    // The windows an app has listed at any look. An app that stops answering
+    // later does not take that back: a minimized window is known through
+    // its app alone, and stays known while the window server has it there.
+    var listed: Set<CGWindowID> = []
+    let looksThatMove = 4
+    for look in 0...looksThatMove {
       if look > 0 { usleep(150_000) }
       guard let found = candidates() else { return nil }
       guard !found.isEmpty else { return (moved, 0) }
       guard let shown = WindowServer.windowsShownOnAnyDesktop() else { return nil }
-      var listed: Set<CGWindowID> = []
       // One question to each app that owns such a window.
       for (owner, windows) in Dictionary(grouping: found, by: \.owner) {
         let result = try? AccessibilityWindows.ownWindows(owner) {
           bringHome(Set(windows.map(\.id)), of: owner) { frame in
+            // The last look moves nothing.
+            guard look < looksThatMove else { return nil }
             // Where the window is, its app says: one that is back on a real
             // display already stays there, and the others are placed from
             // the display they are really on.
@@ -843,7 +866,7 @@ final class DisplayAdapter: DisplayPort {
         listed.formUnion(result?.listed ?? [])
         moved += result?.moved ?? 0
       }
-      // The windows that were there at this look and are somebody's. Those
+      // The windows that are there at this look and are somebody's. Those
       // that were moved just now are among them: the next look tells
       // whether they have left.
       left = found.filter { shown.contains($0.id) || listed.contains($0.id) }.count

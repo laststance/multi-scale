@@ -391,16 +391,45 @@ final class AgentRuntime {
 
   /// Puts every window back, on request.
   ///
-  /// - Parameter retry: Also bring apps with stranded windows forward first.
-  func restoreAll(retry: Bool, completion: ((RestoreReport) -> Void)? = nil) {
+  /// - Parameters:
+  ///   - retry: Also bring apps with stranded windows forward first.
+  ///   - completion: Called on the engine's queue with what the restore did
+  ///     and what became of displays an earlier run left.
+  func restoreAll(retry: Bool, completion: ((RestoreReport, DisplayAdapter.Release) -> Void)? = nil) {
     engineQueue.async { [self] in
       var outcome = engine.restoreAll(reason: .userRequest)
       if retry && !outcome.isComplete {
         let second = engine.retryUnresolved()
         outcome = RestoreReport(restored: outcome.restored + second.restored, missing: second.missing)
       }
+      // With every window on record back, displays that an earlier run left
+      // are tried once more: a window that could not be brought off them
+      // keeps zoom from starting, and its refusal sends the user here.
+      var leftover = DisplayAdapter.Release.gone
+      if outcome.isComplete, engine.currentJournal.outstanding.isEmpty {
+        leftover = displays.letGoOfLeftoverDisplays()
+        if leftover == .gone || leftover == .empty { earlierDisplaysInTheWay = false }
+      }
       report([.restored(outcome, .userRequest)])
-      completion?(outcome)
+      completion?(outcome, leftover)
+    }
+  }
+
+  /// The failure to answer with when displays were kept, or `nil` when
+  /// they are gone or empty. Used for a quit and for a restore.
+  private static func failure(for displays: DisplayAdapter.Release) -> MSFailure? {
+    switch displays {
+    case .gone, .empty:
+      // Every window is back. Displays the keeper may still hold are empty.
+      return nil
+    case .occupied(let count):
+      return MSFailure(
+        .partialRestore, what: Strings.Failures.windowsLeftOnDisplays(count), leftChanged: Strings.Failures.windowsLeftOnDisplaysLeft,
+        fix: Strings.Failures.windowsLeftOnDisplaysFix)
+    case .unknown:
+      return MSFailure(
+        .partialRestore, what: Strings.Failures.displaysNotLookedAt, leftChanged: Strings.Failures.displaysNotLookedAtLeft,
+        fix: Strings.Failures.windowsLeftOnDisplaysFix)
     }
   }
 
@@ -448,8 +477,10 @@ final class AgentRuntime {
     case .restore:
       let done = DispatchSemaphore(value: 0)
       var outcome = RestoreReport()
+      var leftover = DisplayAdapter.Release.gone
       restoreAll(retry: false) {
         outcome = $0
+        leftover = $1
         done.signal()
       }
       // The command line gives up after 60 seconds, and asks again. Without
@@ -461,8 +492,11 @@ final class AgentRuntime {
             .unexpected, what: Strings.Failures.restoreDidNotFinish, leftChanged: Strings.Failures.restoreDidNotFinishLeft,
             fix: Strings.Failures.restoreDidNotFinishFix))
       }
-      if outcome.isComplete { return ControlReply(restore: outcome) }
-      var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome)))
+      // Complete means: every window on record is back, and no display of
+      // an earlier run still holds one that is on no record.
+      let failure = outcome.isComplete ? Self.failure(for: leftover) : MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome))
+      guard let failure else { return ControlReply(restore: outcome) }
+      var reply = ControlReply.failed(failure)
       reply.restore = outcome
       return reply
 
@@ -487,23 +521,7 @@ final class AgentRuntime {
       // "Every window is back" is said only when the displays are gone too:
       // a window that is on no record can still sit on one, and then the
       // displays stay for the keeper's restore.
-      let failure: MSFailure?
-      switch outcome.displays {
-      case .gone?, .empty?:
-        // Every window is back. Displays the keeper may still hold are
-        // empty, and its own restore lets them go.
-        failure = nil
-      case .occupied(let count)?:
-        failure = MSFailure(
-          .partialRestore, what: Strings.Failures.windowsLeftOnDisplays(count), leftChanged: Strings.Failures.windowsLeftOnDisplaysLeft,
-          fix: Strings.Failures.windowsLeftOnDisplaysFix)
-      case .unknown?:
-        failure = MSFailure(
-          .partialRestore, what: Strings.Failures.displaysNotLookedAt, leftChanged: Strings.Failures.displaysNotLookedAtLeft,
-          fix: Strings.Failures.windowsLeftOnDisplaysFix)
-      case nil:
-        failure = MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome.report))
-      }
+      let failure = outcome.displays.map(Self.failure(for:)) ?? MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome.report))
       guard let failure else { return ControlReply(restore: outcome.report) }
       var reply = ControlReply.failed(failure)
       reply.restore = outcome.report

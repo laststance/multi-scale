@@ -346,6 +346,17 @@ final class Presenter: PresentationPort {
     lock.lock()
     pictures[level.key] = picture
     lock.unlock()
+    // A capture can end between its start and this line. Its word about
+    // that was not taken then, because the picture was not the level's yet.
+    // So it is asked now: from here on its end reaches the engine, and
+    // before here it fails the presentation.
+    guard picture.isRunning else {
+      lock.lock()
+      if pictures[level.key] === picture { pictures[level.key] = nil }
+      lock.unlock()
+      retire(picture)
+      throw PresentationError.captureFailed("the capture ended as it started")
+    }
     startFilterTimer()
     return picture
   }

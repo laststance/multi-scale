@@ -65,7 +65,9 @@ final class EventLog {
     // Without its log the fixture tells a gate nothing, and the gate would
     // report that no window opened: said here instead, with the path.
     if handle == nil {
-      FileHandle.standardError.write(Data("multi-scale-fixture: the log at \(path) cannot be written (does its folder exist?)\n".utf8))
+      // By its name only: the folder is somebody's, and this line gets pasted into reports.
+      let name = (path as NSString).lastPathComponent
+      FileHandle.standardError.write(Data("multi-scale-fixture: the log \(name) cannot be written (does its folder exist?)\n".utf8))
       exit(2)
     }
   }
