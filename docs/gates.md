@@ -24,7 +24,7 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 ## The live gates in the virtual machine
 
-2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times. After the changes made on the pull request all six passed once more, in the machine freshly started: the window was back 119 ms after the kill, and `status` answered 4.5 s into the hang. After the repairs that answered the pull request's reviews they passed again, twice, with 120 and 128 ms and 4.5 s. After the third round of those reviews: 122 ms and 4.5 s, and 140 ms and 4.5 s with its last two repairs. After the fourth: 139 ms and 4.5 s.
+2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times. After the changes made on the pull request all six passed once more, in the machine freshly started: the window was back 119 ms after the kill, and `status` answered 4.5 s into the hang. After the repairs that answered the pull request's reviews they passed again, twice, with 120 and 128 ms and 4.5 s. After the third round of those reviews: 122 ms and 4.5 s, and 140 ms and 4.5 s with its last two repairs. After the fourth: 139 ms and 4.5 s, and 122 ms and 4.6 s with its last two repairs (`7713136`).
 
 | Gate | Result in the virtual machine |
 |---|---|
@@ -157,7 +157,7 @@ One order of calls leaves a stream's nine pipes open for good, and a change of l
 
 The second row shows something about macOS 26.5 that the tool does not rely on: when the displays went, the window returned to its old frame by itself.
 
-After the third and the fourth round of the reviews the same six flows ran again, with the builds of `7a5ae36` and `345438b` and with the same results, and the six gates passed with both. Four flows are new (`vm-minimized-probe.sh`, `vm-quit-stray.sh`). Each ran with the build before the repair as well; the last column is the build of `345438b`:
+After the third and the fourth round of the reviews the same six flows ran again, with the builds of `7a5ae36`, `345438b` and `7713136` and with the same results, and the six gates passed with each. Four flows are new (`vm-minimized-probe.sh`, `vm-quit-stray.sh`). Each ran with the build before the repair as well; the last column is the build of `345438b`:
 
 | Flow | The build before | The build with the repair |
 |---|---|---|
