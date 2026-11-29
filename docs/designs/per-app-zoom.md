@@ -3468,6 +3468,22 @@ How a minimized window looks to macOS was measured first, in the virtual machine
 
 Checked after these changes: the unit tests (256; each new test of a repair was run once with the repair taken out, and failed), `make lint`, the six gates in the virtual machine, and the flows in `docs/gates.md` under "The reviews' repairs, seen live", four of them new and run against the build before the repair as well.
 
+A fourth round followed, 12 comments (6 and 6; two things were named by both), all about the repairs of the third:
+
+| Where | Before | Now |
+|---|---|---|
+| A record whose window took a part of its size, beside a look-alike window that has that size by now | Matched again by title and size: the look-alike could get the size, and the window that owed it could pass as done | The record is bound to its window: it names the process and the window of this run and the size the window was left with, and is tried on that window alone. A window that somebody gave another size since is taken as it is |
+| The answer to `multi-scale quit` | Sent before the look at the displays: "restored 1 of 1 windows", exit code 0, also when a window stayed on a display | Sent after it: MS5001 when the displays stay |
+| A quit after the connection to the keeper was lost, or was never made | Taken for "no keeper", and the keeper could still be told goodbye over a new connection | A keeper that runs is asked over a new connection; when it does not answer, the displays stay and it is not told goodbye |
+| What counts as shown on a display that is about to go | Asked once, before the windows were moved | Asked again at every look, so that a window opened there in the meantime counts |
+| `multi-scale restore` without a result from its run, when the record shows every window back | "Every window is back", also while a keeper still held displays | A failure that says that the run did not answer, as long as a keeper is there |
+| A restore after a damaged journal was repaired | Chose its windows from the empty record in memory and read the repaired file only at its end: a second restore was needed | Reads the repaired file first |
+| Why a level's display could not be made | Seven texts in the display adapter | In `Strings.swift` |
+
+Left as it is: the texts of the error codes stay in `MSError.swift`, where the eighteen codes have their titles, fixes and "left changed" lines side by side; MS2007 follows the seventeen before it. The gallery has the two states that the reviews changed: the HUD line of MS2007, and the popover while no key reaches the tool.
+
+Checked after these changes: the unit tests (260, with the same check of each new one), `make lint`, the six gates in the virtual machine, and the flows of `docs/gates.md` once more; the quit with a window of another process on a display now answers MS5001 there.
+
 ### Switches for development
 
 `MULTI_SCALE_HOME` (an isolated state folder), `MULTI_SCALE_NO_SETUP=1` (no setup window), `MULTI_SCALE_ONLY=<bundle id>` (the keys act in one app only), `MULTI_SCALE_TRACE_FRAMES=1` (every five seconds the log counts each capture's frames), `MULTI_SCALE_TRACE_BRIDGE=1` (the bridge's decisions go to the log, with coordinates), `MULTI_SCALE_NO_WATCHDOG=1` (the keeper does not end a silent agent).
