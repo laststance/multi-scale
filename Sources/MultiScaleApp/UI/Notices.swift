@@ -68,6 +68,21 @@ struct NoticeView: View {
     .background(HUDBackground())
     .accessibilityElement(children: .contain)
   }
+
+  /// The notice as it is put into a window, with the width it is measured at.
+  ///
+  /// A notice that stays carries long text and buttons. It gets the
+  /// notice's full width to wrap in before anybody measures it: at its ideal
+  /// size the text is one long line, and measured afterwards through the
+  /// hosting view's frame the height came out for a width of next to nothing
+  /// (2188 points for two lines, seen in a virtual machine: the window was
+  /// as high as two screens and its content lay below the screen's edge, so
+  /// that nobody saw the notice or could close it). The presenter and the
+  /// gallery both take the view from here, so what the gallery draws is what
+  /// the screen shows.
+  var sized: AnyView {
+    content.isSticky ? AnyView(frame(width: Tokens.Size.noticeMaxWidth)) : AnyView(self)
+  }
 }
 
 /// The primary button of a notice, filled with the accent colour.
@@ -159,7 +174,11 @@ final class NoticePresenter {
       return
     }
     let started = Date()
-    defer { Log.info("a notice is on screen after \(Int(Date().timeIntervalSince(started) * 1000)) ms") }
+    defer {
+      // With its size: a notice as high as the screen is one nobody sees.
+      let frame = panel?.frame ?? .zero
+      Log.info("a notice is on screen after \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(Int(frame.width))x\(Int(frame.height))")
+    }
     // The notice that is up ends here, and whoever showed it is told. The
     // notices that wait are not shown now: this one takes the screen, and
     // one of them, shown in between, would stay on screen with nobody to
@@ -182,15 +201,9 @@ final class NoticePresenter {
     }
     endActive = finish
     let view = NoticeView(content: content, onAction: { finish(true) }, onDismiss: { finish(false) })
-    let hosting = NSHostingView(rootView: view)
-    // A notice with buttons carries long text: at a fixed width the text
-    // wraps inside the background. At its ideal size it would run past it.
-    var size = hosting.fittingSize
-    if content.isSticky {
-      hosting.frame = NSRect(x: 0, y: 0, width: Tokens.Size.noticeMaxWidth, height: 0)
-      hosting.layoutSubtreeIfNeeded()
-      size = NSSize(width: Tokens.Size.noticeMaxWidth, height: hosting.fittingSize.height)
-    }
+    // Measured once, at the width the view itself has (see ``NoticeView/sized``).
+    let hosting = NSHostingView(rootView: view.sized)
+    let size = hosting.fittingSize
 
     let panel = NSPanel(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,

@@ -378,11 +378,8 @@ enum GalleryShots {
     ]
     return cases.map { state, content in
       GalleryShot(surface: "notice", state: state, chrome: .floating) {
-        // A sticky notice wraps; at its ideal size its text would be measured
-        // on one line and spill out of the background, so it gets its
-        // largest width (the cap of NoticeView) to wrap in, as on screen.
-        content.isSticky
-          ? AnyView(NoticeView(content: content).frame(width: Tokens.Size.noticeMaxWidth)) : AnyView(NoticeView(content: content))
+        // The same view the presenter puts on screen, measured the same way.
+        NoticeView(content: content).sized
       }
     }
   }
