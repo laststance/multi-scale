@@ -1697,6 +1697,36 @@ struct EngineRestoreTests {
     #expect(afterTheWrite == nil)
   }
 
+  @Test("A restore that changed nothing has no unwritten record to report, and no notice follows, while the disk takes no write")
+  func aRestoreThatChangedNothingOwesNoRecord() {
+    // Arrange: Homebrew quit while it was zoomed to 125%, a quarter of a second past the full second, and its
+    // record was written. The file keeps that moment to the second. From now on the disk takes no write.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.clock.advance(0.25)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    world.journal.failSaves = true
+
+    // Act: the running agent is asked to restore. Nothing is away, and the restore's write of the unchanged
+    // record fails. Then the periodic check comes.
+    let report = engine.restoreAll(reason: .userRequest)
+    let owed = engine.unwrittenRecordFailure()
+    let toldAtTheNextCheck = engine.handle(.tick)
+
+    // Assert: the file says the same already. "The record could not be written" with exit code 1 would be the
+    // answer to a restore that had nothing to do, and the notice about the record would come up for nothing.
+    #expect(report.restored == 0)
+    #expect(report.missing.isEmpty)
+    #expect(owed == nil)
+    #expect(toldAtTheNextCheck == [])
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+    #expect(world.journal.journal.entries.map(\.state) == [.record])
+  }
+
   @Test("A quit is not held up by a disk that takes no write when the record on file already says what is known")
   func aQuitWithACurrentRecordNeedsNoWrite() {
     // Arrange: Homebrew quit while it was zoomed to 125%, a quarter of a second past the full second, and its

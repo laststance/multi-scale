@@ -590,14 +590,14 @@ public final class ZoomEngine {
   ///   - pause: Called between two tries, to wait.
   /// - Returns: Whether the file holds what the engine knows. Also `true`
   ///   when no write went through and none was needed: the file says the
-  ///   same already.
+  ///   same already (``saveJournal()`` looks after a write that failed).
   public func writeJournalNow(tries: Int, pause: () -> Void) -> Bool {
     let tries = max(1, tries)
     for attempt in 1...tries {
       if writeJournalNow() { return true }
       if attempt < tries { pause() }
     }
-    return journalFileIsCurrent()
+    return false
   }
 
   /// Whether the journal file says what the engine knows although the last
@@ -607,6 +607,10 @@ public final class ZoomEngine {
   /// disk that takes no write, that is a failed write of an empty journal
   /// over an empty journal, and no reason to tell anybody of a record that
   /// names windows that are back.
+  ///
+  /// Asked by ``saveJournal()`` after a write that failed: then no write is
+  /// owed, and neither the quit, nor a restore's answer, nor the periodic
+  /// check has anything to say about the record.
   private func journalFileIsCurrent() -> Bool {
     guard damagedJournalPath == nil, var onDisk = try? ports.journal.load() else { return false }
     var known = journal
@@ -2320,13 +2324,21 @@ public final class ZoomEngine {
     }
     do {
       try ports.journal.save(journal)
-      journalUnsaved = false
-      journalFailureTold = false
-      journalWriteFailure = nil
     } catch {
-      journalUnsaved = true
-      journalWriteFailure = Self.words(of: error)
+      // A write that failed over a file that says the same already is not
+      // owed: nothing had changed since the write before. A restore writes
+      // in any case, and its caller would be told of a record that could
+      // not be written when the record is as it should be.
+      guard journalFileIsCurrent() else {
+        journalUnsaved = true
+        journalWriteFailure = Self.words(of: error)
+        return
+      }
     }
+    // The file holds what the engine knows.
+    journalUnsaved = false
+    journalFailureTold = false
+    journalWriteFailure = nil
   }
 
   /// An error of the file system in the words the system has for it.
@@ -2357,7 +2369,8 @@ public final class ZoomEngine {
   }
 
   /// The failure to answer with while the journal on disk does not hold
-  /// what the engine knows; `nil` when the last write went through.
+  /// what the engine knows; `nil` when the last write went through, or
+  /// failed over a file that says the same already (``saveJournal()``).
   ///
   /// The user is told of it once on screen (``retryUnsavedJournal()``). A
   /// restore that the running agent is asked for answers with it too: the
