@@ -83,10 +83,19 @@ public final class ZoomEngine {
   /// never had the shrunken sizes on record (``isRecord(_:for:)``), and it
   /// must not drop the records as spent (``maySpend(_:for:)``). A process
   /// that was launched a moment before the end may be the app coming back:
-  /// its windows are given their sizes, and it drops nothing either, because
-  /// it may as well be a copy. Kept in memory only: after a restart of the
-  /// tool every process of the app counts, as before.
+  /// its windows are given their sizes, and it takes no record away either,
+  /// because it may as well be a copy (``lent``). Kept in memory only: after
+  /// a restart of the tool every process of the app counts, as before.
   private var ranBeside: [Int32: [Int32: Bool]] = [:]
+  /// The records a process that ran when the record's process ended has
+  /// been given its one try with, by the record's own process and window.
+  ///
+  /// To such a process a record is only lent (``isOnlyLent(_:to:)``): its
+  /// window gets the size once, and the record stays as it was, neither
+  /// spent nor bound to that window, for the launch it may still wait for.
+  /// It is not offered to the same process a second time. Kept in memory
+  /// only, like ``ranBeside``.
+  private var lent: [WindowKey: Set<Int32>] = [:]
   /// Records that are bound to a window of a running process, because that
   /// window did not take its size (see ``correct(_:of:placing:)``): they
   /// are that process's alone.
@@ -591,44 +600,6 @@ public final class ZoomEngine {
     return journalFileIsCurrent()
   }
 
-  /// Whether every window the journal names is where a restore would put
-  /// it: nothing is away, whatever the journal says.
-  ///
-  /// For restore-only mode, before it restores. The keeper starts that mode
-  /// whenever the agent ended without saying that all is well: after a
-  /// crash, and after a quit that put every window back and could not write
-  /// the record of it. In the second case there is nothing to bring back
-  /// and nothing to tell the user about windows; only the record is owed.
-  ///
-  /// An app that does not answer, and a window that exists and is not
-  /// listed (it is on another desktop), count as away: nobody can say where
-  /// that window is. A window that is closed, and one whose app has ended,
-  /// are not away.
-  ///
-  /// - Returns: `true` when a restore has no window to move.
-  public func windowsOnRecordAreInPlace() -> Bool {
-    let displays = ports.displays.realDisplays()
-    let running = ports.apps.runningApps()
-    var listings: [Int32: [WindowInfo]] = [:]
-    for entry in journal.outstanding {
-      // Its app ended: no window of it is anywhere.
-      guard running.contains(where: { $0.pid == entry.pid && $0.bundleID == entry.bundleID }) else { continue }
-      if listings[entry.pid] == nil {
-        guard let listed = try? ports.windows.windows(of: entry.pid) else { return false }
-        listings[entry.pid] = listed
-      }
-      guard let window = RestorePlanner.match(entry, in: listings[entry.pid] ?? []) else {
-        // Not listed: on another desktop when the window server still has it, closed otherwise.
-        if ports.windows.exists(window: entry.windowNumber) { return false }
-        continue
-      }
-      let geometry = levels[LevelKey(realDisplayID: entry.realDisplayID, percent: entry.percent)]?.geometry
-      let goal = RestorePlanner.target(for: entry, currentFrame: window.frame, geometry: geometry, displays: displays)
-      guard RestorePlanner.isRestored(actual: window.frame, target: goal.frame, exact: goal.exact, displays: displays) else { return false }
-    }
-    return true
-  }
-
   /// Whether the journal file says what the engine knows although the last
   /// write failed, because nothing had changed since the write before.
   ///
@@ -639,9 +610,17 @@ public final class ZoomEngine {
   private func journalFileIsCurrent() -> Bool {
     guard damagedJournalPath == nil, var onDisk = try? ports.journal.load() else { return false }
     var known = journal
-    // Titles are kept in memory only (``JournalEntry/title``).
-    for index in known.entries.indices { known.entries[index].title = "" }
-    for index in onDisk.entries.indices { onDisk.entries[index].title = "" }
+    guard onDisk.entries.count == known.entries.count else { return false }
+    for index in known.entries.indices {
+      // Titles are kept in memory only (``JournalEntry/title``).
+      known.entries[index].title = ""
+      onDisk.entries[index].title = ""
+      // The file keeps a moment to the second, and reads it back without
+      // its fraction: the same moment, up to a second earlier.
+      if abs(onDisk.entries[index].stateSince.timeIntervalSince(known.entries[index].stateSince)) < 1 {
+        onDisk.entries[index].stateSince = known.entries[index].stateSince
+      }
+    }
     return onDisk.entries == known.entries && onDisk.levels == known.levels
   }
 
@@ -1023,6 +1002,8 @@ public final class ZoomEngine {
         learn(about: member.info.id, asked: target, took: taken)
       } catch WindowPortError.windowGone where !ports.windows.exists(window: member.info.id) {
         gone.insert(member.info.id)
+        // Whatever it answered before it closed limits nothing any more (``HintedFit/holds(in:)``).
+        probed[member.info.id] = nil
       } catch {
         // No answer, or "gone" for a window the window server still has
         // (its Accessibility element went stale): the step fails, and the
@@ -1056,6 +1037,7 @@ public final class ZoomEngine {
           } catch WindowPortError.windowGone where !ports.windows.exists(window: window) {
             // It closed between its placement and this shift: the step goes on without it.
             actual[window] = nil
+            probed[window] = nil
             members.removeAll { $0.info.id == window }
             journal.entries.removeAll { $0.pid == app.pid && $0.windowNumber == window }
           } catch {
@@ -1611,6 +1593,16 @@ public final class ZoomEngine {
       return true
     }
 
+    // From here on the window would be moved onto a level's display. Not
+    // while the keys and the pointer do not reach the tool: it could be seen
+    // there and not clicked on, which is what a zoom is refused for
+    // (``permissionFailure()``). It stays on the real display and is looked
+    // at again, like any window that could not follow.
+    guard ports.pointer.isRunning else {
+      leave(window, behind: state, until: now.addingTimeInterval(Self.followRetryPause))
+      return false
+    }
+
     let record: LevelRecord
     if let existing = levels[key] {
       record = existing
@@ -1815,7 +1807,16 @@ public final class ZoomEngine {
   ///   copies of the app ran beside the one that ended (``ranBeside``).
   private func appDidTerminate(pid: Int32, seen: Bool = true) {
     let now = ports.clock.now
+    // Which app the process was, asked before it is forgotten. A record of
+    // an earlier run can carry the same process number for another app, so
+    // the records alone do not say it.
+    let ended = alive[pid]?.bundleID ?? journal.entries.first { $0.pid == pid && $0.state != .record }?.bundleID
     alive[pid] = nil
+    // What was lent to this process is over with it, and the records it
+    // leaves now start without a loan, whatever an earlier process of the
+    // same number left behind.
+    lent = lent.filter { $0.key.pid != pid }
+    for key in lent.keys { lent[key]?.remove(pid) }
     // A record that was bound to a window of this process is, from here on,
     // one that the process left behind, like the ones made below.
     bound = bound.filter { $0.pid != pid }
@@ -1828,9 +1829,9 @@ public final class ZoomEngine {
       }
     }
     journal.entries.removeAll { $0.pid == pid && $0.state != .record }
-    if seen, let left = journal.entries.first(where: { $0.pid == pid && $0.state == .record }) {
+    if seen, let ended, journal.entries.contains(where: { $0.pid == pid && $0.state == .record && $0.bundleID == ended }) {
       var beside: [Int32: Bool] = [:]
-      for (other, running) in alive where running.bundleID == left.bundleID {
+      for (other, running) in alive where running.bundleID == ended {
         // Launched a moment ago: it may be the app coming back. Here from
         // the start, or for longer than a successor would be: a copy.
         beside[other] = running.since.map { now.timeIntervalSince($0) <= Self.successorWindow } ?? false
@@ -1838,7 +1839,7 @@ public final class ZoomEngine {
       ranBeside[pid] = beside
     }
     // What is known about ends whose records are all spent is of no use any more.
-    ranBeside = ranBeside.filter { ended, _ in journal.entries.contains { $0.pid == ended && $0.state == .record } }
+    ranBeside = ranBeside.filter { gone, _ in journal.entries.contains { $0.pid == gone && $0.state == .record } }
     apps[pid] = nil
     // A step whose picture was held back for further key presses: nobody
     // will show it now. Its stills go, and clicks where they were are no
@@ -1952,9 +1953,25 @@ public final class ZoomEngine {
     guard entry.state == .record, entry.bundleID == app.bundleID else { return false }
     // Bound to a window of this very process, or left by a process whose number this one got.
     if entry.pid == app.pid { return true }
-    if bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) { return false }
+    let key = WindowKey(pid: entry.pid, window: entry.windowNumber)
+    if bound.contains(key) { return false }
+    // Lent to this process once already.
+    if lent[key]?.contains(app.pid) == true { return false }
     // Not running at that end: launched since. Running then: only one that had just been launched.
     return ranBeside[entry.pid]?[app.pid] ?? true
+  }
+
+  /// Whether a record is only lent to a process: the process was running
+  /// when the record's process ended, so nobody knows whether it is the app
+  /// coming back or a second copy.
+  ///
+  /// Such a process never takes a record away. It does not drop one that
+  /// none of its windows claimed (``maySpend(_:for:)``), and one that a
+  /// window of it did claim is neither spent nor bound to that window
+  /// (``correct(_:of:placing:)``): the app that really comes back would find
+  /// nothing, and keep its shrunken window for good.
+  private func isOnlyLent(_ entry: JournalEntry, to app: AppIdentity) -> Bool {
+    entry.pid != app.pid && ranBeside[entry.pid]?[app.pid] != nil
   }
 
   /// Whether a process may drop a record that none of its windows claimed:
@@ -1971,8 +1988,7 @@ public final class ZoomEngine {
   /// Called when the wait for a launch ends and before a zoom
   /// (``servePendingRezooms()``, ``correctAfterRelaunch(_:)``).
   private func maySpend(_ entry: JournalEntry, for app: AppIdentity) -> Bool {
-    guard isRecord(entry, for: app) else { return false }
-    return entry.pid == app.pid || ranBeside[entry.pid]?[app.pid] == nil
+    isRecord(entry, for: app) && !isOnlyLent(entry, to: app)
   }
 
   /// Gives the windows of apps that were launched a moment ago their real
@@ -2074,6 +2090,10 @@ public final class ZoomEngine {
     }
     for correction in corrections {
       let key = WindowKey(pid: app.pid, window: correction.window.id)
+      // A record that is only lent stays as it is, whatever the window does
+      // with the size: this is the one try the process gets with it.
+      let onLoan = isOnlyLent(correction.record, to: app)
+      if onLoan { lent[WindowKey(pid: correction.record.pid, window: correction.record.windowNumber), default: []].insert(app.pid) }
       var place = placing ? correction.origin : nil
       // A record that is bound to its window comes without a place: the
       // planner cannot know whether the first try was allowed one. It was
@@ -2094,6 +2114,9 @@ public final class ZoomEngine {
       let origin = place ?? correction.window.frame.origin
       let taken = try? setFrame(CGRect(origin: origin, size: correction.size), window: correction.window.id, pid: app.pid)
       guard let taken, RestorePlanner.sizesMatch(taken.size, correction.size) else {
+        // On loan: nothing is owed to a window that may be a copy's, and
+        // the record is not made this window's.
+        if onLoan { continue }
         everySizeTaken = false
         // The record is bound to this window from here on: it names the
         // window of this run and the frame the window was left with. The
@@ -2118,6 +2141,8 @@ public final class ZoomEngine {
       }
       placeOwed.remove(key)
       bound.remove(key)
+      // On loan: the record waits on for the launch it may be meant for.
+      if onLoan { continue }
       if let index = journal.entries.firstIndex(where: { $0.state == .record && $0 == correction.record }) {
         journal.entries.remove(at: index)
       }
@@ -2328,12 +2353,22 @@ public final class ZoomEngine {
     }
     guard !journalFailureTold else { return [] }
     journalFailureTold = true
-    return [
-      .failure(
-        MSFailure(
-          .unexpected, what: Strings.Failures.journalNotWritten, leftChanged: Strings.Failures.journalNotWrittenLeft,
-          fix: Strings.Failures.journalNotWrittenFix))
-    ]
+    return unwrittenRecordFailure().map { [.failure($0)] } ?? []
+  }
+
+  /// The failure to answer with while the journal on disk does not hold
+  /// what the engine knows; `nil` when the last write went through.
+  ///
+  /// The user is told of it once on screen (``retryUnsavedJournal()``). A
+  /// restore that the running agent is asked for answers with it too: the
+  /// windows are back, and "restored 1 of 1" with exit code 0 would let the
+  /// caller take the record for written as well, when the same restore
+  /// without an agent says that it is not.
+  public func unwrittenRecordFailure() -> MSFailure? {
+    guard journalUnsaved else { return nil }
+    return MSFailure(
+      .unexpected, what: Strings.Failures.journalNotWritten, leftChanged: Strings.Failures.journalNotWrittenLeft,
+      fix: Strings.Failures.journalNotWrittenFix)
   }
 
   private func outcome(_ app: AppIdentity, requested: Int, applied: Int, previous: Int) -> ZoomOutcome {
@@ -2424,7 +2459,11 @@ public final class ZoomEngine {
       revision: revision, levels: levelSnapshots, apps: appSnapshots, covered: covered.keys.sorted().flatMap { covered[$0] ?? [] },
       hasUnresolvedWindows: unresolved,
       hasWindowsAway: !journal.outstanding.isEmpty,
-      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || journalUnsaved || settingsUnsaved)
+      // An entry that waits to be known as closed is ended by the check
+      // alone (``expireClosingEntries()``), also when its app is no longer
+      // zoomed: without it the window would count as away for good.
+      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || journalUnsaved || settingsUnsaved
+        || journal.entries.contains { $0.state == .closing })
     onSnapshot?(snapshot)
   }
 }

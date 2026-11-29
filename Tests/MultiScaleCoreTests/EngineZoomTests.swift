@@ -1398,6 +1398,28 @@ struct EngineRestoreTests {
     #expect(World.outcome(allowed)?.appliedPercent == 125)
   }
 
+  // Value: protects=a quit's answer names the damaged record in the way, not a disk error, as the cause of the unwritten record;
+  // fails_when=the journalInTheWayOfAWrite cause is dropped; why_new=quit tests cover a full disk only;
+  // seam=none; no_claim=the agent's wording of the quit reply (MultiScaleApp; FakeJournalStore stands in for the file)
+  @Test("A quit with a damaged record in the way says that this record is why nothing was written")
+  func aQuitNamesTheDamagedRecordAsTheCause() {
+    // Arrange: the journal cannot be read, and moving it aside fails too.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    _ = engine.restoreAll(reason: .quit)
+
+    // Act
+    let written = engine.writeJournalNow(tries: 2) {}
+
+    // Assert: nothing is written over the damaged record, and the cause says so.
+    #expect(written == false)
+    #expect(world.journal.saves == 0)
+    #expect(engine.journalWriteFailure == "a record that cannot be read is in its place, and is not written over")
+  }
+
   @Test("A journal that somebody repaired is taken over where it is: its windows are not put out of reach by moving the file aside")
   func aRepairedJournalIsTakenOver() {
     // Arrange: the journal cannot be read at the start, and cannot be moved aside. Then somebody repairs the file:
@@ -1652,44 +1674,50 @@ struct EngineRestoreTests {
     #expect(engine.journalWriteFailure?.isEmpty == false)
   }
 
-  @Test("After a quit that put every window back and could not write its record, a restore finds every window in place")
-  func afterAQuitTheWindowsOnRecordAreInPlace() {
-    // Arrange: Homebrew at 125%. The disk takes no write while the quit puts the window back, so the journal
-    // file still says that the window is zoomed. Then restore-only mode starts, with a new engine.
+  @Test("A restore that the running agent is asked for says so when the record of it could not be written")
+  func aRestoreSaysThatItsRecordIsOwed() {
+    // Arrange: Homebrew at 125%. From now on the disk takes no write.
     let world = World()
     world.launch(homebrew, window: 11, frame: fixtureFrame)
-    let agent = world.makeEngine()
-    _ = agent.apply(.frontmost, .percent(125))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
     world.journal.failSaves = true
-    _ = agent.restoreAll(reason: .quit)
+
+    // Act: every window is put back; then the disk takes writes again, and the next check writes the record.
+    let report = engine.restoreAll(reason: .userRequest)
+    let owed = engine.unwrittenRecordFailure()
     world.journal.failSaves = false
-    let restoreOnly = world.makeEngine()
+    _ = engine.handle(.tick)
+    let afterTheWrite = engine.unwrittenRecordFailure()
 
-    // Act
-    let inPlace = restoreOnly.windowsOnRecordAreInPlace()
-
-    // Assert: the record names one window, and that window is at its real frame.
-    #expect(restoreOnly.currentJournal.outstanding.map(\.windowNumber) == [11])
-    #expect(inPlace == true)
+    // Assert: "restored 1 of 1" alone would let the caller take the record for written.
+    #expect(report.restored == 1)
+    #expect(owed?.code == .unexpected)
+    #expect(owed?.leftChanged == "your windows are where they should be; the record on disk is older, and is written again every two seconds")
+    #expect(afterTheWrite == nil)
   }
 
-  @Test("After a crash a restore finds the zoomed window away from its place")
-  func afterACrashAWindowOnRecordIsAway() {
-    // Arrange: Homebrew at 125%, and the agent is gone without a restore. Restore-only mode starts, with a new engine.
+  @Test("A quit is not held up by a disk that takes no write when the record on file already says what is known")
+  func aQuitWithACurrentRecordNeedsNoWrite() {
+    // Arrange: Homebrew quit while it was zoomed to 125%, a quarter of a second past the full second, and its
+    // record was written. The file keeps that moment to the second. From now on the disk takes no write.
     let world = World()
     world.launch(homebrew, window: 11, frame: fixtureFrame)
-    let agent = world.makeEngine()
-    _ = agent.apply(.frontmost, .percent(125))
-    let restoreOnly = world.makeEngine()
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.clock.advance(0.25)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    world.journal.failSaves = true
 
-    // Act
-    let inPlace = restoreOnly.windowsOnRecordAreInPlace()
-    world.windows.silentPIDs = [100]
-    let whileTheAppDoesNotAnswer = restoreOnly.windowsOnRecordAreInPlace()
+    // Act: multi-scale quits. Nothing is away, and the restore's write of the unchanged record fails.
+    _ = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 2) {}
 
-    // Assert: away, and an app that does not say where its windows are counts as away too.
-    #expect(inPlace == false)
-    #expect(whileTheAppDoesNotAnswer == false)
+    // Assert: the file says the same already, so nothing is owed.
+    #expect(written == true)
+    #expect(world.journal.journal.entries.map(\.state) == [.record])
   }
 
   @Test("A quit with no window away is not held up by a disk that takes no write")
@@ -1823,6 +1851,110 @@ struct EngineRestoreTests {
     // Assert: not refused because the remembered 148% no longer fits.
     #expect(World.outcome(reply)?.appliedPercent == 135)
     #expect(World.outcome(reply)?.isFittedMaximum == true)
+  }
+
+  // Value: protects=a zoom from an out-of-date size hint whose window will not go back fails honestly, with the window on record as away;
+  // fails_when=the count of windows that did not go back is ignored after a hint that no longer held;
+  // why_new=the hint tests above cover a window that goes back; seam=none;
+  // no_claim=what a real window does with a move it refuses (FakeWindows.refuseOnce stands in; unit only)
+  @Test("A zoom from an out-of-date size hint whose window will not go back fails, and the window stays on record as away")
+  func aHintThatNoLongerHoldsAndAWindowThatWillNotGoBack() {
+    // Arrange: a window of 1200 by 800 that would not be smaller than 1152 by 732: 148% for 150%, then a reset.
+    // Since then it can be as small as 400 by 300, so the hint no longer holds. And it refuses its old place
+    // twice: on the step's way back, and at the rollback after it.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    world.windows.minimumSizes[11] = CGSize(width: 400, height: 300)
+    let oldPlace = CGRect(x: 100, y: 100, width: 1200, height: 800)
+    world.windows.refuseOnce = [oldPlace, oldPlace]
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert: no zoom at 150% beside a display that could not be let go, and the window is owed its frame.
+    #expect(World.failure(reply)?.code == .unexpected)
+    #expect(World.failure(reply)?.restore?.missing.count == 1)
+    #expect(world.journal.journal.entries.map(\.state) == [.unresolved])
+  }
+
+  // Value: protects=a window that closes during a step does not cap the zoom of the windows that are left at what its size once allowed;
+  // fails_when=a size hint whose window gave no answer counts as confirmed; why_new=the hint tests above keep the window open;
+  // seam=none; no_claim=the moment at which a real window closes (FakeWindows.beforeMove stands in; unit only)
+  @Test("A window that closes during a zoom does not cap the other windows at the percentage its size once allowed")
+  func aHintedWindowThatClosesDoesNotCapTheOthers() {
+    // Arrange: two windows. The first would not be smaller than 1152 by 732, so the app got 148% for 150%. Then a
+    // reset. At the next zoom the first window closes as it is asked to move.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 300, y: 200, width: 600, height: 400))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    let movesBefore = world.windows.moves.count
+    world.windows.beforeMove = {
+      if world.windows.moves.count == movesBefore { world.windows.windowsByPID[100]?.removeAll { $0.id == 11 } }
+    }
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert: the window that is left is zoomed to the step that was asked for.
+    #expect(World.outcome(reply)?.appliedPercent == 150)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [12])
+    #expect(world.journal.journal.entries.map(\.percent) == [150])
+  }
+
+  @Test("A window that closes right after it said how small it can be does not cap the other windows either")
+  func aHintedWindowThatClosesAfterItsAnswerDoesNotCapTheOthers() {
+    // Arrange: two windows. The first fills the display and would not be shorter than 732 points, so the app got
+    // 148% for 150%. Then a reset. At the next zoom the first window is asked how small it can be, answers, and
+    // closes before it is placed.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 0, y: 33, width: 1728, height: 1084))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 300, y: 200, width: 600, height: 400))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    let movesBefore = world.windows.moves.count
+    world.windows.beforeMove = {
+      if world.windows.moves.count == movesBefore + 1 { world.windows.windowsByPID[100]?.removeAll { $0.id == 11 } }
+    }
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert: the window that is left is zoomed to the step that was asked for.
+    #expect(World.outcome(reply)?.appliedPercent == 150)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [12])
+  }
+
+  @Test("A window that may be closing keeps the periodic check running until it is known to be closed, also when no app is zoomed")
+  func aClosingEntryKeepsTheCheckRunning() {
+    // Arrange: Homebrew was zoomed to 125%, and its window was not listed a moment ago: its entry waits to be
+    // known as closed. The tool is started again: no app is zoomed, and that entry is all there is.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    _ = first.handle(.tick)
+    let engine = world.makeEngine()
+
+    // Act: is the check asked for while the entry waits? Then it runs, after the window's three seconds.
+    let checkedWhileItWaits = engine.snapshot.needsPeriodicCheck
+    world.clock.advance(3.5)
+    _ = engine.handle(.tick)
+
+    // Assert
+    #expect(checkedWhileItWaits == true)
+    #expect(engine.currentJournal.outstanding.isEmpty)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
   @Test("A zoomed window that was not listed for a moment still counts as away until it is known to be closed")

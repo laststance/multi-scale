@@ -64,8 +64,12 @@ public struct LevelStatus: Codable, Equatable, Sendable {
   ///   - queueDepth: How many frames the stream keeps.
   public static func pictureMemoryMB(width: Double, height: Double, queueDepth: Int = 3) -> Int {
     // HiDPI: two pixels per point on each axis, four bytes per pixel.
-    let bytes = width * 2 * height * 2 * 4 * Double(queueDepth)
-    return Int((bytes / 1_000_000).rounded())
+    let megabytes = (width * 2 * height * 2 * 4 * Double(queueDepth) / 1_000_000).rounded()
+    // A size that is not a number, as a damaged record can hold one, has no
+    // memory to speak of. Turned into a whole number as it is, it would end
+    // the process that was only asked for its status.
+    guard megabytes.isFinite, megabytes >= 0, megabytes < 1_000_000_000 else { return 0 }
+    return Int(megabytes)
   }
 }
 

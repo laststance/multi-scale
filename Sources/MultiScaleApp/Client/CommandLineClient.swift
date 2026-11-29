@@ -173,6 +173,10 @@ enum CommandLineClient {
     // Where the run leaves it when the state folder takes no file.
     let fallback = layout.restoreResultFallbackURL(askedBy: getpid())
     for file in [result, fallback] { try? FileManager.default.removeItem(at: file) }
+    // A file that is still there was left by an earlier command with this
+    // process number and could not be removed, because its folder takes no
+    // change. It is not this run's answer, and it is not read for it.
+    let answers = [result, fallback].filter { !FileManager.default.fileExists(atPath: $0.path) }
     defer { for file in [result, fallback] { try? FileManager.default.removeItem(at: file) } }
     let asker = String(getpid())
     let process = Process()
@@ -196,7 +200,7 @@ enum CommandLineClient {
 
     // What the run itself said: the real failure and its fix, for example
     // Accessibility that is not granted to the app.
-    for file in [result, fallback] {
+    for file in answers {
       if let data = try? Data(contentsOf: file), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) { return reply }
     }
     // It left no result: it found the lock taken (another restore is at

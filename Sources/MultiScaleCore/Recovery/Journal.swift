@@ -321,8 +321,17 @@ public final class FileJournalStore: JournalStore {
       // quit or a restore, after every window is back. A journal that names
       // anything is never removed: the failure is the caller's to deal with.
       guard journal.entries.isEmpty, journal.levels.isEmpty else { throw error }
-      try? FileManager.default.removeItem(at: url)
-      guard !FileManager.default.fileExists(atPath: url.path) else { throw error }
+      // `unlink`: it takes one file away and refuses a folder that sits at
+      // the path, where a removal that goes into folders would empty it.
+      guard unlink(url.path) != 0 else { return }
+      // It did not take the file away. Only "there is no such file", in a
+      // folder that is there to be looked into, says the same as a removal.
+      // Every other answer (no way into the folder, a volume that is gone, a
+      // folder where the file belongs) says nothing about the old record,
+      // which may still stand: the write's failure is the answer.
+      let reason = errno
+      var folder = stat()
+      guard reason == ENOENT, stat(url.deletingLastPathComponent().path, &folder) == 0 else { throw error }
     }
   }
 

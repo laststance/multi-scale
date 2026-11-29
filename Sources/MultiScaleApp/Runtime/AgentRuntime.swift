@@ -196,10 +196,17 @@ final class AgentRuntime {
     let journalWritten: Bool
     /// What the system said about the write that failed, when it did.
     var journalCause: String?
+    /// The failure of a record that could not be read and is still in its
+    /// place, when there is one: then nobody knows which windows it named.
+    var unreadableRecord: MSFailure?
 
     /// Whether the keeper is told goodbye: every window is back, the record
     /// says so, and the displays are gone.
     var isClean: Bool { displays == .gone }
+    /// Whether the record is all that is owed: every window on record is
+    /// back, the record could be read, and it could not be written. The
+    /// keeper is told so, and its restore-only run tells of no crash.
+    var onlyTheRecordIsOwed: Bool { displays == nil && report.isComplete && !journalWritten && unreadableRecord == nil }
   }
 
   /// How often the journal is written at a quit before the quit gives up,
@@ -226,7 +233,9 @@ final class AgentRuntime {
     // (a window of another app, or one an earlier run could not bring back),
     // and a display that goes takes its windows along.
     guard report.isComplete, engine.currentJournal.outstanding.isEmpty, written else {
-      return QuitOutcome(report: report, displays: nil, journalWritten: written, journalCause: written ? nil : engine.journalWriteFailure)
+      return QuitOutcome(
+        report: report, displays: nil, journalWritten: written, journalCause: written ? nil : engine.journalWriteFailure,
+        unreadableRecord: engine.unreadableRecordFailure())
     }
     return QuitOutcome(report: report, displays: displays.removeAllSlots(), journalWritten: true)
   }
@@ -247,8 +256,14 @@ final class AgentRuntime {
   private func finishQuit(_ outcome: QuitOutcome, code: Int32) -> Never {
     Log.info("quitting; restored \(outcome.report.restored) of \(outcome.report.total) windows")
     // Without a goodbye the keeper takes the end of the connection for a
-    // crash, keeps the displays and starts restore-only mode.
-    if outcome.isClean { _ = try? keeper.request(.goodbye) }
+    // crash, keeps the displays and starts restore-only mode. A quit that
+    // only owes its record says so: the keeper does the same, and tells
+    // restore-only mode that no crash happened.
+    if outcome.isClean {
+      _ = try? keeper.request(.goodbye)
+    } else if outcome.onlyTheRecordIsOwed {
+      _ = try? keeper.request(.quitWithRecordOwed)
+    }
     keeper.disconnect()
     server?.stop()
     Log.flush()
@@ -467,7 +482,9 @@ final class AgentRuntime {
       if looked.moved > 0 { outcome = RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing) }
     }
     report([.restored(outcome, .userRequest)])
-    completion?(outcome, leftover, engine.unreadableRecordFailure())
+    // What the answer has to say about the record: that it cannot be read,
+    // or, with every window back, that it could not be written.
+    completion?(outcome, leftover, engine.unreadableRecordFailure() ?? engine.unwrittenRecordFailure())
   }
 
   /// The failure to answer with when displays were kept, or `nil` when
@@ -544,11 +561,11 @@ final class AgentRuntime {
       let done = DispatchSemaphore(value: 0)
       var outcome = RestoreReport()
       var leftover = DisplayAdapter.Release.gone
-      var unreadable: MSFailure?
+      var record: MSFailure?
       restoreAll(retry: false) {
         outcome = $0
         leftover = $1
-        unreadable = $2
+        record = $2
         done.signal()
       }
       // The command line gives up after 60 seconds, and asks again. Without
@@ -564,8 +581,10 @@ final class AgentRuntime {
       // an earlier run still holds one that is on no record.
       var failure = outcome.isComplete ? Self.failure(for: leftover) : MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome))
       // "0 of 0" beside a record that cannot be read is not "every window
-      // is back": nobody knows which windows the record named.
-      if failure == nil { failure = unreadable }
+      // is back": nobody knows which windows the record named. And with
+      // every window back, a record that could not be written is still
+      // owed: the same restore without an agent says so too.
+      if failure == nil { failure = record }
       guard let failure else { return ControlReply(restore: outcome) }
       var reply = ControlReply.failed(failure)
       reply.restore = outcome
@@ -597,6 +616,10 @@ final class AgentRuntime {
       let failure: MSFailure?
       if let displays = outcome.displays {
         failure = Self.failure(for: displays)
+      } else if let unreadable = outcome.unreadableRecord {
+        // "0 of 0" beside a record that cannot be read is not "the windows
+        // on record are back": nobody knows which windows it named.
+        failure = unreadable
       } else if outcome.report.isComplete, !outcome.journalWritten {
         // Every window is back, and the file does not say so.
         failure = MSFailure(

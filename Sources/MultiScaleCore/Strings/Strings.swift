@@ -119,7 +119,7 @@ public enum Strings {
     public static let keysNotFollowed = "macOS isn't passing keys and clicks to multi-scale. Zoom is paused."
     public static let restart = "Restart"
     public static let restartLabel = "Restart multi-scale"
-    public static let pausedUntilRestart = "Zoom starts again after a restart."
+    public static let pausedUntilRestart = "Restart multi-scale to zoom again."
     public static let fix = "Fix…"
     public static func largestTooltip(_ app: String) -> String { HUD.atLargest(app) }
     public static let noFrontmostApp = "No app is in front"
@@ -265,8 +265,8 @@ public enum Strings {
     /// are back, by the agent's own quit or by this restore.
     public static let recordNotSaved = "multi-scale could not save its record of moved windows."
     public static let recordNotSavedDetail =
-      "Your windows are back. Until the record is saved, multi-scale may move them once more when it starts. "
-      + "Close this notice, then run `multi-scale restore` in a terminal to see the fix."
+      "Your windows are back. The record still lists them as moved, so multi-scale may put them back once more. "
+      + "Make sure the disk has free space, close this notice, then run `multi-scale restore` in a terminal to save the record."
     public static let restartByHand = "multi-scale could not restart itself. Quit it from its menu bar item and open it again."
     public static let tryAgain = "Try again"
     public static let lookOnFirstDesktop = "A window that is still missing may be on your first desktop."

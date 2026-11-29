@@ -87,7 +87,26 @@ public struct PathLayout: Equatable, Sendable {
   ///
   /// - Parameter asker: The process number of the `multi-scale restore`.
   public func restoreResultFallbackURL(askedBy asker: Int32) -> URL {
-    FileManager.default.temporaryDirectory.appendingPathComponent("multi-scale-restore-result-\(asker).json")
+    Self.userTemporaryDirectory.appendingPathComponent("multi-scale-restore-result-\(asker).json")
+  }
+
+  /// The folder macOS keeps for this user's temporary files, asked of the
+  /// system itself and not read from `TMPDIR`.
+  ///
+  /// The command that asks for a restore and the run that does it are two
+  /// processes, and the run can be started through Launch Services with
+  /// none of the terminal's variables. A folder taken from `TMPDIR` could be
+  /// one folder for the command and another for the run, and a shared one
+  /// (`/tmp`) can be written to by every user. This one is the user's own
+  /// (mode 0700) and the same for both. Foundation's own answer is this
+  /// folder as well on macOS 26.5 and 27.2, with `TMPDIR` set to another
+  /// folder and unset; asking here does not depend on that.
+  static var userTemporaryDirectory: URL {
+    var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+    let length = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
+    // No answer: the system could not make the folder. Foundation is asked, which then says what `TMPDIR` says.
+    guard length > 0, length <= buffer.count else { return FileManager.default.temporaryDirectory }
+    return URL(fileURLWithPath: String(cString: buffer), isDirectory: true)
   }
 
   /// The lock that keeps a single keeper.

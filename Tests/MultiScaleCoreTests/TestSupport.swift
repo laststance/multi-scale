@@ -222,9 +222,13 @@ final class MemoryJournal: JournalStore {
   func load() throws -> Journal {
     if let loadError { throw loadError }
     // As the file does: a title is kept in memory only, so a journal that is
-    // read again has none.
+    // read again has none; and a moment is kept to the second, so it reads
+    // back without its fraction.
     var read = journal
-    for index in read.entries.indices { read.entries[index].title = "" }
+    for index in read.entries.indices {
+      read.entries[index].title = ""
+      read.entries[index].stateSince = Date(timeIntervalSince1970: read.entries[index].stateSince.timeIntervalSince1970.rounded(.down))
+    }
     return read
   }
   func quarantine() -> String? {

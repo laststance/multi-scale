@@ -79,6 +79,21 @@ struct KeeperProtocolTests {
     #expect(tapDisabled == false)
   }
 
+  @Test("Restore-only mode is told of a crash unless the agent said that it quit with only its record owed")
+  func aQuitThatSaidSoIsNotACrash() {
+    // Arrange: the agent's connection ended without a goodbye, with and without that word before it.
+    let saidThatItQuit = true
+    let saidNothing = false
+
+    // Act
+    let afterTheQuit = KeeperPolicy.restoreReason(quitWithRecordOwed: saidThatItQuit)
+    let afterACrash = KeeperPolicy.restoreReason(quitWithRecordOwed: saidNothing)
+
+    // Assert: the user who chose Quit is not told that the tool quit unexpectedly, and a crash is never passed over.
+    #expect(afterTheQuit == "--after-quit")
+    #expect(afterACrash == "--after-crash")
+  }
+
   @Test("Restore-only mode is started when the agent ends without goodbye while displays are held")
   func anUncleanEndStartsARestore() {
     // Arrange
@@ -285,7 +300,7 @@ struct KeeperProtocolTests {
     let agent = KeeperPeer(greeted: true, agentConnection: 2)
     let olderConnection = KeeperPeer(greeted: true, agentConnection: 1)
     let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
-    let watchRequests: [KeeperRequest] = [.arm, .heartbeat, .disarm, .goodbye]
+    let watchRequests: [KeeperRequest] = [.arm, .heartbeat, .disarm, .goodbye, .quitWithRecordOwed]
 
     // Act
     let fromTheAgent = watchRequests.map { KeeperPolicy.refusal(of: $0, from: agent, agents: agents) }
@@ -294,9 +309,9 @@ struct KeeperProtocolTests {
 
     // Assert: a goodbye from anybody else would make the agent's crash look like a clean end.
     let refusal = "only the agent's own connection can change the watch over the agent"
-    #expect(fromTheAgent == [nil, nil, nil, nil])
-    #expect(fromItsOlderConnection == [refusal, refusal, refusal, refusal])
-    #expect(fromRestoreOnly == [refusal, refusal, refusal, refusal])
+    #expect(fromTheAgent == [nil, nil, nil, nil, nil])
+    #expect(fromItsOlderConnection == [refusal, refusal, refusal, refusal, refusal])
+    #expect(fromRestoreOnly == [refusal, refusal, refusal, refusal, refusal])
   }
 
   @Test("A second hello on a connection is refused, so an outdated connection cannot make itself the agent's own again")
@@ -434,11 +449,16 @@ struct KeeperProtocolTests {
     let one = layout.restoreResultFallbackURL(askedBy: 4711)
     let other = layout.restoreResultFallbackURL(askedBy: 4712)
 
-    // Assert
+    var folder = stat()
+    let folderFound = stat(one.deletingLastPathComponent().path, &folder)
+
+    // Assert: one file for each asker, outside the state folder, in a folder that is this user's alone.
     #expect(one.lastPathComponent == "multi-scale-restore-result-4711.json")
     #expect(other.lastPathComponent == "multi-scale-restore-result-4712.json")
     #expect(one.path.hasPrefix("/tmp/multi-scale-state") == false)
-    #expect(one.deletingLastPathComponent().path == FileManager.default.temporaryDirectory.path)
+    #expect(folderFound == 0)
+    #expect(folder.st_uid == getuid())
+    #expect(folder.st_mode & 0o077 == 0)
   }
 
   @Test("The answer of a quit whose record could not be written names the file and what the system said")
@@ -929,6 +949,21 @@ struct CommandLineTests {
     #expect(megabytes == 60)
   }
 
+  @Test("A level whose size is not a number, as a damaged record can hold one, is reported with no memory and does not end the agent")
+  func aSizeThatIsNoNumberHasNoMemory() {
+    // Arrange
+    let endlessWidth = Double.infinity
+    let noHeight = Double.nan
+
+    // Act
+    let endless = LevelStatus.pictureMemoryMB(width: endlessWidth, height: 897)
+    let none = LevelStatus.pictureMemoryMB(width: 1382, height: noHeight)
+
+    // Assert
+    #expect(endless == 0)
+    #expect(none == 0)
+  }
+
   @Test("JSON output carries the same failure as the text and shows the home folder as a tilde")
   func jsonIsRedacted() {
     // Arrange
@@ -982,15 +1017,20 @@ struct CommandLineTests {
   func restoreOnlyTakesTheAskersNumber() {
     // Arrange
     let byTheKeeper = ["restore-only", "--after-crash"]
+    let byTheKeeperAfterAQuit = ["restore-only", "--after-quit"]
     let byTheCommandLine = ["restore-only", "4711"]
     let notANumber = ["restore-only", "../../somewhere"]
 
     // Act
-    let parsed = [byTheKeeper, byTheCommandLine].map { try? CLI.parse($0).get() }
+    let parsed = [byTheKeeper, byTheKeeperAfterAQuit, byTheCommandLine].map { try? CLI.parse($0).get() }
     let refused = CLI.parse(notANumber)
 
     // Assert
-    #expect(parsed == [.restoreOnly(afterCrash: true, askedBy: nil), .restoreOnly(afterCrash: false, askedBy: 4711)])
+    #expect(
+      parsed == [
+        .restoreOnly(afterCrash: true, afterQuit: false, askedBy: nil), .restoreOnly(afterCrash: false, afterQuit: true, askedBy: nil),
+        .restoreOnly(afterCrash: false, afterQuit: false, askedBy: 4711),
+      ])
     #expect((try? refused.get()) == nil)
   }
 }
@@ -1246,6 +1286,65 @@ struct FilesAndSocketsTests {
     // Act / Assert
     #expect(throws: DiskFull.self) { try store.save(Journal(entries: [entry(window: 12)])) }
     #expect(try store.load().entries.map(\.windowNumber) == [11, 12])
+  }
+
+  @Test("A journal in a folder that cannot be entered any more is not taken for removed: it still says that it was not saved")
+  func aJournalOutOfReachIsNotTakenForRemoved() throws {
+    // Arrange: the journal file names one window. Then its folder loses the right to be entered, and no write goes through.
+    struct NoWrite: Error {}
+    let folder = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let url = folder.appendingPathComponent("journal.json")
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: url).save(Journal(entries: [entry]))
+    #expect(chmod(folder.path, 0o600) == 0)
+    defer { chmod(folder.path, 0o700) }
+    let store = FileJournalStore(url: url) { _, _ in throw NoWrite() }
+
+    // Act: every window is back, and the journal that names none is saved.
+    let saved = Result { try store.save(Journal()) }
+    chmod(folder.path, 0o700)
+    let stillOnFile = try FileJournalStore(url: url).load().entries.map(\.windowNumber)
+
+    // Assert: the old record stands, so the save must not pass for one that went through.
+    #expect(throws: NoWrite.self) { try saved.get() }
+    #expect(stillOnFile == [11])
+  }
+
+  @Test("A folder that sits where the journal file belongs is never emptied")
+  func aFolderInTheJournalsPlaceIsLeftAlone() throws {
+    // Arrange: somebody made a folder with the journal's name, and put a file into it. No write goes through.
+    struct NoWrite: Error {}
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    let kept = url.appendingPathComponent("notes.txt")
+    try Data("mine".utf8).write(to: kept)
+    let store = FileJournalStore(url: url) { _, _ in throw NoWrite() }
+
+    // Act
+    let saved = Result { try store.save(Journal()) }
+
+    // Assert
+    #expect(throws: NoWrite.self) { try saved.get() }
+    #expect(try String(contentsOf: kept, encoding: .utf8) == "mine")
+  }
+
+  @Test("On a disk that takes no write, a journal that names nothing needs no file to begin with")
+  func anEmptyJournalNeedsNoFile() throws {
+    // Arrange: no journal file was ever written, and no write goes through.
+    struct NoWrite: Error {}
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: url) { _, _ in throw NoWrite() }
+
+    // Act
+    let saved = Result { try store.save(Journal()) }
+
+    // Assert: no file says the same as an empty journal.
+    #expect(throws: Never.self) { try saved.get() }
+    #expect(FileManager.default.fileExists(atPath: url.path) == false)
   }
 
   @Test("One frame that is not a number does not stop the journal from being written and read")
