@@ -71,8 +71,9 @@ enum CommandLineClient {
   private static func finish(_ reply: ControlReply, json: Bool) -> Int32 {
     var reply = reply
     // Every failure says which build and which macOS it came from, unless it
-    // already says more: a permission is granted to one exact build.
-    if reply.failure != nil, reply.failure?.context == nil { reply.failure?.context = context() }
+    // already says more: a permission is granted to one exact build. And an
+    // unexpected one names the log, which its fix asks the reader to attach.
+    if let failure = reply.failure { reply.failure = failure.completed(context: context(), logPath: Log.fileURL.path) }
     if json {
       print(CLIRenderer.json(reply))
     } else {

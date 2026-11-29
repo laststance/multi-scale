@@ -407,6 +407,24 @@ struct KeeperProtocolTests {
     #expect(running.detail == "on")
   }
 
+  @Test("An unexpected failure names the log its fix asks for, and no other failure does")
+  func anUnexpectedFailureNamesTheLog() {
+    // Arrange: MS9001 without a log of its own, MS9001 that names one, and a refused zoom.
+    let unexpected = MSFailure(.unexpected, what: "unexpected failure: the app could not be started")
+    let withItsOwnLog = MSFailure(.unexpected, what: "unexpected failure: the record could not be written", logPath: "/tmp/state/logs/agent.log")
+    let refused = MSFailure(.windowInFullScreen, what: "zoom Homebrew (sh.brew.app) refused: its window is in full screen")
+
+    // Act
+    let completed = [unexpected, withItsOwnLog, refused].map {
+      $0.completed(context: "multi-scale 0.1.0, macOS 27.2.1", logPath: "/Users/someone/Library/Logs/multi-scale/agent.log")
+    }
+
+    // Assert
+    #expect(completed.map(\.logPath) == ["/Users/someone/Library/Logs/multi-scale/agent.log", "/tmp/state/logs/agent.log", nil])
+    #expect(completed.map(\.context) == Array(repeating: "multi-scale 0.1.0, macOS 27.2.1", count: 3))
+    #expect(completed[0].terminalLines(home: "/Users/someone").last == "  log: ~/Library/Logs/multi-scale/agent.log")
+  }
+
   @Test("A restore's result has a second place outside the state folder, one for each command that asks")
   func aRestoreResultHasAPlaceOutsideTheStateFolder() {
     // Arrange: a state folder that takes no file is the case in which the result cannot be left in it either.
