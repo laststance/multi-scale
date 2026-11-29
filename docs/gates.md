@@ -24,7 +24,7 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 ## The live gates in the virtual machine
 
-2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times. After the changes made on the pull request all six passed once more, in the machine freshly started: the window was back 119 ms after the kill, and `status` answered 4.5 s into the hang.
+2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times. After the changes made on the pull request all six passed once more, in the machine freshly started: the window was back 119 ms after the kill, and `status` answered 4.5 s into the hang. After the repairs that answered the pull request's reviews they passed again, twice, with 120 and 128 ms and 4.5 s.
 
 | Gate | Result in the virtual machine |
 |---|---|
@@ -141,6 +141,21 @@ What leaves them open was counted in the machine freshly started, with `lsof -p`
 | The tool with the fix: the same, 30 changes of level | 0 |
 
 One order of calls leaves a stream's nine pipes open for good, and a change of level made that order in 4 of 20 to 6 of 10 cases: the level that is left gets its new list of windows, and is stopped a moment later. With the stop held back until the list is answered, none stays open. The six gates passed with that build in the machine freshly started, and `steps` now fails when the number of pipes differs before and after its changes of level.
+
+## The reviews' repairs, seen live
+
+2026-11-29, virtual machine, development build of the commit that holds the repairs (`6bdba53`), with `vm-review-checks.sh` and `vm-lost-record.sh` (kept with the other scripts of the day, outside the repository). The six gates passed with the same build.
+
+| Flow | Seen |
+|---|---|
+| The fixture at 125%, then the agent and the keeper both ended with `kill -9`, then `multi-scale restore` | "restored 1 of 1 windows", exit 0, the window at (220,260 900x600); no result file left in the state folder (each command has its own, and removes it) |
+| The fixture at 125%, the agent ended with `kill -9` and the journal file removed while the keeper is held still, then the keeper goes on | Restore-only: "restored 0 of 0 windows", then "brought 1 windows without a record back from the tool's displays; 0 are still there". The window came onto the real display at (176,214) with its zoomed size, 720x480; the keeper removed every display. 0.2 s later macOS itself put the window at the frame it had before those displays existed, (220,260 900x600) |
+| The fixture at 125%, its window resized from outside five times | The new size was in the journal 0.7 s later every time. The periodic check alone comes every two seconds |
+| `multi-scale doctor` with the state folder under `/tmp` | "State folder: ms-review-home (in a folder outside the home folder)", and the same for the log; "Window numbers: the private function is present" |
+| Two `multi-scale quit` at the same moment, the fixture at 125% | One: "restored 1 of 1 windows", exit 0. The other: "the multi-scale agent is already quitting, and putting its windows back (MS4001)", exit 4. The window at its exact frame |
+| One app through 110%, 125%, 150% and reset, 30 changes of level | No pipe left open in `replayd`, and no zoom failed |
+
+The second row shows something about macOS 26.5 that the tool does not rely on: when the displays went, the window returned to its old frame by itself.
 
 ## The zoom transition on a recording
 
