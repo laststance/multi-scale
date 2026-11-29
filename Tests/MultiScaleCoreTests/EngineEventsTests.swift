@@ -765,6 +765,34 @@ struct EngineReconcileTests {
     #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
   }
 
+  @Test("An app that ran without a window when the tool started is zoomed when it opens one after the wait")
+  func aWindowAfterTheWaitIsStillZoomed() {
+    // Arrange: Homebrew quit at 125%. The tool starts again while Homebrew runs without a window, and Homebrew
+    // stays without one for longer than the tool waits.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.apps.running = [relaunched]
+    world.apps.front = relaunched
+    let engine = world.makeEngine()
+    _ = engine.reapplyRemembered()
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+
+    // Act: it opens a window.
+    world.launch(relaunched, window: 31, frame: fixtureFrame)
+    _ = engine.handle(.windowsChanged(pid: 101))
+
+    // Assert: the remembered zoom applies to it, as to a window of any app that the tool found running.
+    #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
+    #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.percent) == [125])
+  }
+
   @Test("The records of an app that never answered while it was waited for are kept, and its window gets its real size before the next zoom")
   func recordsNobodyLookedForAreKept() {
     // Arrange: Homebrew quit at 125% and is back with the shrunken size, and does not answer for longer than the

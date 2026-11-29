@@ -369,11 +369,15 @@ struct KeeperProtocolTests {
 
   @Test("The doctor report gives no number of displays when macOS gave no list, and does not call a corner free when none is")
   func theDoctorSaysWhatItDoesNotKnow() {
+    // Arrange: a Mac with one display of its own and three of the tool's, whose slots hang from the bottom right.
+    let main = "1728x1117"
+    let corner = "bottomRight"
+
     // Act
-    let counted = Strings.Doctor.displays(real: 1, virtual: 3, main: "1728x1117")
-    let notListed = Strings.Doctor.displaysNotListed(main: "1728x1117")
-    let free = Strings.Doctor.cornerWithoutAction("bottomRight")
-    let noneFree = Strings.Doctor.cornerAlthoughAllHaveActions("bottomRight")
+    let counted = Strings.Doctor.displays(real: 1, virtual: 3, main: main)
+    let notListed = Strings.Doctor.displaysNotListed(main: main)
+    let free = Strings.Doctor.cornerWithoutAction(corner)
+    let noneFree = Strings.Doctor.cornerAlthoughAllHaveActions(corner)
 
     // Assert
     #expect(counted == "1 real (main 1728x1117), 3 virtual")
@@ -760,8 +764,11 @@ struct CommandLineTests {
 
   @Test("The help for `quit` names --json, which the command accepts")
   func quitHelpNamesItsOutputFormat() {
+    // Arrange
+    let command = "quit"
+
     // Act
-    let help = CLI.help(for: "quit")
+    let help = CLI.help(for: command)
 
     // Assert
     #expect(help?.contains("multi-scale quit [--json]") == true)
@@ -1460,9 +1467,13 @@ struct FilesAndSocketsTests {
 
   @Test("A state folder that is named relative to the working directory or through `..` is one absolute folder")
   func aStateFolderHasOneName() {
+    // Arrange: `MULTI_SCALE_HOME=state` typed in /Users/bob/work, and a path with `..` and `.` in it.
+    let typed = "state"
+    let withDots = "/Users/bob/work/../other/./state"
+
     // Act
-    let relative = PathLayout.forOverride("state", workingDirectory: "/Users/bob/work").stateDirectory.path
-    let throughDots = PathLayout.forOverride("/Users/bob/work/../other/./state").stateDirectory.path
+    let relative = PathLayout.forOverride(typed, workingDirectory: "/Users/bob/work").stateDirectory.path
+    let throughDots = PathLayout.forOverride(withDots).stateDirectory.path
 
     // Assert
     #expect(relative == "/Users/bob/work/state")

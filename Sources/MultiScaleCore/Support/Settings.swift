@@ -163,6 +163,8 @@ public final class FileSettingsStore: SettingsStore {
     // when the settings were loaded and can be read now: the settings in
     // memory are the defaults then, not what the file holds.
     var understood: Bool
+    // Whether the file's bytes can be read at all.
+    var readable = true
     do {
       let data = try Data(contentsOf: url)
       let onDisk = try? JSONDecoder().decode(Settings.self, from: data)
@@ -172,17 +174,19 @@ public final class FileSettingsStore: SettingsStore {
       understood = true
     } catch {
       understood = false
+      readable = false
     }
     if !understood {
       // An older kept file makes room. If it cannot, the copy below fails.
       try? FileManager.default.removeItem(at: unreadableURL)
       // A copy, so that the file stays in its place until the new one
       // replaces it: with the file moved away and the write failing, a
-      // restart would find no settings at all. A file that cannot be read
-      // cannot be copied either, and is moved as before.
-      do {
+      // restart would find no settings at all. When the copy fails, nothing
+      // is written. Only a file that cannot be read is moved: it cannot be
+      // copied, and a restart would read nothing from it either way.
+      if readable {
         try FileManager.default.copyItem(at: url, to: unreadableURL)
-      } catch {
+      } else {
         try FileManager.default.moveItem(at: url, to: unreadableURL)
       }
     }

@@ -618,10 +618,20 @@ func toolDisplayCount() -> Int? {
   toolDisplays()?.count
 }
 
-/// Whether the middle of a frame is on one of the tool's own displays.
-func isOnToolDisplay(_ frame: CGRect) -> Bool {
+/// Whether the middle of a frame is on the tool's display for a level of
+/// the main display: one of the tool's own, and as wide as that level.
+///
+/// A level's display is as wide as the main display's usable area divided
+/// by the zoom, in whole points. A slot without a level has the size of the
+/// smallest level, and a level of another step has another width.
+func isOnLevel(_ frame: CGRect, percent: Int) -> Bool {
   guard let displays = toolDisplays() else { return false }
-  return displays.contains { CGDisplayBounds($0).contains(CGPoint(x: frame.midX, y: frame.midY)) }
+  let usable = NSScreen.screens.first?.visibleFrame.width ?? mainBounds.width
+  let width = (usable * 100 / CGFloat(percent)).rounded()
+  return displays.contains { display in
+    let bounds = CGDisplayBounds(display)
+    return bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) && abs(bounds.width - width) <= 1
+  }
 }
 
 /// The tool's own displays that exist right now, by their numbers, or `nil`
@@ -668,19 +678,20 @@ func gateSteps(_ harness: Harness) throws -> [String] {
     let took = Int(Date().timeIntervalSince(started) * 1000)
     try expect(reply.code == 0, "zoom \(percent) failed: \(reply.output)")
     // On this step's level, not left on the one before: the window is on
-    // one of the tool's own displays (off the main display would also be
-    // true on a second real one) and has the size of this percentage. The
+    // the display of the tool's that has this step's width (off the main
+    // display would also be true on a second real one, and "one of the
+    // tool's" of an idle slot) and has the size of this percentage. The
     // fixture does not get smaller than 500 by 360 points.
     let wanted = CGSize(width: max(home.width * 100 / CGFloat(percent), 500), height: max(home.height * 100 / CGFloat(percent), 360))
     var frame = fixture.frame()
     let placed = wait(upTo: 2) {
       frame = fixture.frame()
       guard let frame else { return false }
-      return isOnToolDisplay(frame) && abs(frame.width - wanted.width) <= 2 && abs(frame.height - wanted.height) <= 2
+      return isOnLevel(frame, percent: percent) && abs(frame.width - wanted.width) <= 2 && abs(frame.height - wanted.height) <= 2
     }
     try expect(
       placed,
-      "at \(percent)% the window is at \(String(describing: frame)), not on one of the tool's displays at \(Int(wanted.width))x\(Int(wanted.height))")
+      "at \(percent)% the window is at \(String(describing: frame)), not on the level's display at \(Int(wanted.width))x\(Int(wanted.height))")
     // The picture must be there, and it must be live. Red alone would not
     // say so: a still of the step before is red too. So the fixture changes
     // its colour now, after the step, and the screen has to show the new one.

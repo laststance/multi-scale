@@ -124,8 +124,11 @@ final class SettingsWindowController: NSObject {
     actions.setShowHint = { [weak self] value in self?.edit { $0.showSelfZoomHint = value } }
     actions.setKeepPointerSpeed = { [weak self] value in self?.edit { $0.pointerSpeedCompensation = value } }
     actions.setKeyOwner = { [weak self] bundleID, owner in
+      // The name of a row that is shown only because its Remove is owed is
+      // not in the settings any more.
+      let owed = self?.removalOwed[bundleID]
       self?.edit { settings in
-        let name = settings.apps[bundleID]?.name ?? bundleID
+        let name = settings.apps[bundleID]?.name ?? owed ?? bundleID
         settings.update(bundleID, name: name) { $0.keyOwner = owner }
       }
     }

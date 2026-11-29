@@ -104,6 +104,12 @@ public final class ZoomEngine {
     /// Whether the app has said which windows it has, at least once. Until
     /// then nobody knows whether a window with a shrunken size is there.
     var looked = false
+    /// Whether the app's remembered zoom is switched on when the wait ends
+    /// without a window. For an app that was running without one when the
+    /// tool started: it is not at its launch, and may open its first window
+    /// at any time. An app that was launched and shows no window for half a
+    /// minute is left alone, as before.
+    var zoomsWhenTheWaitEnds = false
   }
   /// Windows that could not follow their app's zoom, by window number.
   private var leftBehind: [WindowID: LeftBehind] = [:]
@@ -325,7 +331,7 @@ public final class ZoomEngine {
       // spent" does not hold for it. It is waited for like an app that was
       // launched just now, and its windows get their sizes back as they come.
       if hasRecords, pendingRezoom[app.pid] == nil, let listed = try? ports.windows.windows(of: app.pid), !listed.contains(where: \.isZoomable) {
-        pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now)
+        pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now, zoomsWhenTheWaitEnds: true)
         publish()
         continue
       }
@@ -1601,6 +1607,16 @@ public final class ZoomEngine {
         }
         pendingRezoom[pid] = nil
         changed = true
+        // The app the tool found running without a window: its remembered
+        // zoom is on from here, so that a window it opens later is zoomed.
+        // That is what the start did for it before its records were given
+        // this wait. Not while a size is still owed.
+        let step = settings.step(for: relaunch.app.bundleID)
+        if relaunch.zoomsWhenTheWaitEnds, !relaunch.served, !relaunch.sizeOwed, step > ZoomSteps.base, apps[pid] == nil,
+          case .success(let outcome) = zoom(relaunch.app, to: step)
+        {
+          notices.append(.rezoomed(outcome))
+        }
         continue
       }
       if relaunch.served {

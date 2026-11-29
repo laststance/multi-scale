@@ -398,7 +398,11 @@ final class AgentRuntime {
   /// Puts every window back, on request.
   ///
   /// - Parameters:
-  ///   - retry: Also bring apps with stranded windows forward first.
+  ///   - retry: Only try again what is owed its place, with each of those
+  ///     apps brought forward first. That is "Try again" of a notice: it
+  ///     names windows that could not be put back, and an app that is
+  ///     zoomed (it may have been zoomed since) is none of its business.
+  ///     Without it, every window goes back.
   ///   - completion: Called on the engine's queue with what the restore
   ///     did, what became of displays that carry no level, and the failure
   ///     to answer with when a damaged record is still in the way. All three
@@ -406,11 +410,7 @@ final class AgentRuntime {
   ///     the last one would wait behind whatever was queued meanwhile.
   func restoreAll(retry: Bool, completion: ((RestoreReport, DisplayAdapter.Release, MSFailure?) -> Void)? = nil) {
     engineQueue.async { [self] in
-      var outcome = engine.restoreAll(reason: .userRequest)
-      if retry && !outcome.isComplete {
-        let second = engine.retryUnresolved()
-        outcome = RestoreReport(restored: outcome.restored + second.restored, missing: second.missing)
-      }
+      var outcome = retry ? engine.retryUnresolved() : engine.restoreAll(reason: .userRequest)
       // With every window on record back, displays that an earlier run left
       // are tried once more: a window that could not be brought off them
       // keeps zoom from starting, and its refusal sends the user here.
