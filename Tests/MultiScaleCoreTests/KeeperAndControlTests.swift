@@ -320,6 +320,23 @@ struct KeeperProtocolTests {
     #expect(removeAfterHello == nil)
   }
 
+  @Test("With a hot-corner action at every corner, the corner that is used is not reported as a free one")
+  func noCornerIsCalledFreeWhenNoneIs() {
+    // Arrange
+    let everyCorner = HotCorners(topLeft: true, topRight: true, bottomLeft: true, bottomRight: true)
+    let oneLeft = HotCorners(topLeft: true, topRight: true, bottomRight: true)
+
+    // Act
+    let corner = DisplayPlacement.corner(avoiding: everyCorner)
+    let noneFree = DisplayPlacement.hasNoFreeCorner(avoiding: everyCorner)
+    let oneFree = DisplayPlacement.hasNoFreeCorner(avoiding: oneLeft)
+
+    // Assert: the first of the order is used, and the report can say that it has an action too.
+    #expect(corner == .bottomRight)
+    #expect(noneFree == true)
+    #expect(oneFree == false)
+  }
+
   @Test("A connection that never says hello is closed five seconds after it opened, however many refused requests it sends")
   func aConnectionWithoutAHelloHasFiveSecondsInAll() {
     // Arrange: a client that sends a request every four seconds and is refused each time.

@@ -176,6 +176,11 @@ final class Interface {
       refreshShortcuts()
       refreshStatusItem()
       settingsWindow?.refresh()
+      // No window is owed its place any more, whoever put the last one back
+      // (a reset of one app does, without a report of a restore): a notice
+      // that still offers "Try again" goes. Left up and pressed later, it
+      // would reset every app that was zoomed since.
+      if !snapshot.hasUnresolvedWindows { NoticePresenter.shared.retireActionNotice() }
     }
   }
 
@@ -744,15 +749,30 @@ final class Interface {
       // any reset; here only "is it back" matters.
       controller.onRemove = { [weak self] bundleID, done in
         guard let self else { return }
-        runtime.submit(.bundleID(bundleID), .reset) { result in
-          let back: Bool
-          switch result {
-          case .success: back = true
-          // Not running: nothing to put back, and nothing in the way.
-          case .failure(let failure): back = failure.code == .noSuchApp
-          }
-          DispatchQueue.main.async { done(back) }
+        // Every running copy of the app, found by its exact id. A name is
+        // not guessed here: the row stands for one id, and an app that is
+        // only called like it has a row of its own.
+        let copies = runtime.apps.runningApps().filter { $0.bundleID == bundleID }
+        // Not running: nothing to put back, and nothing in the way.
+        guard !copies.isEmpty else {
+          done(true)
+          return
         }
+        // The entry goes only when every copy is back at 100%: it is the
+        // entry of all of them.
+        let pending = DispatchGroup()
+        var back = true
+        for copy in copies {
+          pending.enter()
+          runtime.submit(.pid(copy.pid), .reset) { result in
+            DispatchQueue.main.async {
+              // A copy that quit in the meantime has nothing to put back.
+              if case .failure(let failure) = result, failure.code != .noSuchApp { back = false }
+              pending.leave()
+            }
+          }
+        }
+        pending.notify(queue: .main) { done(back) }
       }
       controller.doctorReport = { [weak self] done in
         // The report asks the engine, which may be waiting for the main

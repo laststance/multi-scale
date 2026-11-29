@@ -64,6 +64,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
       return
     }
     guard let button = item.button else { return }
+    // Read at every opening: the setting can change while the agent runs.
+    popover.animates = !DisplayOptions.current.reduceMotion
     hosting.rootView = AnyView(PopoverView(model: makeModel(), actions: actions))
     // The popover takes the keyboard: every control in it works without the mouse.
     NSApp.activate(ignoringOtherApps: true)

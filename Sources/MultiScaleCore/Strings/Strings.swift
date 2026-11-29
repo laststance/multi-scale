@@ -398,6 +398,14 @@ public enum Strings {
     public static func stateFolderUnusableFix(_ folder: String) -> String {
       "check that \(folder) exists, belongs to you and can be written to, then start multi-scale again"
     }
+    /// The lock was taken, and the socket the command line talks to could
+    /// not be opened: the folder is fine, the socket is not.
+    public static func controlSocketUnusable(_ detail: String) -> String {
+      "multi-scale cannot open the socket its command line talks to: \(detail)"
+    }
+    public static func controlSocketUnusableFix(_ folder: String) -> String {
+      "check that \(folder) exists, belongs to you and can be written to, and that no other program uses a socket in it, then start multi-scale again"
+    }
     public static let agentQuitting = "the multi-scale agent is quitting"
     /// `multi-scale restore` found a record it could not read, the run moved
     /// it aside, and the run left no result.
@@ -411,6 +419,11 @@ public enum Strings {
         ? "a window is still on one of multi-scale's displays, and could not be moved"
         : "\(count) windows are still on multi-scale's displays, and could not be moved"
     }
+    /// Nothing is left on the displays, and the keeper did not confirm that they went.
+    public static let displaysNotConfirmedGone =
+      "multi-scale's displays are empty, and the keeper did not confirm that it removed them"
+    public static let displaysNotConfirmedGoneLeft = "every window is on the screen; the empty displays may still be there"
+    public static let displaysNotConfirmedGoneFix = "run `multi-scale restore` once more: it removes displays that are still there"
     public static let windowsLeftOnDisplaysLeft =
       "the displays are kept, so the windows stay where a later restore finds them; their record is gone, so they may keep their zoomed size"
     public static let windowsLeftOnDisplaysFix =

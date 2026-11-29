@@ -34,10 +34,20 @@ enum AgentMain {
       }
     } catch {
       // Not "already running": the state folder cannot be used, so nothing
-      // could be recorded and nothing may be zoomed.
-      let failure = MSFailure(
-        .unexpected, what: Strings.Failures.stateFolderUnusable("\(error)"), leftChanged: Strings.Failures.didNotStart,
-        fix: Strings.Failures.stateFolderUnusableFix(PathLayout.current.stateDirectory.path))
+      // could be recorded and nothing may be zoomed. Or the folder is fine
+      // and the socket in it (or under /tmp, for a long path) is not: then
+      // that is what is said, with the folder the socket lives in.
+      let failure: MSFailure
+      if case AgentRuntime.StartError.controlSocket(let reason) = error {
+        let folder = URL(fileURLWithPath: PathLayout.current.agentSocketPath).deletingLastPathComponent().path
+        failure = MSFailure(
+          .unexpected, what: Strings.Failures.controlSocketUnusable("\(reason)"), leftChanged: Strings.Failures.didNotStart,
+          fix: Strings.Failures.controlSocketUnusableFix(folder))
+      } else {
+        failure = MSFailure(
+          .unexpected, what: Strings.Failures.stateFolderUnusable("\(error)"), leftChanged: Strings.Failures.didNotStart,
+          fix: Strings.Failures.stateFolderUnusableFix(PathLayout.current.stateDirectory.path))
+      }
       FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
       Log.error("the agent could not start: \(error)")
       Log.flush()

@@ -29,6 +29,9 @@ final class SettingsWindowController: NSObject {
 
   private let window: NSWindow
   private let hosting: NSHostingView<SettingsView>
+  /// Apps whose Remove left a window away: their rows stay until the window
+  /// is back, so that Remove can be tried again. Main thread only.
+  private var removalOwed: Set<String> = []
 
   override init() {
     hosting = NSHostingView(
@@ -76,9 +79,13 @@ final class SettingsWindowController: NSObject {
     // Apps with a remembered zoom or a choice about the key, by name. An
     // entry that only remembers that a hint was shown says nothing here: its
     // row would read "100%, Automatic".
+    // Once no window is owed its place, no Remove is waiting to be tried again.
+    if !snapshot.hasUnresolvedWindows { removalOwed = [] }
     let rows = settings.apps.compactMap { bundleID, app -> SettingsAppRow? in
       let running = snapshot.apps.first { $0.app.bundleID == bundleID }
-      guard app.step > ZoomSteps.base || app.keyOwner != .automatic || running != nil else { return nil }
+      // An app whose Remove left a window away has neither a zoom nor a
+      // choice any more, and still needs its row: Remove is tried again there.
+      guard app.step > ZoomSteps.base || app.keyOwner != .automatic || running != nil || removalOwed.contains(bundleID) else { return nil }
       return SettingsAppRow(
         bundleID: bundleID, name: app.name, icon: Self.icon(forBundleID: bundleID), percent: running?.appliedPercent ?? app.step,
         keyOwner: app.keyOwner)
@@ -120,9 +127,11 @@ final class SettingsWindowController: NSObject {
       // where the user sees the app and can try again.
       self?.onRemove(bundleID) { back in
         guard back else {
+          self?.removalOwed.insert(bundleID)
           self?.refresh()
           return
         }
+        self?.removalOwed.remove(bundleID)
         self?.edit { $0.apps[bundleID] = nil }
       }
     }

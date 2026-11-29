@@ -147,6 +147,22 @@ final class KeeperClient {
     return reply
   }
 
+  /// Opens a lost connection again and asks for the watch again, without a
+  /// heartbeat. Called by ``Heartbeat`` at every tick.
+  ///
+  /// The keeper stops watching when the connection ends, and takes the end
+  /// for the agent's. A beat opens the connection again, but a beat is sent
+  /// only by an agent that is well. An agent that hangs just after its
+  /// connection was lost would send none, and nobody would watch it or end
+  /// it. This call needs no healthy main thread: it puts the keeper back on
+  /// watch, and the silence that follows is what ends a hung agent.
+  func keepWatched() {
+    lock.lock()
+    defer { lock.unlock() }
+    // ``open(role:startIfNeeded:)`` asks for the watch when one is wanted.
+    reopen()
+  }
+
   /// Sends a heartbeat. No answer is expected.
   func beat() {
     lock.lock()

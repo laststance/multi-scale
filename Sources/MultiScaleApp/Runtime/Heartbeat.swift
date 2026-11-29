@@ -88,6 +88,9 @@ final class Heartbeat {
     lock.unlock()
     let alive = HeartbeatRule.shouldBeat(
       now: ProcessInfo.processInfo.systemUptime, mainAnsweredAt: main, engineAnsweredAt: engine, tapEnabled: tapIsEnabled())
+    // The keeper watches again after a lost connection, alive or not: only
+    // then can it end an agent that hangs (see ``KeeperClient/keepWatched()``).
+    runtime.keeper.keepWatched()
     if alive { runtime.keeper.beat() }
   }
 }

@@ -116,8 +116,12 @@ enum RestoreOnly {
     // it is a window of another app. This is the retry for such a window.
     let stranded = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : nil
     keeper.disconnect()
+    // The journal is written again whatever became of the displays: a file
+    // that still names a window that is back would have the next start
+    // move that window once more.
+    let unwritten = journalNotWritten(by: engine)
     if let stranded { return .failure(stranded) }
-    if let unwritten = journalNotWritten(by: engine) { return .failure(unwritten) }
+    if let unwritten { return .failure(unwritten) }
     return .success(outcome)
   }
 
@@ -159,7 +163,17 @@ enum RestoreOnly {
     if result.moved > 0 || result.left > 0 {
       Log.info("restore-only: brought \(result.moved) windows without a record back from the tool's displays; \(result.left) are still there")
     }
-    guard result.left > 0 else { return nil }
+    guard result.left > 0 else {
+      // Nothing is left on them. They are gone when the keeper said so, or
+      // when no keeper runs any more: they went with it. A keeper that runs
+      // and did not confirm may still hold them, and "the displays are gone"
+      // is not known.
+      guard !result.removed, KeeperClient.isRunning(layout: layout) else { return nil }
+      Log.error("restore-only: the keeper did not confirm that the empty displays are gone")
+      return MSFailure(
+        .partialRestore, what: Strings.Failures.displaysNotConfirmedGone, leftChanged: Strings.Failures.displaysNotConfirmedGoneLeft,
+        fix: Strings.Failures.displaysNotConfirmedGoneFix)
+    }
     return MSFailure(
       .partialRestore, what: Strings.Failures.windowsLeftOnDisplays(result.left), leftChanged: Strings.Failures.windowsLeftOnDisplaysLeft,
       fix: Strings.Failures.windowsLeftOnDisplaysFix)
@@ -258,10 +272,11 @@ enum RestoreOnly {
     // With every window back, the displays go, once nothing sits on them. A
     // window that is on no record and still sits there keeps them, and is
     // told like at the first try: "every window is back" would be wrong.
-    if engine.currentJournal.outstanding.isEmpty, let stranded = lookAtDisplays(heldBy: keeper, layout: layout) {
-      return .failure(stranded)
-    }
-    if let unwritten = journalNotWritten(by: engine) { return .failure(unwritten) }
+    let stranded = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : nil
+    // As at the first try: the journal is written again in any case.
+    let unwritten = journalNotWritten(by: engine)
+    if let stranded { return .failure(stranded) }
+    if let unwritten { return .failure(unwritten) }
     return .success(outcome)
   }
 

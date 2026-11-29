@@ -218,8 +218,10 @@ final class Harness {
   /// `make run`) holds another lock and must not count.
   private func keeperHasEnded() -> Bool {
     let descriptor = open(home.appendingPathComponent("keeper.lock").path, O_RDWR | O_CLOEXEC)
-    // No lock file: no keeper was ever started here.
-    guard descriptor >= 0 else { return true }
+    // No lock file: no keeper was ever started here. Any other failure says
+    // nothing about the keeper, and "could not look" is not "ended": the
+    // folder with its socket would be removed under a keeper that runs.
+    guard descriptor >= 0 else { return errno == ENOENT }
     defer { close(descriptor) }
     guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { return false }
     flock(descriptor, LOCK_UN)
@@ -514,12 +516,15 @@ enum Controls {
 /// The colour of one point of the screen, read from a screenshot.
 func screenColor(at point: CGPoint) -> (red: Int, green: Int, blue: Int)? {
   let path = "/tmp/multi-scale-gates-\(getpid())-probe.png"
+  // A file of an earlier look must not pass for this one when the capture fails.
+  try? FileManager.default.removeItem(atPath: path)
   let capture = Process()
   capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
   capture.arguments = ["-x", "-R", "\(Int(point.x) - 2),\(Int(point.y) - 2),4,4", path]
   guard (try? capture.run()) != nil else { return nil }
   capture.waitUntilExit()
   defer { try? FileManager.default.removeItem(atPath: path) }
+  guard capture.terminationStatus == 0 else { return nil }
   guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), let image = NSBitmapImageRep(data: data),
     let color = image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2)?.usingColorSpace(.sRGB)
   else { return nil }
@@ -630,21 +635,42 @@ func gateSteps(_ harness: Harness) throws -> [String] {
   // Before the first capture: what the capture service holds without the tool.
   let pipesBefore = captureServicePipes()
 
+  // The fixture's colour of the moment. It starts red and turns at SIGUSR2.
+  var green = false
   for percent in [110, 125, 150, 175] {
     let started = Date()
     let reply = harness.cli(["zoom", "multi-scale-fixture", "\(percent)"])
     let took = Int(Date().timeIntervalSince(started) * 1000)
     try expect(reply.code == 0, "zoom \(percent) failed: \(reply.output)")
-    try expect(wait(upTo: 2) { fixture.frame().map { !isOnMainDisplay($0) } ?? false }, "at \(percent)% the window is still on the main display")
-    // The transition takes a moment; the picture must be there within two seconds.
-    var color = screenColor(at: probe)
-    let shown = wait(upTo: 2) {
-      color = screenColor(at: probe)
-      return color.map { $0.red > 180 && $0.green < 130 } ?? false
+    // On this step's level, not left on the one before: the window is off
+    // the main display and has the size of this percentage. The fixture
+    // does not get smaller than 500 by 360 points.
+    let wanted = CGSize(width: max(home.width * 100 / CGFloat(percent), 500), height: max(home.height * 100 / CGFloat(percent), 360))
+    var frame = fixture.frame()
+    let placed = wait(upTo: 2) {
+      frame = fixture.frame()
+      guard let frame else { return false }
+      return !isOnMainDisplay(frame) && abs(frame.width - wanted.width) <= 2 && abs(frame.height - wanted.height) <= 2
     }
-    try expect(shown, "at \(percent)% the screen does not show the window's picture at (\(Int(probe.x)),\(Int(probe.y))): \(String(describing: color))")
-    let size = fixture.frame()?.size ?? .zero
-    evidence.append("\(percent)%: window \(Int(size.width))x\(Int(size.height)) on its level's display, picture on screen, \(took) ms")
+    try expect(
+      placed,
+      "at \(percent)% the window is at \(String(describing: frame)), not on its level's display at \(Int(wanted.width))x\(Int(wanted.height))")
+    // The picture must be there, and it must be live. Red alone would not
+    // say so: a still of the step before is red too. So the fixture changes
+    // its colour now, after the step, and the screen has to show the new one.
+    green.toggle()
+    kill(fixture.pid, SIGUSR2)
+    var color = screenColor(at: probe)
+    let shown = wait(upTo: 3) {
+      color = screenColor(at: probe)
+      return color.map { green ? $0.green > 150 && $0.red < 130 : $0.red > 180 && $0.green < 130 } ?? false
+    }
+    try expect(
+      shown,
+      "at \(percent)% the screen does not show the window's live picture at (\(Int(probe.x)),\(Int(probe.y))): the fixture turned "
+        + "\(green ? "green" : "red"), and the screen shows \(String(describing: color))")
+    let size = frame?.size ?? .zero
+    evidence.append("\(percent)%: window \(Int(size.width))x\(Int(size.height)) on its level's display, live picture on screen, \(took) ms")
   }
   let out = harness.cli(["zoom", "multi-scale-fixture", "out"])
   try expect(out.code == 0 && out.output.contains("150%"), "zoom out from 175% did not give 150%: \(out.output)")
@@ -703,7 +729,12 @@ func gateKeys(_ harness: Harness) throws -> [String] {
   evidence.append("Command-plus in an app without its own: 110%")
   // Five quick presses fold into one step to the last value.
   try bringToFront(fixture)
-  for _ in 0..<5 {
+  for press in 1...5 {
+    // Before each one, not only the first: a press goes to whichever app is
+    // in front, and one that came forward in between would get the rest.
+    try expect(
+      NSWorkspace.shared.frontmostApplication?.processIdentifier == fixture.pid,
+      "another app came to the front before press \(press) of 5; the rest was not sent")
     input.press(plus)
     nap(0.03)
   }
@@ -843,6 +874,11 @@ func gateCrash(_ harness: Harness) throws -> [String] {
   // Restore-only tells the user and then ends by itself; the keeper removes its displays.
   // Anchored at the executable: a shell whose command line merely mentions the words must not count.
   let restoreOnly = "^" + NSRegularExpression.escapedPattern(for: harness.binaries.appendingPathComponent("multi-scale").path) + " restore-only"
+  // Its restore is in the log before its end is waited for: "no such
+  // process" is also true of a run that has not started yet.
+  try expect(
+    wait(upTo: 5) { harness.agentLog().contains("restore-only: restored 1 of 1 windows") },
+    "the log does not show the restore of restore-only mode 5 seconds after the window came back")
   try expect(wait(upTo: 20) { !Harness.isRunning(restoreOnly) }, "restore-only is still running 20 seconds after the kill")
   try expect(
     wait(upTo: 8) { toolDisplayCount() == displaysBefore },

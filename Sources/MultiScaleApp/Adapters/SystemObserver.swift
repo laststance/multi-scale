@@ -27,6 +27,8 @@ final class SystemObserver {
   private var paused = false
   /// Why the session is away: sleep, a locked screen, another user's session.
   private var pauses = SessionPauses()
+  /// Asks the screen whether it is still locked, while an unlock is waited for.
+  private var unlockCheck: Timer?
   /// When an app's windows may be asked for an observer again, after the
   /// app did not answer.
   private var observeAgainAfter: [Int32: Date] = [:]
@@ -40,6 +42,8 @@ final class SystemObserver {
   static let settleTime: TimeInterval = 0.5
   /// How long a change of the real displays must last before it counts.
   static let confirmationTime: TimeInterval = 0.3
+  /// How often a locked screen is asked whether it is open again.
+  static let unlockCheckInterval: TimeInterval = 5
   /// How long an app that did not answer is left alone before its windows
   /// are asked for an observer again.
   static let observeRetryPause: TimeInterval = 10
@@ -134,12 +138,38 @@ final class SystemObserver {
     // The word of a lock or an unlock travels between processes: it can
     // come after the wake it belongs to, or be lost. The session itself says
     // whether the screen is locked, at every end of a reason.
-    guard pauses.ended(reason, screenIsLocked: Self.screenIsLocked()) else { return }
+    let back = pauses.ended(reason, screenIsLocked: Self.screenIsLocked())
+    followUnlock()
+    guard back else { return }
     resumeAfterSettling()
+  }
+
+  /// Asks the screen every few seconds whether it is open again, for as
+  /// long as a locked screen is what keeps the session away.
+  ///
+  /// The word of an unlock travels between processes and can be lost. When
+  /// the lock is the last reason, no other reason ends afterwards, nobody
+  /// would ask the screen again, and zoom would stay off until the next
+  /// sleep. Called after every change of the reasons. Main thread.
+  private func followUnlock() {
+    guard pauses.waitsForUnlock else {
+      unlockCheck?.invalidate()
+      unlockCheck = nil
+      return
+    }
+    guard unlockCheck == nil else { return }
+    let timer = Timer(timeInterval: Self.unlockCheckInterval, repeats: true) { [weak self] _ in
+      // Still locked: the next look comes in a few seconds.
+      guard let self, !Self.screenIsLocked() else { return }
+      self.resume(.lockedScreen)
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    unlockCheck = timer
   }
 
   private func pause(_ reason: SessionPauses.Reason) {
     pauses.began(reason)
+    followUnlock()
     settle?.cancel()
     // What the displays do while the session is away is looked at when it
     // is back: the settlement that is owed is sent then.
@@ -153,6 +183,13 @@ final class SystemObserver {
     settle?.cancel()
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
+      // Locked in the meantime, and the word of it has not come: the
+      // session is not back, and the lock is waited for like any other.
+      if Self.screenIsLocked() {
+        self.pauses.began(.lockedScreen)
+        self.followUnlock()
+        return
+      }
       self.paused = false
       self.displaySignature = Self.signatureOfRealDisplays()
       // The displays are taken as they are now.
@@ -170,12 +207,19 @@ final class SystemObserver {
     let signature = Self.signatureOfRealDisplays()
     // The tool's own display appeared, went away or was moved: the real ones are as before.
     guard signature != displaySignature else {
-      runtime.engineQueue.async { [runtime] in
+      runtime.engineQueue.async { [weak self, runtime] in
         // A slot in use that macOS moved for good: its level's geometry is
         // wrong now, so the engine starts over as after a real display change.
         guard runtime.displays.reassertPlaces() else { return }
         runtime.send(.displaysChanging)
-        runtime.send(.displaysSettled)
+        DispatchQueue.main.async {
+          // A change of the real displays whose quiet time still runs says
+          // "settled" itself when that time is over. Said here, it would
+          // end the pause of that change early: the engine has one flag for
+          // both.
+          if let self, self.settlementOwed { return }
+          runtime.send(.displaysSettled)
+        }
       }
       return
     }

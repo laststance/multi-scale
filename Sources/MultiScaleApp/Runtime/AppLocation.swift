@@ -1,4 +1,5 @@
 import Foundation
+import MultiScaleCore
 
 /// Where this program is on disk, with symbolic links resolved.
 ///
@@ -23,8 +24,12 @@ enum AppLocation {
   /// Launch Services gives an app a clean environment, so `MULTI_SCALE_HOME`
   /// does not arrive by itself. Without this, an app started for a restore
   /// would read another folder's journal than the one that asked for it.
+  ///
+  /// The folder is named by its absolute path: an app that Launch Services
+  /// starts has another working directory, and would read a relative name
+  /// as another folder (see ``PathLayout/forOverride(_:workingDirectory:)``).
   static var stateFolderForOpen: [String] {
     guard let folder = ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"], !folder.isEmpty else { return [] }
-    return ["--env", "MULTI_SCALE_HOME=\(folder)"]
+    return ["--env", "MULTI_SCALE_HOME=\(PathLayout.forOverride(folder).stateDirectory.path)"]
   }
 }

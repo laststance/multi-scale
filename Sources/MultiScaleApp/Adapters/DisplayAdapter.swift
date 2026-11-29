@@ -120,8 +120,8 @@ final class DisplayAdapter: DisplayPort {
       try keeper.connect(role: .agent, startIfNeeded: true)
       // A keeper that ended took its displays with it. Slots that name a
       // display that no longer exists are forgotten, and new ones are made.
-      let online = Set(Self.onlineDisplayIDs())
-      if slots.contains(where: { !online.contains($0.id) }) {
+      // A list that could not be read says nothing: the slots are kept.
+      if let online = Self.onlineDisplayIDs().map(Set.init), slots.contains(where: { !online.contains($0.id) }) {
         Log.error("the display slots are gone (the keeper ended); making new ones")
         slots = []
         measuredMenuBarHeight = nil
@@ -190,12 +190,26 @@ final class DisplayAdapter: DisplayPort {
     let actualMenuBar = measured.bounds.height - measured.usable.height
     measuredMenuBarHeight = actualMenuBar
     if abs(measured.usable.height - usable.height) >= 1 {
-      size = CGSize(width: usable.width, height: usable.height + actualMenuBar)
-      if let again = resize(index, to: size, refreshRate: refreshRate) { measured = again }
+      let corrected = CGSize(width: usable.width, height: usable.height + actualMenuBar)
+      if let again = resize(index, to: corrected, refreshRate: refreshRate) {
+        measured = again
+        size = corrected
+      } else {
+        // macOS refused the correction. The display has the size it was
+        // measured with, and the slot says so again.
+        slots[index].levelSize = size
+      }
     }
     // Any change can make macOS move displays to places it remembers.
     settle()
-    if let again = measure(slot.id, expecting: size) { measured = again }
+    // The level is built on what is measured after that, and on nothing
+    // older: a place that was read before the displays settled can be the
+    // place of a moment ago, and the picture and the pointer would work
+    // with it. A display that cannot be measured now gives no level.
+    guard let settled = measure(slot.id, expecting: size) else {
+      throw DisplayPortError.unavailable(Strings.Failures.levelDisplayDidNotAppear(percent))
+    }
+    measured = settled
     levelMade = true
 
     let geometry = LevelGeometry(
@@ -624,14 +638,28 @@ final class DisplayAdapter: DisplayPort {
 
   /// The tool's own virtual displays that exist right now.
   static func virtualDisplayIDs() -> [CGDirectDisplayID] {
-    onlineDisplayIDs().filter(isVirtual)
+    (onlineDisplayIDs() ?? []).filter(isVirtual)
   }
 
-  private static func onlineDisplayIDs() -> [CGDirectDisplayID] {
+  /// How many displays are real and how many are the tool's own, from one
+  /// list, so that the two numbers describe the same moment. `nil` when
+  /// the list could not be read. For the doctor report.
+  static func displayCounts() -> (real: Int, virtual: Int)? {
+    guard let ids = onlineDisplayIDs() else { return nil }
+    let virtual = ids.filter(isVirtual).count
+    return (ids.count - virtual, virtual)
+  }
+
+  /// Every display that exists right now, or `nil` when macOS did not say.
+  ///
+  /// "Did not say" is not "none": whoever is about to let displays go
+  /// because nothing is on them must be able to tell the two apart.
+  private static func onlineDisplayIDs() -> [CGDirectDisplayID]? {
     var count: UInt32 = 0
-    CGGetOnlineDisplayList(0, nil, &count)
+    guard CGGetOnlineDisplayList(0, nil, &count) == .success else { return nil }
+    guard count > 0 else { return [] }
     var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-    CGGetOnlineDisplayList(count, &ids, &count)
+    guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return nil }
     return Array(ids.prefix(Int(count)))
   }
 
@@ -642,7 +670,7 @@ final class DisplayAdapter: DisplayPort {
   /// display: the removal of a virtual display would otherwise look like a
   /// change of the real ones.
   static func isReal(_ id: CGDirectDisplayID) -> Bool {
-    onlineDisplayIDs().contains(id) && !isVirtual(id)
+    (onlineDisplayIDs() ?? []).contains(id) && !isVirtual(id)
   }
 
   /// Whether a display is one of the tool's own.
@@ -658,7 +686,7 @@ final class DisplayAdapter: DisplayPort {
   /// with a level on it or not, in global coordinates. The pointer bridge
   /// fences all of them. Safe on any thread.
   static func virtualDisplayBounds() -> [CGRect] {
-    onlineDisplayIDs().filter(isVirtual).map { CGDisplayBounds($0) }
+    (onlineDisplayIDs() ?? []).filter(isVirtual).map { CGDisplayBounds($0) }
   }
 
   /// The screens a person can see, the primary one first.
@@ -805,7 +833,11 @@ final class DisplayAdapter: DisplayPort {
   ///   when the window server did not list its windows: an unknown number is
   ///   not zero, and the caller keeps the displays.
   static func evacuate(_ displays: [CGDirectDisplayID]) -> (moved: Int, left: Int)? {
-    let online = Set(onlineDisplayIDs())
+    // Displays that could not be listed are not displays that are gone:
+    // read as "none of them exists", the caller would have the keeper
+    // remove displays that may hold windows.
+    guard let existing = onlineDisplayIDs() else { return nil }
+    let online = Set(existing)
     let homes = displays.filter { online.contains($0) && isVirtual($0) }.map { CGDisplayBounds($0) }
     guard !homes.isEmpty else { return (0, 0) }
     // The display with the menu bar at the origin: never one of the tool's own.

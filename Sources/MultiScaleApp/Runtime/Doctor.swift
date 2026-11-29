@@ -79,14 +79,15 @@ enum Doctor {
           ?? "multi-scale-keeper was not found beside the tool",
         fix: "run `make install` again", code: MSCode.virtualDisplayUnavailable.rawValue))
 
-    var displayCount: UInt32 = 0
-    CGGetOnlineDisplayList(0, nil, &displayCount)
-    let virtual = DisplayAdapter.virtualDisplayIDs().count
     let main = CGDisplayBounds(CGMainDisplayID())
+    // Both numbers from one list: counted one after the other, a display of
+    // the tool's that appears in between made the report say "-1 real".
+    let counts = DisplayAdapter.displayCounts()
     checks.append(
       DoctorCheck(
         name: "Displays", ok: true,
-        detail: "\(Int(displayCount) - virtual) real (main \(Int(main.width))x\(Int(main.height))), \(virtual) virtual"))
+        detail: counts.map { "\($0.real) real (main \(Int(main.width))x\(Int(main.height))), \($0.virtual) virtual" }
+          ?? "macOS did not list the displays (main \(Int(main.width))x\(Int(main.height)))"))
 
     let spansDisplays = CFPreferencesCopyAppValue("spans-displays" as CFString, "com.apple.spaces" as CFString) as? Bool ?? false
     checks.append(
@@ -94,8 +95,16 @@ enum Doctor {
         name: "Displays have separate Spaces", ok: true,
         detail: spansDisplays ? "off, untested: the tool is tested with this setting on" : "on, the tested setting"))
 
-    let corner = DisplayPlacement.corner(avoiding: DisplayAdapter.hotCorners())
-    checks.append(DoctorCheck(name: "Virtual display corner", ok: true, detail: "\(corner.rawValue), the first without a hot-corner action"))
+    let hotCorners = DisplayAdapter.hotCorners()
+    let corner = DisplayPlacement.corner(avoiding: hotCorners)
+    // With an action at every corner there is no corner without one: the
+    // first of the order is used then, and the report says so.
+    let everyCornerIsHot = DisplayPlacement.hasNoFreeCorner(avoiding: hotCorners)
+    checks.append(
+      DoctorCheck(
+        name: "Virtual display corner", ok: true,
+        detail: everyCornerIsHot
+          ? "\(corner.rawValue), although every corner has a hot-corner action" : "\(corner.rawValue), the first without a hot-corner action"))
 
     // This report is pasted into issues: a folder outside the home folder is
     // named by its last part only (``Redaction/pathForReport(_:)``).

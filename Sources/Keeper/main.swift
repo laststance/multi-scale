@@ -316,8 +316,9 @@ func startRestore(attempt: Int = 1) {
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     // Launch Services does not pass this process's environment on to the app:
     // a state folder of the agent's own has to be named to `open` itself.
+    // By its absolute path: the app has another working directory than this process.
     let home = ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"].flatMap { $0.isEmpty ? nil : $0 }
-    let folder = home.map { ["--env", "MULTI_SCALE_HOME=\($0)"] } ?? []
+    let folder = home.map { ["--env", "MULTI_SCALE_HOME=\(PathLayout.forOverride($0).stateDirectory.path)"] } ?? []
     process.arguments = ["-n"] + folder + ["-a", bundle, "--args", "restore-only", "--after-crash"]
   case .executable(let path):
     process.executableURL = URL(fileURLWithPath: path)

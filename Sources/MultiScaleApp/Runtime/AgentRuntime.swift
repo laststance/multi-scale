@@ -102,14 +102,20 @@ final class AgentRuntime {
     // cannot reach it, and an install would replace the app under it. It is
     // a failure of the start, like a state folder that cannot be written to.
     let server = ControlServer(path: layout.agentSocketPath) { [weak self] request in
-      self?.answer(request) ?? .failed(MSFailure(.agentNotRunning, what: Strings.Failures.agentNotRunning))
+      guard let self else {
+        return ControlServer.Answer(reply: .failed(MSFailure(.agentNotRunning, what: Strings.Failures.agentNotRunning)))
+      }
+      var afterwards: (() -> Void)?
+      let reply = self.answer(request, afterwards: &afterwards)
+      return ControlServer.Answer(reply: reply, afterwards: afterwards)
     }
     do {
       try server.start()
       self.server = server
     } catch {
       Log.error("the control socket could not be opened: \(error)")
-      throw error
+      // Not the state folder's fault: the lock in it was taken a moment ago.
+      throw StartError.controlSocket(error)
     }
     recoverFromEarlierRun()
     Log.info("agent \(MultiScaleVersion.current) started")
@@ -440,8 +446,19 @@ final class AgentRuntime {
 
   // MARK: Control socket
 
+  /// Why the agent could not start, when the state folder itself is fine.
+  enum StartError: Error {
+    /// The socket the command line talks to could not be opened.
+    case controlSocket(Error)
+  }
+
   /// Answers one request from the command line.
-  private func answer(_ request: ControlRequest) -> ControlReply {
+  ///
+  /// - Parameters:
+  ///   - request: What was asked.
+  ///   - afterwards: Set to what has to happen once the reply is written:
+  ///     the end of the process, for a quit.
+  private func answer(_ request: ControlRequest, afterwards: inout (() -> Void)?) -> ControlReply {
     switch request.command {
     case .status:
       return ControlReply(status: status())
@@ -494,7 +511,10 @@ final class AgentRuntime {
       }
       // Complete means: every window on record is back, and no display of
       // an earlier run still holds one that is on no record.
-      let failure = outcome.isComplete ? Self.failure(for: leftover) : MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome))
+      var failure = outcome.isComplete ? Self.failure(for: leftover) : MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome))
+      // "0 of 0" beside a record that cannot be read is not "every window
+      // is back": nobody knows which windows the record named.
+      if failure == nil { failure = engineQueue.sync { engine.unreadableRecordFailure() } }
       guard let failure else { return ControlReply(restore: outcome) }
       var reply = ControlReply.failed(failure)
       reply.restore = outcome
@@ -515,9 +535,11 @@ final class AgentRuntime {
             fix: Strings.Failures.quitUnderWayFix))
       }
       let outcome = engineQueue.sync { restoreForQuit() }
-      // Reply first, then end: the client must get its answer. The end runs
-      // on the engine's queue, so that it never cuts into anything there.
-      engineQueue.asyncAfter(deadline: .now() + 0.2) { self.finishQuit(outcome, code: 0) }
+      // Reply first, then end: the client must get its answer, so the end
+      // waits for the reply to be written and not for a fixed moment, which
+      // a busy Mac can outlast. The end runs on the engine's queue, so that
+      // it never cuts into anything there.
+      afterwards = { [self] in engineQueue.async { self.finishQuit(outcome, code: 0) } }
       // "Every window is back" is said only when the displays are gone too:
       // a window that is on no record can still sit on one, and then the
       // displays stay for the keeper's restore.

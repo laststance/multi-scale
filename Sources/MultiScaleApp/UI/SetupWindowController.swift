@@ -34,6 +34,9 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
   /// Whether the window is on its way back to its real frame. Only the end
   /// of that way closes it then, and no key zooms it meanwhile.
   private var ending = false
+  /// Whether the demo's window could not be put back at its end and is
+  /// still owed its place.
+  private var restoreOwed = false
 
   override init() {
     hosting = NSHostingView(rootView: SetupView(model: model))
@@ -124,6 +127,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
       if back {
         close()
       } else {
+        restoreOwed = true
         model.phase = .demo(.notPutBack)
         render()
       }
@@ -166,7 +170,10 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     // withdrawn while the demo shows brings the rows back, because "Press
     // ⌘ +" must never be on screen while it cannot work.
     if accessibility, screenRecording {
-      if model.phase == .permissions { model.phase = .demo(.before) }
+      // A window that could not be put back keeps its way back when a
+      // permission went away and came again in between: "Press ⌘ +" in its
+      // place would leave the window where it is, with no button to try again.
+      if model.phase == .permissions { model.phase = restoreOwed ? .demo(.notPutBack) : .demo(.before) }
       demoWasShown = true
     } else {
       model.phase = .permissions

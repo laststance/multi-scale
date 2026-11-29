@@ -14,8 +14,18 @@ final class ControlServer {
   /// a time; 32 is far more than any honest use, and few enough threads.
   static let requestLimit = 32
 
+  /// A reply, and what is done once it is written.
+  struct Answer {
+    let reply: ControlReply
+    /// Runs on the request's thread after the reply went to the socket, or
+    /// could not: the client is gone, or did not read for five seconds. A
+    /// quit ends the process here and not a fixed moment after the answer
+    /// was made, which could be before it was written.
+    var afterwards: (() -> Void)?
+  }
+
   private let path: String
-  private let handler: (ControlRequest) -> ControlReply
+  private let handler: (ControlRequest) -> Answer
   private var listener: Int32 = -1
   /// Set by ``stop()``, read by the thread that accepts connections.
   private let stopped = Flag()
@@ -43,7 +53,7 @@ final class ControlServer {
   /// - Parameters:
   ///   - path: The socket path, normally ``PathLayout/agentSocketPath``.
   ///   - handler: Answers one request. Called on a thread of the server.
-  init(path: String, handler: @escaping (ControlRequest) -> ControlReply) {
+  init(path: String, handler: @escaping (ControlRequest) -> Answer) {
     self.path = path
     self.handler = handler
   }
@@ -88,11 +98,12 @@ final class ControlServer {
           guard let request = try? UnixSocket.receive(ControlRequest.self, from: connection, within: Self.requestTimeLimit) else { return }
           // A zoom can take a moment: the answer may take as long as it takes.
           UnixSocket.setTimeout(0, on: connection)
-          let reply = handler(request)
+          let answer = handler(request)
           // Writing it down may not: a client that stopped reading would
           // hold this thread until it goes away.
           UnixSocket.setTimeout(Self.requestTimeLimit, on: connection)
-          try? UnixSocket.send(reply, on: connection)
+          try? UnixSocket.send(answer.reply, on: connection)
+          answer.afterwards?()
         }
       }
     }

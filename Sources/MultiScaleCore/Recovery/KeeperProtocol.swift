@@ -534,6 +534,13 @@ public enum DisplayPlacement {
     corners(avoiding: hot)[0]
   }
 
+  /// Whether every corner has a hot-corner action. ``corner(avoiding:)``
+  /// then had none to choose from and answered with the first of the
+  /// order: the doctor report must not call that corner free.
+  public static func hasNoFreeCorner(avoiding hot: HotCorners) -> Bool {
+    preference.allSatisfy(hot.isHot)
+  }
+
   /// One place a virtual display can hang from.
   public struct Place: Equatable, Sendable {
     public let corner: ScreenCorner

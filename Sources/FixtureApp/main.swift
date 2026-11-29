@@ -117,6 +117,9 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   var colors: [Int: ColorView] = [:]
   var extraWindows = 0
   var signalSource: DispatchSourceSignal?
+  /// Whether SIGUSR2 has turned the colours around (see ``recolor(_:)``).
+  var flipped = false
+  var flipSource: DispatchSourceSignal?
 
   init(options: Options) {
     self.options = options
@@ -142,6 +145,30 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     source.setEventHandler { [weak self] in self?.openExtraWindow() }
     source.resume()
     signalSource = source
+
+    // SIGUSR2: every window changes its colour, without a click. A gate
+    // sends it after a zoom step: a live picture shows the new colour, and
+    // a still that was left on screen keeps the old one.
+    signal(SIGUSR2, SIG_IGN)
+    let flip = DispatchSource.makeSignalSource(signal: SIGUSR2, queue: .main)
+    flip.setEventHandler { [weak self] in
+      guard let self else { return }
+      flipped.toggle()
+      for number in colors.keys { recolor(number) }
+      log.write("COLOR flipped=\(flipped)")
+    }
+    flip.resume()
+    flipSource = flip
+  }
+
+  /// Gives a window's coloured area its colour of the moment: red, green
+  /// after an odd number of clicks, and the other way round after SIGUSR2.
+  func recolor(_ number: Int) {
+    let green = (counts[number, default: 0] % 2 == 1) != flipped
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    colors[number]?.layer?.backgroundColor = (green ? NSColor.systemGreen : NSColor.systemRed).cgColor
+    CATransaction.commit()
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -242,10 +269,7 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     let count = counts[number, default: 0]
     labels[number]?.stringValue = "count: \(count)"
     // The colour flips with every click, so that a capture can see the click land.
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    colors[number]?.layer?.backgroundColor = (count % 2 == 1 ? NSColor.systemGreen : NSColor.systemRed).cgColor
-    CATransaction.commit()
+    recolor(number)
     log.write("CLICK window=\(number) count=\(count)")
   }
 

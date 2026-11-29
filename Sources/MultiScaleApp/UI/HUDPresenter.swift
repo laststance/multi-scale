@@ -57,6 +57,9 @@ final class HUDPresenter {
     dismissal?.cancel()
     dismissal = nil
     guard let panel, panel.isVisible else { return }
+    // On its way out it is nobody's to click: a click where it fades goes
+    // to the app behind it. ``show(_:over:giveBack:)`` sets this anew.
+    panel.ignoresMouseEvents = true
     NSAnimationContext.runAnimationGroup(
       { context in
         context.duration = Tokens.Motion.hudOut
