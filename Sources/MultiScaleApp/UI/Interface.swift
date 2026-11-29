@@ -469,20 +469,15 @@ final class Interface {
       // Front to back, in the stacking order of the overlays.
       for overlay in overlays.sorted(by: { (order[$0.window] ?? .max) < (order[$1.window] ?? .max) }) {
         let level = snapshot.level(for: overlay.level.key) ?? overlay.level
-        var frames: [CGRect] = []
-        var zoomed: [CGRect] = []
-        var hidden: Set<Int> = []
-        for window in windows where PictureRule.isOn(level, frame: window.frame) {
-          if PictureRule.isLeftOut(layer: window.layer, owner: window.owner, frame: window.frame, level: level) {
-            hidden.insert(Int(window.id))
-          } else {
-            frames.append(window.frame)
-            if level.pids.contains(window.owner) { zoomed.append(window.frame) }
-          }
-        }
-        levels.append(BridgeLevel(key: level.key, geometry: level.geometry, contentFrames: frames, zoomedFrames: zoomed))
+        // Which of the windows the picture leaves out is the capture's to
+        // say: the list it has in force, not the rule applied once more to
+        // the windows of this moment, which the capture may not have yet.
+        let listed = windows.filter { PictureRule.isOn(level, frame: $0.frame) }
+          .map { BridgeLevel.Listed(number: Int($0.id), frame: $0.frame, owner: $0.owner) }
+        let made = BridgeLevel.make(key: level.key, geometry: level.geometry, windows: listed, leftOut: overlay.leftOut, zoomed: level.pids)
+        levels.append(made.level)
         numbers[level.key] = overlay.window
-        leftOut[level.key] = hidden
+        leftOut[level.key] = made.hidden
       }
     }
     // Every display of the tool's own is fenced, also the ones whose level is

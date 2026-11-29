@@ -24,6 +24,54 @@ public struct BridgeLevel: Equatable, Sendable {
   }
 }
 
+extension BridgeLevel {
+  /// A window on a level's display, as the window server lists it.
+  public struct Listed: Equatable, Sendable {
+    public let number: Int
+    /// The frame on the virtual display.
+    public let frame: CGRect
+    public let owner: Int32
+
+    public init(number: Int, frame: CGRect, owner: Int32) {
+      self.number = number
+      self.frame = frame
+      self.owner = owner
+    }
+  }
+
+  /// Builds what the bridge knows of a level from the windows on its
+  /// display, and says which of them its picture leaves out.
+  ///
+  /// The capture decides what is in the picture, so its own list decides
+  /// here: `leftOut` is the list the capture has in force. That list lags
+  /// behind the windows of the moment by one answer of the capture, and by
+  /// longer when the capture refuses a new list. A window that the picture
+  /// still shows is content for a click like any other, and one that the
+  /// capture leaves out is none. Applying the rule once more to a fresher
+  /// list of windows made the pointer and the picture disagree for as long
+  /// as the capture was behind: a click went through a window that was to
+  /// be seen, or to one that was not.
+  ///
+  /// Called by the interface for every level whenever the windows or a
+  /// capture's list change.
+  ///
+  /// - Parameters:
+  ///   - key: The level.
+  ///   - geometry: Its geometry.
+  ///   - windows: The windows on the level's display, front to back.
+  ///   - leftOut: The numbers of the windows the capture leaves out now.
+  ///   - pids: The apps that are zoomed at this level.
+  /// - Returns: The level, and the listed windows its picture leaves out.
+  public static func make(
+    key: LevelKey, geometry: LevelGeometry, windows: [Listed], leftOut: Set<Int>, zoomed pids: Set<Int32>
+  ) -> (level: BridgeLevel, hidden: Set<Int>) {
+    let shown = windows.filter { !leftOut.contains($0.number) }
+    let level = BridgeLevel(
+      key: key, geometry: geometry, contentFrames: shown.map(\.frame), zoomedFrames: shown.filter { pids.contains($0.owner) }.map(\.frame))
+    return (level, Set(windows.map(\.number)).intersection(leftOut))
+  }
+}
+
 /// What the bridge knows without asking anyone. Prepared ahead of time and
 /// replaced as a whole; the bridge never waits for it.
 public struct BridgeWorld: Equatable, Sendable {

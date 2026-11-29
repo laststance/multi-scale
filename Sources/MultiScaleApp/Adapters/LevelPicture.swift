@@ -37,6 +37,10 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   private var freezes = 0
   /// The windows the running capture leaves out, as last given to it.
   private var leftOut: Set<CGWindowID> = []
+  /// Called, on a thread of the capture's, when the capture took a new list
+  /// of windows to leave out: what the picture shows has changed, and the
+  /// pointer bridge has to hear of it (``windowsLeftOut``).
+  var onListTaken: (() -> Void)?
   /// The list that was sent to the capture last, answered or not. A new
   /// list is compared with this one: compared with the list in force, a
   /// second request for the old list would be dropped while a newer one is
@@ -209,6 +213,16 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     return stream != nil
   }
 
+  /// The windows the running capture leaves out: the list it has in force,
+  /// not one that is on its way to it. Read by the pointer bridge through
+  /// ``Presenter/overlays()``, so that a click goes to what the picture
+  /// shows. May be called on any thread.
+  var windowsLeftOut: Set<CGWindowID> {
+    lock.lock()
+    defer { lock.unlock() }
+    return leftOut
+  }
+
   /// Replaces the list of windows the running capture leaves out.
   func refreshFilter(content: SCShareableContent) {
     guard isRunning, let display = content.displays.first(where: { $0.displayID == virtualDisplayID }) else { return }
@@ -247,6 +261,9 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
       lock.unlock()
       if let error {
         Log.error("the capture of the \(key.percent)% level did not take its new list of windows: \(error.localizedDescription)")
+      } else {
+        // The picture shows other windows from here on: the bridge follows.
+        onListTaken?()
       }
       owed?.stopCapture { _ in }
     }

@@ -256,12 +256,17 @@ final class Presenter: PresentationPort {
     let level: LevelSnapshot
     /// The overlay's window number.
     let window: Int
+    /// The windows the level's capture leaves out right now, by number
+    /// (``LevelPicture/windowsLeftOut``).
+    let leftOut: Set<Int>
   }
 
   /// The overlays that exist now. May be called on any thread.
   func overlays() -> [Overlay] {
     let all = allPictures()
-    return onMain { all.map { Overlay(level: $0.level, window: $0.window.windowNumber) } }
+    return onMain {
+      all.map { Overlay(level: $0.level, window: $0.window.windowNumber, leftOut: Set($0.windowsLeftOut.map { Int($0) })) }
+    }
   }
 
   /// Brings the overlay of each level an app is zoomed at to the front,
@@ -324,6 +329,8 @@ final class Presenter: PresentationPort {
 
     let content = try shareableContent(until: deadline)
     let picture: LevelPicture = onMain { LevelPicture(level: level) }
+    // A list the capture took changes what the picture shows.
+    picture.onListTaken = { [weak self] in self?.onChange?() }
     picture.onEnded = { [weak self, weak picture] reason in
       Log.error("the capture of the \(level.key.percent)% level ended: \(reason)")
       guard let self, let picture else { return }
