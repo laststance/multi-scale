@@ -38,10 +38,7 @@ enum Doctor {
           name: "Screen Recording", ok: status.screenRecording == true,
           detail: status.screenRecording == true ? "granted" : "not granted",
           fix: MSCode.screenRecordingNotGranted.defaultFix, code: MSCode.screenRecordingNotGranted.rawValue))
-      checks.append(
-        DoctorCheck(
-          name: "Event tap", ok: status.tapEnabled == true, detail: status.tapEnabled == true ? "on" : "off",
-          fix: "grant Accessibility, then restart multi-scale", code: MSCode.accessibilityNotGranted.rawValue))
+      checks.append(DoctorCheck.eventTap(isOn: status.tapEnabled == true, accessibilityGranted: status.accessibility == true))
       checks.append(
         DoctorCheck(
           name: "Windows away from their real frames", ok: status.windowsWaitingForRestore == 0,

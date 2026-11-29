@@ -125,6 +125,36 @@ public struct DoctorCheck: Codable, Equatable, Sendable {
   }
 }
 
+extension DoctorCheck {
+  /// The check of the event tap, the thing that hands the zoom keys and the
+  /// pointer to the tool.
+  ///
+  /// An event tap that is off has two causes with two ways out. Without
+  /// Accessibility there can be no tap: the grant is what is missing
+  /// (MS1001). With Accessibility granted and the tap off all the same, a
+  /// zoom is refused with MS1003, and the refusal sends the user here: the
+  /// check then names the same code and the same way out as the refusal.
+  /// Saying "grant Accessibility" beside a line that reads "Accessibility:
+  /// granted" would contradict both.
+  ///
+  /// Called by `multi-scale doctor` with what the running agent reports.
+  ///
+  /// - Parameters:
+  ///   - isOn: Whether macOS delivers events to the tap.
+  ///   - accessibilityGranted: Whether Accessibility is granted.
+  public static func eventTap(isOn: Bool, accessibilityGranted: Bool) -> DoctorCheck {
+    // Off although the grant is there: the refused zoom's code and its fix.
+    if !isOn, accessibilityGranted {
+      return DoctorCheck(
+        name: Strings.Doctor.eventTap, ok: false, detail: Strings.Doctor.eventTapOffAlthoughGranted, fix: Strings.Failures.inputNotFollowedFix,
+        code: MSCode.grantRefusedForThisBuild.rawValue)
+    }
+    return DoctorCheck(
+      name: Strings.Doctor.eventTap, ok: isOn, detail: isOn ? Strings.Doctor.on : Strings.Doctor.off, fix: Strings.Doctor.eventTapNeedsAccessibility,
+      code: MSCode.accessibilityNotGranted.rawValue)
+  }
+}
+
 /// What `multi-scale doctor` reports.
 public struct DoctorReport: Codable, Equatable, Sendable {
   public var version: String

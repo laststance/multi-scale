@@ -275,6 +275,11 @@ public enum Strings {
     public static func cornerWithoutAction(_ corner: String) -> String { "\(corner), the first without a hot-corner action" }
     /// Every corner has an action: the one that is used is not a free one.
     public static func cornerAlthoughAllHaveActions(_ corner: String) -> String { "\(corner), although every corner has a hot-corner action" }
+    public static let eventTap = "Event tap"
+    public static let on = "on"
+    public static let off = "off"
+    public static let eventTapOffAlthoughGranted = "off, although Accessibility is granted"
+    public static let eventTapNeedsAccessibility = "grant Accessibility, then restart multi-scale"
   }
 
   // MARK: Failures: what failed, with the real values

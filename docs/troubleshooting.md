@@ -27,7 +27,7 @@ tccutil reset ScreenCapture io.laststance.multi-scale
 
 Screen Recording takes effect only after multi-scale restarts. A stable signing identity, so that grants survive a rebuild, is [issue #3](https://github.com/laststance/multi-scale/issues/3).
 
-The same code answers a zoom when Accessibility is enabled and the event tap is off all the same (`multi-scale doctor` says "Event tap: off"): macOS does not hand the zoom keys and the pointer to multi-scale. Nothing is zoomed in that state, because a zoomed window could be seen and not clicked on. Quit multi-scale and open it again. If the event tap stays off, reset Accessibility as above.
+The same code answers a zoom when Accessibility is enabled and the event tap is off all the same (`multi-scale doctor` says "Event tap: off, although Accessibility is granted", with this code): macOS does not hand the zoom keys and the pointer to multi-scale. Nothing is zoomed in that state, because a zoomed window could be seen and not clicked on. Quit multi-scale and open it again. If the event tap stays off, reset Accessibility as above.
 
 ## ⌘ + does nothing in this app
 

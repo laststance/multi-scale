@@ -386,6 +386,27 @@ struct KeeperProtocolTests {
     #expect(noneFree == "bottomRight, although every corner has a hot-corner action")
   }
 
+  @Test("The doctor names the same way out as the refused zoom when the event tap is off although Accessibility is granted")
+  func theDoctorAndTheRefusedZoomAgree() {
+    // Arrange / Act: the event tap is off in both reports; Accessibility is granted in the first only.
+    let granted = DoctorCheck.eventTap(isOn: false, accessibilityGranted: true)
+    let notGranted = DoctorCheck.eventTap(isOn: false, accessibilityGranted: false)
+    let running = DoctorCheck.eventTap(isOn: true, accessibilityGranted: true)
+
+    // Assert: MS1003 with the refusal's own fix, not "grant Accessibility" beside a grant that is there.
+    #expect(granted.ok == false)
+    #expect(granted.code == "MS1003")
+    #expect(granted.detail == "off, although Accessibility is granted")
+    #expect(
+      granted.fix
+        == "quit multi-scale and open it again; if `multi-scale doctor` still shows the event tap as off, run "
+        + "`tccutil reset Accessibility io.laststance.multi-scale` and enable multi-scale again")
+    #expect(notGranted.code == "MS1001")
+    #expect(notGranted.fix == "grant Accessibility, then restart multi-scale")
+    #expect(running.ok == true)
+    #expect(running.detail == "on")
+  }
+
   @Test("With a hot-corner action at every corner, the corner that is used is not reported as a free one")
   func noCornerIsCalledFreeWhenNoneIs() {
     // Arrange
