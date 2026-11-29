@@ -433,6 +433,70 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.first { $0.windowNumber == 31 }?.realFrame == fixtureFrame)
   }
 
+  @Test("A process that gets the number of a copy that has quit is a launch like any other, and gets the size the app saved")
+  func aLoanEndsWithTheProcessThatTookIt() {
+    // Arrange: Homebrew is zoomed to 125%. A second copy of it is opened and zoomed too, and four seconds later
+    // the first one quits: its window was 720 by 505 on its level. The copy opens a window of that size, which
+    // is given the real size once, on loan. Then the copy quits as well.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(125))
+    let copy = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 21, title: "Other", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    _ = engine.handle(.appLaunched(copy))
+    _ = engine.apply(.pid(150), .percent(125))
+    world.clock.advance(4)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [copy]
+    world.apps.front = copy
+    _ = engine.handle(.appTerminated(pid: 100))
+    world.launch(copy, window: 22, title: "Main", frame: CGRect(x: 400, y: 300, width: 720, height: 505))
+    _ = engine.handle(.tick)
+    _ = engine.handle(.tick)
+    world.windows.windowsByPID[150] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 150))
+
+    // Act: a minute later the app is opened again. The new process has the number the copy had, and its
+    // window has the size the first one saved.
+    world.clock.advance(60)
+    let relaunched = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 41, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Assert: the window has its real frame back, although a process of that number had its one try with the record.
+    #expect(world.journal.journal.entries.first { $0.windowNumber == 41 }?.realFrame == fixtureFrame)
+  }
+
+  @Test("The copies of an app are known also when the app that quit was never seen to open")
+  func theAppThatEndedIsFoundByItsZoomedWindow() {
+    // Arrange: a copy of Homebrew runs when the tool starts. A second copy is opened, and the tool is not told
+    // of it: it learns of the process when it is zoomed. Both are at 125%, and the second one quits: its
+    // window was 720 by 505 on its level.
+    let world = World()
+    let copy = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 21, title: "Other", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    let engine = world.makeEngine()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = engine.apply(.pid(150), .percent(125))
+    _ = engine.apply(.pid(100), .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [copy]
+    world.apps.front = copy
+    _ = engine.handle(.appTerminated(pid: 100))
+
+    // Act: the copy that still runs opens a window that happens to have that size and that title.
+    world.launch(copy, window: 22, title: "Main", frame: CGRect(x: 400, y: 300, width: 720, height: 505))
+    _ = engine.handle(.tick)
+
+    // Assert: it follows its app's zoom from the size it has, and the record still waits for the app that quit.
+    let followed = world.journal.journal.entries.first { $0.windowNumber == 22 }
+    #expect(followed?.realFrame == CGRect(x: 400, y: 300, width: 720, height: 505))
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber) == [11])
+  }
+
   @Test("A new window of a copy that kept running is not given a size that the other copy saved")
   func aCopyThatRanBesideIsNotCorrected() {
     // Arrange: two copies of Homebrew, both at 125%. The first quits: its window was 720 by 505 on its level.
