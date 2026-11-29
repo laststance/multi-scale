@@ -2122,4 +2122,60 @@ struct EngineRestoreTests {
     #expect(corrections.map(\.size) == [CGSize(width: 900, height: 632), CGSize(width: 900, height: 632)])
     #expect(corrections.map(\.origin) == [nil, nil])
   }
+
+  @Test("A window that matches look-alike records from two runs of its app gets the size of the run that ended last")
+  func theRecordOfTheLastEndGivesTheSize() {
+    // Arrange: Homebrew quit at 125% with a 900 by 632 window, 720 by 505 on its level. The process that came
+    // after it was only lent that size, so the record stayed on file. That process was zoomed to 150% with the
+    // window at 1080 by 757, which is 720 by 505 on its level as well, and quit a minute later.
+    func record(pid: Int32, window: WindowID, real: CGSize, percent: Int, left: TimeInterval) -> JournalEntry {
+      JournalEntry(
+        pid: pid, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "Main",
+        realFrame: CGRect(origin: CGPoint(x: 220, y: 225), size: real), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+        relativeFrame: CGRect(origin: CGPoint(x: 220, y: 225), size: real), percent: percent,
+        zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), state: .record, stateSince: Date(timeIntervalSince1970: left))
+    }
+    let records = [
+      record(pid: 100, window: 11, real: CGSize(width: 900, height: 632), percent: 125, left: 1_000),
+      record(pid: 101, window: 31, real: CGSize(width: 1080, height: 757), percent: 150, left: 1_060),
+    ]
+    let back = WindowInfo(id: 41, pid: 102, title: "Main", frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: records, windows: [back])
+
+    // Assert: the size the window had when the app quit last, not the one it had a run earlier. No place:
+    // two records claim the one window.
+    #expect(corrections.map(\.window.id) == [41])
+    #expect(corrections.map(\.size) == [CGSize(width: 1080, height: 757)])
+    #expect(corrections.map(\.origin) == [nil])
+  }
+
+  @Test("Look-alike windows of one run get their sizes in the order their app was zoomed, whatever came after that run")
+  func theRecordsOfOneEndKeepTheirOrder() {
+    // Arrange: Homebrew quit with two windows called "Main", both 720 by 505 on their levels: one from 900 by
+    // 632 at 125%, one from 1080 by 757 at 150%. Both became records at the same moment.
+    func record(window: WindowID, real: CGSize, percent: Int) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "Main",
+        realFrame: CGRect(origin: CGPoint(x: 220, y: 225), size: real), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+        relativeFrame: CGRect(origin: CGPoint(x: 220, y: 225), size: real), percent: percent,
+        zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), state: .record, stateSince: Date(timeIntervalSince1970: 1_000))
+    }
+    let records = [
+      record(window: 11, real: CGSize(width: 900, height: 632), percent: 125),
+      record(window: 12, real: CGSize(width: 1080, height: 757), percent: 150),
+    ]
+    let windows = [
+      WindowInfo(id: 41, pid: 102, title: "Main", frame: CGRect(x: 50, y: 60, width: 720, height: 505)),
+      WindowInfo(id: 42, pid: 102, title: "Main", frame: CGRect(x: 80, y: 90, width: 720, height: 505)),
+    ]
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: records, windows: windows)
+
+    // Assert: the first record with the first window, as before records were ordered by the end they are from.
+    #expect(corrections.map(\.window.id) == [41, 42])
+    #expect(corrections.map(\.size) == [CGSize(width: 900, height: 632), CGSize(width: 1080, height: 757)])
+  }
 }

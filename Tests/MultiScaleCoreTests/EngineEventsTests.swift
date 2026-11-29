@@ -470,6 +470,50 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.first { $0.windowNumber == 41 }?.realFrame == fixtureFrame)
   }
 
+  @Test("A window that comes back after its app's successor quit gets the size the successor left it with, not the one from the run before")
+  func theSuccessorsRecordComesBeforeTheOneItWasLent() {
+    // Arrange: Homebrew is zoomed to 125%: 900 by 632, which is 720 by 505 on its level. It starts a new process
+    // of itself, which opens the window with the size that was saved and is lent the real size; the old process
+    // ends a second later. The user resets the zoom, makes the window 1080 by 757 and zooms to 150%, which is
+    // 720 by 505 on its level once more. A minute later that process quits too.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let successor = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(successor, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    _ = engine.handle(.appLaunched(successor))
+    world.clock.advance(1)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [successor]
+    _ = engine.handle(.appTerminated(pid: 100))
+    _ = engine.handle(.tick)
+    let afterTheLoan = world.journal.journal.entries.first { $0.windowNumber == 31 }?.realFrame.size
+    _ = engine.apply(.pid(101), .reset)
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 220, y: 225, width: 1080, height: 757)))
+    _ = engine.apply(.pid(101), .percent(150))
+    let onItsLevel = world.windows.frame(of: 31)?.size
+    world.clock.advance(60)
+    world.windows.windowsByPID[101] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 101))
+    let recordsOnFile = world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber)
+
+    // Act: a minute later the app is opened again, with the window size it saved.
+    world.clock.advance(60)
+    let relaunched = AppIdentity(pid: 102, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 41, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Assert: the record that was lent is still on file beside the successor's own, and both name a 720 by 505
+    // window called "Main". The window gets the size it had when the app quit last.
+    #expect(afterTheLoan == CGSize(width: 900, height: 632))
+    #expect(onItsLevel == CGSize(width: 720, height: 505))
+    #expect(recordsOnFile == [11, 31])
+    #expect(world.journal.journal.entries.first { $0.windowNumber == 41 }?.realFrame.size == CGSize(width: 1080, height: 757))
+  }
+
   @Test("The copies of an app are known also when the app that quit was never seen to open")
   func theAppThatEndedIsFoundByItsZoomedWindow() {
     // Arrange: a copy of Homebrew runs when the tool starts. A second copy is opened, and the tool is not told

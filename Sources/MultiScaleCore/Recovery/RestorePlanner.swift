@@ -163,6 +163,10 @@ public enum RestorePlanner {
   /// It is tried only while the window still has the size it was left with.
   /// A window that somebody gave another size since is taken as it is.
   ///
+  /// Records that the app left at more than one of its ends are matched
+  /// newest end first: the app's windows come back as the process that
+  /// ended last saved them.
+  ///
   /// - Parameters:
   ///   - records: The journal entries left by the app that quit.
   ///   - windows: The relaunched app's windows.
@@ -192,12 +196,23 @@ public enum RestorePlanner {
       corrections.append(Correction(window: windows[index], record: record, size: record.realFrame.size, origin: nil))
     }
 
+    // Records of more than one end of the app can look alike: a process
+    // that was only lent a size leaves the older record on file, and adds
+    // its own when it quits while zoomed. The windows come back as the
+    // process that ended last saved them, so the records of that end are
+    // matched first: the older record would give the window a size it had
+    // one run earlier. The records of one end became records at one moment
+    // (``JournalEntry/stateSince``), and keep their order.
+    let newestEndFirst = unbound.enumerated().sorted { one, other in
+      one.element.stateSince == other.element.stateSince ? one.offset < other.offset : one.element.stateSince > other.element.stateSince
+    }.map(\.element)
+
     // Records that look alike (same title, same shrunken size) form a group.
     // A record that was read from the journal file has no title (titles are
     // kept in memory only): such records are told apart by their size alone,
     // and match a window of that size whatever its title.
     var groups: [[JournalEntry]] = []
-    for record in unbound {
+    for record in newestEndFirst {
       guard let zoomed = record.zoomedFrame else { continue }
       if let index = groups.firstIndex(where: {
         $0[0].title == record.title && sizesMatch($0[0].zoomedFrame!.size, zoomed.size)
