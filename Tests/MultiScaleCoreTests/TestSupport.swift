@@ -131,6 +131,8 @@ final class FakeDisplays: DisplayPort {
   var displays: [RealDisplay] = [testDisplay]
   /// Percentages for which a virtual display cannot be made.
   var failingPercents: Set<Int> = []
+  /// What stands in the way of every new level, and the way out; `nil` for nothing.
+  var blocked: (detail: String, fix: String)?
   /// How many virtual displays a real display can carry (four free corners).
   var capacity = 4
   var created: [LevelKey] = []
@@ -142,6 +144,7 @@ final class FakeDisplays: DisplayPort {
 
   func createLevel(on display: RealDisplay, percent: Int) throws -> (virtualDisplayID: UInt32, geometry: LevelGeometry) {
     if failingPercents.contains(percent) { throw DisplayPortError.unavailable("the test refuses \(percent)%") }
+    if let blocked { throw DisplayPortError.blocked(blocked.detail, fix: blocked.fix) }
     nextID += 1
     created.append(LevelKey(realDisplayID: display.id, percent: percent))
     let size = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: percent)

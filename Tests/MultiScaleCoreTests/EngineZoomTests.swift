@@ -176,6 +176,28 @@ struct EngineZoomTests {
     #expect(World.outcome(asSuggested)?.appliedPercent == 110)
   }
 
+  @Test("A zoom that something in the way keeps from starting names the way out, not the report of a broken macOS")
+  func aBlockedZoomNamesTheWayOut() {
+    // Arrange: displays of an earlier run are still there, with a window on one of them.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.displays.blocked = (
+      "displays of an earlier run are still there, with a window on one of them or without an answer about them",
+      "run `multi-scale restore`, which brings such a window back and says so when it cannot, then zoom again"
+    )
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert
+    let failure = World.failure(reply)
+    #expect(failure?.code == .virtualDisplayUnavailable)
+    #expect(failure?.fix == "run `multi-scale restore`, which brings such a window back and says so when it cannot, then zoom again")
+    #expect(failure?.leftChanged == "nothing; no window was moved")
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+  }
+
   @Test("With only a fitted percentage in use, the refusal suggests no command that would be refused as well")
   func noCommandForAFittedLevelAlone() {
     // Arrange: two free corners, so one level at a time. Homebrew sits at a fitted 148%.

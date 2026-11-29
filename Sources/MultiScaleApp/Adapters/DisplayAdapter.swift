@@ -136,12 +136,13 @@ final class DisplayAdapter: DisplayPort {
         let noRoom = !slots.contains { serves($0, display, among: reals) }
         if tooSmall || noRoom {
           guard slots.allSatisfy({ !$0.inUse }) else {
-            throw DisplayPortError.unavailable(tooSmall ? Strings.Failures.slotsTooSmall : Strings.Failures.slotsHaveNoRoom)
+            throw DisplayPortError.blocked(
+              tooSmall ? Strings.Failures.slotsTooSmall : Strings.Failures.slotsHaveNoRoom, fix: Strings.Failures.resetZoomedAppsFix)
           }
           // An idle slot can still hold a window of another app, as at the
           // idle removal: the set goes only when nothing sits on it.
           guard bringStraysHome() == 0 else {
-            throw DisplayPortError.unavailable(Strings.Failures.slotsStillHoldAWindow)
+            throw DisplayPortError.blocked(Strings.Failures.slotsStillHoldAWindow, fix: Strings.Failures.zoomAgainSoonFix)
           }
           try keeper.request(.removeAllDisplays)
           Log.info(
@@ -158,7 +159,7 @@ final class DisplayAdapter: DisplayPort {
         // hang from the same corners. They are let go first, and while that
         // cannot be done, no new set is made.
         guard let earlier = Self.letGoOfDisplays(heldBy: keeper), earlier.removed else {
-          throw DisplayPortError.unavailable(Strings.Failures.earlierDisplaysInTheWay)
+          throw DisplayPortError.blocked(Strings.Failures.earlierDisplaysInTheWay, fix: Strings.Failures.earlierDisplaysFix)
         }
         try createSlots(for: display)
       }

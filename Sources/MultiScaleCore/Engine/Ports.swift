@@ -58,6 +58,10 @@ public protocol WindowPort: AnyObject {
 public enum DisplayPortError: Error, Equatable {
   /// The private API is missing or refused, or the keeper could not be reached.
   case unavailable(String)
+  /// A display cannot be made right now, for a reason the user can end:
+  /// what stands in the way, and what to do about it. The fix of the
+  /// failure is then this one, not "open an issue".
+  case blocked(String, fix: String)
   /// Every corner a virtual display could hang from is taken.
   case noFreeCorner
 }

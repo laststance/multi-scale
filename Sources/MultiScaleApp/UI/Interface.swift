@@ -284,7 +284,9 @@ final class Interface {
     case .tooManyLevels:
       line = Strings.HUD.tooManyLevels(max(1, snapshot.levels.count))
     case .virtualDisplayUnavailable:
-      line = Strings.HUD.notAvailable
+      // A fix of its own means: not this macOS, but something in the way
+      // that the user can end.
+      line = failure.fix == MSCode.virtualDisplayUnavailable.defaultFix ? Strings.HUD.notAvailable : Strings.HUD.blocked
       percent = nil
     case .captureFailed:
       line = Strings.HUD.captureEnded

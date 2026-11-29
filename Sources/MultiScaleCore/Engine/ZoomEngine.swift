@@ -715,6 +715,13 @@ public final class ZoomEngine {
         madeLevel = true
       } catch DisplayPortError.noFreeCorner {
         return .failed(tooManyLevels(app, percent: percent, display: display))
+      } catch DisplayPortError.blocked(let detail, let fix) {
+        // Something the user can end stands in the way: the failure names
+        // that way out, not the report of a broken macOS.
+        return .failed(
+          MSFailure(
+            .virtualDisplayUnavailable, what: Strings.Failures.displayUnavailable(app, percent: percent, detail: detail),
+            leftChanged: Strings.Failures.noWindowMoved, fix: fix))
       } catch {
         return .failed(MSFailure(.virtualDisplayUnavailable, what: Strings.Failures.displayUnavailable(app, percent: percent, detail: describe(error))))
       }
@@ -1867,7 +1874,7 @@ public final class ZoomEngine {
 
   private func describe(_ error: Error) -> String {
     switch error {
-    case DisplayPortError.unavailable(let detail): return detail
+    case DisplayPortError.unavailable(let detail), DisplayPortError.blocked(let detail, _): return detail
     case PresentationError.captureFailed(let detail): return detail
     default: return "\(error)"
     }

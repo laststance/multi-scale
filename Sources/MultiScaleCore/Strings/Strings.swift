@@ -49,6 +49,8 @@ public enum Strings {
     public static func atLargestStep(_ app: String) -> String { "\(app) is at the largest zoom" }
     public static func fullScreen(_ app: String) -> String { "Leave full screen to zoom \(app)" }
     public static let notAvailable = "Zoom isn't available on this macOS version. Nothing was moved."
+    /// A display cannot be made right now, for a reason the user can end.
+    public static let blocked = "Zoom can't start right now. Choose Restore all windows in the menu bar, then try again."
     public static let captureEnded = "Zoom stopped: screen capture ended. Your windows are back."
     public static let displaysChanging = "The displays are changing. Try again in a moment."
     public static func notResponding(_ app: String) -> String { "\(app) isn't responding. Nothing was moved." }
@@ -296,20 +298,23 @@ public enum Strings {
       "zoom \(named(app)) to \(percent)% failed: a virtual display could not be created (\(detail))"
     }
     // Why a level's display could not be made: the detail of the line above.
-    public static let slotsTooSmall =
-      "the display slots were made before this display was connected and are too small for it; reset the zoomed apps once"
+    public static let slotsTooSmall = "the display slots were made before this display was connected and are too small for it"
     public static let slotsHaveNoRoom =
-      "the display slots hang from corners where a level of this display would reach over another display; reset the zoomed apps once"
+      "the display slots hang from corners where a level of this display would reach over another display"
+    /// The fix for the two lines above: with nothing zoomed, a new set of slots is made.
+    public static let resetZoomedAppsFix = "reset the zoomed apps once (`multi-scale restore` resets all), then zoom again"
     public static let slotsStillHoldAWindow =
-      "a window is still on one of the display slots that have to be made again for this display; try again in a moment"
+      "a window is still on one of the display slots that have to be made again for this display"
+    public static let zoomAgainSoonFix = "zoom again in a moment"
     public static func levelDisplayDidNotAppear(_ percent: Int) -> String { "the display for \(percent)% did not appear within 3 seconds" }
     public static let noCornerFree = "no corner of the display is free"
     public static let keeperGaveNoDisplays = "the keeper gave no displays"
     public static let noDisplayCreated = "macOS refused to create any virtual display"
     /// The keeper still holds displays this run did not make, and they could not be let go.
     public static let earlierDisplaysInTheWay =
-      "displays of an earlier run are still there, with a window on one of them or without an answer about them; "
-      + "run `multi-scale restore`, then zoom again"
+      "displays of an earlier run are still there, with a window on one of them or without an answer about them"
+    public static let earlierDisplaysFix =
+      "run `multi-scale restore`, which brings such a window back and says so when it cannot, then zoom again"
     public static func captureFailed(_ app: AppIdentity, detail: String) -> String {
       "zoom \(named(app)) stopped: the capture stream failed (\(detail))"
     }

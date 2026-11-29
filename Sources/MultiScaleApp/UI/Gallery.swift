@@ -231,6 +231,7 @@ enum GalleryShots {
       ("full-screen", nil, .line(Strings.HUD.fullScreen(brew)), brew),
       ("full-screen-turned-off", nil, .line(Strings.HUD.fullScreenTurnedOff(brew)), brew),
       ("not-available", nil, .line(Strings.HUD.notAvailable), brew),
+      ("blocked", nil, .line(Strings.HUD.blocked), brew),
       ("capture-ended", nil, .line(Strings.HUD.captureEnded), brew),
       ("not-responding", nil, .line(Strings.HUD.notResponding(brew)), brew),
       ("size-still-owed", nil, .line(Strings.HUD.sizeStillOwed(brew)), brew),
