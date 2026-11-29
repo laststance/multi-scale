@@ -1000,12 +1000,16 @@ struct EngineReconcileTests {
     _ = engine.handle(.appTerminated(pid: 100))
     let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
     world.launch(relaunched, window: 31, frame: CGRect(x: 100, y: 225, width: 640, height: 480))
+    let movesBefore = world.windows.moves.count
 
     // Act
     _ = engine.handle(.appLaunched(relaunched))
     _ = engine.handle(.tick)
 
-    // Assert: the frame it had before the quit, which is the frame on record when it is zoomed again.
+    // Assert: the first move puts it where it was before the quit, over the edge, with its real size. The zoom that
+    // follows starts from there, so that frame is the one on record. The record alone would not show the move: a
+    // window that sticks out is shifted on its level, and the frame on record is worked out from the level.
+    #expect(world.windows.moves.dropFirst(movesBefore).first?.frame == CGRect(x: 1400, y: 225, width: 800, height: 600))
     #expect(world.journal.journal.entries.map(\.realFrame) == [CGRect(x: 1400, y: 225, width: 800, height: 600)])
   }
 

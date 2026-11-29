@@ -325,7 +325,8 @@ public enum Strings {
     public static let resetZoomedAppsFix = "reset the zoomed apps once (`multi-scale restore` resets all), then zoom again"
     public static let slotsStillHoldAWindow =
       "a window is still on one of the display slots that have to be made again for this display"
-    public static let zoomAgainSoonFix = "zoom again in a moment"
+    public static let zoomAgainSoonFix =
+      "zoom again in a moment; `multi-scale restore` tries that window once more, and names it when it cannot be moved"
     public static func levelDisplayDidNotAppear(_ percent: Int) -> String { "the display for \(percent)% did not appear within 3 seconds" }
     public static let noCornerFree = "no corner of the display is free"
     public static let keeperGaveNoDisplays = "the keeper gave no displays"
@@ -342,6 +343,8 @@ public enum Strings {
       "zoom \(named(app)) refused: the displays or the login session are changing right now"
     }
     public static let streamStopped = "the stream stopped"
+    /// A capture that ended between its start and its first use.
+    public static let captureEndedAtStart = "the capture ended as it started"
     public static func captureFailedOnLevel(percent: Int, detail: String) -> String {
       "zoom at \(percent)% stopped: the capture stream failed (\(detail))"
     }

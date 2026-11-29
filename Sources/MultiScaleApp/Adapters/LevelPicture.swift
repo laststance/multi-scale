@@ -197,7 +197,7 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     let endedAlready = ended
     if !endedAlready { self.stream = stream }
     lock.unlock()
-    if endedAlready { throw PresentationError.captureFailed("the capture ended as it started") }
+    if endedAlready { throw PresentationError.captureFailed(Strings.Failures.captureEndedAtStart) }
   }
 
   /// Whether the capture runs. A stream that ended by itself does not come

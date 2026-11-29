@@ -355,7 +355,7 @@ final class Presenter: PresentationPort {
       if pictures[level.key] === picture { pictures[level.key] = nil }
       lock.unlock()
       retire(picture)
-      throw PresentationError.captureFailed("the capture ended as it started")
+      throw PresentationError.captureFailed(Strings.Failures.captureEndedAtStart)
     }
     startFilterTimer()
     return picture

@@ -331,24 +331,40 @@ final class DisplayAdapter: DisplayPort {
       Log.error("the windows on the tool's displays could not be listed")
       return nil
     }
-    if result.moved > 0 { Log.info("brought \(result.moved) windows of other apps back from the tool's displays before removing them") }
+    // Said without "before they are removed": a restore the user asked for
+    // brings them back too, and leaves the idle slots where they are.
+    if result.moved > 0 { Log.info("brought \(result.moved) windows of other apps back from the tool's displays") }
     if result.left > 0 { Log.error("\(result.left) windows could not be brought back from the tool's displays") }
     return result.left
   }
 
-  /// For a restore the user asked for: lets go of displays the keeper still
-  /// holds while this run has no slots of its own.
+  /// For a restore the user asked for: looks at the displays that carry no
+  /// level, and brings back what still sits on them.
   ///
-  /// Those are an earlier run's, with a window that could not be brought off
-  /// them at the start: zoom does not begin beside them, and its refusal
-  /// sends the user to `multi-scale restore`. With slots of this run there
-  /// is nothing of that kind (they were let go before the slots were made),
-  /// and the slots themselves go by the idle removal.
+  /// Without slots of this run, those are displays the keeper still holds
+  /// from an earlier run, with a window that could not be brought off them
+  /// at the start: zoom does not begin beside them, and its refusal sends
+  /// the user to `multi-scale restore`. They are let go here.
+  ///
+  /// With slots of this run, a window of another app can sit on an idle one:
+  /// it did not answer when its level went. A zoom that needs a new set of
+  /// slots is refused for as long as it is there, and the HUD of that
+  /// refusal names "Restore all windows", so that is where the window is
+  /// tried again. The slots themselves stay: they go by the idle removal.
+  ///
+  /// - Returns: `.gone` or `.empty` when nothing is on such a display any
+  ///   more; otherwise how many windows are, or that nobody could say.
   func letGoOfLeftoverDisplays() -> Release {
     lock.lock()
-    let hasSlots = !slots.isEmpty
-    lock.unlock()
-    return hasSlots ? .gone : removeAllSlots()
+    guard !slots.isEmpty else {
+      lock.unlock()
+      return removeAllSlots()
+    }
+    defer { lock.unlock() }
+    // A slot with a level on it is not looked at: its windows are on record.
+    guard slots.allSatisfy({ !$0.inUse }) else { return .gone }
+    guard let left = bringStraysHome() else { return .unknown }
+    return left == 0 ? .empty : .occupied(left)
   }
 
   /// The displays the keeper of this state folder holds, or `nil` when the

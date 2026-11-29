@@ -197,6 +197,14 @@ Three gates ask for more than they did, because what they said was also true whe
 | `crash` | Restore-only's restore is in the log before its end is waited for | "No restore-only process runs" also holds before that process has started |
 | `keys` | The fixture is in front before each of the five quick presses, not only before the first | A press goes to whichever app is in front |
 
+One more flow came from a reviewer's comment on that build (`vm-stray-on-slot.sh`): a window of another process on a display of the agent that runs, idle after a reset, while that process does not answer. A zoom that needs a new set of slots is refused for as long as such a window is there, and the HUD of the refusal names "Restore all windows".
+
+| Step | The build of `177e095` | The build with the repair |
+|---|---|---|
+| The zoomed app is reset while the other process is stopped | 100%, the fixture's window at its exact frame; four displays online, the other window on one | The same |
+| `multi-scale restore`, the other process still stopped | "nothing to restore", exit code 0 | "a window is still on one of multi-scale's displays, and could not be moved (MS5001)", exit code 1 |
+| The other process runs again; `multi-scale restore` | "nothing to restore", exit code 0; the window still on the tool's display, at (-1320,1334) | "nothing to restore", exit code 0; the window on the real display, at (216,254) |
+
 ## The zoom transition on a recording
 
 2026-11-29, in the virtual machine: `screencapture -v` of the fixture's area at 60 frames a second while the fixture went 110% to 125%, 125% to 175%, a refused step at 175%, 175% to 150%, and 150% to 100%. The frames were cut out with `ffmpeg` and looked at one by one around each step.
