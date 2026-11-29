@@ -496,6 +496,11 @@ public enum Strings {
       "your windows are where they should be; the record on disk is older, and is written again every two seconds"
     public static let journalNotWrittenFix =
       "free some disk space, or run `multi-scale doctor` to check the state folder; until then, quit multi-scale with its own Quit command"
+    public static let journalNotWrittenAtQuit = "the record of moved windows could not be written before multi-scale quit"
+    public static let journalNotWrittenAtQuitLeft =
+      "every window is back; the record on disk still lists windows as moved, so they are put back once more right away, and the record is tried again"
+    public static let journalNotWrittenAtQuitFix =
+      "free some disk space, or run `multi-scale doctor` to check the state folder, then run `multi-scale restore`"
     public static let zoomDidNotFinish = "the zoom did not finish within 30 seconds"
     public static let agentDidNotAnswer = "the multi-scale agent took the request and did not answer within 60 seconds"
     public static let agentDidNotAnswerFix =

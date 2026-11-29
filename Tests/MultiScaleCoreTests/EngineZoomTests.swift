@@ -1551,6 +1551,64 @@ struct EngineRestoreTests {
     #expect(world.windows.frame(of: 11) == fixtureFrame)
   }
 
+  @Test("A quit whose last write of the record fails writes it again before the agent ends")
+  func aQuitTriesItsLastWriteAgain() {
+    // Arrange: Homebrew at 125%. The disk refuses the next two writes: the one of the quit's restore, and one more.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.failNextSaves = 2
+    _ = engine.restoreAll(reason: .quit)
+    let namedOnDiskAfterTheRestore = world.journal.journal.entries.map(\.windowNumber)
+    var pauses = 0
+
+    // Act
+    let written = engine.writeJournalNow(tries: 5) { pauses += 1 }
+
+    // Assert: after one pause the file no longer names the window that is back.
+    #expect(namedOnDiskAfterTheRestore == [11])
+    #expect(written == true)
+    #expect(pauses == 1)
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
+  @Test("A quit knows when its record could not be written at all")
+  func aQuitKnowsThatItsRecordIsNotWritten() {
+    // Arrange: as above, with a disk that takes no write at all.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.failSaves = true
+    _ = engine.restoreAll(reason: .quit)
+    var pauses = 0
+
+    // Act
+    let written = engine.writeJournalNow(tries: 5) { pauses += 1 }
+
+    // Assert: five tries with a pause between two of them, and the file still names the window.
+    #expect(written == false)
+    #expect(pauses == 4)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("A quit with no window away is not held up by a disk that takes no write")
+  func aQuitWithNothingAwayNeedsNoWrite() {
+    // Arrange: nothing was ever zoomed, and the disk takes no write.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    world.journal.failSaves = true
+    _ = engine.restoreAll(reason: .quit)
+
+    // Act
+    let written = engine.writeJournalNow(tries: 5) {}
+
+    // Assert: the file says what the engine knows, which is nothing.
+    #expect(written == true)
+  }
+
   @Test("A zoom is refused while macOS does not hand the keys and the pointer to the tool, and no window moves")
   func aZoomNeedsTheKeysAndThePointer() {
     // Arrange: both permissions are granted, and the event tap is off.

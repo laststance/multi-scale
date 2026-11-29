@@ -137,7 +137,8 @@ enum RestoreOnly {
   /// next start move that window once more, from wherever the user has put
   /// it since. Called by both tries of a restore.
   private static func journalNotWritten(by engine: ZoomEngine) -> MSFailure? {
-    guard !engine.writeJournalNow() else { return nil }
+    // Tried for a second: this process ends right after, as the agent does at its quit.
+    guard !engine.writeJournalNow(tries: 5, pause: { usleep(250_000) }) else { return nil }
     Log.error("restore-only: the journal could not be written after the restore")
     return MSFailure(
       .unexpected, what: Strings.Failures.journalNotWritten, leftChanged: Strings.Failures.journalNotWrittenLeft,

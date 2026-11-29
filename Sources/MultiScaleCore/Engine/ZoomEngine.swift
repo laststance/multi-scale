@@ -524,6 +524,47 @@ public final class ZoomEngine {
     return !journalUnsaved
   }
 
+  /// Writes the journal now, when a write is still owed, and tries again
+  /// when the write fails.
+  ///
+  /// For a process that ends right after a restore: the agent at its quit,
+  /// and restore-only mode. Neither has a periodic check to come, and a
+  /// file that still names a window that is back has the next start move
+  /// that window once more, from wherever the user has put it since. A disk
+  /// that is full for a moment is waited out; the caller tells of one that
+  /// stays full.
+  ///
+  /// - Parameters:
+  ///   - tries: How often the write is tried; at least once.
+  ///   - pause: Called between two tries, to wait.
+  /// - Returns: Whether the file holds what the engine knows. Also `true`
+  ///   when no write went through and none was needed: the file says the
+  ///   same already.
+  public func writeJournalNow(tries: Int, pause: () -> Void) -> Bool {
+    let tries = max(1, tries)
+    for attempt in 1...tries {
+      if writeJournalNow() { return true }
+      if attempt < tries { pause() }
+    }
+    return journalFileIsCurrent()
+  }
+
+  /// Whether the journal file says what the engine knows although the last
+  /// write failed, because nothing had changed since the write before.
+  ///
+  /// A restore writes the journal in any case. With no window away and a
+  /// disk that takes no write, that is a failed write of an empty journal
+  /// over an empty journal, and no reason to tell anybody of a record that
+  /// names windows that are back.
+  private func journalFileIsCurrent() -> Bool {
+    guard damagedJournalPath == nil, var onDisk = try? ports.journal.load() else { return false }
+    var known = journal
+    // Titles are kept in memory only (``JournalEntry/title``).
+    for index in known.entries.indices { known.entries[index].title = "" }
+    for index in onDisk.entries.indices { onDisk.entries[index].title = "" }
+    return onDisk.entries == known.entries && onDisk.levels == known.levels
+  }
+
   // MARK: Zoom
 
   /// Applies a step above 100 to an app: the eleven steps of the plan.
