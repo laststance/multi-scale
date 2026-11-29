@@ -18,17 +18,28 @@ enum Log {
   static var fileURL: URL { PathLayout.current.logDirectory.appendingPathComponent("agent.log") }
 
   static func info(_ message: String) {
-    logger.info("\(message, privacy: .public)")
-    write("info", message)
+    let text = shown(message)
+    logger.info("\(text, privacy: .public)")
+    write("info", text)
   }
 
   static func error(_ message: String) {
-    logger.error("\(message, privacy: .public)")
-    write("error", message)
+    let text = shown(message)
+    logger.error("\(text, privacy: .public)")
+    write("error", text)
+  }
+
+  /// A message as every place gets it: with the home folder written as `~`.
+  ///
+  /// The folder's path holds the account name. The unified log marks these
+  /// lines public, so they are readable there and travel in a sysdiagnose:
+  /// it gets the same text as the file, not the unshortened one.
+  private static func shown(_ message: String) -> String {
+    Redaction.homeAsTilde(message)
   }
 
   private static func write(_ level: String, _ message: String) {
-    let line = "\(timestamp()) \(level) [\(getpid())] \(Redaction.homeAsTilde(message))\n"
+    let line = "\(timestamp()) \(level) [\(getpid())] \(message)\n"
     if verbose { FileHandle.standardError.write(Data(line.utf8)) }
     // The agent and restore-only mode share this file; see ``LogFile``.
     queue.async { LogFile.append(line, to: fileURL) }

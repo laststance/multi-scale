@@ -1090,4 +1090,59 @@ struct EngineRestoreTests {
     #expect(second == [])
     #expect(world.windows.frame(of: 11) == fixtureFrame)
   }
+
+  @Test("After Restore all windows, a launched app whose first window was still awaited is not zoomed when the window comes")
+  func restoreAllEndsTheWaitForALaunchedApp() {
+    // Arrange: Homebrew's 125% is remembered, and Homebrew was launched a moment ago and has no window yet.
+    let world = World()
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    world.apps.running = [homebrew]
+    let engine = world.makeEngine()
+    _ = engine.handle(.appLaunched(homebrew))
+
+    // Act
+    _ = engine.restoreAll(reason: .userRequest)
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = engine.handle(.tick)
+
+    // Assert: the restore the user asked for is not undone a moment later.
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+    #expect(engine.snapshot.apps.isEmpty)
+  }
+
+  @Test("A window whose Accessibility element went stale during a restore stays on record as owed while the window server still has it")
+  func aStaleElementDoesNotCloseTheEntry() {
+    // Arrange: the window is listed, but a move says it is gone.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.staleWindows = [11]
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert
+    #expect(report == RestoreReport(restored: 0, missing: [RestoreReport.Missing(appName: "Homebrew", bundleID: "sh.brew.app", title: "Main")]))
+    #expect(world.journal.journal.entries.map(\.state) == [.unresolved])
+  }
+
+  @Test("A retry that takes every entry also brings back a window whose \"waiting\" mark was never written")
+  func aRetryOfEveryEntryDoesNotSkipAnUnmarkedOne() {
+    // Arrange: after a crash the entry on disk still says "zoomed", not "waiting".
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    let engine = world.makeEngine()
+
+    // Act
+    let onlyMarked = engine.retryUnresolved()
+    let every = engine.retryUnresolved(includingActive: true)
+
+    // Assert
+    #expect(onlyMarked == RestoreReport(restored: 0, missing: []))
+    #expect(every == RestoreReport(restored: 1, missing: []))
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+  }
 }

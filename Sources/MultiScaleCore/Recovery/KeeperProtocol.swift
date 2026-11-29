@@ -224,6 +224,25 @@ public enum KeeperPolicy {
     !saidGoodbye && heldDisplays > 0
   }
 
+  /// How long a new connection may stay silent before the keeper closes it,
+  /// in seconds.
+  public static let firstMessageLimit: TimeInterval = 5
+
+  /// How long the agent waits for the keeper's answer to a request that
+  /// changes the displays, in seconds. Creating every slot is one request and
+  /// one change of the display configuration, which can take seconds; an
+  /// agent that gave up after five would close the connection, and the keeper
+  /// would take that for the agent's end.
+  public static let displayReplyLimit: TimeInterval = 30
+
+  /// Whether a request changes the displays, and so gets the longer limit.
+  public static func changesDisplays(_ request: KeeperRequest) -> Bool {
+    switch request {
+    case .createDisplay, .createDisplays, .resizeDisplay, .placeDisplays, .removeDisplay, .removeAllDisplays: return true
+    default: return false
+    }
+  }
+
   /// The largest side of a display, in points, and the farthest origin the
   /// keeper accepts. Far beyond anything a real arrangement needs.
   public static let largestSide = 16_384

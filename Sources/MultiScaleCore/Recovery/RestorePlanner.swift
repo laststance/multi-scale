@@ -137,7 +137,15 @@ public enum RestorePlanner {
   /// Corrections for an app that quit while zoomed and was launched again.
   ///
   /// The app saved its shrunken frames when it quit. A window matches a
-  /// record when it has the record's title and still has the shrunken size.
+  /// record when it still has the record's shrunken size. The title decides
+  /// between records of one size: a record first takes the windows that
+  /// carry its title, and only a record that found none takes a window of
+  /// its size under another title. A title is a hint and not a key: a
+  /// browser's window is called after its page and a terminal's after its
+  /// command, and either can come back under another name. A record that
+  /// waited for its title for ever would leave its window shrunken, and the
+  /// window would be zoomed from that size and shrink once more.
+  ///
   /// The size is corrected for every match. The position is corrected only
   /// when exactly one window and one record match each other, because two
   /// windows called "Untitled" cannot be told apart (decision R28).
@@ -150,6 +158,9 @@ public enum RestorePlanner {
     var used: Set<Int> = []
 
     // Records that look alike (same title, same shrunken size) form a group.
+    // A record that was read from the journal file has no title (titles are
+    // kept in memory only): such records are told apart by their size alone,
+    // and match a window of that size whatever its title.
     var groups: [[JournalEntry]] = []
     for record in records {
       guard let zoomed = record.zoomedFrame else { continue }
@@ -162,19 +173,40 @@ public enum RestorePlanner {
       }
     }
 
-    for group in groups {
-      let zoomed = group[0].zoomedFrame!
-      let candidates = windows.indices.filter {
-        !used.contains($0) && windows[$0].title == group[0].title && sizesMatch(windows[$0].frame.size, zoomed.size)
-      }
-      let unique = group.count == 1 && candidates.count == 1
-      // Pair records and windows in order; with look-alikes only the size is safe to restore.
+    // Pairs a group's records with windows, in order. With look-alikes only
+    // the size is safe to restore.
+    func pair(_ group: [JournalEntry], with candidates: [Int], placing: Bool) {
+      let unique = placing && group.count == 1 && candidates.count == 1
       for (record, index) in zip(group, candidates) {
         used.insert(index)
         corrections.append(
           Correction(
             window: windows[index], record: record, size: record.realFrame.size, origin: unique ? record.realFrame.origin : nil))
       }
+    }
+
+    // First every group takes the windows that carry its title.
+    var untitled: [[JournalEntry]] = []
+    for group in groups {
+      let zoomed = group[0].zoomedFrame!
+      let candidates = windows.indices.filter {
+        !used.contains($0) && (group[0].title.isEmpty || windows[$0].title == group[0].title)
+          && sizesMatch(windows[$0].frame.size, zoomed.size)
+      }
+      if candidates.isEmpty, !group[0].title.isEmpty {
+        untitled.append(group)
+      } else {
+        pair(group, with: candidates, placing: true)
+      }
+    }
+    // Then a group whose title nobody carries takes the windows of its size
+    // that are left. Its place comes back only when no other such group has
+    // that size: two of them could not be told apart.
+    for group in untitled {
+      let zoomed = group[0].zoomedFrame!
+      let candidates = windows.indices.filter { !used.contains($0) && sizesMatch(windows[$0].frame.size, zoomed.size) }
+      let alone = untitled.filter { sizesMatch($0[0].zoomedFrame!.size, zoomed.size) }.count == 1
+      pair(group, with: candidates, placing: alone)
     }
     return corrections
   }

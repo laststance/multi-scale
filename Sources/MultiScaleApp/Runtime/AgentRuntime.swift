@@ -61,13 +61,14 @@ final class AgentRuntime {
 
   // MARK: Start and stop
 
-  /// Takes the lock, builds the engine, restores what an earlier run left
-  /// behind, and opens the control socket.
+  /// Takes the lock, builds the engine, opens the control socket, and
+  /// restores what an earlier run left behind.
   ///
   /// - Returns: `false` when another agent already holds the lock.
   /// - Throws: ``FileLockError`` when the lock cannot be taken at all, because
-  ///   the state folder cannot be written to. Without the lock nobody owns
-  ///   the journal, so nothing may be zoomed.
+  ///   the state folder cannot be written to (without the lock nobody owns
+  ///   the journal, so nothing may be zoomed), or ``SocketError`` when the
+  ///   control socket cannot be opened.
   func start() throws -> Bool {
     try? layout.ensureStateDirectory()
     // One lock makes one process the owner of the journal and the socket (decision R25).
@@ -88,8 +89,11 @@ final class AgentRuntime {
         return self.merger.hasPending(for: pid)
       }
     }
-    recoverFromEarlierRun()
-
+    // The control socket first, before anything is restored or zoomed. An
+    // agent whose socket cannot be opened would hold the lock and the keeper
+    // while every client takes it for not running: `status` says so, `quit`
+    // cannot reach it, and an install would replace the app under it. It is
+    // a failure of the start, like a state folder that cannot be written to.
     let server = ControlServer(path: layout.agentSocketPath) { [weak self] request in
       self?.answer(request) ?? .failed(MSFailure(.agentNotRunning, what: Strings.Failures.agentNotRunning))
     }
@@ -98,7 +102,9 @@ final class AgentRuntime {
       self.server = server
     } catch {
       Log.error("the control socket could not be opened: \(error)")
+      throw error
     }
+    recoverFromEarlierRun()
     Log.info("agent \(MultiScaleVersion.current) started")
     return true
   }
@@ -111,26 +117,29 @@ final class AgentRuntime {
   /// stay free.
   private func recoverFromEarlierRun() {
     engineQueue.async { [self] in
+      let leftovers = engine.currentJournal.outstanding.count
+      let keeperRunning = KeeperClient.isRunning(layout: layout)
+      if keeperRunning { try? keeper.connect(role: .agent, startIfNeeded: false) }
+      // Windows that could not be brought off the displays keep them alive.
+      var stranded = 0
       if let failure = engine.startupFailure {
         Log.error(failure.what)
         report([.failure(failure)])
         // The record could not be read, so nobody knows which windows are
-        // away. Those on the tool's displays come back onto the screen now,
-        // before the displays are let go further down.
-        let moved = DisplayAdapter.evacuateAllVirtualDisplays()
-        Log.info("brought \(moved) windows back from the tool's displays, without their record")
+        // away. Those on this state folder's displays come back onto the
+        // screen now, before the displays are let go further down.
+        let result = DisplayAdapter.evacuate(DisplayAdapter.displays(heldBy: keeper))
+        stranded = result.left
+        Log.info("brought \(result.moved) windows back from the tool's displays, without their record; \(result.left) are still there")
       }
-      let leftovers = engine.currentJournal.outstanding.count
-      let keeperRunning = KeeperClient.isRunning(layout: layout)
       guard leftovers > 0 || keeperRunning else { return }
-      try? keeper.connect(role: .agent, startIfNeeded: false)
       if leftovers > 0 {
         let outcome = engine.restoreAll(reason: .afterCrash)
         Log.info("restored \(outcome.restored) of \(outcome.total) windows left by an earlier run")
         report([.restored(outcome, .afterCrash)])
       }
       // Displays that hold no window any more are of no use to anyone.
-      if engine.currentJournal.outstanding.isEmpty { _ = try? keeper.request(.removeAllDisplays) }
+      if engine.currentJournal.outstanding.isEmpty, stranded == 0 { _ = try? keeper.request(.removeAllDisplays) }
     }
     // The zoom is remembered across restarts of the tool as well as of the
     // apps. An app that was running all along sends no launch event, so its

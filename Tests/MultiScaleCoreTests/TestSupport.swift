@@ -37,6 +37,9 @@ final class FakeWindows: WindowPort {
   var movesThenFails: Set<WindowID> = []
   /// Windows the window server still has although Accessibility does not list them.
   var elsewhere: Set<WindowID> = []
+  /// Windows that are listed, but whose Accessibility element is no longer
+  /// valid: a move says "the window is gone" although it is there.
+  var staleWindows: Set<WindowID> = []
   /// Every frame that was set, in order.
   var moves: [(window: WindowID, frame: CGRect)] = []
   var broughtForward: [Int32] = []
@@ -52,7 +55,7 @@ final class FakeWindows: WindowPort {
   func setFrame(_ frame: CGRect, window: WindowID, pid: Int32) throws -> CGRect {
     if silentPIDs.contains(pid) { throw WindowPortError.noAnswer }
     // As on a real Mac: a window whose number could not be read cannot be moved by it.
-    if window == 0 { throw WindowPortError.windowGone }
+    if window == 0 || staleWindows.contains(window) { throw WindowPortError.windowGone }
     beforeMove?()
     guard let index = windowsByPID[pid]?.firstIndex(where: { $0.id == window }) else { throw WindowPortError.windowGone }
     let old = windowsByPID[pid]![index]
@@ -176,7 +179,11 @@ final class MemoryJournal: JournalStore {
 
   func load() throws -> Journal {
     if let loadError { throw loadError }
-    return journal
+    // As the file does: a title is kept in memory only, so a journal that is
+    // read again has none.
+    var read = journal
+    for index in read.entries.indices { read.entries[index].title = "" }
+    return read
   }
   func quarantine() -> String? {
     quarantines += 1

@@ -217,6 +217,43 @@ public enum ShortcutPolicy {
   }
 }
 
+/// Remembers the key the tool took, for as long as it is held down.
+///
+/// A held key repeats, and ``ShortcutPolicy/decide(_:context:)`` judges every
+/// repeat by the state of that moment. What the first press did can change
+/// that state: after a reset nothing is zoomed any more, and the rule alone
+/// would hand the repeats of the very same press to the app in front. The
+/// user has not let go of the key, so its repeats still belong to the press
+/// the tool took. Kept by the event tap, on its own thread.
+///
+/// ```swift
+/// var held = HeldShortcut()
+/// held.resolve(press, ruled: .take(.reset))   // .take(.reset)
+/// held.resolve(repeated, ruled: .pass)        // .swallow: the same press, still held
+/// ```
+public struct HeldShortcut: Equatable, Sendable {
+  /// The character of the press the tool took, while it can still repeat.
+  private var taken: String?
+
+  public init() {}
+
+  /// What to do with a key, given what the rule says about it.
+  ///
+  /// - Parameters:
+  ///   - key: The key press, or a repeat of one.
+  ///   - decision: What ``ShortcutPolicy/decide(_:context:)`` says now.
+  /// - Returns: `swallow` for a repeat of a press the tool took; otherwise
+  ///   the rule's decision.
+  public mutating func resolve(_ key: KeyStroke, ruled decision: ShortcutDecision) -> ShortcutDecision {
+    if key.isRepeat {
+      return taken == key.character ? .swallow : decision
+    }
+    // A new press: the key was released in between, so it is judged anew.
+    if case .take = decision { taken = key.character } else { taken = nil }
+    return decision
+  }
+}
+
 /// Merges key presses that arrive while a zoom step is still running.
 ///
 /// Rapid presses do not queue as separate steps: they fold into the last

@@ -69,6 +69,7 @@ final class Interface {
     presenter.onChange = { [weak self] in self?.refreshWorldSoon() }
     tap.onCommand = { [weak self] command, plainKey in self?.run(command, plainKey: plainKey) }
     tap.onSelfZoomHint = { [weak self] in DispatchQueue.main.async { self?.showSelfZoomHint() } }
+    tap.onPlainZoomKey = { [weak self] in DispatchQueue.main.async { self?.renewMenuReading() } }
     tap.onCursor = { [weak self] cursor in self?.cursorChanged(cursor) }
     menus.onReading = { [weak self] _, _ in
       DispatchQueue.main.async {
@@ -158,6 +159,8 @@ final class Interface {
     settings = current
     lock.unlock()
     observer.update(snapshot)
+    // Clicks on a still are held from this moment, not from the next refresh of the levels.
+    board.hold(snapshot.covered)
     // A level that lost a member is not presented again, so the pictures are told here.
     presenter.sync(snapshot.levels)
     // Watched from the moment a window is on record as on its way, which is
@@ -357,6 +360,20 @@ final class Interface {
     case .restoreAll:
       runtime.restoreAll(retry: true)
     }
+  }
+
+  /// Reads the frontmost app's menus again when its reading is older than a
+  /// minute. Main thread.
+  ///
+  /// An app that stays in front is never activated again, and its menus can
+  /// change with its mode: without this its first reading would decide about
+  /// the keys for as long as it stays in front. The key that asked is judged
+  /// by the reading that exists (a reading takes up to half a second, far too
+  /// long for a key); the new one is there for the next press.
+  private func renewMenuReading() {
+    guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return }
+    // Does nothing while the reading is fresh or another one is under way.
+    menus.scan(pid: app.processIdentifier)
   }
 
   /// The hint in an app that keeps Command-plus for itself, once per app.

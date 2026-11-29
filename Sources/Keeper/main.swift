@@ -307,10 +307,18 @@ func serve(_ connection: Int32) {
   // Whether this connection said hello, and which of the agent's connections it is.
   var standing = KeeperPeer()
   let peer = UnixSocket.peerPID(connection)
-  // A connection may stay open for hours; only the heartbeat has a rhythm.
-  UnixSocket.setTimeout(0, on: connection)
+  // A connection says something within five seconds of opening, or it is
+  // closed: each one has a thread, and a client that connects and stays
+  // silent must not keep it for ever.
+  UnixSocket.setTimeout(KeeperPolicy.firstMessageLimit, on: connection)
+  var heardFrom = false
   while true {
     guard let request = try? UnixSocket.receive(KeeperRequest.self, from: connection) else { break }
+    if !heardFrom {
+      heardFrom = true
+      // From here on a connection may stay open for hours; only the heartbeat has a rhythm.
+      UnixSocket.setTimeout(0, on: connection)
+    }
     var mine = standing
     let reply = DispatchQueue.main.sync { answer(request, peer: peer, connection: &mine) }
     standing = mine

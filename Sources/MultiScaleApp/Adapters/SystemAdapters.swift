@@ -140,7 +140,10 @@ final class AccessibilityWindows: WindowPort {
 
   func exists(window: WindowID) -> Bool {
     guard window != 0 else { return false }
-    let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], window) as? [[String: Any]] ?? []
+    // "Could not look" is not "gone": an entry whose window is taken for
+    // closed is dropped, and a window that is in fact away would be left
+    // without a record. So a list that could not be read counts as "exists".
+    guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], window) as? [[String: Any]] else { return true }
     return !list.isEmpty
   }
 

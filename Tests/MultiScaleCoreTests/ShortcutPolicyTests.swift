@@ -177,6 +177,54 @@ struct ShortcutPolicyTests {
     // Assert
     #expect(decision == .pass)
   }
+
+  @Test("Holding Command-0 down resets once, and the repeats that follow do not reach the app although nothing is zoomed any more")
+  func theRepeatsOfAResetStayWithTheTool() {
+    // Arrange: the first press resets the app, so at the repeats the app is no longer zoomed.
+    var held = HeldShortcut()
+    let press = KeyStroke(character: "0", command: true)
+    let repeated = KeyStroke(character: "0", command: true, isRepeat: true)
+
+    // Act
+    let first = held.resolve(press, ruled: ShortcutPolicy.decide(press, context: context(zoomed: true, anythingZoomed: true)))
+    let second = held.resolve(repeated, ruled: ShortcutPolicy.decide(repeated, context: context(zoomed: false)))
+    let third = held.resolve(repeated, ruled: ShortcutPolicy.decide(repeated, context: context(zoomed: false)))
+
+    // Assert
+    #expect([first, second, third] == [.take(.reset), .swallow, .swallow])
+  }
+
+  @Test("Command-0 pressed again after it was released goes to the app when nothing is zoomed, and so do its repeats")
+  func aNewPressIsJudgedAnew() {
+    // Arrange: a reset the tool took, then the key is released.
+    var held = HeldShortcut()
+    let press = KeyStroke(character: "0", command: true)
+    let repeated = KeyStroke(character: "0", command: true, isRepeat: true)
+    _ = held.resolve(press, ruled: ShortcutPolicy.decide(press, context: context(zoomed: true, anythingZoomed: true)))
+
+    // Act
+    let again = held.resolve(press, ruled: ShortcutPolicy.decide(press, context: context(zoomed: false)))
+    let itsRepeat = held.resolve(repeated, ruled: ShortcutPolicy.decide(repeated, context: context(zoomed: false)))
+
+    // Assert
+    #expect([again, itsRepeat] == [.pass, .pass])
+  }
+
+  @Test("A held key the app owns keeps repeating in the app after the tool took another key before")
+  func aRepeatOfAnotherKeyIsNotSwallowed() {
+    // Arrange: the tool took Command-0. Then Command-minus is held in an app that owns the zoom keys.
+    var held = HeldShortcut()
+    let reset = KeyStroke(character: "0", command: true)
+    let owned = context(menus: MenuReading(zoomKeys: .owns, resetKey: .owns))
+    let minusRepeated = KeyStroke(character: "-", command: true, isRepeat: true)
+    _ = held.resolve(reset, ruled: ShortcutPolicy.decide(reset, context: context(zoomed: true, anythingZoomed: true)))
+
+    // Act
+    let decision = held.resolve(minusRepeated, ruled: ShortcutPolicy.decide(minusRepeated, context: owned))
+
+    // Assert
+    #expect(decision == .pass)
+  }
 }
 
 @Suite("Reading an app's menus")

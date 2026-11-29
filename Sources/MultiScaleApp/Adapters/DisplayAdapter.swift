@@ -179,21 +179,37 @@ final class DisplayAdapter: DisplayPort {
     defer { lock.unlock() }
     removal?.cancel()
     removal = nil
-    bringStraysHome()
+    // At a quit the displays go in any case: the keeper would otherwise hold
+    // them with nobody left to ask for their removal.
+    _ = bringStraysHome()
     _ = try? keeper.request(.removeAllDisplays)
     slots = []
   }
 
-  /// Brings windows that still sit on one of the tool's displays onto the
+  /// Brings windows that still sit on one of this agent's displays onto the
   /// real one, just before those displays go. The caller holds the lock.
   ///
   /// No window of a zoomed app is there any more at this point. What can be
   /// left is a window of another app that macOS put there, and that did not
   /// answer when its level went away. A display that goes with a window on
   /// it sends that window to the first desktop, at a place macOS picks.
-  private func bringStraysHome() {
-    let moved = Self.evacuateAllVirtualDisplays()
-    if moved > 0 { Log.info("brought \(moved) windows of other apps back from the tool's displays before removing them") }
+  ///
+  /// - Returns: How many windows are still on the displays afterwards.
+  private func bringStraysHome() -> Int {
+    let result = Self.evacuate(slots.map(\.id))
+    if result.moved > 0 { Log.info("brought \(result.moved) windows of other apps back from the tool's displays before removing them") }
+    if result.left > 0 { Log.error("\(result.left) windows could not be brought back from the tool's displays") }
+    return result.left
+  }
+
+  /// The displays the keeper of this state folder holds, as far as it says.
+  ///
+  /// These, and no others, are this instance's: another agent that runs from
+  /// another state folder (a development build beside an installed one) has
+  /// a keeper and displays of its own, with its windows on them.
+  static func displays(heldBy keeper: KeeperClient) -> [CGDirectDisplayID] {
+    guard case .displays(let held)? = try? keeper.request(.listDisplays) else { return [] }
+    return held.map(\.id)
   }
 
   func evacuateForeignWindows(from level: LevelRecord) {
@@ -284,7 +300,12 @@ final class DisplayAdapter: DisplayPort {
     lock.lock()
     defer { lock.unlock() }
     guard !slots.isEmpty, slots.allSatisfy({ !$0.inUse }) else { return }
-    bringStraysHome()
+    // A window that would not move stays on a display that stays: the slots
+    // are kept for another round, and the window is tried again then.
+    guard bringStraysHome() == 0 else {
+      removeSlotsLaterIfIdle()
+      return
+    }
     _ = try? keeper.request(.removeAllDisplays)
     Log.info("removed \(slots.count) idle display slots")
     slots = []
@@ -551,26 +572,43 @@ final class DisplayAdapter: DisplayPort {
     return false
   }
 
-  /// Brings every window that sits on one of the tool's displays onto the
+  /// Brings every window that sits on one of the given displays onto the
   /// main real display, at the same place relative to its display's corner.
   ///
-  /// The last resort when the record of moved windows cannot be read. Nobody
-  /// knows any more which window belongs where, but a window on a display
-  /// nobody can see helps nobody, and removing that display would send the
-  /// window to the first desktop. Sizes stay as they are: the real sizes were
-  /// in the record. Called by the agent at its start and by restore-only
-  /// mode, both before they let the displays go.
+  /// The last resort when the record of moved windows cannot be read, and
+  /// the last look before displays are removed. Nobody knows which window
+  /// belongs where, but a window on a display nobody can see helps nobody,
+  /// and removing that display would send the window to the first desktop.
+  /// Sizes stay as they are: the real sizes were in the record.
   ///
-  /// - Returns: How many windows were moved.
-  @discardableResult
-  static func evacuateAllVirtualDisplays() -> Int {
-    let homes = onlineDisplayIDs().filter(isVirtual).map { CGDisplayBounds($0) }
-    guard !homes.isEmpty else { return 0 }
+  /// - Parameter displays: The displays to clear: this instance's own (its
+  ///   slots, or what its keeper holds). Never "every display with the
+  ///   tool's identity": another agent's displays have that identity too.
+  /// - Returns: How many windows were moved, and how many are still on those
+  ///   displays. A caller removes the displays only when none is left.
+  static func evacuate(_ displays: [CGDirectDisplayID]) -> (moved: Int, left: Int) {
+    let online = Set(onlineDisplayIDs())
+    let homes = displays.filter { online.contains($0) && isVirtual($0) }.map { CGDisplayBounds($0) }
+    guard !homes.isEmpty else { return (0, 0) }
     // The display with the menu bar at the origin: never one of the tool's own.
     let real = CGDisplayBounds(CGMainDisplayID())
+    // The windows on those displays that are somebody's to bring home, each
+    // with its display. Ordinary windows only, and none that covers a whole
+    // display: an app that puts one on every display (a dimmer, a wallpaper
+    // tool) does not lose a window when a display goes, and such a window
+    // would otherwise keep the displays for ever.
+    func strays() -> [(window: ServerWindow, home: CGRect)] {
+      WindowServer.onScreenWindows().compactMap { window in
+        guard window.layer == 0, window.owner != getpid(),
+          let home = homes.first(where: { $0.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) }),
+          !window.frame.contains(home)
+        else { return nil }
+        return (window, home)
+      }
+    }
+    func stillThere() -> Int { strays().count }
     var moved = 0
-    for window in WindowServer.onScreenWindows() where window.layer == 0 {
-      guard let home = homes.first(where: { $0.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) }) else { continue }
+    for (window, home) in strays() {
       let done = try? AccessibilityWindows.ownWindows(window.owner) {
         move(window: window.id, pid: window.owner) { frame in
           // Below the menu bar, and with enough of the title bar on the screen to take hold of.
@@ -581,6 +619,9 @@ final class DisplayAdapter: DisplayPort {
       }
       if done == true { moved += 1 }
     }
-    return moved
+    guard moved > 0 else { return (0, stillThere()) }
+    // The window list can lag behind a move by a moment.
+    usleep(150_000)
+    return (moved, stillThere())
   }
 }

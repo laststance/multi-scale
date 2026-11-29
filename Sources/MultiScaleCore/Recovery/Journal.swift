@@ -39,15 +39,21 @@ public struct Placement: Equatable, Codable, Sendable {
 
 /// The record of one window the tool moved.
 ///
-/// The recovery fields are the process ID, the window number, the title and
-/// the real frame. They never change meaning: later versions only add fields,
-/// and a reader ignores fields it does not know.
+/// The recovery fields are the process ID, the window number and the real
+/// frame. They never change meaning: later versions only add fields, and a
+/// reader ignores fields it does not know.
 public struct JournalEntry: Equatable, Codable, Sendable {
   public var pid: Int32
   public var bundleID: String
   public var appName: String
   public var windowNumber: WindowID
-  /// Kept only to find the window again. Never logged.
+  /// The window's title, in memory only: to find the window of a relaunched
+  /// app again, and to name a window in a notice.
+  ///
+  /// It is never written to the journal file and never logged. A file can be
+  /// read by every process of the user, and a window's title is one of the
+  /// things Accessibility and Screen Recording keep from a process that has
+  /// neither. An entry that was read from the file has an empty title.
   public var title: String
   /// The window's frame before it was zoomed, in global coordinates.
   public var realFrame: CGRect
@@ -97,9 +103,16 @@ public struct JournalEntry: Equatable, Codable, Sendable {
     self.realDisplayBounds = realDisplayBounds
   }
 
+  // No `title`: what is not a key here is not written (see ``title``).
   private enum CodingKeys: String, CodingKey {
-    case pid, bundleID, appName, windowNumber, title, realFrame, realDisplayID, realDisplayUUID, relativeFrame
+    case pid, bundleID, appName, windowNumber, realFrame, realDisplayID, realDisplayUUID, relativeFrame
     case percent, zoomedFrame, preStep, state, stateSince, realDisplayBounds
+  }
+
+  /// A key that builds before the first release wrote. It is read, so that
+  /// such a file still loads, and never written.
+  private enum EarlierKeys: String, CodingKey {
+    case title
   }
 
   /// Decodes an entry written by this or a later version.
@@ -110,7 +123,7 @@ public struct JournalEntry: Equatable, Codable, Sendable {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     pid = try values.decode(Int32.self, forKey: .pid)
     windowNumber = try values.decode(WindowID.self, forKey: .windowNumber)
-    title = try values.decode(String.self, forKey: .title)
+    title = (try? decoder.container(keyedBy: EarlierKeys.self).decodeIfPresent(String.self, forKey: .title)) ?? ""
     realFrame = try values.decode(CGRect.self, forKey: .realFrame)
     bundleID = try values.decodeIfPresent(String.self, forKey: .bundleID) ?? ""
     appName = try values.decodeIfPresent(String.self, forKey: .appName) ?? bundleID
@@ -233,8 +246,10 @@ public final class FileJournalStore: JournalStore {
     guard FileManager.default.fileExists(atPath: url.path) else { return Journal() }
     do {
       let data = try Data(contentsOf: url)
-      // An empty file is what a crash before the first flush leaves behind.
-      if data.isEmpty { return Journal() }
+      // The writer renames a complete file into place, so it never leaves an
+      // empty one: a file of zero bytes is damage, and "nothing is away"
+      // would be a guess that lets the displays go with windows on them.
+      if data.isEmpty { throw JournalError.unreadable(path: url.path) }
       let decoder = JSONDecoder()
       decoder.dateDecodingStrategy = .iso8601
       return try decoder.decode(Journal.self, from: data)

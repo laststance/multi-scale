@@ -24,6 +24,9 @@ enum KeeperClientError: Error, CustomStringConvertible {
 /// connection open: display requests and the heartbeat travel on it, and its
 /// end tells the keeper that the agent is gone.
 final class KeeperClient {
+  /// How long an ordinary request waits for its answer, in seconds.
+  static let replyLimit: TimeInterval = 5
+
   private let layout: PathLayout
   private var connection: Int32 = -1
   private let lock = NSLock()
@@ -123,6 +126,10 @@ final class KeeperClient {
     reopen()
     // Display work can take seconds; its end is a sign of life of the engine.
     defer { EngineProgress.mark() }
+    // It gets a longer limit than a question does: see ``KeeperPolicy/displayReplyLimit``.
+    let slow = KeeperPolicy.changesDisplays(request) && connection >= 0
+    if slow { UnixSocket.setTimeout(KeeperPolicy.displayReplyLimit, on: connection) }
+    defer { if slow, connection >= 0 { UnixSocket.setTimeout(Self.replyLimit, on: connection) } }
     let reply = try exchange(request)
     if case .failed(let reason) = reply { throw KeeperClientError.refused(reason) }
     return reply
@@ -195,6 +202,14 @@ final class KeeperClient {
       throw KeeperClientError.notStarted
     }
     Log.info("started the keeper as process \(pid)")
+    // The keeper is this process's child and can end long before it. Somebody
+    // has to wait for it, or its entry stays in the process table until the
+    // agent ends.
+    let keeper = pid
+    Thread.detachNewThread {
+      var status: Int32 = 0
+      while waitpid(keeper, &status, 0) == -1 && errno == EINTR {}
+    }
   }
 
   /// The keeper executable: it sits beside the tool's own executable, in the

@@ -700,24 +700,42 @@ struct FilesAndSocketsTests {
     #expect(journal.entries[0].percent == 100)
   }
 
-  @Test("The journal file can only be read by its owner and survives a save and a load")
-  func theJournalFileIsPrivate() throws {
-    // Arrange
+  @Test("The journal file can only be read by its owner, holds no window title, and survives a save and a load")
+  func theJournalFileIsPrivateAndHoldsNoTitle() throws {
+    // Arrange: a window whose title says something about its owner.
     let url = temporaryFolder().appendingPathComponent("journal.json")
     let store = FileJournalStore(url: url)
     let entry = JournalEntry(
-      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Main",
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Quarterly numbers, not public",
       realFrame: CGRect(x: 220, y: 225, width: 900, height: 632), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
       relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632), stateSince: Date(timeIntervalSince1970: 1_800_000_000))
 
     // Act
     try store.save(Journal(entries: [entry]))
+    let onDisk = try String(contentsOf: url, encoding: .utf8)
     let loaded = try store.load()
     let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
 
-    // Assert
-    #expect(loaded.entries == [entry])
+    // Assert: a file can be read by every process of the user, also one that may not read window titles.
+    #expect(onDisk.contains("Quarterly") == false)
+    #expect(onDisk.contains("title") == false)
+    #expect(loaded.entries.map(\.title) == [""])
+    #expect(loaded.entries.map(\.windowNumber) == [11])
+    #expect(loaded.entries.map(\.realFrame) == [CGRect(x: 220, y: 225, width: 900, height: 632)])
     #expect(mode == 0o600)
+  }
+
+  @Test("A journal file with a title in it, as builds before the first release wrote, still loads")
+  func aJournalWithATitleStillLoads() throws {
+    // Arrange
+    let earlier = #"{"entries":[{"pid":100,"windowNumber":11,"title":"Main","realFrame":[[220,225],[900,632]]}]}"#
+
+    // Act
+    let journal = try JSONDecoder().decode(Journal.self, from: Data(earlier.utf8))
+
+    // Assert
+    #expect(journal.entries.map(\.title) == ["Main"])
+    #expect(journal.entries.map(\.windowNumber) == [11])
   }
 
   @Test("Reading a journal that cannot be read changes nothing, so the second reader sees the damage too")
@@ -1070,13 +1088,21 @@ struct FilesAndSocketsTests {
     // Arrange: the log is over its limit of 16 bytes, and "another process" holds the lock of the one that sets it aside.
     let url = temporaryFolder().appendingPathComponent("agent.log")
     LogFile.append("first line, long enough\n", to: url, sizeLimit: 16)
-    let other = open(url.path, O_RDONLY)
+    // Close-on-exec: tests run side by side, and a program that another test
+    // starts at this moment would inherit the descriptor and keep the lock.
+    let other = open(url.path, O_RDONLY | O_CLOEXEC)
     #expect(flock(other, LOCK_EX | LOCK_NB) == 0)
 
     // Act: this writer finds the log full too.
     LogFile.append("second line\n", to: url, sizeLimit: 16)
     let asideWhileLocked = FileManager.default.fileExists(atPath: url.path + ".1")
     close(other)
+    // Tests run side by side, and one of them starts a program. A program
+    // that is started in this very moment holds a copy of every descriptor
+    // for an instant, the lock with it: wait until the lock is really free.
+    let probe = open(url.path, O_RDONLY | O_CLOEXEC)
+    while flock(probe, LOCK_EX | LOCK_NB) != 0 { usleep(1_000) }
+    close(probe)
     LogFile.append("third line\n", to: url, sizeLimit: 16)
 
     // Assert: a second rename would have put a nearly empty log over the full one.
@@ -1103,5 +1129,16 @@ struct FilesAndSocketsTests {
     #expect(copy.realDisplayBounds == CGRect(x: 1728, y: 0, width: 1920, height: 1080))
     #expect(fromOlder.entries.map(\.realDisplayBounds) == [nil])
     #expect(fromOlder.entries.map(\.realFrame) == [CGRect(x: 220, y: 225, width: 900, height: 632)])
+  }
+
+  @Test("A journal file of zero bytes is damage, not \"nothing is away\"")
+  func anEmptyJournalFileIsDamage() throws {
+    // Arrange: the writer never leaves an empty file, so something else emptied this one.
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    FileManager.default.createFile(atPath: url.path, contents: Data())
+    let store = FileJournalStore(url: url)
+
+    // Act / Assert: "nothing is away" would let the displays go with windows on them.
+    #expect(throws: JournalError.unreadable(path: url.path)) { try store.load() }
   }
 }

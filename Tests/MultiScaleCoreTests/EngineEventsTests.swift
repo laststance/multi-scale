@@ -177,6 +177,32 @@ struct EngineReconcileTests {
     #expect(notices.count == 1)
   }
 
+  @Test("After the tool was started again, a relaunched app's window is found by its shrunken size alone and gets its real size back")
+  func aRecordWithoutATitleMatchesBySize() {
+    // Arrange: Homebrew quit at 125%. Then the tool was started again, so its record of the window has no title any more.
+    let world = World()
+    world.launch(homebrew, window: 11, title: "Formulae", frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let engine = world.makeEngine()
+    let titlesAfterTheRestart = world.journal.journal.entries.isEmpty ? [] : (try? world.journal.load())?.entries.map(\.title)
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, title: "Formulae", frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Assert
+    #expect(titlesAfterTheRestart == [""])
+    #expect(world.windows.moves[movesBefore].window == 31)
+    #expect(world.windows.moves[movesBefore].frame == fixtureFrame)
+  }
+
   @Test("Two windows with the same title get their real size back and keep the places the app gave them")
   func lookAlikeWindowsOnlyGetTheirSizeBack() {
     // Arrange
@@ -386,6 +412,159 @@ struct EngineReconcileTests {
     // Assert
     #expect(recordsWhileWaiting == ["Casks"])
     #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.title) == [])
+  }
+
+  @Test("A relaunched app's window that does not take its real size keeps its record and is not zoomed from the shrunken size")
+  func aWindowThatRefusesItsRealSizeIsNotZoomedYet() {
+    // Arrange: Homebrew quit at 125% and is back with the shrunken size; for now its window cannot be resized.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.stuckWindows = [31]
+
+    // Act
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    let recordsWhileRefused = world.journal.journal.entries.filter { $0.state == .record }.count
+    let zoomedAppsWhileRefused = engine.snapshot.apps.count
+    world.windows.stuckWindows = []
+    _ = engine.handle(.tick)
+
+    // Assert: once the window takes its real size, it is zoomed from that size.
+    #expect(recordsWhileRefused == 1)
+    #expect(zoomedAppsWhileRefused == 0)
+    #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
+    #expect(world.windows.frame(of: 31) == CGRect(x: 20176, y: 2184, width: 720, height: 505))
+  }
+
+  @Test("A new window of a zoomed app that accepts the move and stays where it is is not recorded as zoomed")
+  func aWindowThatDoesNotMoveIsNotTakenIn() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.launch(homebrew, window: 12, title: "Settings", frame: CGRect(x: 300, y: 300, width: 600, height: 400))
+    world.windows.stuckWindows = [12]
+
+    // Act
+    _ = engine.handle(.windowsChanged(pid: 100))
+
+    // Assert: it never left the real display, so every later check must still see it as not zoomed.
+    #expect(world.windows.frame(of: 12) == CGRect(x: 300, y: 300, width: 600, height: 400))
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+    #expect(engine.snapshot.levels.first?.windows == [11])
+  }
+
+  @Test("A window that was resized while it was zoomed gets the new size back when its app is quit and launched again")
+  func aResizeWhileZoomedSurvivesARelaunch() {
+    // Arrange: Homebrew is at 125%. The user drags an edge of its window: 800 by 560 on the level's display,
+    // which is 1000 by 700 on screen. Then Homebrew quits, and comes back with the size it saved.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 10176, y: 2184, width: 800, height: 560)))
+    _ = engine.handle(.tick)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 800, height: 560))
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Assert: first its size on screen, then the zoom from that size. It is not shrunk a second time.
+    // Its top edge is where the picture's was: 225.54 on screen, which is 226 in whole points.
+    #expect(world.windows.moves[movesBefore].window == 31)
+    #expect(world.windows.moves[movesBefore].frame == CGRect(x: 220, y: 226, width: 1000, height: 700))
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 800, height: 560))
+  }
+
+  @Test("Windows that were renamed while they were zoomed are told apart by their new titles after a relaunch, and each gets its own place back")
+  func aTitleThatChangedWhileZoomedStillTellsWindowsApart() {
+    // Arrange: two documents of one size at 125%, both called "Untitled". Each is saved under a name, then the app quits.
+    let world = World()
+    world.launch(homebrew, window: 11, title: "Untitled", frame: CGRect(x: 100, y: 100, width: 900, height: 632))
+    world.launch(homebrew, window: 12, title: "Untitled", frame: CGRect(x: 600, y: 300, width: 900, height: 632))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Letter", frame: world.windows.frame(of: 11)!))
+    world.windows.replace(WindowInfo(id: 12, pid: 100, title: "Invoice", frame: world.windows.frame(of: 12)!))
+    _ = engine.handle(.tick)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 41, title: "Invoice", frame: CGRect(x: 50, y: 60, width: 720, height: 505))
+    world.launch(relaunched, window: 42, title: "Letter", frame: CGRect(x: 400, y: 300, width: 720, height: 505))
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Assert: the first move of each window is its correction.
+    let moves = world.windows.moves[movesBefore...]
+    #expect(moves.first { $0.window == 41 }?.frame == CGRect(x: 600, y: 300, width: 900, height: 632))
+    #expect(moves.first { $0.window == 42 }?.frame == CGRect(x: 100, y: 100, width: 900, height: 632))
+  }
+
+  @Test("A relaunched app's window that comes back under another title is still found by its shrunken size and gets its real frame back")
+  func aWindowUnderAnotherTitleIsFoundByItsSize() {
+    // Arrange: a browser quit at 125% while its window was called after a page. It comes back with a window of
+    // the size it saved, called "Start Page".
+    let world = World()
+    world.launch(homebrew, window: 11, title: "Apple", frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, title: "Start Page", frame: CGRect(x: 50, y: 60, width: 720, height: 505))
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Assert: without the correction it would be zoomed from 720 by 505 and shrink at every relaunch.
+    #expect(world.windows.moves[movesBefore].window == 31)
+    #expect(world.windows.moves[movesBefore].frame == fixtureFrame)
+  }
+
+  @Test("A window that comes back under its own title gets its own place, also while another window of that size is not back yet")
+  func aTitledWindowIsNotGivenAnotherWindowsPlace() {
+    // Arrange: "Letter" and "Invoice", the same size, at 125%. The app quits and brings "Invoice" back first.
+    let world = World()
+    world.launch(homebrew, window: 11, title: "Letter", frame: CGRect(x: 100, y: 100, width: 900, height: 632))
+    world.launch(homebrew, window: 12, title: "Invoice", frame: CGRect(x: 600, y: 300, width: 900, height: 632))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 41, title: "Invoice", frame: CGRect(x: 50, y: 60, width: 720, height: 505))
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Assert: the record of "Letter", which found no window of its title, did not take this one.
+    #expect(world.windows.moves[movesBefore].window == 41)
+    #expect(world.windows.moves[movesBefore].frame == CGRect(x: 600, y: 300, width: 900, height: 632))
   }
 }
 

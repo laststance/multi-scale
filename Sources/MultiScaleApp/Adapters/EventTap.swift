@@ -40,11 +40,30 @@ final class BridgeBoard: BridgeFacts {
   }
 
   /// Replaces the levels and what belongs to them.
+  ///
+  /// The rectangles that hold clicks are not taken from here: they come
+  /// through ``hold(_:)``, at once, and this slower refresh must not put an
+  /// older set back.
   func update(world: BridgeWorld, overlays: [LevelKey: Int], leftOut: [LevelKey: Set<Int>]) {
     lock.lock()
+    var world = world
+    world.covered = currentWorld.covered
     currentWorld = world
     self.overlays = overlays
     self.leftOut = leftOut
+    lock.unlock()
+  }
+
+  /// Sets the on-screen rectangles in which clicks are held back, right now.
+  ///
+  /// The engine puts a still over a window and moves the window in the next
+  /// moment. The levels are prepared on a queue of their own, a little
+  /// later; if the rectangles travelled with them, a click on the still in
+  /// between would reach whatever is under it. Called on the engine's queue
+  /// with every new state, before the engine goes on.
+  func hold(_ covered: [CGRect]) {
+    lock.lock()
+    currentWorld.covered = covered
     lock.unlock()
   }
 
@@ -138,6 +157,10 @@ final class EventTap: PointerPort {
   var onCommand: ((ShortcutCommand, Bool) -> Void)?
   /// Called on the tap's thread when an app keeps Command-plus for itself.
   var onSelfZoomHint: (() -> Void)?
+  /// Called on the tap's thread when a plain zoom key (Command without
+  /// Control) was pressed, whoever gets it: the moment to check whether the
+  /// reading of the app's menus is still fresh.
+  var onPlainZoomKey: (() -> Void)?
   /// Called on the tap's thread with what to do with the drawn cursor.
   var onCursor: ((BridgeOutput.Cursor) -> Void)?
 
@@ -145,6 +168,8 @@ final class EventTap: PointerPort {
   private var runLoop: CFRunLoop?
   /// The bridge session. Touched on the tap's thread only.
   private var logic = BridgeLogic()
+  /// The key the tool took and that is still held. Touched on the tap's thread only.
+  private var held = HeldShortcut()
   private let ready = DispatchSemaphore(value: 0)
   /// `MULTI_SCALE_TRACE_BRIDGE=1` logs the bridge's decisions, for troubleshooting.
   private let trace = ProcessInfo.processInfo.environment["MULTI_SCALE_TRACE_BRIDGE"] == "1"
@@ -281,7 +306,8 @@ final class EventTap: PointerPort {
     let stroke = KeyStroke(
       character: character, command: true, control: flags.contains(.maskControl), option: flags.contains(.maskAlternate),
       isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
-    switch ShortcutPolicy.decide(stroke, context: board.shortcuts) {
+    if !stroke.control, !stroke.isRepeat { onPlainZoomKey?() }
+    switch held.resolve(stroke, ruled: ShortcutPolicy.decide(stroke, context: board.shortcuts)) {
     case .pass:
       return false
     case .passWithHint:

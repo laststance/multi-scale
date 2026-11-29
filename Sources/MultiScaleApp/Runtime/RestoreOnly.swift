@@ -93,12 +93,13 @@ enum RestoreOnly {
         settings: FileSettingsStore(url: layout.settingsURL)))
     if let failure = engine.startupFailure {
       // The record could not be read, so nobody knows which windows are
-      // away. Those on the tool's displays come back onto the screen, and
-      // only then do the displays go: a display that goes with a window on
-      // it sends that window to the first desktop.
-      let moved = DisplayAdapter.evacuateAllVirtualDisplays()
-      Log.info("restore-only: brought \(moved) windows back from the tool's displays, without their record")
-      _ = try? keeper.request(.removeAllDisplays)
+      // away. Those on this state folder's displays come back onto the
+      // screen, and only then do the displays go: a display that goes with a
+      // window on it sends that window to the first desktop. A window that
+      // would not move keeps its display.
+      let result = DisplayAdapter.evacuate(DisplayAdapter.displays(heldBy: keeper))
+      Log.info("restore-only: brought \(result.moved) windows back from the tool's displays, without their record; \(result.left) are still there")
+      if result.left == 0 { _ = try? keeper.request(.removeAllDisplays) }
       keeper.disconnect()
       return .failure(failure)
     }
@@ -132,8 +133,9 @@ enum RestoreOnly {
       Log.error("restore-only: \(failure.code.rawValue): \(failure.what)")
       Log.flush()
       // Started by the keeper after a crash, nobody reads this process's
-      // output: the user is told on screen, and the process ends with the notice.
-      guard afterCrash else { exit(failure.exitCode) }
+      // output: the user is told on screen, and the process ends with the
+      // notice. That also holds for the second try of such a run.
+      guard !byCommandLine else { exit(failure.exitCode) }
       let content = NoticeContent(
         text: Strings.Notices.restoreFailed, detail: Strings.Notices.restoreFailedDetail(failure.code), action: nil, isSticky: true)
       NoticePresenter.shared.show(content) { _ in exit(failure.exitCode) }
@@ -161,7 +163,7 @@ enum RestoreOnly {
           // "Try again": bring each app forward, restore, and tell again.
           DispatchQueue.global(qos: .userInitiated).async {
             let second = retryStranded()
-            DispatchQueue.main.async { finish(.success(second), afterCrash: false, byCommandLine: false) }
+            DispatchQueue.main.async { finish(second, afterCrash: false, byCommandLine: false) }
           }
         } else {
           Log.info("restore-only: ending")
@@ -173,20 +175,34 @@ enum RestoreOnly {
   }
 
   /// Brings each app with a stranded window forward and restores again.
-  private static func retryStranded() -> RestoreReport {
+  ///
+  /// - Returns: What the second try did, or the failure when the record of
+  ///   moved windows could not be read this time: then nobody knows what is
+  ///   away, and "nothing left" must not be the answer.
+  private static func retryStranded() -> Result<RestoreReport, MSFailure> {
     let layout = PathLayout.current
     let keeper = KeeperClient(layout: layout)
     try? keeper.connect(role: .restore, startIfNeeded: false)
+    defer { keeper.disconnect() }
     let engine = ZoomEngine(
       ports: EnginePorts(
         apps: WorkspaceApps(), windows: AccessibilityWindows(), displays: DisplayAdapter(keeper: keeper),
         presentation: NullPresentation(), pointer: RestoringPointer(levels: []), permissions: SystemPermissions(),
         journal: FileJournalStore(url: layout.journalURL), settings: FileSettingsStore(url: layout.settingsURL)))
-    let outcome = engine.retryUnresolved()
+    if let failure = engine.startupFailure {
+      // As at the first try: bring back what is on the displays, and let the
+      // displays go only when nothing is left on them.
+      let result = DisplayAdapter.evacuate(DisplayAdapter.displays(heldBy: keeper))
+      Log.info("restore-only: second try without a record: brought \(result.moved) windows back; \(result.left) are still there")
+      if result.left == 0 { _ = try? keeper.request(.removeAllDisplays) }
+      return .failure(failure)
+    }
+    // In this mode no app is zoomed and every entry is owed, also one whose
+    // "waiting" mark the first try could not write.
+    let outcome = engine.retryUnresolved(includingActive: true)
     // With every window back, displays that are still held are of no use.
     if engine.currentJournal.outstanding.isEmpty { _ = try? keeper.request(.removeAllDisplays) }
-    keeper.disconnect()
-    return outcome
+    return .success(outcome)
   }
 
   /// A restore's report as the reply the command line prints: a failure with

@@ -5,10 +5,12 @@ import MultiScaleCore
 /// Reads which apps have a menu item on the zoom keys.
 ///
 /// Reading a menu bar through Accessibility takes 75 to 558 ms (measured), so
-/// it never happens when a key is pressed: an app's menus are read in the
-/// background when the app comes to the front, and the result is kept
-/// (decision R6). Until a reading exists the answer is "unknown", which
-/// leaves the plain keys with the app (decision R33).
+/// no key waits for it: an app's menus are read in the background when the
+/// app comes to the front, and the result is kept (decision R6). A reading
+/// older than a minute is renewed, also in the background, when a plain zoom
+/// key is pressed; that key is still judged by the old reading. Until a
+/// reading exists the answer is "unknown", which leaves the plain keys with
+/// the app (decision R33).
 final class MenuScanner {
   /// Called off the main thread when an app's reading arrived.
   var onReading: ((Int32, MenuReading) -> Void)?
@@ -74,12 +76,13 @@ final class MenuScanner {
   private static func read(pid: Int32) -> MenuReading {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
-    guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else {
-      return .unknown
-    }
     var items: [MenuItemKey] = []
     var count = 0
     var complete = true
+    // No menu bar, or no answer: either way nothing is known about the app's keys.
+    guard let bar = attribute(app, kAXMenuBarAttribute, complete: &complete), CFGetTypeID(bar) == AXUIElementGetTypeID() else {
+      return .unknown
+    }
     // The cast cannot fail: the type was checked above.
     walk(bar as! AXUIElement, depth: 0, items: &items, count: &count, complete: &complete)
     return MenuReading.classify(items, complete: complete)
@@ -109,21 +112,45 @@ final class MenuScanner {
         return
       }
       AXUIElementSetMessagingTimeout(child, accessibilityTimeLimit)
-      if attribute(child, kAXRoleAttribute) as? String == kAXMenuItemRole as String {
+      if attribute(child, kAXRoleAttribute, complete: &complete) as? String == kAXMenuItemRole as String {
         count += 1
         // Only the zoom keys are kept; no other key equivalent is stored.
-        if let character = attribute(child, kAXMenuItemCmdCharAttribute) as? String, ["+", "=", "-", "0"].contains(character) {
+        if let character = attribute(child, kAXMenuItemCmdCharAttribute, complete: &complete) as? String,
+          ["+", "=", "-", "0"].contains(character)
+        {
           // The mask: bit 0 Shift, bit 1 Option, bit 2 Control, bit 3 "no Command".
-          let mask = attribute(child, kAXMenuItemCmdModifiersAttribute) as? Int ?? 0
+          let mask = attribute(child, kAXMenuItemCmdModifiersAttribute, complete: &complete) as? Int ?? 0
           items.append(MenuItemKey(character: character, command: mask & 8 == 0, control: mask & 4 != 0, option: mask & 2 != 0))
         }
       }
+      // An item that could not be read may be the one that owns a zoom key.
+      guard complete else { return }
       walk(child, depth: depth + 1, items: &items, count: &count, complete: &complete)
     }
   }
 
-  private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+  /// One attribute of a menu element.
+  ///
+  /// "The element has no such attribute" and "the app did not answer" are two
+  /// things. The first is an answer. After the second, what the app would
+  /// have said is unknown, so the reading is marked incomplete: a reading
+  /// that only looks complete would say "no item owns Command-plus" about an
+  /// item nobody read, and the tool would take a key that belongs to the app.
+  ///
+  /// - Parameters:
+  ///   - element: The menu, or an item of it.
+  ///   - name: The attribute.
+  ///   - complete: Set to `false` when the app did not answer.
+  private static func attribute(_ element: AXUIElement, _ name: String, complete: inout Bool) -> CFTypeRef? {
     var value: CFTypeRef?
-    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
+    case .success:
+      return value
+    case .noValue, .attributeUnsupported:
+      return nil
+    default:
+      complete = false
+      return nil
+    }
   }
 }
