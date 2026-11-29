@@ -87,11 +87,32 @@ public struct PathLayout: Equatable, Sendable {
   ///
   /// - Parameter asker: The process number of the `multi-scale restore`.
   public func restoreResultFallbackURL(askedBy asker: Int32) -> URL {
-    Self.userTemporaryDirectory.appendingPathComponent("multi-scale-restore-result-\(asker).json")
+    restoreResultFallbackURL(askedBy: asker, in: Self.userTemporaryDirectory)
+  }
+
+  /// The second place of a restore's result, for a given folder of the
+  /// user's own.
+  ///
+  /// The command reads the file it finds there as the answer of the run it
+  /// started. In a folder that other users can write to, that answer could
+  /// be anybody's: a file saying "every window is back" while none is. So
+  /// without a folder that is the user's alone there is no second place:
+  /// the answer is the file in the state folder, and a run that cannot
+  /// leave it there leaves none, which the command says.
+  ///
+  /// - Parameters:
+  ///   - asker: The process number of the `multi-scale restore`.
+  ///   - folder: The user's own temporary folder, or `nil` when the system
+  ///     has none (``userTemporaryDirectory``).
+  func restoreResultFallbackURL(askedBy asker: Int32, in folder: URL?) -> URL {
+    // No folder of the user's own: the state folder's file is the only place.
+    guard let folder else { return restoreResultURL(askedBy: asker) }
+    return folder.appendingPathComponent("multi-scale-restore-result-\(asker).json")
   }
 
   /// The folder macOS keeps for this user's temporary files, asked of the
-  /// system itself and not read from `TMPDIR`.
+  /// system itself and not read from `TMPDIR`; `nil` when the system gives
+  /// none, or one that is not this user's alone.
   ///
   /// The command that asks for a restore and the run that does it are two
   /// processes, and the run can be started through Launch Services with
@@ -100,13 +121,31 @@ public struct PathLayout: Equatable, Sendable {
   /// (`/tmp`) can be written to by every user. This one is the user's own
   /// (mode 0700) and the same for both. Foundation's own answer is this
   /// folder as well on macOS 26.5 and 27.2, with `TMPDIR` set to another
-  /// folder and unset; asking here does not depend on that.
-  static var userTemporaryDirectory: URL {
+  /// folder and unset; asking here does not depend on that. Where the
+  /// system cannot say (a process in a sandbox), Foundation falls back to
+  /// `TMPDIR`, and so to a folder that may be shared: that answer is never
+  /// taken.
+  static var userTemporaryDirectory: URL? {
     var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
     let length = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
-    // No answer: the system could not make the folder. Foundation is asked, which then says what `TMPDIR` says.
-    guard length > 0, length <= buffer.count else { return FileManager.default.temporaryDirectory }
-    return URL(fileURLWithPath: String(cString: buffer), isDirectory: true)
+    // No answer: the system could not make the folder, and nothing else is asked.
+    guard length > 0, length <= buffer.count else { return nil }
+    return privateFolder(at: String(cString: buffer))
+  }
+
+  /// The folder at a path when it is this user's alone: a folder, not a
+  /// link to one, that the user owns and that nobody else can write to or
+  /// look into. `nil` for anything else.
+  ///
+  /// What is read from such a folder was written by this user. Called for
+  /// the folder a restore's result is read from (``userTemporaryDirectory``).
+  static func privateFolder(at path: String) -> URL? {
+    var entry = stat()
+    // `lstat`: a link at the path is judged as a link, whatever it points to.
+    guard lstat(path, &entry) == 0, (entry.st_mode & S_IFMT) == S_IFDIR, entry.st_uid == getuid(), entry.st_mode & 0o077 == 0 else {
+      return nil
+    }
+    return URL(fileURLWithPath: path, isDirectory: true)
   }
 
   /// The lock that keeps a single keeper.

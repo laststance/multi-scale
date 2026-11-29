@@ -444,21 +444,51 @@ struct KeeperProtocolTests {
   func aRestoreResultHasAPlaceOutsideTheStateFolder() {
     // Arrange: a state folder that takes no file is the case in which the result cannot be left in it either.
     let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/multi-scale-state"))
+    let usersOwn = URL(fileURLWithPath: "/private/var/folders/xy/someone/T", isDirectory: true)
 
     // Act
-    let one = layout.restoreResultFallbackURL(askedBy: 4711)
-    let other = layout.restoreResultFallbackURL(askedBy: 4712)
+    let one = layout.restoreResultFallbackURL(askedBy: 4711, in: usersOwn)
+    let other = layout.restoreResultFallbackURL(askedBy: 4712, in: usersOwn)
 
-    var folder = stat()
-    let folderFound = stat(one.deletingLastPathComponent().path, &folder)
+    // Assert: one file for each asker, in the user's own temporary folder.
+    #expect(one.path == "/private/var/folders/xy/someone/T/multi-scale-restore-result-4711.json")
+    #expect(other.path == "/private/var/folders/xy/someone/T/multi-scale-restore-result-4712.json")
+  }
 
-    // Assert: one file for each asker, outside the state folder, in a folder that is this user's alone.
-    #expect(one.lastPathComponent == "multi-scale-restore-result-4711.json")
-    #expect(other.lastPathComponent == "multi-scale-restore-result-4712.json")
-    #expect(one.path.hasPrefix("/tmp/multi-scale-state") == false)
-    #expect(folderFound == 0)
-    #expect(folder.st_uid == getuid())
-    #expect(folder.st_mode & 0o077 == 0)
+  @Test("Without a folder of the user's own, a restore's result is read from the state folder alone, never from a shared one")
+  func aRestoreResultIsNeverReadFromASharedFolder() {
+    // Arrange: the system gives no temporary folder for this user (a process in a sandbox).
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/multi-scale-state"))
+
+    // Act
+    let secondPlace = layout.restoreResultFallbackURL(askedBy: 4711, in: nil)
+
+    // Assert: the second place is the first one, the caller's own file in the state folder.
+    #expect(secondPlace.path == "/tmp/multi-scale-state/restore-result-4711.json")
+  }
+
+  @Test("A folder that other users can write to or look into is not taken for the user's own")
+  func onlyAFolderOfTheUsersOwnIsPrivate() throws {
+    // Arrange: a folder open to everybody, one that others can only look into, one for the user alone,
+    // a link to that one, a file, and a path with nothing at it.
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("ms-private-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: base) }
+    let modes: [(name: String, mode: Int)] = [("open", 0o777), ("readable", 0o755), ("own", 0o700)]
+    for (name, mode) in modes {
+      let folder = base.appendingPathComponent(name)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+    }
+    try FileManager.default.createSymbolicLink(at: base.appendingPathComponent("link"), withDestinationURL: base.appendingPathComponent("own"))
+    try Data("x".utf8).write(to: base.appendingPathComponent("file"))
+
+    // Act
+    let taken = ["open", "readable", "own", "link", "file", "missing"].map {
+      PathLayout.privateFolder(at: base.appendingPathComponent($0).path)?.lastPathComponent
+    }
+
+    // Assert: the user's own folder alone.
+    #expect(taken == [nil, nil, "own", nil, nil, nil])
   }
 
   @Test("The answer of a quit whose record could not be written names the file and what the system said")
