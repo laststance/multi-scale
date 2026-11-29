@@ -135,8 +135,46 @@ public final class ZoomEngine {
   /// A failed request costs a second of the engine's time.
   static let followRetryPause: TimeInterval = 10
   /// Sizes below which a window refused to shrink, per axis (zero: unknown).
-  /// Hints only: they save a second display creation, never decide a fit.
+  /// Hints only: they save a second display creation, never decide a fit
+  /// (decision R30). A step that starts at the percentage a hint points to
+  /// asks the windows that set it for less than they once refused, and
+  /// stays there only when they refuse again
+  /// (``hintedFit(_:percent:above:)``, ``HintedFit/holds(in:)``).
   private var sizeHints: [WindowID: CGSize] = [:]
+  /// What the windows of the pass in progress took when they were asked for
+  /// less than they once refused. Set by ``place(_:app:percent:asking:)``.
+  private var probed: [WindowID: CGRect] = [:]
+  /// By how much a window is asked to go below the size it once refused, in
+  /// points. More than the steps in which some windows resize (a terminal's
+  /// rows and columns): a window that can be smaller shows it.
+  static let hintProbe: CGFloat = 64
+
+  /// A percentage below the one that was asked for, which remembered
+  /// smallest sizes point to.
+  private struct HintedFit {
+    let percent: Int
+    /// The windows whose remembered sizes set that percentage, each with
+    /// the size it refused on the axes that count (zero on the other).
+    let limits: [WindowID: CGSize]
+
+    /// Whether the windows said again what the memory said: each window
+    /// that set the percentage was asked for less than its remembered size,
+    /// and stopped at that size.
+    ///
+    /// A window that went below it can do more than the hint knew, and one
+    /// that closed during the step limits nothing any more: in both cases
+    /// the percentage that was asked for has to be tried itself.
+    ///
+    /// - Parameter probed: What each window took when it was asked for less.
+    func holds(in probed: [WindowID: CGRect]) -> Bool {
+      limits.allSatisfy { window, limit in
+        guard let frame = probed[window] else { return false }
+        let wide = limit.width == 0 || frame.width >= limit.width - FitPlanner.slack
+        let tall = limit.height == 0 || frame.height >= limit.height - FitPlanner.slack
+        return wide && tall
+      }
+    }
+  }
   /// The windows moved so far in the step in progress. A failed step moves
   /// only these back, so "no window was moved" stays literally true.
   private var touched: Set<WindowID> = []
@@ -605,16 +643,33 @@ public final class ZoomEngine {
     var actual: [WindowID: CGRect] = [:]
     var attempt = 0
     touched = []
-    // A window that refused to shrink before will refuse again: start at the
-    // percentage that fits it. This is a hint only; the frames read back below decide.
-    if let hinted = hintedFit(members, percent: requested), hinted > previous, hinted >= ZoomSteps.all[1] {
-      percent = hinted
-      attempt = 1
-    }
+    // A window that refused to shrink before will probably refuse again: the
+    // first pass can start at the percentage that fits it, and save the
+    // display of a pass that fails. This is a hint only; the frames read
+    // back below decide, also about the hint itself.
+    var hint = hintedFit(members, percent: requested, above: previous)
+    if let hint { percent = hint.percent }
     placing: while true {
       attempt += 1
-      switch place(&members, app: app, percent: percent) {
+      // The hint this pass tries, if it is the pass that tries one.
+      let tried = hint
+      hint = nil
+      switch place(&members, app: app, percent: percent, asking: tried?.limits ?? [:]) {
       case .placed(let frames):
+        if let tried, !tried.holds(in: probed) {
+          // The windows did not confirm the hint: more may fit than it said.
+          // The step starts over at the percentage that was asked for, as
+          // without a hint. Back to where they were first, so that the
+          // display of this pass can go before the next one is made.
+          if moveBack(members, app: app) > 0 {
+            let failure = MSFailure(.unexpected, what: Strings.Failures.unexpected("windows could not be moved back after a size hint that no longer held"))
+            return .failure(finishFailedStep(members, app: app, failure: failure))
+          }
+          removeEmptyLevels()
+          percent = requested
+          attempt = 0
+          continue placing
+        }
         actual = frames
         break placing
       case .failed(let failure):
@@ -755,7 +810,13 @@ public final class ZoomEngine {
 
   /// Places every member on the level for `percent` and judges the frames
   /// they took. A window that closed in the meantime is dropped from `members`.
-  private func place(_ members: inout [Member], app: AppIdentity, percent: Int) -> Placing {
+  ///
+  /// - Parameter limits: For a pass that tries a hint: the windows whose
+  ///   remembered sizes set its percentage (``HintedFit/limits``). Each is
+  ///   first asked for less than that size, and what it takes is noted in
+  ///   ``probed``; then it gets the size the level asks for.
+  private func place(_ members: inout [Member], app: AppIdentity, percent: Int, asking limits: [WindowID: CGSize] = [:]) -> Placing {
+    probed = [:]
     // 7. Make sure each display's level exists.
     var records: [UInt32: LevelRecord] = [:]
     var madeLevel = false
@@ -809,13 +870,27 @@ public final class ZoomEngine {
       // then stop answering, and the rollback must not skip it.
       touched.insert(member.info.id)
       do {
+        if let limit = limits[member.info.id] {
+          // The pass relies on this window's remembered size, so the window
+          // is asked whether it still holds: for less than that size, and
+          // never for more than the level would. A window that fills its
+          // display is asked by the level for exactly the size that fits,
+          // and would take it either way.
+          var less = target
+          if limit.width > 0 { less.size.width = max(1, min(target.width, limit.width - Self.hintProbe)) }
+          if limit.height > 0 { less.size.height = max(1, min(target.height, limit.height - Self.hintProbe)) }
+          let answer = try ports.windows.setFrame(less, window: member.info.id, pid: app.pid)
+          probed[member.info.id] = answer
+          learn(about: member.info.id, asked: less, took: answer)
+          // Asked for the level's size already: that was the placement.
+          if less == target {
+            actual[member.info.id] = answer
+            continue
+          }
+        }
         let taken = try ports.windows.setFrame(target, window: member.info.id, pid: app.pid)
         actual[member.info.id] = taken
-        // The window stopped shrinking here: remember that size as a hint.
-        if taken.width > target.width + 0.5 || taken.height > target.height + 0.5 {
-          sizeHints[member.info.id] = CGSize(
-            width: taken.width > target.width + 0.5 ? taken.width : 0, height: taken.height > target.height + 0.5 ? taken.height : 0)
-        }
+        learn(about: member.info.id, asked: target, took: taken)
       } catch WindowPortError.windowGone where !ports.windows.exists(window: member.info.id) {
         gone.insert(member.info.id)
       } catch {
@@ -875,6 +950,28 @@ public final class ZoomEngine {
       return .tooLarge(fitted: fitted, minimum: worst.minimum, needed: worst.needed, onScreen: worst.onScreen)
     }
     return .placed(actual)
+  }
+
+  /// Takes what a window did with a size it was asked for as what is known
+  /// about its smallest size, on each axis by itself.
+  ///
+  /// It stopped above the size: that is its smallest size now. It took a
+  /// size below the remembered one: the memory is out of date, and goes. It
+  /// was not asked for less than is remembered: nothing was learned.
+  /// Called by ``place(_:app:percent:asking:)`` for every answer.
+  private func learn(about window: WindowID, asked: CGRect, took: CGRect) {
+    var hint = sizeHints[window] ?? .zero
+    if took.width > asked.width + FitPlanner.slack {
+      hint.width = took.width
+    } else if hint.width > took.width + FitPlanner.slack {
+      hint.width = 0
+    }
+    if took.height > asked.height + FitPlanner.slack {
+      hint.height = took.height
+    } else if hint.height > took.height + FitPlanner.slack {
+      hint.height = 0
+    }
+    sizeHints[window] = hint == .zero ? nil : hint
   }
 
   /// Whether a window that was placed on a level lies inside the usable
@@ -1857,22 +1954,50 @@ public final class ZoomEngine {
         ?? Strings.Failures.resetAnotherApp)
   }
 
-  /// The percentage the remembered minimum sizes allow, when they rule out
-  /// the requested one.
-  private func hintedFit(_ members: [Member], percent: Int) -> Int? {
-    var fitted = percent
+  /// The percentage the remembered smallest sizes allow, when they rule out
+  /// the one that was asked for, with the windows and sizes that say so.
+  ///
+  /// The pass at that percentage asks each of those windows for less than
+  /// the size it once refused (``place(_:app:percent:asking:)``), and the
+  /// step stays there only when they refuse again
+  /// (``HintedFit/holds(in:)``): the memory alone decides nothing.
+  ///
+  /// Called by ``zoom(_:to:repeatIsNoOp:)`` before the first pass.
+  ///
+  /// - Parameters:
+  ///   - members: The windows of the step.
+  ///   - percent: The percentage that was asked for.
+  ///   - previous: The percentage the app has now. A hint at or below it is
+  ///     no gain, and one below the first step is none either.
+  private func hintedFit(_ members: [Member], percent: Int, above previous: Int) -> HintedFit? {
+    /// One remembered size on one axis, and the largest percentage it allows.
+    struct Limit {
+      let window: WindowID
+      let isWidth: Bool
+      let percent: Int
+      let refused: CGFloat
+    }
+    var found: [Limit] = []
     for member in members {
       guard let hint = sizeHints[member.info.id] else { continue }
-      let virtual = LevelGeometry.virtualUsableSize(forRealUsable: member.display.usable.size, percent: percent)
-      let wide = hint.width > virtual.width
-      let tall = hint.height > virtual.height
-      guard wide || tall else { continue }
-      fitted = min(
-        fitted,
-        FitPlanner.largestPercent(
-          minimumSize: hint, bindsWidth: wide, bindsHeight: tall, realUsable: member.display.usable.size, atMost: percent))
+      let usable = member.display.usable.size
+      let virtual = LevelGeometry.virtualUsableSize(forRealUsable: usable, percent: percent)
+      if hint.width > virtual.width {
+        let allowed = FitPlanner.largestPercent(minimumSize: hint, bindsWidth: true, bindsHeight: false, realUsable: usable, atMost: percent)
+        found.append(Limit(window: member.info.id, isWidth: true, percent: allowed, refused: hint.width))
+      }
+      if hint.height > virtual.height {
+        let allowed = FitPlanner.largestPercent(minimumSize: hint, bindsWidth: false, bindsHeight: true, realUsable: usable, atMost: percent)
+        found.append(Limit(window: member.info.id, isWidth: false, percent: allowed, refused: hint.height))
+      }
     }
-    return fitted < percent ? fitted : nil
+    guard let fitted = found.map(\.percent).min(), fitted < percent, fitted > previous, fitted >= ZoomSteps.all[1] else { return nil }
+    var limits: [WindowID: CGSize] = [:]
+    // Only the sizes that set the percentage: a window with room to spare there says nothing about it.
+    for limit in found where limit.percent == fitted {
+      if limit.isWidth { limits[limit.window, default: .zero].width = limit.refused } else { limits[limit.window, default: .zero].height = limit.refused }
+    }
+    return HintedFit(percent: fitted, limits: limits)
   }
 
   /// Where a window is on screen, on which real display, and its placement.

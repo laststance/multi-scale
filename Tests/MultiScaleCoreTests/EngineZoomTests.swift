@@ -1551,6 +1551,87 @@ struct EngineRestoreTests {
     #expect(world.windows.frame(of: 11) == fixtureFrame)
   }
 
+  @Test("A window that still refuses its smallest size is zoomed to the percentage that fits it with one display")
+  func aRememberedSmallestSizeSavesADisplay() {
+    // Arrange: a window of 1200 by 800 that will not be smaller than 1152 by 732. Asked for 150%, it got 148%,
+    // the largest percentage at which 732 points of height fit the display. Then it was reset.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    let displaysBefore = world.displays.created.count
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert: 148% at once, without a display for 150% that the window would have refused again.
+    #expect(World.outcome(reply)?.appliedPercent == 148)
+    #expect(Array(world.displays.created.dropFirst(displaysBefore)) == [LevelKey(realDisplayID: 1, percent: 148)])
+  }
+
+  @Test("A window that can be smaller than it once could is zoomed to the step that was asked for at the first try")
+  func aSmallestSizeThatIsOutOfDateDoesNotCapAZoom() {
+    // Arrange: as above. Since the reset the app lets the window be as small as 400 by 300.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    world.windows.minimumSizes[11] = CGSize(width: 400, height: 300)
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert: 150%, not the 148% that the old size allowed.
+    #expect(World.outcome(reply)?.appliedPercent == 150)
+    #expect(World.outcome(reply)?.isFittedMaximum == false)
+    #expect(world.journal.journal.entries.map(\.percent) == [150])
+  }
+
+  @Test("A window that fills its display is not capped by a size it once refused and no longer refuses")
+  func aWindowThatFillsItsDisplayIsNotCappedFromMemory() {
+    // Arrange: a window over the whole usable area, 1728 by 1084, that would not be shorter than 732 points:
+    // 148% for 150%. Since the reset it can be as small as 400 by 300. At 148% a level asks it for exactly
+    // 732 points of height, which it takes either way: only asked for less does it show that it can be smaller.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 0, y: 33, width: 1728, height: 1084))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    world.windows.minimumSizes[11] = CGSize(width: 400, height: 300)
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert
+    #expect(World.outcome(reply)?.appliedPercent == 150)
+    #expect(World.outcome(reply)?.isFittedMaximum == false)
+  }
+
+  @Test("A window whose smallest size has grown since still gets the largest zoom that fits it")
+  func aSmallestSizeThatGrewStillGetsItsFit() {
+    // Arrange: 148% for 150% as above, then a reset. Since then the window will not be shorter than 800 points,
+    // which fit the display up to 135%.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 800)
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert: not refused because the remembered 148% no longer fits.
+    #expect(World.outcome(reply)?.appliedPercent == 135)
+    #expect(World.outcome(reply)?.isFittedMaximum == true)
+  }
+
   @Test("A zoomed window that was not listed for a moment still counts as away until it is known to be closed")
   func aWindowThatSeemsClosedStillCountsAsAway() {
     // Arrange: Homebrew's window is zoomed to 125% and is then not listed any more.
