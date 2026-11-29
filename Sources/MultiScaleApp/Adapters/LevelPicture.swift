@@ -497,10 +497,16 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     if blanked.isEmpty {
       live.mask = nil
     } else {
-      // Everything except the blanked rectangles: the even-odd rule cuts them out.
+      // Everything except the blanked rectangles: the even-odd rule cuts them
+      // out. They are joined into one outline first. Two rectangles that
+      // overlap would cancel each other where they do, and the picture would
+      // show through in the very place both stills cover.
+      let holes = blanked.reduce(CGMutablePath() as CGPath) { joined, rect in
+        joined.union(CGPath(rect: WindowServer.layerRect(rect, in: geometry.realUsable), transform: nil))
+      }
       let path = CGMutablePath()
       path.addRect(live.bounds)
-      for rect in blanked { path.addRect(WindowServer.layerRect(rect, in: geometry.realUsable)) }
+      path.addPath(holes)
       let mask = CAShapeLayer()
       mask.frame = live.bounds
       mask.fillRule = .evenOdd
