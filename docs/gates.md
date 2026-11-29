@@ -24,7 +24,7 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 ## The live gates in the virtual machine
 
-2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times. After the changes made on the pull request all six passed once more, in the machine freshly started: the window was back 119 ms after the kill, and `status` answered 4.5 s into the hang. After the repairs that answered the pull request's reviews they passed again, twice, with 120 and 128 ms and 4.5 s. After the third round of those reviews: 122 ms and 4.5 s, and 140 ms and 4.5 s with its last two repairs. After the fourth: 139 ms and 4.5 s, and 122 ms and 4.6 s with its last two repairs (`7713136`). After the full review of the branch (`c4ac517`): 117 ms and 4.5 s.
+2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times. After the changes made on the pull request all six passed once more, in the machine freshly started: the window was back 119 ms after the kill, and `status` answered 4.5 s into the hang. After the repairs that answered the pull request's reviews they passed again, twice, with 120 and 128 ms and 4.5 s. After the third round of those reviews: 122 ms and 4.5 s, and 140 ms and 4.5 s with its last two repairs. After the fourth: 139 ms and 4.5 s, and 122 ms and 4.6 s with its last two repairs (`7713136`). After the full review of the branch (`c4ac517`): 117 ms and 4.5 s. After the repairs that followed it (`d8ed37b`, `b485528`): 120 and 121 ms, 4.5 and 4.4 s.
 
 | Gate | Result in the virtual machine |
 |---|---|
@@ -177,6 +177,15 @@ After the full review of the branch (88 findings, 55 repairs, see the build reco
 | The notice of a restore that leaves a window away (restore-only mode, after the quit with a window of another process on a display) | The notice's window was 520 by 2188 points (`winprobe`), with its content in the middle: below the screen's edge. A capture of the screen showed no notice. The process waited for a button nobody could see, holding the lock | 520 by 88 points; the capture shows the notice with its text and its Dismiss button. The log says "a notice is on screen after 29 ms, 520x88" |
 
 Every notice that stays until it is dismissed was measured that way, also the agent's "Try again" notice. The gallery had drawn these notices correctly all along, because it gave them their width in another way than the screen did; both take the view from one place now (`NoticeView.sized`). No gate looks at a notice: `vm-notice-probe.sh` does, by hand.
+
+One more flow came with the repairs that followed (`vm-leftover-displays.sh`): an agent that starts while a keeper still holds displays of an earlier run, with a window of another process on one of them that does not answer.
+
+| Step | Seen, with the build of `d45764d` |
+|---|---|
+| The agent starts; `multi-scale zoom` | Refused with MS3001: "a virtual display could not be created (displays of an earlier run are still there, with a window on one of them or without an answer about them)", nothing moved, and the fix names `multi-scale restore` |
+| `multi-scale restore`, the agent running, the other process still stopped | "a window is still on one of multi-scale's displays, and could not be moved (MS5001)", exit code 1 |
+| The other process runs again; `multi-scale restore` | "nothing to restore", exit code 0; the window at its place; one display online |
+| `multi-scale zoom` | 125% |
 
 ## The zoom transition on a recording
 

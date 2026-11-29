@@ -3512,7 +3512,9 @@ Then the first reviewer stopped reading new commits (rate limited, then paused).
 
 The first reviewer's own review of `60cf039` arrived after all, with four comments, and the second reviewer left one more. All five are repaired in `d8ed37b`. Whether a keeper runs is asked of its lock when its socket does not answer: the full review had said so too, and was answered at first that a failed connection can only mean "no keeper". The look before displays are let go starts from what is there at every try, so a window that is opened or minimized there in between counts. A window that is bound to its record is that record's alone whatever size it has. And a window that was moved while it still refused its size is not sent back to its old place later.
 
-Checked after these changes: the unit tests (285), `make lint`, the six gates, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it.
+The second reviewer read those repairs and left eight comments, all repaired in `b485528` and `d45764d`: a capture that ends between its start and the moment its picture becomes the level's fails the presentation; a restore the user asks for also lets go of displays an earlier run left, and a zoom that such displays keep from starting names that way out (its fix line had said "open an issue", and the HUD "not available on this macOS"); a place over the edge of a display comes back when a piece of the title bar is on it; a refusal for too many levels suggests a command only for a step that is in use; a wake asks the screen itself whether it is locked; and the look before displays are let go keeps what an app once listed and counts what is there after its last move.
+
+Checked after these changes: the unit tests (289), `make lint`, the six gates, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it and the new flow for displays an earlier run left.
 
 ### Switches for development
 
