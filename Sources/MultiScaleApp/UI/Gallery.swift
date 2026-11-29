@@ -239,6 +239,7 @@ enum GalleryShots {
       ("self-zoom-hint", nil, .line(Strings.HUD.selfZoomHint("Safari")), "Safari"),
       ("too-many-levels", nil, .line(Strings.HUD.tooManyLevels(2)), brew),
       ("needs-permissions", nil, .line(Strings.HUD.needsPermissions), brew),
+      ("keys-not-followed", nil, .line(Strings.HUD.keysNotFollowed), brew),
       ("unexpected", nil, .line(Strings.HUD.unexpected), brew),
     ]
     return cases.map { state, percent, kind, name in

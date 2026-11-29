@@ -58,6 +58,10 @@ public enum Strings {
       "\(app)'s window is still smaller than it was. Resize it by hand, then zoom."
     }
     public static let needsPermissions = "multi-scale needs two permissions. Open it from the menu bar."
+    /// Both permissions are granted, and macOS still does not hand the keys
+    /// and the pointer to the tool (MS1003). The menu bar item shows nothing
+    /// to fix then, so the line names what helps and does not send there.
+    public static let keysNotFollowed = "Zoom can't start right now. Quit multi-scale and open it again."
     public static func selfZoomHint(_ app: String) -> String {
       "\(app) zooms itself. \(Keys.alwaysZoomIn) zooms the whole app."
     }

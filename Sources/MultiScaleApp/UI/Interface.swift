@@ -292,8 +292,14 @@ final class Interface {
       percent = nil
     case .displaysChanging:
       line = Strings.HUD.displaysChanging
-    case .accessibilityNotGranted, .screenRecordingNotGranted, .grantRefusedForThisBuild:
+    case .accessibilityNotGranted, .screenRecordingNotGranted:
       line = Strings.HUD.needsPermissions
+      percent = nil
+    case .grantRefusedForThisBuild:
+      // Granted, and the event tap is off all the same. The popover finds
+      // no permission to fix in that state: "open it from the menu bar"
+      // would send the user to a panel that says nothing is wrong.
+      line = Strings.HUD.keysNotFollowed
       percent = nil
     case .partialRestore:
       // Without a report there is nothing to name: the journal could not be
