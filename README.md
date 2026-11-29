@@ -124,6 +124,7 @@ Every failure carries what failed with the real values, a stable code, what was 
 - A zoomed window shows on every desktop ([issue #7](https://github.com/laststance/multi-scale/issues/7)).
 - Zoomed windows are not listed one by one in Mission Control.
 - Zoom turns off for a window that enters native full screen, and stays off for it until you change its app's zoom again.
+- An app that starts its new process before the old one has ended (a relaunch that overlaps) can come back with its window one zoom step smaller. Reset it and zoom again: it gets its size back then, when the old process ended within ten seconds of the new one's start. After a longer overlap the new process counts as a second copy of the app, and the window keeps the size it came with ([issue #32](https://github.com/laststance/multi-scale/issues/32)).
 - Dragging between a zoomed window and another app's window is not supported.
 - A zoomed window cannot be dragged to another display. Reset it, move it, and zoom again.
 - The menu bar stays at 1x, and so do the menus that open from it. While a zoomed app is in front, the menu bar looks dimmed, as it does on a display that is not the active one; it works as usual with one click ([issue #14](https://github.com/laststance/multi-scale/issues/14)).

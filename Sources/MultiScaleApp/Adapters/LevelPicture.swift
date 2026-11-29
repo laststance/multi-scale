@@ -37,6 +37,15 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   private var freezes = 0
   /// The windows the running capture leaves out, as last given to it.
   private var leftOut: Set<CGWindowID> = []
+  /// The windows that the picture on screen leaves out: ``leftOut``, except
+  /// while the picture stands still (``freeze()``). A list the capture takes
+  /// meanwhile changes nothing that is seen, so it must not change where a
+  /// click goes either; it is taken over when the picture moves again.
+  private var shownLeftOut: Set<CGWindowID> = []
+  /// Called, on a thread of the capture's or on the main thread, when the
+  /// picture on screen leaves out other windows than before: the pointer
+  /// bridge has to hear of it (``windowsLeftOut``).
+  var onListTaken: (() -> Void)?
   /// The list that was sent to the capture last, answered or not. A new
   /// list is compared with this one: compared with the list in force, a
   /// second request for the old list would be dropped while a newer one is
@@ -155,6 +164,7 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     let (filter, excluded) = filter(display: display, content: content)
     lock.lock()
     leftOut = excluded
+    shownLeftOut = excluded
     lock.unlock()
     let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
     do {
@@ -209,6 +219,21 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     return stream != nil
   }
 
+  /// The windows the picture on screen leaves out: the list the capture has
+  /// in force, not one that is on its way to it, and while the picture
+  /// stands still the list it stood still with. Read by the pointer bridge
+  /// through ``Presenter/overlays()``, so that a click goes to what the
+  /// picture shows. May be called on any thread.
+  ///
+  /// The picture itself trails the capture by a frame or two, as it trails
+  /// the windows: between the capture's answer and the first frame drawn
+  /// with the new list, the list is ahead of the picture by that much.
+  var windowsLeftOut: Set<CGWindowID> {
+    lock.lock()
+    defer { lock.unlock() }
+    return shownLeftOut
+  }
+
   /// Replaces the list of windows the running capture leaves out.
   func refreshFilter(content: SCShareableContent) {
     guard isRunning, let display = content.displays.first(where: { $0.displayID == virtualDisplayID }) else { return }
@@ -234,8 +259,15 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
       updatesUnanswered -= 1
       // Only a list the capture took counts as given to it. After a refusal
       // the old list is still in force, and the next round tries again.
+      // A picture that stands still shows the list it stood still with:
+      // the bridge is told when it moves again (``unfreeze()``).
+      var shownChanged = false
       if error == nil {
         leftOut = excluded
+        if freezes == 0 {
+          shownLeftOut = excluded
+          shownChanged = true
+        }
       } else if updatesSent == mine {
         // The newest request was refused: nothing is under way any more.
         // An older one that asked for the same list must not say so while
@@ -247,6 +279,9 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
       lock.unlock()
       if let error {
         Log.error("the capture of the \(key.percent)% level did not take its new list of windows: \(error.localizedDescription)")
+      } else if shownChanged {
+        // The picture shows other windows from here on: the bridge follows.
+        onListTaken?()
       }
       owed?.stopCapture { _ in }
     }
@@ -481,8 +516,12 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     lock.lock()
     freezes = max(0, freezes - 1)
     let thawed = freezes == 0
+    // The picture moves again, with whatever list the capture took meanwhile.
+    let listChanged = thawed && shownLeftOut != leftOut
+    if thawed { shownLeftOut = leftOut }
     lock.unlock()
     if thawed { showLatest() }
+    if listChanged { onListTaken?() }
   }
 
   /// Leaves an on-screen rectangle of the live picture blank while a still

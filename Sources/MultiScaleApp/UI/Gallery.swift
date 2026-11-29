@@ -239,6 +239,7 @@ enum GalleryShots {
       ("self-zoom-hint", nil, .line(Strings.HUD.selfZoomHint("Safari")), "Safari"),
       ("too-many-levels", nil, .line(Strings.HUD.tooManyLevels(2)), brew),
       ("needs-permissions", nil, .line(Strings.HUD.needsPermissions), brew),
+      ("keys-not-followed", nil, .line(Strings.HUD.keysNotFollowed), brew),
       ("unexpected", nil, .line(Strings.HUD.unexpected), brew),
     ]
     return cases.map { state, percent, kind, name in
@@ -297,6 +298,8 @@ enum GalleryShots {
       ("screen-recording-off", PopoverModel(problem: .screenRecordingOff, frontmost: pausedFront, zoomedApps: [])),
       // Without Accessibility macOS delivers no keys to the tool: the footer does not name the restore key.
       ("accessibility-off", PopoverModel(problem: .accessibilityOff, frontmost: pausedFront, zoomedApps: [], restoreKeyWorks: false)),
+      // Both permissions are granted and the event tap is off: no key reaches the tool, the restore key neither.
+      ("keys-not-followed", PopoverModel(problem: .keysNotFollowed, frontmost: pausedFront, zoomedApps: [], restoreKeyWorks: false)),
       ("windows-away", PopoverModel(problem: .windowsAway, frontmost: safariFront, zoomedApps: twoApps)),
       // The same while macOS delivers no keys to the tool: the footer does not name the restore key.
       ("windows-away-no-restore-key", PopoverModel(problem: .windowsAway, frontmost: safariFront, zoomedApps: twoApps, restoreKeyWorks: false)),
@@ -367,7 +370,9 @@ enum GalleryShots {
     }
   }
 
-  /// The notices: after an unclean exit, a full restore, and a partial one.
+  /// The notices: after an unclean exit, a full restore, a partial one, a
+  /// record that could not be written, and a restore that failed after a
+  /// quit the user chose.
   static var notices: [GalleryShot] {
     let cases: [(String, NoticeContent)] = [
       ("unexpected-quit", NoticeContent(text: Strings.Notices.unexpectedQuit, detail: nil, action: nil, isSticky: false)),
@@ -377,6 +382,18 @@ enum GalleryShots {
         NoticeContent(
           text: Strings.Notices.partialRestore(restored: 2, total: 3, app: "Homebrew", title: "Untitled"), detail: Strings.Notices.lookOnFirstDesktop,
           action: Strings.Notices.tryAgain, isSticky: true)
+      ),
+      // Every window is where it belongs, and the record of it could not be written.
+      (
+        "record-not-saved",
+        NoticeContent(text: Strings.Notices.recordNotSaved, detail: Strings.Notices.recordNotSavedDetail, action: nil, isSticky: true)
+      ),
+      // The run after a quit could not put the windows back: no word of an unexpected end.
+      (
+        "restore-failed",
+        NoticeContent(
+          text: Strings.Notices.restoreFailed(afterCrash: false), detail: Strings.Notices.restoreFailedDetail(.accessibilityNotGranted),
+          action: nil, isSticky: true)
       ),
     ]
     return cases.map { state, content in

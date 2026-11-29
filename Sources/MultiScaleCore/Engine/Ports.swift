@@ -143,6 +143,15 @@ public protocol PresentationPort: AnyObject {
 
 /// The pointer bridge, as far as the engine needs it.
 public protocol PointerPort: AnyObject {
+  /// Whether the keys and the pointer reach the tool: the event tap exists,
+  /// and macOS delivers events to it.
+  ///
+  /// Without it nobody could click on a zoomed window, no zoom key would
+  /// bring the window back, and the keeper would end the agent ten seconds
+  /// later for want of a heartbeat. So no zoom starts without it
+  /// (``ZoomEngine/permissionFailure()``). A restore never asks.
+  var isRunning: Bool { get }
+
   /// Makes the pointer leave a level before its display is removed. Waits for
   /// a held mouse button, for at most 5 seconds (decision R27).
   func leave(level: LevelKey)

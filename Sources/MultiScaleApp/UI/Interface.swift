@@ -34,7 +34,6 @@ final class Interface {
   private var settingsWindow: SettingsWindowController?
   /// The app that was last in front, other than the tool itself.
   private var lastExternalApp: AppIdentity?
-  private var tapStarted = false
 
   private let lock = NSLock()
   // Guarded by `lock`.
@@ -59,7 +58,9 @@ final class Interface {
 
     runtime.presentation = presenter
     runtime.pointer = tap
-    runtime.tapIsEnabled = { [tap] in tap.isEnabled }
+    // What `status` and `doctor` say is what a zoom would find: the same
+    // question, which creates the tap or switches it on again when it can.
+    runtime.tapIsEnabled = { [tap] in tap.isRunning }
     runtime.onSnapshot = { [weak self] snapshot in self?.snapshotChanged(snapshot) }
     runtime.onReply = { [weak self] result, action, pid, plainKey in self?.replied(result, action, target: pid, plainKey: plainKey) }
     runtime.onNotices = { [weak self] notices in self?.show(notices) }
@@ -130,16 +131,10 @@ final class Interface {
     }
   }
 
-  /// Creates the event tap once Accessibility allows it.
-  ///
-  /// Never before: creating an event tap without the grant makes macOS show
-  /// its own "would like to control this computer" alert. On a first run
-  /// that alert came up over the setup window, before the window had said
-  /// what the permission is for. Called at the start and after every grant.
+  /// Creates the event tap once Accessibility allows it, and never before
+  /// (``EventTap/startIfNeeded()``). Called at the start and after every grant.
   private func startTapIfNeeded() {
-    guard !tapStarted, AXIsProcessTrusted() else { return }
-    tapStarted = tap.start()
-    if !tapStarted { Log.error("the event tap could not be created; Accessibility is not granted") }
+    tap.startIfNeeded()
   }
 
   private func state() -> (snapshot: ZoomSnapshot, settings: Settings) {
@@ -299,9 +294,16 @@ final class Interface {
       percent = nil
     case .displaysChanging:
       line = Strings.HUD.displaysChanging
-    case .accessibilityNotGranted, .screenRecordingNotGranted, .grantRefusedForThisBuild:
+    case .accessibilityNotGranted, .screenRecordingNotGranted:
       line = Strings.HUD.needsPermissions
       percent = nil
+    case .grantRefusedForThisBuild:
+      // Granted, and the event tap is off all the same. The menu bar item
+      // shows that state with a button that restarts the tool: the line
+      // sends the user there, and the item is brought up to date for it.
+      line = Strings.HUD.keysNotFollowed
+      percent = nil
+      refreshStatusItem()
     case .partialRestore:
       // Without a report there is nothing to name: the journal could not be
       // read. There is nothing to try again from either, so the notice says
@@ -476,20 +478,15 @@ final class Interface {
       // Front to back, in the stacking order of the overlays.
       for overlay in overlays.sorted(by: { (order[$0.window] ?? .max) < (order[$1.window] ?? .max) }) {
         let level = snapshot.level(for: overlay.level.key) ?? overlay.level
-        var frames: [CGRect] = []
-        var zoomed: [CGRect] = []
-        var hidden: Set<Int> = []
-        for window in windows where PictureRule.isOn(level, frame: window.frame) {
-          if PictureRule.isLeftOut(layer: window.layer, owner: window.owner, frame: window.frame, level: level) {
-            hidden.insert(Int(window.id))
-          } else {
-            frames.append(window.frame)
-            if level.pids.contains(window.owner) { zoomed.append(window.frame) }
-          }
-        }
-        levels.append(BridgeLevel(key: level.key, geometry: level.geometry, contentFrames: frames, zoomedFrames: zoomed))
+        // Which of the windows the picture leaves out is the capture's to
+        // say: the list it has in force, not the rule applied once more to
+        // the windows of this moment, which the capture may not have yet.
+        let listed = windows.filter { PictureRule.isOn(level, frame: $0.frame) }
+          .map { BridgeLevel.Listed(number: Int($0.id), frame: $0.frame, owner: $0.owner) }
+        let made = BridgeLevel.make(key: level.key, geometry: level.geometry, windows: listed, leftOut: overlay.leftOut, zoomed: level.pids)
+        levels.append(made.level)
         numbers[level.key] = overlay.window
-        leftOut[level.key] = hidden
+        leftOut[level.key] = made.hidden
       }
     }
     // Every display of the tool's own is fenced, also the ones whose level is
@@ -561,6 +558,9 @@ final class Interface {
       state = .attention(Strings.Popover.accessibilityOff)
     } else if !CGPreflightScreenCaptureAccess() {
       state = .attention(Strings.Popover.screenRecordingOff)
+    } else if !tap.isRunning {
+      // Both are granted, and the keys still do not reach the tool.
+      state = .attention(Strings.Popover.keysNotFollowed)
     } else if snapshot.hasUnresolvedWindows {
       state = .attention(Strings.Popover.restoreAllWindows)
     } else {
@@ -607,10 +607,19 @@ final class Interface {
 
   private func popoverModel() -> PopoverModel {
     let (snapshot, settings) = state()
-    let problem: PopoverProblem? =
-      !AXIsProcessTrusted()
-      ? .accessibilityOff
-      : (!CGPreflightScreenCaptureAccess() ? .screenRecordingOff : (snapshot.hasUnresolvedWindows ? .windowsAway : nil))
+    // In the order in which each stands in the way of the next: without
+    // Accessibility there is no event tap, and with a tap that is off every
+    // zoom is refused, whatever else is the matter.
+    let problem: PopoverProblem?
+    if !AXIsProcessTrusted() {
+      problem = .accessibilityOff
+    } else if !CGPreflightScreenCaptureAccess() {
+      problem = .screenRecordingOff
+    } else if !tap.isRunning {
+      problem = .keysNotFollowed
+    } else {
+      problem = snapshot.hasUnresolvedWindows ? .windowsAway : nil
+    }
     // While a permission is missing no zoom can start, so no stepper offers one.
     let paused = problem?.pausesZoom == true
     var frontmost: FrontmostRow?
@@ -663,7 +672,7 @@ final class Interface {
     // The key works while macOS delivers keys to the tap, which can end
     // after the tap was started: when Accessibility is taken away again.
     return PopoverModel(
-      problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: tapStarted && tap.isEnabled)
+      problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: tap.isEnabled)
   }
 
   private func popoverActions() -> PopoverActions {
@@ -690,6 +699,9 @@ final class Interface {
       switch problem {
       case .accessibilityOff: self?.showSetup(opening: .accessibility)
       case .screenRecordingOff: self?.showSetup(opening: .screenRecording)
+      // The first step of MS1003's fix: the windows go back, the tool ends
+      // and is started again, with a new event tap.
+      case .keysNotFollowed: self?.relaunch()
       case .windowsAway: self?.runtime.restoreAll(retry: true)
       }
     }
@@ -816,7 +828,8 @@ final class Interface {
   }
 
   /// Starts the tool again once this process has ended, so that a permission
-  /// granted meanwhile takes effect. Windows are restored first.
+  /// granted meanwhile takes effect, or so that the tool gets a new event
+  /// tap. Windows are restored first.
   private func relaunch() {
     // Launch Services gives the app a clean environment, so a state folder
     // of this agent's own is named to `open` itself: the new agent must read

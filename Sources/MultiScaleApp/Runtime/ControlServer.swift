@@ -26,7 +26,6 @@ final class ControlServer {
 
   private let path: String
   private let handler: (ControlRequest) -> Answer
-  private var listener: Int32 = -1
   /// Set by ``stop()``, read by the thread that accepts connections.
   private let stopped = Flag()
   /// The requests that are being answered right now.
@@ -63,8 +62,9 @@ final class ControlServer {
   ///
   /// - Throws: ``SocketError`` when the socket cannot be made.
   func start() throws {
-    listener = try UnixSocket.listen(at: path)
-    let listener = self.listener
+    // The descriptor belongs to the thread below, which waits on it and
+    // closes it (see ``stop()``).
+    let listener = try UnixSocket.listen(at: path)
     let handler = self.handler
     let stopped = self.stopped
     let working = self.working
@@ -72,6 +72,18 @@ final class ControlServer {
       // The flag ends the loop, not a look at the listener's number: once
       // the listener is closed, that number can belong to another file.
       while !stopped.isSet {
+        // The wait for a connection ends by itself once a second, so that a
+        // stop is noticed. An accept on a path that is no longer there would
+        // wait for ever, and the listener would never be closed.
+        var waiting = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+        let ready = poll(&waiting, 1, 1000)
+        // Nobody came within the second: the flag is looked at again.
+        if ready == 0 { continue }
+        // Interrupted: looked at again, without spinning the processor.
+        if ready < 0 {
+          usleep(20_000)
+          continue
+        }
         guard let connection = UnixSocket.accept(on: listener, timeout: 5) else {
           // A refused peer does not end the loop, and a failure that stays
           // (no descriptor left) must not spin the processor.
@@ -106,14 +118,20 @@ final class ControlServer {
           answer.afterwards?()
         }
       }
+      // Stopped: the thread that waited on the listener is the one that closes it.
+      close(listener)
     }
   }
 
   /// Stops listening and removes the socket file.
+  ///
+  /// The file goes at once, so no client reaches a server that is on its
+  /// way out. The listener is closed by the thread that waits on it, when
+  /// its wait is over (a second at most): closed from here, its number
+  /// could be given to another file while that thread still waits on it.
+  /// Called once, at the agent's end.
   func stop() {
     stopped.set()
-    if listener >= 0 { close(listener) }
-    listener = -1
     unlink(path)
   }
 }

@@ -1,6 +1,14 @@
 import CoreGraphics
 import Foundation
 
+extension CGRect {
+  /// Whether all four numbers are finite: neither infinite nor "not a number".
+  ///
+  /// Asked wherever a frame comes from outside (an app's answer through
+  /// Accessibility) before it is computed with or put on record.
+  var isFinite: Bool { origin.x.isFinite && origin.y.isFinite && size.width.isFinite && size.height.isFinite }
+}
+
 /// The one mapping between a real display and the virtual display of a level.
 ///
 /// A level is one real display at one applied percentage. Its virtual display

@@ -58,6 +58,11 @@ public enum Strings {
       "\(app)'s window is still smaller than it was. Resize it by hand, then zoom."
     }
     public static let needsPermissions = "multi-scale needs two permissions. Open it from the menu bar."
+    /// Both permissions are granted, and macOS still does not hand the keys
+    /// and the pointer to the tool (MS1003). The menu bar item shows that
+    /// state with a "Restart" button (``Popover/keysNotFollowed``), so the
+    /// line sends the user there and names the step.
+    public static let keysNotFollowed = "Zoom can't start right now. Restart multi-scale from the menu bar."
     public static func selfZoomHint(_ app: String) -> String {
       "\(app) zooms itself. \(Keys.alwaysZoomIn) zooms the whole app."
     }
@@ -109,6 +114,12 @@ public enum Strings {
     public static func howToStart(key: String) -> String { "Click an app and press \(key)" }
     public static let screenRecordingOff = "Screen Recording is off. Zoom is paused."
     public static let accessibilityOff = "Accessibility is off. Zoom is paused."
+    /// Both permissions are on, and the keys and clicks still do not reach
+    /// the tool: the event tap is off. A restart is the first thing to try.
+    public static let keysNotFollowed = "macOS isn't passing keys and clicks to multi-scale. Zoom is paused."
+    public static let restart = "Restart"
+    public static let restartLabel = "Restart multi-scale"
+    public static let pausedUntilRestart = "Restart multi-scale to zoom again."
     public static let fix = "Fix…"
     public static func largestTooltip(_ app: String) -> String { HUD.atLargest(app) }
     public static let noFrontmostApp = "No app is in front"
@@ -244,11 +255,33 @@ public enum Strings {
       return "\(restored) of \(total) windows restored. \(app): \(named) was not found."
     }
     public static let restoreFailed = "multi-scale ended unexpectedly and could not put your windows back."
+    /// A restore that failed, with nothing said about how the agent ended.
+    public static let restoreFailedWithoutACrash = "multi-scale could not put your windows back."
+    /// The first line of the notice about a restore that failed.
+    ///
+    /// Only the run after a crash speaks of an unexpected end. The run after
+    /// a quit the user chose, and the second try of any run, say what did
+    /// not work and nothing more: "ended unexpectedly" would tell of a crash
+    /// to a user who chose Quit. Called by restore-only mode when it shows
+    /// the notice.
+    ///
+    /// - Parameter afterCrash: Whether this run tells of an agent that ended
+    ///   unexpectedly.
+    public static func restoreFailed(afterCrash: Bool) -> String {
+      afterCrash ? restoreFailed : restoreFailedWithoutACrash
+    }
     public static func restoreFailedDetail(_ code: MSCode) -> String {
       // This process holds the journal for as long as the notice is up: a
       // restore that is started before the notice is closed finds it taken.
       "\(code.title) (\(code.rawValue)). Close this notice, then run `multi-scale restore` in a terminal to see the fix."
     }
+    /// Every window is where it belongs, and the record of moved windows
+    /// could not be written. Not "could not put your windows back": they
+    /// are back, by the agent's own quit or by this restore.
+    public static let recordNotSaved = "multi-scale could not save its record of moved windows."
+    public static let recordNotSavedDetail =
+      "Your windows are back. The record still lists them as moved, so multi-scale may put them back once more. "
+      + "Make sure the disk has free space, close this notice, then run `multi-scale restore` in a terminal to save the record."
     public static let restartByHand = "multi-scale could not restart itself. Quit it from its menu bar item and open it again."
     public static let tryAgain = "Try again"
     public static let lookOnFirstDesktop = "A window that is still missing may be on your first desktop."
@@ -271,6 +304,11 @@ public enum Strings {
     public static func cornerWithoutAction(_ corner: String) -> String { "\(corner), the first without a hot-corner action" }
     /// Every corner has an action: the one that is used is not a free one.
     public static func cornerAlthoughAllHaveActions(_ corner: String) -> String { "\(corner), although every corner has a hot-corner action" }
+    public static let eventTap = "Event tap"
+    public static let on = "on"
+    public static let off = "off"
+    public static let eventTapOffAlthoughGranted = "off, although Accessibility is granted"
+    public static let eventTapNeedsAccessibility = "grant Accessibility, then restart multi-scale"
   }
 
   // MARK: Failures: what failed, with the real values
@@ -281,6 +319,11 @@ public enum Strings {
 
     public static let accessibilityMissing = "zoom needs Accessibility, which is not granted to multi-scale"
     public static let screenRecordingMissing = "zoom needs Screen Recording, which is not granted to multi-scale"
+    public static let inputNotFollowed =
+      "zoom needs the event tap, which is off although Accessibility is granted: macOS does not hand the zoom keys and the pointer to multi-scale"
+    public static let inputNotFollowedFix =
+      "run `multi-scale quit`, then `open -a multi-scale`, and zoom again; if `multi-scale doctor` still shows the event tap as off, run "
+      + "`tccutil reset Accessibility \(MultiScaleVersion.bundleIdentifier)` and enable multi-scale again"
 
     public static func willNotShrink(_ app: AppIdentity, percent: Int, minimum: CGSize, needed: CGSize) -> String {
       "zoom \(named(app)) to \(percent)% refused: the app will not shrink below \(size(minimum)), and \(percent)% needs \(size(needed))"
@@ -491,6 +534,27 @@ public enum Strings {
       "your windows are where they should be; the record on disk is older, and is written again every two seconds"
     public static let journalNotWrittenFix =
       "free some disk space, or run `multi-scale doctor` to check the state folder; until then, quit multi-scale with its own Quit command"
+    /// - Parameters:
+    ///   - path: The journal file.
+    ///   - cause: What the system said about the write, when it said anything.
+    public static func journalNotWrittenAtQuit(path: String, cause: String?) -> String {
+      "the record of moved windows (\(path)) could not be written before multi-scale quit" + (cause.map { ": \($0)" } ?? "")
+    }
+    /// Why nothing is written while a record that cannot be read is still
+    /// where the new one would go.
+    public static let journalInTheWayOfAWrite = "a record that cannot be read is in its place, and is not written over"
+    /// The same for restore-only mode, which ends right after its restore.
+    public static func journalNotWrittenAfterRestore(path: String, cause: String?) -> String {
+      "the record of moved windows (\(path)) could not be written after the restore" + (cause.map { ": \($0)" } ?? "")
+    }
+    public static let journalNotWrittenAfterRestoreLeft =
+      "the windows on record are back; the record on disk still lists them as moved, so multi-scale puts them back once more when it starts"
+    public static let journalNotWrittenAtQuitLeft =
+      "the windows on record are back; the record on disk still lists them as moved, so they are put back once more "
+      + "by multi-scale's helper now, or by multi-scale when it starts"
+    public static let journalNotWrittenAtQuitFix =
+      "make sure the disk has free space and the state folder can be written to (`multi-scale doctor` shows where it is), "
+      + "then run `multi-scale restore`"
     public static let zoomDidNotFinish = "the zoom did not finish within 30 seconds"
     public static let agentDidNotAnswer = "the multi-scale agent took the request and did not answer within 60 seconds"
     public static let agentDidNotAnswerFix =

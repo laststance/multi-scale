@@ -34,7 +34,7 @@ struct PopoverView: View {
 
   // MARK: Sections
 
-  /// The missing permission, with "Fix…".
+  /// What stands in the way of zoom, with the button that deals with it.
   private func problemSection(_ problem: PopoverProblem) -> some View {
     HStack(spacing: Tokens.Space.xs) {
       Image(systemName: "exclamationmark.triangle.fill")
@@ -136,7 +136,7 @@ struct PopoverView: View {
         .foregroundStyle(.secondary)
       // While a permission is missing the keys do nothing: the hint says so
       // instead of telling the user to press them.
-      Text(model.problem?.pausesZoom == true ? Strings.Popover.pausedHint : Strings.Popover.howToStart(key: model.startKey))
+      Text(model.problem.flatMap { $0.pausesZoom ? $0.pausedHint : nil } ?? Strings.Popover.howToStart(key: model.startKey))
         .font(.system(size: Tokens.TypeSize.secondary))
         .foregroundStyle(.secondary)
     }

@@ -75,6 +75,79 @@ public struct PathLayout: Equatable, Sendable {
     return stateDirectory.appendingPathComponent("restore-result-\(asker).json")
   }
 
+  /// Where a restore-only run leaves its result when the state folder takes
+  /// no file: in the user's own temporary folder, under the asker's number.
+  ///
+  /// The result file is how `multi-scale restore` learns what the run did.
+  /// With a state folder that cannot be written to, the run can write
+  /// neither the record nor that file, and the command would read the old
+  /// record and answer that no window is back, when all of them are and the
+  /// record is what failed. Read by the command only when the file in the
+  /// state folder is missing.
+  ///
+  /// - Parameter asker: The process number of the `multi-scale restore`.
+  public func restoreResultFallbackURL(askedBy asker: Int32) -> URL {
+    restoreResultFallbackURL(askedBy: asker, in: Self.userTemporaryDirectory)
+  }
+
+  /// The second place of a restore's result, for a given folder of the
+  /// user's own.
+  ///
+  /// The command reads the file it finds there as the answer of the run it
+  /// started. In a folder that other users can write to, that answer could
+  /// be anybody's: a file saying "every window is back" while none is. So
+  /// without a folder that is the user's alone there is no second place:
+  /// the answer is the file in the state folder, and a run that cannot
+  /// leave it there leaves none, which the command says.
+  ///
+  /// - Parameters:
+  ///   - asker: The process number of the `multi-scale restore`.
+  ///   - folder: The user's own temporary folder, or `nil` when the system
+  ///     has none (``userTemporaryDirectory``).
+  func restoreResultFallbackURL(askedBy asker: Int32, in folder: URL?) -> URL {
+    // No folder of the user's own: the state folder's file is the only place.
+    guard let folder else { return restoreResultURL(askedBy: asker) }
+    return folder.appendingPathComponent("multi-scale-restore-result-\(asker).json")
+  }
+
+  /// The folder macOS keeps for this user's temporary files, asked of the
+  /// system itself and not read from `TMPDIR`; `nil` when the system gives
+  /// none, or one that is not this user's alone.
+  ///
+  /// The command that asks for a restore and the run that does it are two
+  /// processes, and the run can be started through Launch Services with
+  /// none of the terminal's variables. A folder taken from `TMPDIR` could be
+  /// one folder for the command and another for the run, and a shared one
+  /// (`/tmp`) can be written to by every user. This one is the user's own
+  /// (mode 0700) and the same for both. Foundation's own answer is this
+  /// folder as well on macOS 26.5 and 27.2, with `TMPDIR` set to another
+  /// folder and unset; asking here does not depend on that. Where the
+  /// system cannot say (a process in a sandbox), Foundation falls back to
+  /// `TMPDIR`, and so to a folder that may be shared: that answer is never
+  /// taken.
+  static var userTemporaryDirectory: URL? {
+    var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+    let length = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
+    // No answer: the system could not make the folder, and nothing else is asked.
+    guard length > 0, length <= buffer.count else { return nil }
+    return privateFolder(at: String(cString: buffer))
+  }
+
+  /// The folder at a path when it is this user's alone: a folder, not a
+  /// link to one, that the user owns and that nobody else can write to or
+  /// look into. `nil` for anything else.
+  ///
+  /// What is read from such a folder was written by this user. Called for
+  /// the folder a restore's result is read from (``userTemporaryDirectory``).
+  static func privateFolder(at path: String) -> URL? {
+    var entry = stat()
+    // `lstat`: a link at the path is judged as a link, whatever it points to.
+    guard lstat(path, &entry) == 0, (entry.st_mode & S_IFMT) == S_IFDIR, entry.st_uid == getuid(), entry.st_mode & 0o077 == 0 else {
+      return nil
+    }
+    return URL(fileURLWithPath: path, isDirectory: true)
+  }
+
   /// The lock that keeps a single keeper.
   public var keeperLockURL: URL { stateDirectory.appendingPathComponent("keeper.lock") }
 

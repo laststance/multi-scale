@@ -225,6 +225,27 @@ public struct MSFailure: Error, Equatable, Codable, Sendable {
   /// The command line's exit code.
   public var exitCode: Int32 { code.exitCode }
 
+  /// The failure as the command line prints it: with the build and the macOS
+  /// it came from, and, for an unexpected failure, with the log.
+  ///
+  /// The fix of MS9001 asks to "attach the log named in the message". Only
+  /// the command line knows where the log is, so it names it here for every
+  /// unexpected failure that does not name one itself. A failure that
+  /// already says more keeps what it says.
+  ///
+  /// Called by the command line client for every reply it prints.
+  ///
+  /// - Parameters:
+  ///   - context: The build and the macOS version.
+  ///   - logPath: The log file of the tool.
+  public func completed(context: String, logPath: String) -> MSFailure {
+    var failure = self
+    if failure.context == nil { failure.context = context }
+    // Only an unexpected failure: the others say all there is to say.
+    if failure.code == .unexpected, failure.logPath == nil { failure.logPath = logPath }
+    return failure
+  }
+
   /// The failure as lines for a terminal, in the order of the error contract.
   ///
   /// ```

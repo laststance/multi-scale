@@ -43,8 +43,11 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 
 **Enabled in System Settings but refused for this build.** A build from source is signed ad hoc, and macOS ties a permission to the exact build. After `git pull && make install` the old switch still looks enabled, but it belongs to the previous build. multi-scale cannot tell an old grant from no grant, so it shows this path whenever a permission is refused.
 
+A zoom is also refused with this code when Accessibility is enabled and macOS still does not hand the zoom keys and the pointer to multi-scale: `multi-scale doctor` then shows the event tap as off. A window that was zoomed in that state could be seen and not clicked on, and no key would bring it back, so nothing is zoomed. `multi-scale restore` and a reset work without the event tap.
+
 - Fix: reset the one service that was refused, then enable it again:
   `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`.
+  With the event tap off: run `multi-scale quit`, then `open -a multi-scale`, first; reset Accessibility when `multi-scale doctor` still shows it as off. The popover offers the same restart with one button.
 - Left changed: nothing.
 - Exit code: 3.
 
@@ -157,6 +160,8 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 ## MS9001
 
 **Unexpected failure.** Something failed that has no code of its own.
+
+`multi-scale quit` and `multi-scale restore` answer with it when every window on record is back and the record of that could not be written: the disk is full, or the state folder cannot be written to. The message names the file, what macOS said about the write, and the log. The record on disk then still lists the windows as moved, so they are put back once more, by multi-scale's helper right away or by multi-scale at its next start. The message's fix is the one for that case: make room, or make the folder writable (`multi-scale doctor` shows where it is), then run `multi-scale restore`. A record that names no window any more needs no room: its file is removed instead, and the quit ends as usual. While the agent keeps running, a `multi-scale restore` answers with this code too, in the agent's words: the record is written again every two seconds, so nothing is left to do once the cause is gone; until then, quit multi-scale with its own Quit command only. A restore that changed nothing does not answer with this code when the file already holds what is known, because there is nothing to write.
 
 - Fix: run `multi-scale restore`, which is always safe, and attach the log named in the message to an issue.
 - Left changed: windows were restored where possible.

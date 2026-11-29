@@ -27,6 +27,8 @@ tccutil reset ScreenCapture io.laststance.multi-scale
 
 Screen Recording takes effect only after multi-scale restarts. A stable signing identity, so that grants survive a rebuild, is [issue #3](https://github.com/laststance/multi-scale/issues/3).
 
+The same code answers a zoom when Accessibility is enabled and the event tap is off all the same (`multi-scale doctor` says "Event tap: off, although Accessibility is granted", with this code): macOS does not hand the zoom keys and the pointer to multi-scale. Nothing is zoomed in that state, because a zoomed window could be seen and not clicked on. Quit multi-scale and open it again. If the event tap stays off, reset Accessibility as above.
+
 ## ⌘ + does nothing in this app
 
 The app has its own ⌘ + (Terminal, Safari and Xcode do, for example). multi-scale then leaves ⌘ +, ⌘ − and ⌘ 0 to the app, so that you keep the app's own text zoom.
@@ -59,6 +61,12 @@ This is a deliberate trade: macOS moves displays and windows around whenever the
 The message ends with what was missing. "the capture delivered no frame" says that no live frame reached the picture within a second, and no more than that. With Screen Recording switched off it is the expected message. With it switched on, one possible cause is the capture service of macOS (`replayd`): it can hold 256 open files, a program that stops its captures in an unlucky order leaves nine behind each time, and with none left no app on the Mac gets a frame.
 
 Count before you do anything else: `lsof -p $(pgrep -x replayd) | grep -c PIPE`. On a Mac that captures nothing the answer is 0, and each running capture adds nine. An answer in the hundreds while nothing is captured is the service out of files: log out and log in again, which starts it anew. With a small number the service is not the cause; then run `multi-scale doctor`, and open an issue with its output and the last lines of the log if the zoom keeps failing. Why multi-scale itself leaves no pipe behind is in [how-it-works.md](how-it-works.md#the-capture-service).
+
+## The record of moved windows could not be written (MS9001)
+
+`multi-scale quit` and `multi-scale restore` answer with this when every window on record is back and the file that says so could not be written. The message names the file and what macOS said about the write ("No space left on device", "Permission denied"), and the log. Your windows are where they belong. What is left is a record that still lists them as moved: whatever reads it next puts them back once more, which moves a window you have moved since.
+
+Make room on the disk, or make the state folder writable (`multi-scale doctor` shows where it is), then run `multi-scale restore`: it brings the record in order. After a quit from the menu bar, a notice says the same ("multi-scale could not save its record of moved windows."); close it before you run the command, because the notice holds the record for as long as it is up. On a full disk a quit usually needs none of this: a record that names no window any more is removed, which needs no room. While multi-scale keeps running, `multi-scale restore` answers with the same code and says that the record is written again every two seconds: make room, and it is in order by itself.
 
 ## The capture indicator is on
 

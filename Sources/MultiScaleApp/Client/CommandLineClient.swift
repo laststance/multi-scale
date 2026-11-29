@@ -71,8 +71,9 @@ enum CommandLineClient {
   private static func finish(_ reply: ControlReply, json: Bool) -> Int32 {
     var reply = reply
     // Every failure says which build and which macOS it came from, unless it
-    // already says more: a permission is granted to one exact build.
-    if reply.failure != nil, reply.failure?.context == nil { reply.failure?.context = context() }
+    // already says more: a permission is granted to one exact build. And an
+    // unexpected one names the log, which its fix asks the reader to attach.
+    if let failure = reply.failure { reply.failure = failure.completed(context: context(), logPath: Log.fileURL.path) }
     if json {
       print(CLIRenderer.json(reply))
     } else {
@@ -169,8 +170,14 @@ enum CommandLineClient {
     // reads or removes the other's. An older one of the same number must not
     // be read for this run's.
     let result = layout.restoreResultURL(askedBy: getpid())
-    try? FileManager.default.removeItem(at: result)
-    defer { try? FileManager.default.removeItem(at: result) }
+    // Where the run leaves it when the state folder takes no file.
+    let fallback = layout.restoreResultFallbackURL(askedBy: getpid())
+    for file in [result, fallback] { try? FileManager.default.removeItem(at: file) }
+    // A file that is still there was left by an earlier command with this
+    // process number and could not be removed, because its folder takes no
+    // change. It is not this run's answer, and it is not read for it.
+    let answers = [result, fallback].filter { !FileManager.default.fileExists(atPath: $0.path) }
+    defer { for file in [result, fallback] { try? FileManager.default.removeItem(at: file) } }
     let asker = String(getpid())
     let process = Process()
     if let bundlePath = AppLocation.bundlePath {
@@ -193,8 +200,8 @@ enum CommandLineClient {
 
     // What the run itself said: the real failure and its fix, for example
     // Accessibility that is not granted to the app.
-    if let data = try? Data(contentsOf: result), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) {
-      return reply
+    for file in answers {
+      if let data = try? Data(contentsOf: file), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) { return reply }
     }
     // It left no result: it found the lock taken (another restore is at
     // work, or its notice is still on the screen), or it was stopped.

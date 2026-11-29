@@ -150,6 +150,12 @@ public enum KeeperRequest: Codable, Equatable, Sendable {
   case disarm
   /// The agent is ending cleanly. Its connection may close without a restore.
   case goodbye
+  /// The agent is quitting because the user chose so, with every window
+  /// back, and could not write the record of it. Its connection ends
+  /// without a goodbye, so the keeper keeps the displays and starts
+  /// restore-only mode, which tries the record again. This says that no
+  /// crash happened (``KeeperPolicy/restoreReason(quitWithRecordOwed:)``).
+  case quitWithRecordOwed
 }
 
 /// The keeper's answer.
@@ -222,6 +228,22 @@ public enum KeeperPolicy {
   ///   held mean windows may still be on them.
   public static func shouldStartRestore(saidGoodbye: Bool, heldDisplays: Int) -> Bool {
     !saidGoodbye && heldDisplays > 0
+  }
+
+  /// The argument that tells restore-only mode why the keeper started it.
+  ///
+  /// After a crash the user is told that the tool ended unexpectedly. A quit
+  /// whose record could not be written is no crash: the agent says so before
+  /// its connection ends (``KeeperRequest/quitWithRecordOwed``), and
+  /// restore-only mode then finishes the record without a word about a
+  /// crash. Whether a quit happened is never read off where the windows
+  /// are: an agent that crashes in the middle of a step, before a window
+  /// has moved, leaves every window in its place as well.
+  ///
+  /// - Parameter quitWithRecordOwed: Whether the agent said that it quit
+  ///   with its record owed, on the connection that ended.
+  public static func restoreReason(quitWithRecordOwed: Bool) -> String {
+    quitWithRecordOwed ? "--after-quit" : "--after-crash"
   }
 
   /// How often the keeper tries to start restore-only mode after the agent
@@ -379,7 +401,8 @@ public enum KeeperPolicy {
   ///
   /// Three kinds of request exist. A hello may come from any connection that
   /// has not said one yet: it is how a connection says who it is. The requests that change the watch
-  /// over the agent (arm, heartbeat, disarm, goodbye) count only on the
+  /// over the agent, or say how it ends (arm, heartbeat, disarm, goodbye,
+  /// a quit with its record owed), count only on the
   /// agent's own newest connection: on any other one they would switch off
   /// the recovery of an agent that knows nothing about it, or keep a hung
   /// agent looking alive. Everything else, the displays, needs a hello first,
@@ -404,7 +427,7 @@ public enum KeeperPolicy {
       // agent's own again: the keeper would stop watching, and the
       // heartbeats on the newer connection would no longer count.
       return peer.greeted ? "this connection has said hello already" : nil
-    case .arm, .heartbeat, .disarm, .goodbye:
+    case .arm, .heartbeat, .disarm, .goodbye, .quitWithRecordOwed:
       return agents.isCurrent(peer.agentConnection) ? nil : "only the agent's own connection can change the watch over the agent"
     default:
       guard peer.greeted else { return "this connection has not said hello" }

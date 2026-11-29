@@ -22,6 +22,11 @@ public struct EntryState: RawRepresentable, Hashable, Codable, Sendable {
   /// The app quit while zoomed. The entry corrects the window's size when the
   /// app is launched again.
   public static let record = EntryState(rawValue: "record")
+
+  /// Whether this build knows the state. A journal that a later version
+  /// wrote can hold others. An entry in one of them is treated like one
+  /// whose window is away: its recovery fields mean what they always meant.
+  public var isKnown: Bool { self == .active || self == .unresolved || self == .closing || self == .record }
 }
 
 /// Where a window was at one moment: at which percentage, and its frame there.
@@ -196,9 +201,18 @@ public struct Journal: Equatable, Codable, Sendable {
   /// Whether nothing is recorded: no window is away from its real frame.
   public var isEmpty: Bool { entries.isEmpty }
 
-  /// Entries whose windows are, or should be, away from their real frames.
+  /// Entries whose windows are, or may be, away from their real frames:
+  /// every entry that is not the record of an app that ended.
+  ///
+  /// An entry whose window was not listed a moment ago
+  /// (``EntryState/closing``) is among them: the window can be there again,
+  /// on another desktop, and counts as closed only when its three seconds
+  /// are over. So is an entry in a state that a later version of the tool
+  /// wrote (``EntryState/isKnown``). Left out, either would let a reader say
+  /// "nothing is away", and the displays would go with a window on one.
+  /// Read by `status`, by `restore`, by a quit and by restore-only mode.
   public var outstanding: [JournalEntry] {
-    entries.filter { $0.state == .active || $0.state == .unresolved }
+    entries.filter { $0.state != .record }
   }
 }
 
@@ -236,10 +250,20 @@ public protocol JournalStore: AnyObject {
 /// The journal as a JSON file with mode 0600.
 public final class FileJournalStore: JournalStore {
   private let url: URL
+  /// Puts the new content in place of the file. ``AtomicFile/write(_:to:)``,
+  /// except in a test of a disk that takes no write.
+  private let write: (Data, URL) throws -> Void
 
   /// - Parameter url: The journal file, normally ``PathLayout/journalURL``.
   public init(url: URL) {
     self.url = url
+    self.write = AtomicFile.write
+  }
+
+  /// A store whose writes go through `write`, for a test of a disk that is full.
+  init(url: URL, write: @escaping (Data, URL) throws -> Void) {
+    self.url = url
+    self.write = write
   }
 
   public func load() throws -> Journal {
@@ -259,6 +283,7 @@ public final class FileJournalStore: JournalStore {
       if data.isEmpty { throw JournalError.unreadable(path: url.path) }
       let decoder = JSONDecoder()
       decoder.dateDecodingStrategy = .iso8601
+      decoder.nonConformingFloatDecodingStrategy = Self.numbersThatAreNone.decoding
       return try decoder.decode(Journal.self, from: data)
     } catch {
       throw JournalError.unreadable(path: url.path)
@@ -284,6 +309,42 @@ public final class FileJournalStore: JournalStore {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try AtomicFile.write(try encoder.encode(journal), to: url)
+    encoder.nonConformingFloatEncodingStrategy = Self.numbersThatAreNone.encoding
+    let data = try encoder.encode(journal)
+    do {
+      try write(data, url)
+    } catch {
+      // A journal without an entry and without a level is also what no file
+      // at all says (``load()``). On a disk that is full a new file cannot be
+      // written, and the old one can still be removed: that needs no space,
+      // and leaves the record true. The usual case is the last write of a
+      // quit or a restore, after every window is back. A journal that names
+      // anything is never removed: the failure is the caller's to deal with.
+      guard journal.entries.isEmpty, journal.levels.isEmpty else { throw error }
+      // `unlink`: it takes one file away and refuses a folder that sits at
+      // the path, where a removal that goes into folders would empty it.
+      guard unlink(url.path) != 0 else { return }
+      // It did not take the file away. Only "there is no such file", in a
+      // folder that is there to be looked into, says the same as a removal.
+      // Every other answer (no way into the folder, a volume that is gone, a
+      // folder where the file belongs) says nothing about the old record,
+      // which may still stand: the write's failure is the answer.
+      let reason = errno
+      var folder = stat()
+      guard reason == ENOENT, stat(url.deletingLastPathComponent().path, &folder) == 0 else { throw error }
+    }
   }
+
+  /// How a number that JSON has no way to write (infinite, or "not a
+  /// number") is written and read.
+  ///
+  /// The engine lets no such frame in (``ZoomEngine``'s `setFrame`). Should
+  /// one get into an entry all the same, the encoder's default is to refuse
+  /// the whole journal: every later write would fail, for every window, and
+  /// with it every zoom. Written as a word, one entry is odd and the record
+  /// of all the others stays true.
+  private static let numbersThatAreNone = (
+    encoding: JSONEncoder.NonConformingFloatEncodingStrategy.convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"),
+    decoding: JSONDecoder.NonConformingFloatDecodingStrategy.convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+  )
 }

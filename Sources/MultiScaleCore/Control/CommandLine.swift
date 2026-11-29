@@ -14,11 +14,16 @@ public enum CLICommand: Equatable, Sendable {
   case version
   /// Internal: restore from the journal in this process, then exit. The
   /// keeper and `restore` start the app in this mode.
-  /// - Parameter askedBy: The process number of the `multi-scale restore`
-  ///   that started the run, when one did. The run leaves its result in a
-  ///   file of that caller's own, so that two restores started at nearly the
-  ///   same time do not read, or remove, each other's.
-  case restoreOnly(afterCrash: Bool, askedBy: Int32?)
+  /// - Parameters:
+  ///   - afterCrash: The keeper started the run because the agent ended
+  ///     without a word.
+  ///   - afterQuit: The keeper started it because the agent quit with its
+  ///     record owed (``KeeperRequest/quitWithRecordOwed``): no crash.
+  ///   - askedBy: The process number of the `multi-scale restore`
+  ///     that started the run, when one did. The run leaves its result in a
+  ///     file of that caller's own, so that two restores started at nearly the
+  ///     same time do not read, or remove, each other's.
+  case restoreOnly(afterCrash: Bool, afterQuit: Bool = false, askedBy: Int32?)
   /// Developer command: draw every surface to PNG files in a folder.
   case gallery(directory: String)
 }
@@ -107,7 +112,7 @@ public enum CLI {
         words.append(argument)
       }
     }
-    let known: Set<String> = ["--json", "--help", "-h", "--version", "--foreground", "--verbose", "--after-crash"]
+    let known: Set<String> = ["--json", "--help", "-h", "--version", "--foreground", "--verbose", "--after-crash", "--after-quit"]
     if let unknown = flags.subtracting(known).sorted().first {
       return .failure(UsageError("unknown option \(unknown)"))
     }
@@ -121,7 +126,7 @@ public enum CLI {
     let command = words.first ?? "agent"
     let allowed: [String: Set<String>] = [
       "--json": ["status", "zoom", "restore", "doctor", "quit"],
-      "--foreground": ["agent"], "--verbose": ["agent"], "--after-crash": ["restore-only"],
+      "--foreground": ["agent"], "--verbose": ["agent"], "--after-crash": ["restore-only"], "--after-quit": ["restore-only"],
     ]
     if !wantsHelp, let misplaced = flags.sorted().first(where: { allowed[$0].map { !$0.contains(command) } ?? false }) {
       let owners = (allowed[misplaced] ?? []).sorted().joined(separator: ", ")
@@ -156,11 +161,14 @@ public enum CLI {
     case "restore-only":
       // At most one word: the number of the process that asked.
       guard rest.count <= 1 else { return expectNone(Array(rest.dropFirst()), name).map { .restoreOnly(afterCrash: false, askedBy: nil) } }
-      guard let word = rest.first else { return .success(.restoreOnly(afterCrash: flags.contains("--after-crash"), askedBy: nil)) }
+      // Started by the keeper: after a crash, or after a quit that said it was one.
+      let afterCrash = flags.contains("--after-crash")
+      let afterQuit = flags.contains("--after-quit")
+      guard let word = rest.first else { return .success(.restoreOnly(afterCrash: afterCrash, afterQuit: afterQuit, askedBy: nil)) }
       guard word.allSatisfy(\.isNumber), let asker = Int32(word), asker > 0 else {
         return .failure(UsageError("restore-only takes a process number, got \"\(word)\"", fix: "run `multi-scale restore` instead"))
       }
-      return .success(.restoreOnly(afterCrash: flags.contains("--after-crash"), askedBy: asker))
+      return .success(.restoreOnly(afterCrash: afterCrash, afterQuit: afterQuit, askedBy: asker))
     case "gallery":
       guard rest.count == 1 else { return .failure(UsageError("gallery needs a folder", fix: "run `multi-scale gallery ./screenshots`")) }
       return .success(.gallery(directory: rest[0]))

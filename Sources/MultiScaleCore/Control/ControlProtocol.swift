@@ -64,8 +64,12 @@ public struct LevelStatus: Codable, Equatable, Sendable {
   ///   - queueDepth: How many frames the stream keeps.
   public static func pictureMemoryMB(width: Double, height: Double, queueDepth: Int = 3) -> Int {
     // HiDPI: two pixels per point on each axis, four bytes per pixel.
-    let bytes = width * 2 * height * 2 * 4 * Double(queueDepth)
-    return Int((bytes / 1_000_000).rounded())
+    let megabytes = (width * 2 * height * 2 * 4 * Double(queueDepth) / 1_000_000).rounded()
+    // A size that is not a number, as a damaged record can hold one, has no
+    // memory to speak of. Turned into a whole number as it is, it would end
+    // the process that was only asked for its status.
+    guard megabytes.isFinite, megabytes >= 0, megabytes < 1_000_000_000 else { return 0 }
+    return Int(megabytes)
   }
 }
 
@@ -122,6 +126,36 @@ public struct DoctorCheck: Codable, Equatable, Sendable {
     self.detail = detail
     self.fix = fix
     self.code = code
+  }
+}
+
+extension DoctorCheck {
+  /// The check of the event tap, the thing that hands the zoom keys and the
+  /// pointer to the tool.
+  ///
+  /// An event tap that is off has two causes with two ways out. Without
+  /// Accessibility there can be no tap: the grant is what is missing
+  /// (MS1001). With Accessibility granted and the tap off all the same, a
+  /// zoom is refused with MS1003, and the refusal sends the user here: the
+  /// check then names the same code and the same way out as the refusal.
+  /// Saying "grant Accessibility" beside a line that reads "Accessibility:
+  /// granted" would contradict both.
+  ///
+  /// Called by `multi-scale doctor` with what the running agent reports.
+  ///
+  /// - Parameters:
+  ///   - isOn: Whether macOS delivers events to the tap.
+  ///   - accessibilityGranted: Whether Accessibility is granted.
+  public static func eventTap(isOn: Bool, accessibilityGranted: Bool) -> DoctorCheck {
+    // Off although the grant is there: the refused zoom's code and its fix.
+    if !isOn, accessibilityGranted {
+      return DoctorCheck(
+        name: Strings.Doctor.eventTap, ok: false, detail: Strings.Doctor.eventTapOffAlthoughGranted, fix: Strings.Failures.inputNotFollowedFix,
+        code: MSCode.grantRefusedForThisBuild.rawValue)
+    }
+    return DoctorCheck(
+      name: Strings.Doctor.eventTap, ok: isOn, detail: isOn ? Strings.Doctor.on : Strings.Doctor.off, fix: Strings.Doctor.eventTapNeedsAccessibility,
+      code: MSCode.accessibilityNotGranted.rawValue)
   }
 }
 

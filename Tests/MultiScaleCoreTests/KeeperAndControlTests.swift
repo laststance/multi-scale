@@ -79,6 +79,21 @@ struct KeeperProtocolTests {
     #expect(tapDisabled == false)
   }
 
+  @Test("Restore-only mode is told of a crash unless the agent said that it quit with only its record owed")
+  func aQuitThatSaidSoIsNotACrash() {
+    // Arrange: the agent's connection ended without a goodbye, with and without that word before it.
+    let saidThatItQuit = true
+    let saidNothing = false
+
+    // Act
+    let afterTheQuit = KeeperPolicy.restoreReason(quitWithRecordOwed: saidThatItQuit)
+    let afterACrash = KeeperPolicy.restoreReason(quitWithRecordOwed: saidNothing)
+
+    // Assert: the user who chose Quit is not told that the tool quit unexpectedly, and a crash is never passed over.
+    #expect(afterTheQuit == "--after-quit")
+    #expect(afterACrash == "--after-crash")
+  }
+
   @Test("Restore-only mode is started when the agent ends without goodbye while displays are held")
   func anUncleanEndStartsARestore() {
     // Arrange
@@ -285,7 +300,7 @@ struct KeeperProtocolTests {
     let agent = KeeperPeer(greeted: true, agentConnection: 2)
     let olderConnection = KeeperPeer(greeted: true, agentConnection: 1)
     let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
-    let watchRequests: [KeeperRequest] = [.arm, .heartbeat, .disarm, .goodbye]
+    let watchRequests: [KeeperRequest] = [.arm, .heartbeat, .disarm, .goodbye, .quitWithRecordOwed]
 
     // Act
     let fromTheAgent = watchRequests.map { KeeperPolicy.refusal(of: $0, from: agent, agents: agents) }
@@ -294,9 +309,9 @@ struct KeeperProtocolTests {
 
     // Assert: a goodbye from anybody else would make the agent's crash look like a clean end.
     let refusal = "only the agent's own connection can change the watch over the agent"
-    #expect(fromTheAgent == [nil, nil, nil, nil])
-    #expect(fromItsOlderConnection == [refusal, refusal, refusal, refusal])
-    #expect(fromRestoreOnly == [refusal, refusal, refusal, refusal])
+    #expect(fromTheAgent == [nil, nil, nil, nil, nil])
+    #expect(fromItsOlderConnection == [refusal, refusal, refusal, refusal, refusal])
+    #expect(fromRestoreOnly == [refusal, refusal, refusal, refusal, refusal])
   }
 
   @Test("A second hello on a connection is refused, so an outdated connection cannot make itself the agent's own again")
@@ -384,6 +399,122 @@ struct KeeperProtocolTests {
     #expect(notListed == "macOS did not list the displays (main 1728x1117)")
     #expect(free == "bottomRight, the first without a hot-corner action")
     #expect(noneFree == "bottomRight, although every corner has a hot-corner action")
+  }
+
+  @Test("The doctor names the same way out as the refused zoom when the event tap is off although Accessibility is granted")
+  func theDoctorAndTheRefusedZoomAgree() {
+    // Arrange / Act: the event tap is off in both reports; Accessibility is granted in the first only.
+    let granted = DoctorCheck.eventTap(isOn: false, accessibilityGranted: true)
+    let notGranted = DoctorCheck.eventTap(isOn: false, accessibilityGranted: false)
+    let running = DoctorCheck.eventTap(isOn: true, accessibilityGranted: true)
+
+    // Assert: MS1003 with the refusal's own fix, not "grant Accessibility" beside a grant that is there.
+    #expect(granted.ok == false)
+    #expect(granted.code == "MS1003")
+    #expect(granted.detail == "off, although Accessibility is granted")
+    #expect(
+      granted.fix
+        == "run `multi-scale quit`, then `open -a multi-scale`, and zoom again; if `multi-scale doctor` still shows the event tap as off, run "
+        + "`tccutil reset Accessibility io.laststance.multi-scale` and enable multi-scale again")
+    #expect(notGranted.code == "MS1001")
+    #expect(notGranted.fix == "grant Accessibility, then restart multi-scale")
+    #expect(running.ok == true)
+    #expect(running.detail == "on")
+  }
+
+  @Test("An unexpected failure names the log its fix asks for, and no other failure does")
+  func anUnexpectedFailureNamesTheLog() {
+    // Arrange: MS9001 without a log of its own, MS9001 that names one, and a refused zoom.
+    let unexpected = MSFailure(.unexpected, what: "unexpected failure: the app could not be started")
+    let withItsOwnLog = MSFailure(.unexpected, what: "unexpected failure: the record could not be written", logPath: "/tmp/state/logs/agent.log")
+    let refused = MSFailure(.windowInFullScreen, what: "zoom Homebrew (sh.brew.app) refused: its window is in full screen")
+
+    // Act
+    let completed = [unexpected, withItsOwnLog, refused].map {
+      $0.completed(context: "multi-scale 0.1.0, macOS 27.2.1", logPath: "/Users/someone/Library/Logs/multi-scale/agent.log")
+    }
+
+    // Assert
+    #expect(completed.map(\.logPath) == ["/Users/someone/Library/Logs/multi-scale/agent.log", "/tmp/state/logs/agent.log", nil])
+    #expect(completed.map(\.context) == Array(repeating: "multi-scale 0.1.0, macOS 27.2.1", count: 3))
+    #expect(completed[0].terminalLines(home: "/Users/someone").last == "  log: ~/Library/Logs/multi-scale/agent.log")
+  }
+
+  @Test("A restore's result has a second place outside the state folder, one for each command that asks")
+  func aRestoreResultHasAPlaceOutsideTheStateFolder() {
+    // Arrange: a state folder that takes no file is the case in which the result cannot be left in it either.
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/multi-scale-state"))
+    let usersOwn = URL(fileURLWithPath: "/private/var/folders/xy/someone/T", isDirectory: true)
+
+    // Act
+    let one = layout.restoreResultFallbackURL(askedBy: 4711, in: usersOwn)
+    let other = layout.restoreResultFallbackURL(askedBy: 4712, in: usersOwn)
+
+    // Assert: one file for each asker, in the user's own temporary folder.
+    #expect(one.path == "/private/var/folders/xy/someone/T/multi-scale-restore-result-4711.json")
+    #expect(other.path == "/private/var/folders/xy/someone/T/multi-scale-restore-result-4712.json")
+  }
+
+  @Test("Without a folder of the user's own, a restore's result is read from the state folder alone, never from a shared one")
+  func aRestoreResultIsNeverReadFromASharedFolder() {
+    // Arrange: the system gives no temporary folder for this user (a process in a sandbox).
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/multi-scale-state"))
+
+    // Act
+    let secondPlace = layout.restoreResultFallbackURL(askedBy: 4711, in: nil)
+
+    // Assert: the second place is the first one, the caller's own file in the state folder.
+    #expect(secondPlace.path == "/tmp/multi-scale-state/restore-result-4711.json")
+  }
+
+  @Test("A folder that other users can write to or look into is not taken for the user's own")
+  func onlyAFolderOfTheUsersOwnIsPrivate() throws {
+    // Arrange: a folder open to everybody, one that others can only look into, one for the user alone,
+    // a link to that one, a file, and a path with nothing at it.
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("ms-private-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: base) }
+    let modes: [(name: String, mode: Int)] = [("open", 0o777), ("readable", 0o755), ("own", 0o700)]
+    for (name, mode) in modes {
+      let folder = base.appendingPathComponent(name)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+    }
+    try FileManager.default.createSymbolicLink(at: base.appendingPathComponent("link"), withDestinationURL: base.appendingPathComponent("own"))
+    try Data("x".utf8).write(to: base.appendingPathComponent("file"))
+
+    // Act
+    let taken = ["open", "readable", "own", "link", "file", "missing"].map {
+      PathLayout.privateFolder(at: base.appendingPathComponent($0).path)?.lastPathComponent
+    }
+
+    // Assert: the user's own folder alone.
+    #expect(taken == [nil, nil, "own", nil, nil, nil])
+  }
+
+  @Test("The answer of a quit whose record could not be written names the file and what the system said")
+  func theQuitsAnswerNamesTheFileAndTheCause() {
+    // Arrange / Act
+    let file = "/Users/someone/Library/Application Support/multi-scale/journal.json"
+    let named = Strings.Failures.journalNotWrittenAtQuit(path: file, cause: "No space left on device")
+    let withoutACause = Strings.Failures.journalNotWrittenAtQuit(path: "/tmp/state/journal.json", cause: nil)
+
+    // Assert
+    #expect(
+      named
+        == "the record of moved windows (/Users/someone/Library/Application Support/multi-scale/journal.json) could not be written "
+        + "before multi-scale quit: No space left on device")
+    #expect(withoutACause == "the record of moved windows (/tmp/state/journal.json) could not be written before multi-scale quit")
+  }
+
+  @Test("A restore that fails after a quit the user chose is not told as an unexpected end")
+  func aFailedRestoreAfterAQuitIsNotToldAsACrash() {
+    // Arrange / Act: the first line of the notice, for the run after a crash and for any other run.
+    let afterACrash = Strings.Notices.restoreFailed(afterCrash: true)
+    let afterAQuit = Strings.Notices.restoreFailed(afterCrash: false)
+
+    // Assert
+    #expect(afterACrash == "multi-scale ended unexpectedly and could not put your windows back.")
+    #expect(afterAQuit == "multi-scale could not put your windows back.")
   }
 
   @Test("With a hot-corner action at every corner, the corner that is used is not reported as a free one")
@@ -859,6 +990,21 @@ struct CommandLineTests {
     #expect(megabytes == 60)
   }
 
+  @Test("A level whose size is not a number, as a damaged record can hold one, is reported with no memory and does not end the agent")
+  func aSizeThatIsNoNumberHasNoMemory() {
+    // Arrange
+    let endlessWidth = Double.infinity
+    let noHeight = Double.nan
+
+    // Act
+    let endless = LevelStatus.pictureMemoryMB(width: endlessWidth, height: 897)
+    let none = LevelStatus.pictureMemoryMB(width: 1382, height: noHeight)
+
+    // Assert
+    #expect(endless == 0)
+    #expect(none == 0)
+  }
+
   @Test("JSON output carries the same failure as the text and shows the home folder as a tilde")
   func jsonIsRedacted() {
     // Arrange
@@ -912,15 +1058,20 @@ struct CommandLineTests {
   func restoreOnlyTakesTheAskersNumber() {
     // Arrange
     let byTheKeeper = ["restore-only", "--after-crash"]
+    let byTheKeeperAfterAQuit = ["restore-only", "--after-quit"]
     let byTheCommandLine = ["restore-only", "4711"]
     let notANumber = ["restore-only", "../../somewhere"]
 
     // Act
-    let parsed = [byTheKeeper, byTheCommandLine].map { try? CLI.parse($0).get() }
+    let parsed = [byTheKeeper, byTheKeeperAfterAQuit, byTheCommandLine].map { try? CLI.parse($0).get() }
     let refused = CLI.parse(notANumber)
 
     // Assert
-    #expect(parsed == [.restoreOnly(afterCrash: true, askedBy: nil), .restoreOnly(afterCrash: false, askedBy: 4711)])
+    #expect(
+      parsed == [
+        .restoreOnly(afterCrash: true, afterQuit: false, askedBy: nil), .restoreOnly(afterCrash: false, afterQuit: true, askedBy: nil),
+        .restoreOnly(afterCrash: false, afterQuit: false, askedBy: 4711),
+      ])
     #expect((try? refused.get()) == nil)
   }
 }
@@ -1135,6 +1286,131 @@ struct FilesAndSocketsTests {
     // Assert
     #expect(journal.entries.map(\.title) == ["Main"])
     #expect(journal.entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("On a disk that takes no write, a journal that names nothing any more is removed, and reads as empty")
+  func anEmptyJournalIsSaidByNoFile() throws {
+    // Arrange: the journal file names one window. From now on the disk is full: no new file can be written.
+    struct DiskFull: Error {}
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: url).save(Journal(entries: [entry]))
+    let store = FileJournalStore(url: url) { _, _ in throw DiskFull() }
+
+    // Act: every window is back, and the journal that names none is saved.
+    try store.save(Journal())
+    let existsAfterwards = FileManager.default.fileExists(atPath: url.path)
+    let loaded = try store.load()
+
+    // Assert
+    #expect(existsAfterwards == false)
+    #expect(loaded.entries.isEmpty)
+  }
+
+  @Test("On a disk that takes no write, a journal that still names a window keeps its file and says that it was not saved")
+  func aJournalThatNamesAWindowIsNeverRemoved() throws {
+    // Arrange: as above, with two windows on record. One is put back, and the journal with the other is saved.
+    struct DiskFull: Error {}
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    func entry(window: WindowID) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+        stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    try FileJournalStore(url: url).save(Journal(entries: [entry(window: 11), entry(window: 12)]))
+    let store = FileJournalStore(url: url) { _, _ in throw DiskFull() }
+
+    // Act / Assert
+    #expect(throws: DiskFull.self) { try store.save(Journal(entries: [entry(window: 12)])) }
+    #expect(try store.load().entries.map(\.windowNumber) == [11, 12])
+  }
+
+  @Test("A journal in a folder that cannot be entered any more is not taken for removed: it still says that it was not saved")
+  func aJournalOutOfReachIsNotTakenForRemoved() throws {
+    // Arrange: the journal file names one window. Then its folder loses the right to be entered, and no write goes through.
+    struct NoWrite: Error {}
+    let folder = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let url = folder.appendingPathComponent("journal.json")
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: url).save(Journal(entries: [entry]))
+    #expect(chmod(folder.path, 0o600) == 0)
+    defer { chmod(folder.path, 0o700) }
+    let store = FileJournalStore(url: url) { _, _ in throw NoWrite() }
+
+    // Act: every window is back, and the journal that names none is saved.
+    let saved = Result { try store.save(Journal()) }
+    chmod(folder.path, 0o700)
+    let stillOnFile = try FileJournalStore(url: url).load().entries.map(\.windowNumber)
+
+    // Assert: the old record stands, so the save must not pass for one that went through.
+    #expect(throws: NoWrite.self) { try saved.get() }
+    #expect(stillOnFile == [11])
+  }
+
+  @Test("A folder that sits where the journal file belongs is never emptied")
+  func aFolderInTheJournalsPlaceIsLeftAlone() throws {
+    // Arrange: somebody made a folder with the journal's name, and put a file into it. No write goes through.
+    struct NoWrite: Error {}
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    let kept = url.appendingPathComponent("notes.txt")
+    try Data("mine".utf8).write(to: kept)
+    let store = FileJournalStore(url: url) { _, _ in throw NoWrite() }
+
+    // Act
+    let saved = Result { try store.save(Journal()) }
+
+    // Assert
+    #expect(throws: NoWrite.self) { try saved.get() }
+    #expect(try String(contentsOf: kept, encoding: .utf8) == "mine")
+  }
+
+  @Test("On a disk that takes no write, a journal that names nothing needs no file to begin with")
+  func anEmptyJournalNeedsNoFile() throws {
+    // Arrange: no journal file was ever written, and no write goes through.
+    struct NoWrite: Error {}
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: url) { _, _ in throw NoWrite() }
+
+    // Act
+    let saved = Result { try store.save(Journal()) }
+
+    // Assert: no file says the same as an empty journal.
+    #expect(throws: Never.self) { try saved.get() }
+    #expect(FileManager.default.fileExists(atPath: url.path) == false)
+  }
+
+  @Test("One frame that is not a number does not stop the journal from being written and read")
+  func aNumberThatIsNoneDoesNotStopTheJournal() throws {
+    // Arrange: two entries. The frame the first window took on its level is not a number.
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: url)
+    func entry(window: WindowID, zoomed: CGRect) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632), percent: 125,
+        zoomedFrame: zoomed, stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    let odd = entry(window: 11, zoomed: CGRect(x: CGFloat.nan, y: CGFloat.infinity, width: 720, height: 505))
+    let sound = entry(window: 12, zoomed: CGRect(x: 10176, y: 2184, width: 720, height: 505))
+
+    // Act
+    try store.save(Journal(entries: [odd, sound]))
+    let loaded = try store.load()
+
+    // Assert: both entries are back, the sound one as it was.
+    #expect(loaded.entries.map(\.windowNumber) == [11, 12])
+    #expect(loaded.entries[1] == sound)
+    #expect(loaded.entries[0].zoomedFrame?.minX.isNaN == true)
+    #expect(loaded.entries[0].zoomedFrame?.size == CGSize(width: 720, height: 505))
   }
 
   @Test("Reading a journal that cannot be read changes nothing, so the second reader sees the damage too")
@@ -1615,6 +1891,11 @@ struct FilesAndSocketsTests {
       free = flock(probe, LOCK_EX | LOCK_NB) == 0
       if !free { usleep(1_000) }
     }
+    // Given back by name: the probe took the lock to see that it is free. A
+    // close alone leaves it taken for as long as a program that another
+    // test starts in this moment holds its copy of the descriptor, and the
+    // third line below would then find the log locked and not set it aside.
+    flock(probe, LOCK_UN)
     close(probe)
     try #require(free)
     LogFile.append("third line\n", to: url, sizeLimit: 16)

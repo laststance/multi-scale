@@ -41,8 +41,10 @@ public struct WindowInfo: Equatable, Sendable {
     self.isFullScreen = isFullScreen
   }
 
-  /// Whether the engine moves this window when its app is zoomed.
-  public var isZoomable: Bool { id != 0 && isStandard && !isMinimized && !isFullScreen }
+  /// Whether the engine moves this window when its app is zoomed. Not a
+  /// window whose frame is not a finite number: nothing can be computed
+  /// from it, and it must not go on record.
+  public var isZoomable: Bool { id != 0 && isStandard && !isMinimized && !isFullScreen && frame.isFinite }
 }
 
 /// A physical display (or any display that is not one of the tool's own).

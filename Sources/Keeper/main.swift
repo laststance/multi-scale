@@ -31,6 +31,10 @@ final class KeeperState {
   var agentPID: Int32?
   var agentConnected = false
   var agentSaidGoodbye = false
+  /// Whether the agent said that it is quitting with every window back and
+  /// its record unwritten (``KeeperRequest/quitWithRecordOwed``). Read when
+  /// its connection ends: restore-only mode is then told of a quit.
+  var agentQuitWithRecordOwed = false
   /// Which connection speaks for the agent. An agent that lost its
   /// connection opens a new one, and the end of the old one must then change
   /// nothing: only the newest connection is the agent.
@@ -156,6 +160,7 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
       state.agentPID = pid
       state.agentConnected = true
       state.agentSaidGoodbye = false
+      state.agentQuitWithRecordOwed = false
       state.watchdog.disarm()
       log("agent \(pid) connected")
     }
@@ -263,6 +268,13 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
     state.agentSaidGoodbye = true
     state.watchdog.disarm()
     return .ok
+
+  case .quitWithRecordOwed:
+    // No goodbye: the displays stay and restore-only mode is started, as
+    // after any end without one. It is only told that no crash happened.
+    state.agentQuitWithRecordOwed = true
+    state.watchdog.disarm()
+    return .ok
   }
 }
 
@@ -287,7 +299,11 @@ func agentDidDisconnect(connection: Int) {
     log("agent \(pid) ended cleanly")
     return
   }
-  log("agent \(pid) ended without restoring; starting restore-only")
+  if state.agentQuitWithRecordOwed {
+    log("agent \(pid) quit with its record of moved windows unwritten; starting restore-only")
+  } else {
+    log("agent \(pid) ended without restoring; starting restore-only")
+  }
   startRestore()
 }
 
@@ -315,6 +331,9 @@ func startRestore(attempt: Int = 1, agents: Int? = nil) {
   let agents = agents ?? state.agents.newest
   let process = Process()
   let target = RestoreTarget.beside(keeperAt: ownExecutablePath)
+  // One of two fixed words, chosen by what the agent said before it ended:
+  // nothing a connection sends is passed on to the program that is started.
+  let reason = KeeperPolicy.restoreReason(quitWithRecordOwed: state.agentQuitWithRecordOwed)
   switch target {
   case .bundle(let bundle):
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -323,10 +342,10 @@ func startRestore(attempt: Int = 1, agents: Int? = nil) {
     // By its absolute path: the app has another working directory than this process.
     let home = ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"].flatMap { $0.isEmpty ? nil : $0 }
     let folder = home.map { ["--env", "MULTI_SCALE_HOME=\(PathLayout.forOverride($0).stateDirectory.path)"] } ?? []
-    process.arguments = ["-n"] + folder + ["-a", bundle, "--args", "restore-only", "--after-crash"]
+    process.arguments = ["-n"] + folder + ["-a", bundle, "--args", "restore-only", reason]
   case .executable(let path):
     process.executableURL = URL(fileURLWithPath: path)
-    process.arguments = ["restore-only", "--after-crash"]
+    process.arguments = ["restore-only", reason]
   }
   process.standardInput = FileHandle.nullDevice
   process.standardOutput = FileHandle.nullDevice

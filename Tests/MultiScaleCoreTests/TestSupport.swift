@@ -59,6 +59,8 @@ final class FakeWindows: WindowPort {
   /// Frames that are refused the next time they are asked for, once each:
   /// the window stays where it is.
   var refuseOnce: [CGRect] = []
+  /// Windows that answer a move with a frame that is not a number, and stay where they are.
+  var answersNonsense: Set<WindowID> = []
 
   func windows(of pid: Int32) throws -> [WindowInfo] {
     beforeListing?()
@@ -78,6 +80,7 @@ final class FakeWindows: WindowPort {
     guard let index = windowsByPID[pid]?.firstIndex(where: { $0.id == window }) else { throw WindowPortError.windowGone }
     let old = windowsByPID[pid]![index]
     moves.append((window, frame))
+    if answersNonsense.contains(window) { return CGRect(x: CGFloat.nan, y: old.frame.minY, width: old.frame.width, height: old.frame.height) }
     if stuckWindows.contains(window) { return old.frame }
     if let refused = refuseOnce.firstIndex(of: frame) {
       refuseOnce.remove(at: refused)
@@ -189,6 +192,9 @@ final class FakePresentation: PresentationPort {
 }
 
 final class FakePointer: PointerPort {
+  /// Whether the event tap is on.
+  var running = true
+  var isRunning: Bool { running }
   var left: [LevelKey] = []
   func leave(level: LevelKey) { left.append(level) }
 }
@@ -216,9 +222,13 @@ final class MemoryJournal: JournalStore {
   func load() throws -> Journal {
     if let loadError { throw loadError }
     // As the file does: a title is kept in memory only, so a journal that is
-    // read again has none.
+    // read again has none; and a moment is kept to the second, so it reads
+    // back without its fraction.
     var read = journal
-    for index in read.entries.indices { read.entries[index].title = "" }
+    for index in read.entries.indices {
+      read.entries[index].title = ""
+      read.entries[index].stateSince = Date(timeIntervalSince1970: read.entries[index].stateSince.timeIntervalSince1970.rounded(.down))
+    }
     return read
   }
   func quarantine() -> String? {
