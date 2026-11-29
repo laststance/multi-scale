@@ -169,8 +169,10 @@ enum CommandLineClient {
     // reads or removes the other's. An older one of the same number must not
     // be read for this run's.
     let result = layout.restoreResultURL(askedBy: getpid())
-    try? FileManager.default.removeItem(at: result)
-    defer { try? FileManager.default.removeItem(at: result) }
+    // Where the run leaves it when the state folder takes no file.
+    let fallback = layout.restoreResultFallbackURL(askedBy: getpid())
+    for file in [result, fallback] { try? FileManager.default.removeItem(at: file) }
+    defer { for file in [result, fallback] { try? FileManager.default.removeItem(at: file) } }
     let asker = String(getpid())
     let process = Process()
     if let bundlePath = AppLocation.bundlePath {
@@ -193,8 +195,8 @@ enum CommandLineClient {
 
     // What the run itself said: the real failure and its fix, for example
     // Accessibility that is not granted to the app.
-    if let data = try? Data(contentsOf: result), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) {
-      return reply
+    for file in [result, fallback] {
+      if let data = try? Data(contentsOf: file), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) { return reply }
     }
     // It left no result: it found the lock taken (another restore is at
     // work, or its notice is still on the screen), or it was stopped.

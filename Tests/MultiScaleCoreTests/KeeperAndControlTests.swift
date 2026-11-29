@@ -407,6 +407,22 @@ struct KeeperProtocolTests {
     #expect(running.detail == "on")
   }
 
+  @Test("A restore's result has a second place outside the state folder, one for each command that asks")
+  func aRestoreResultHasAPlaceOutsideTheStateFolder() {
+    // Arrange: a state folder that takes no file is the case in which the result cannot be left in it either.
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/multi-scale-state"))
+
+    // Act
+    let one = layout.restoreResultFallbackURL(askedBy: 4711)
+    let other = layout.restoreResultFallbackURL(askedBy: 4712)
+
+    // Assert
+    #expect(one.lastPathComponent == "multi-scale-restore-result-4711.json")
+    #expect(other.lastPathComponent == "multi-scale-restore-result-4712.json")
+    #expect(one.path.hasPrefix("/tmp/multi-scale-state") == false)
+    #expect(one.deletingLastPathComponent().path == FileManager.default.temporaryDirectory.path)
+  }
+
   @Test("The answer of a quit whose record could not be written names the file and what the system said")
   func theQuitsAnswerNamesTheFileAndTheCause() {
     // Arrange / Act

@@ -75,6 +75,21 @@ public struct PathLayout: Equatable, Sendable {
     return stateDirectory.appendingPathComponent("restore-result-\(asker).json")
   }
 
+  /// Where a restore-only run leaves its result when the state folder takes
+  /// no file: in the user's own temporary folder, under the asker's number.
+  ///
+  /// The result file is how `multi-scale restore` learns what the run did.
+  /// With a state folder that cannot be written to, the run can write
+  /// neither the record nor that file, and the command would read the old
+  /// record and answer that no window is back, when all of them are and the
+  /// record is what failed. Read by the command only when the file in the
+  /// state folder is missing.
+  ///
+  /// - Parameter asker: The process number of the `multi-scale restore`.
+  public func restoreResultFallbackURL(askedBy asker: Int32) -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("multi-scale-restore-result-\(asker).json")
+  }
+
   /// The lock that keeps a single keeper.
   public var keeperLockURL: URL { stateDirectory.appendingPathComponent("keeper.lock") }
 

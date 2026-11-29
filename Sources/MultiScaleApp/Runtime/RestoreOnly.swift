@@ -48,6 +48,7 @@ enum RestoreOnly {
   ///     started this run, when one did: the result is left for that caller.
   static func run(afterCrash: Bool, askedBy: Int32? = nil) -> Never {
     resultURL = PathLayout.current.restoreResultURL(askedBy: askedBy)
+    resultFallbackURL = askedBy.map { PathLayout.current.restoreResultFallbackURL(askedBy: $0) }
     let layout = PathLayout.current
     // The same lock as the agent's: a running agent owns the journal and
     // restores at its own start, so this process has nothing to do.
@@ -340,9 +341,21 @@ enum RestoreOnly {
   /// That command starts this run through Launch Services, where it sees
   /// neither the exit code nor the output. The file holds no window title.
   private static func leaveResult(_ reply: ControlReply) {
-    try? AtomicFile.write(Data(CLIRenderer.json(reply).utf8), to: resultURL)
+    let data = Data(CLIRenderer.json(reply).utf8)
+    do {
+      try AtomicFile.write(data, to: resultURL)
+    } catch {
+      // The state folder takes no file: the very case in which the record
+      // could not be written either. The command that asked still has to
+      // learn what this run did, and reads the user's temporary folder next.
+      guard let resultFallbackURL else { return }
+      try? AtomicFile.write(data, to: resultFallbackURL)
+    }
   }
 
   /// The file this run's result goes to. Set once, before anything else runs.
   nonisolated(unsafe) private static var resultURL = PathLayout.current.restoreResultURL
+  /// Where the result goes when ``resultURL`` cannot be written, for a run
+  /// that `multi-scale restore` asked for. Set once, with ``resultURL``.
+  nonisolated(unsafe) private static var resultFallbackURL: URL?
 }
