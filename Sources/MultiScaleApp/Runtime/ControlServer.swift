@@ -26,7 +26,6 @@ final class ControlServer {
 
   private let path: String
   private let handler: (ControlRequest) -> Answer
-  private var listener: Int32 = -1
   /// Set by ``stop()``, read by the thread that accepts connections.
   private let stopped = Flag()
   /// The requests that are being answered right now.
@@ -63,8 +62,9 @@ final class ControlServer {
   ///
   /// - Throws: ``SocketError`` when the socket cannot be made.
   func start() throws {
-    listener = try UnixSocket.listen(at: path)
-    let listener = self.listener
+    // The descriptor belongs to the thread below, which waits on it and
+    // closes it (see ``stop()``).
+    let listener = try UnixSocket.listen(at: path)
     let handler = self.handler
     let stopped = self.stopped
     let working = self.working
@@ -106,14 +106,20 @@ final class ControlServer {
           answer.afterwards?()
         }
       }
+      // Stopped: the thread that waited on the listener is the one that closes it.
+      close(listener)
     }
   }
 
   /// Stops listening and removes the socket file.
+  ///
+  /// The file goes at once, so no client reaches a server that is on its
+  /// way out. The listener is closed by the thread that waits on it, when
+  /// its wait is over (five seconds at most): closed from here, its number
+  /// could be given to another file while that thread still waits on it.
+  /// Called once, at the agent's end.
   func stop() {
     stopped.set()
-    if listener >= 0 { close(listener) }
-    listener = -1
     unlink(path)
   }
 }
