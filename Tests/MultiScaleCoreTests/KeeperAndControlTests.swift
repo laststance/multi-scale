@@ -560,6 +560,22 @@ struct CommandLineTests {
     #expect(!json.contains("/Users/someone"))
     #expect(text.err.last == "  log: ~/Library/Logs/multi-scale/agent.log")
   }
+
+  @Test("restore-only takes the number of the process that asked for it, and nothing else")
+  func restoreOnlyTakesTheAskersNumber() {
+    // Arrange
+    let byTheKeeper = ["restore-only", "--after-crash"]
+    let byTheCommandLine = ["restore-only", "4711"]
+    let notANumber = ["restore-only", "../../somewhere"]
+
+    // Act
+    let parsed = [byTheKeeper, byTheCommandLine].map { try? CLI.parse($0).get() }
+    let refused = CLI.parse(notANumber)
+
+    // Assert
+    #expect(parsed == [.restoreOnly(afterCrash: true, askedBy: nil), .restoreOnly(afterCrash: false, askedBy: 4711)])
+    #expect((try? refused.get()) == nil)
+  }
 }
 
 @Suite("Error contract")
@@ -1227,5 +1243,47 @@ struct FilesAndSocketsTests {
     // Assert: the save fails, and the file still holds what the user wrote.
     #expect(throws: (any Error).self) { try saved.get() }
     #expect(try String(contentsOf: url, encoding: .utf8) == "{ \"showHUD\": \"yes\" ")
+  }
+
+  @Test("Each `multi-scale restore` has a result file of its own, and a restore nobody asked for has the shared one")
+  func theRestoreResultIsTheAskersOwn() {
+    // Arrange
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/state", isDirectory: true))
+
+    // Act
+    let names = [layout.restoreResultURL(askedBy: 4711), layout.restoreResultURL(askedBy: 4712), layout.restoreResultURL(askedBy: nil)]
+      .map(\.lastPathComponent)
+
+    // Assert
+    #expect(names == ["restore-result-4711.json", "restore-result-4712.json", "restore-result.json"])
+  }
+
+  @Test("A report shows a path inside the home folder with a tilde, and of a folder outside it only the last part")
+  func aReportDoesNotShowAPathOutsideTheHomeFolder() {
+    // Arrange
+    let inside = "/Users/bob/Library/Logs/multi-scale/agent.log"
+    let outside = "/Volumes/Work/Client Name/recovery"
+
+    // Act
+    let shown = [inside, outside].map { Redaction.pathForReport($0, home: "/Users/bob") }
+
+    // Assert
+    #expect(shown == ["~/Library/Logs/multi-scale/agent.log", "recovery (in a folder outside the home folder)"])
+  }
+
+  @Test("The agent answers a fixed number of requests at once: the next one is turned away, and a place is free again when a request ends")
+  func requestPlacesAreLimited() {
+    // Arrange
+    let slots = RequestSlots(limit: 2)
+
+    // Act
+    let first = slots.enter()
+    let second = slots.enter()
+    let third = slots.enter()
+    slots.leave()
+    let afterOneEnded = slots.enter()
+
+    // Assert
+    #expect([first, second, third, afterOneEnded] == [true, true, false, true])
   }
 }

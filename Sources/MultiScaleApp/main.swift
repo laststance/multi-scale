@@ -22,8 +22,8 @@ case .success(let command):
   switch command {
   case .agent(let foreground, let verbose):
     AgentMain.run(foreground: foreground, verbose: verbose)
-  case .restoreOnly(let afterCrash):
-    RestoreOnly.run(afterCrash: afterCrash)
+  case .restoreOnly(let afterCrash, let askedBy):
+    RestoreOnly.run(afterCrash: afterCrash, askedBy: askedBy)
   case .gallery(let directory):
     Gallery.run(directory: directory)
   default:

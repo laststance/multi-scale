@@ -153,9 +153,12 @@ struct PopoverView: View {
         HStack {
           Text(Strings.Popover.restoreAllWindows)
           Spacer()
-          Text(Strings.Keys.restoreAll)
-            .foregroundStyle(.secondary)
-            .accessibilityHidden(true)
+          // A shortcut that does nothing is not named.
+          if model.restoreKeyWorks {
+            Text(Strings.Keys.restoreAll)
+              .foregroundStyle(.secondary)
+              .accessibilityHidden(true)
+          }
         }
         .contentShape(Rectangle())
       }

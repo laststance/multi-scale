@@ -41,6 +41,24 @@ public enum ZoomSteps {
     all.last { $0 < percent }
   }
 
+  /// The step that asks for a percentage an app was at.
+  ///
+  /// A step is asked for by itself. A fitted percentage (148) is no step,
+  /// and a request for it is refused: it is what the step above it (150)
+  /// gave on a window that could not shrink further, so that step asks for
+  /// it again. Used when an earlier zoom is put back.
+  ///
+  /// - Parameter percent: A percentage that was applied, above 100.
+  /// - Returns: `percent` when it is a step, else the smallest step above it.
+  ///
+  /// ```swift
+  /// ZoomSteps.step(asking: 125)  // 125
+  /// ZoomSteps.step(asking: 148)  // 150
+  /// ```
+  public static func step(asking percent: Int) -> Int {
+    contains(percent) ? percent : (next(above: percent) ?? maximum)
+  }
+
   /// The steps as text for messages, for example "100, 110, 125, 150, 175".
   public static var listed: String {
     all.map(String.init).joined(separator: ", ")

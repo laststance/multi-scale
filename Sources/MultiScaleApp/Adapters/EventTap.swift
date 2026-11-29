@@ -230,7 +230,8 @@ final class EventTap: PointerPort {
       if onTapThread({ self.logic.state != .inside(key) }) ?? true { return }
     }
     _ = onTapThread { () -> Bool in
-      let forced = self.logic.forceLeave(key, world: self.board.world)
+      // Left since the last look: nothing to force.
+      guard let forced = self.logic.forceLeave(key, world: self.board.world) else { return true }
       // The app is told that the buttons are up, where it believes the pointer is.
       for button in forced.release { Self.postRelease(of: button, at: forced.at) }
       self.apply(forced.output, to: nil)

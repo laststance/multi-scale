@@ -50,11 +50,20 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     window.setFrameAutosaveName("io.laststance.multi-scale.setup")
   }
 
+  /// Whether the demo was on screen since the window opened. From then on
+  /// the window may be zoomed, whatever the permissions are a moment later:
+  /// closing it puts it back first.
+  private var demoWasShown = false
+
   /// Whether the demo is showing, which is when Command-plus zooms this window.
   var isDemo: Bool {
     if case .demo = model.phase { return window.isVisible && !ending }
     return false
   }
+
+  /// Whether the demo is showing and has the keys: with another window of
+  /// the tool in front (Settings), Command-plus is not the demo's.
+  var isDemoKey: Bool { isDemo && window.isKeyWindow }
 
   /// Opens the window and brings it forward.
   func show() {
@@ -94,8 +103,10 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     // second click on the close button.
     if ending { return false }
     // The close button during the demo ends the demo like "Done" does: the
-    // window first goes back to its real frame, then it closes.
-    if !finished, case .demo = model.phase {
+    // window first goes back to its real frame, then it closes. Also after
+    // a permission was taken away in the middle of the demo: the rows are
+    // back then, and the window can still be zoomed.
+    if !finished, demoWasShown {
       endDemo()
       return false
     }
@@ -123,7 +134,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     timer?.invalidate()
     timer = nil
     // A close that asked nobody (the app is ending) still ends the demo.
-    if !finished, case .demo = model.phase {
+    if !finished, demoWasShown {
       finished = true
       onDone { _ in }
     }
@@ -151,6 +162,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     // ⌘ +" must never be on screen while it cannot work.
     if accessibility, screenRecording {
       if model.phase == .permissions { model.phase = .demo(.before) }
+      demoWasShown = true
     } else {
       model.phase = .permissions
     }

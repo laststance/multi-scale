@@ -791,6 +791,9 @@ func gateBridge(_ harness: Harness) throws -> [String] {
 /// The agent is killed while a window is zoomed; the keeper and restore-only put it back.
 func gateCrash(_ harness: Harness) throws -> [String] {
   let home = CGRect(x: 220, y: 260, width: 900, height: 600)
+  // The tool's displays that are there before this gate's agent makes any:
+  // a developer's own agent may hold some, and they are not this gate's to judge.
+  guard let displaysBefore = toolDisplayCount() else { throw GateFailure(message: "the displays could not be listed") }
   let fixture = try harness.startFixture("A", frame: home)
   try harness.startAgent()
   let reply = harness.cli(["zoom", "multi-scale-fixture", "125"])
@@ -809,8 +812,9 @@ func gateCrash(_ harness: Harness) throws -> [String] {
   let restoreOnly = "^" + NSRegularExpression.escapedPattern(for: harness.binaries.appendingPathComponent("multi-scale").path) + " restore-only"
   try expect(wait(upTo: 20) { !Harness.isRunning(restoreOnly) }, "restore-only is still running 20 seconds after the kill")
   try expect(
-    wait(upTo: 8) { toolDisplayCount() == 0 },
-    "\(toolDisplayCount().map(String.init) ?? "an unknown number") of the tool's displays are still there after the restore")
+    wait(upTo: 8) { toolDisplayCount() == displaysBefore },
+    "\(toolDisplayCount().map(String.init) ?? "an unknown number") of the tool's displays are there after the restore; "
+      + "\(displaysBefore) were there before the gate")
   return ["kill -9 of the agent at 125%: window back at its exact frame after \(took) ms; restore-only ended by itself; no virtual display left"]
 }
 

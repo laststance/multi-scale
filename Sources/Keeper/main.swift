@@ -81,15 +81,23 @@ func createDisplays(_ specs: [DisplaySpec]) -> [UInt32?] {
     made.append((display, spec))
   }
 
+  // The displays exist from here on, wherever macOS put them. Their places
+  // are asked for in one change; when macOS refuses it, that is said in the
+  // log, and the displays are kept: the agent reads every place back and
+  // asks again (it never takes this process's word for a place).
   var configuration: CGDisplayConfigRef?
-  if CGBeginDisplayConfiguration(&configuration) == .success {
+  let opened = CGBeginDisplayConfiguration(&configuration)
+  if opened == .success {
     for case (let display, let spec)? in made {
       // macOS can mirror displays that look alike. A mirrored display is no
       // screen of its own, so each one is taken out of any mirror set.
       CGConfigureDisplayMirrorOfDisplay(configuration, display.displayID, kCGNullDirectDisplay)
       CGConfigureDisplayOrigin(configuration, display.displayID, Int32(spec.originX), Int32(spec.originY))
     }
-    CGCompleteDisplayConfiguration(configuration, .forSession)
+    let completed = CGCompleteDisplayConfiguration(configuration, .forSession)
+    if completed != .success { log("macOS refused the places of the new displays (error \(completed.rawValue)); they are where macOS put them") }
+  } else {
+    log("the display configuration could not be opened (error \(opened.rawValue)); the new displays are where macOS put them")
   }
   for case (let display, let spec)? in made {
     state.displays[display.displayID] = KeeperState.Held(object: display, serial: spec.serial, width: spec.width, height: spec.height)
@@ -171,15 +179,23 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
       return .failed("macOS refused the size \(width)x\(height)")
     }
     // The origin of a display that hangs from a left or top corner depends on its size.
+    // The size is in force by now. A place that macOS refuses is said in the
+    // log and not in the answer: the answer is about the size, and the agent
+    // reads the place back after every resize.
     var configuration: CGDisplayConfigRef?
-    if CGBeginDisplayConfiguration(&configuration) == .success {
+    var placed = CGBeginDisplayConfiguration(&configuration)
+    if placed == .success {
       CGConfigureDisplayOrigin(configuration, id, Int32(originX), Int32(originY))
-      CGCompleteDisplayConfiguration(configuration, .forSession)
+      placed = CGCompleteDisplayConfiguration(configuration, .forSession)
     }
     held.width = width
     held.height = height
     state.displays[id] = held
-    log("resized display \(id) to \(width)x\(height) at (\(Int(originX)),\(Int(originY)))")
+    if placed == .success {
+      log("resized display \(id) to \(width)x\(height) at (\(Int(originX)),\(Int(originY)))")
+    } else {
+      log("resized display \(id) to \(width)x\(height); macOS refused the place (\(Int(originX)),\(Int(originY))) (error \(placed.rawValue))")
+    }
     return .ok
 
   case .placeDisplays(let origins):
@@ -189,7 +205,11 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
       CGConfigureDisplayMirrorOfDisplay(configuration, origin.id, kCGNullDirectDisplay)
       CGConfigureDisplayOrigin(configuration, origin.id, Int32(origin.x), Int32(origin.y))
     }
-    CGCompleteDisplayConfiguration(configuration, .forSession)
+    let completed = CGCompleteDisplayConfiguration(configuration, .forSession)
+    guard completed == .success else {
+      log("macOS refused the places of \(origins.count) displays (error \(completed.rawValue))")
+      return .failed("macOS refused the display configuration (error \(completed.rawValue))")
+    }
     log("placed \(origins.count) displays again")
     return .ok
 
@@ -264,7 +284,11 @@ let ownExecutablePath = URL(fileURLWithPath: Bundle.main.executablePath ?? Comma
 /// bundle is started through Launch Services, so that the new instance is
 /// authorized as the app itself. A development build is started directly.
 /// The state folder is this keeper's own, the one the agent started it with.
-func startRestore() {
+///
+/// - Parameter attempt: Which try this is. A start that fails is tried again
+///   twice, two seconds apart, while this keeper still holds displays and no
+///   agent has taken over: nothing else would bring the windows back.
+func startRestore(attempt: Int = 1) {
   let process = Process()
   let target = RestoreTarget.beside(keeperAt: ownExecutablePath)
   switch target {
@@ -298,7 +322,14 @@ func startRestore() {
   do {
     try process.run()
   } catch {
-    log("could not start restore-only: \(error.localizedDescription)")
+    log("could not start restore-only (try \(attempt) of \(KeeperPolicy.restoreStartTries)): \(error.localizedDescription)")
+    guard attempt < KeeperPolicy.restoreStartTries else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + KeeperPolicy.restoreStartPause) {
+      // An agent that connected meanwhile restores by itself, and a keeper
+      // without displays has no window to bring back.
+      guard !state.agentConnected, !state.displays.isEmpty else { return }
+      startRestore(attempt: attempt + 1)
+    }
   }
 }
 

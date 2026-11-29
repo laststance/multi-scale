@@ -197,8 +197,13 @@ public struct BridgeLogic {
   /// Leaves a level although a button is still held, after the 5 second limit.
   ///
   /// - Returns: The buttons the tap must release on the app's behalf, the
-  ///   point on the virtual display to release them at, and what to do next.
-  public mutating func forceLeave(_ key: LevelKey, world: BridgeWorld) -> (release: [Int], at: CGPoint, output: BridgeOutput) {
+  ///   point on the virtual display to release them at, and what to do next;
+  ///   or `nil` when the pointer is no longer on that level. The caller
+  ///   waited for the button's release and may have looked a moment too
+  ///   early: the release, and a new press somewhere else, can both have
+  ///   come since. That press is not this level's to release.
+  public mutating func forceLeave(_ key: LevelKey, world: BridgeWorld) -> (release: [Int], at: CGPoint, output: BridgeOutput)? {
+    guard state == .inside(key) else { return nil }
     let held = buttonsDown.subtracting(swallowedButtons).sorted()
     let point = ideal
     buttonsDown = []

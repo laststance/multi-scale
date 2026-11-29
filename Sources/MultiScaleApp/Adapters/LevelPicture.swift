@@ -37,6 +37,14 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   private var freezes = 0
   /// The windows the running capture leaves out, as last given to it.
   private var leftOut: Set<CGWindowID> = []
+  /// The list that was sent to the capture last, answered or not. A new
+  /// list is compared with this one: compared with the list in force, a
+  /// second request for the old list would be dropped while a newer one is
+  /// still on its way, and the capture would end up with the wrong one.
+  private var askedFor: Set<CGWindowID>?
+  /// Whether the capture ended by itself. A stream that ended is never
+  /// taken for a running one.
+  private var ended = false
   /// New lists of windows the capture has not answered yet.
   private var updatesUnanswered = 0
   /// The stream whose stop waits for those answers: see ``stop()``.
@@ -177,8 +185,13 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     if let failure { throw PresentationError.captureFailed(failure.localizedDescription) }
     lock.lock()
-    self.stream = stream
+    // The capture can end between its start and this line (the display went
+    // away). Kept as running, the picture would be used again with its last
+    // frame for ever.
+    let endedAlready = ended
+    if !endedAlready { self.stream = stream }
     lock.unlock()
+    if endedAlready { throw PresentationError.captureFailed("the capture ended as it started") }
   }
 
   /// Whether the capture runs. A stream that ended by itself does not come
@@ -200,10 +213,11 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     // The same windows as before: the capture already leaves them out. A new
     // filter costs a round trip to the capture and makes it send a frame,
     // which a still window should not cause.
-    guard let stream, excluded != leftOut else {
+    guard let stream, excluded != (askedFor ?? leftOut) else {
       lock.unlock()
       return
     }
+    askedFor = excluded
     updatesUnanswered += 1
     lock.unlock()
     // The picture is held until the answer: a stop may be waiting for it.
@@ -212,7 +226,11 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
       updatesUnanswered -= 1
       // Only a list the capture took counts as given to it. After a refusal
       // the old list is still in force, and the next round tries again.
-      if error == nil { leftOut = excluded }
+      if error == nil {
+        leftOut = excluded
+      } else if askedFor == excluded {
+        askedFor = nil
+      }
       let owed = updatesUnanswered == 0 ? stopOwed : nil
       if owed != nil { stopOwed = nil }
       lock.unlock()
@@ -361,6 +379,7 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     lock.lock()
     let onPurpose = endedOnPurpose
     self.stream = nil
+    ended = true
     lock.unlock()
     // A capture that ends by itself (permission withdrawn, display gone) is reported.
     if !onPurpose { onEnded?(error.localizedDescription) }

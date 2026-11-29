@@ -150,17 +150,23 @@ enum CommandLineClient {
     }
     guard unreadable || !before.outstanding.isEmpty else { return ControlReply(restore: RestoreReport()) }
 
-    // The run leaves its result in a file; an older one must not be read for it.
-    try? FileManager.default.removeItem(at: layout.restoreResultURL)
+    // The run leaves its result in a file of this command's own: a second
+    // `multi-scale restore` at nearly the same time has another, and neither
+    // reads or removes the other's. An older one of the same number must not
+    // be read for this run's.
+    let result = layout.restoreResultURL(askedBy: getpid())
+    try? FileManager.default.removeItem(at: result)
+    defer { try? FileManager.default.removeItem(at: result) }
+    let asker = String(getpid())
     let process = Process()
     if let bundlePath = AppLocation.bundlePath {
       // Through Launch Services, so that the app's own grant applies, also
       // when the command was started through the link on the PATH.
       process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-      process.arguments = ["-W", "-n"] + AppLocation.stateFolderForOpen + ["-a", bundlePath, "--args", "restore-only"]
+      process.arguments = ["-W", "-n"] + AppLocation.stateFolderForOpen + ["-a", bundlePath, "--args", "restore-only", asker]
     } else {
       process.executableURL = AppLocation.executableURL
-      process.arguments = ["restore-only"]
+      process.arguments = ["restore-only", asker]
     }
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
@@ -173,7 +179,7 @@ enum CommandLineClient {
 
     // What the run itself said: the real failure and its fix, for example
     // Accessibility that is not granted to the app.
-    if let data = try? Data(contentsOf: layout.restoreResultURL), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) {
+    if let data = try? Data(contentsOf: result), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) {
       return reply
     }
     // It left no result: it found the lock taken (another restore is at
@@ -189,6 +195,16 @@ enum CommandLineClient {
         MSFailure(
           .partialRestore, what: Strings.Failures.journalUnreadableInPlace(layout.journalURL.path),
           leftChanged: "unknown; the record cannot be read and the restore did not run", fix: Strings.Failures.restoreLeftNoResultFix))
+    }
+    if unreadable {
+      // It could not be read before the run and can be read now: the run
+      // moved the damaged file aside, and then ended without a result. What
+      // was away is known to that file alone. "Every window is back" would
+      // be the same guess as above.
+      return .failed(
+        MSFailure(
+          .partialRestore, what: Strings.Failures.journalSetAsideNoResult, leftChanged: Strings.Failures.journalSetAsideNoResultLeft,
+          fix: Strings.Failures.journalUnreadableFix))
     }
     let missing = after.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") }
     let report = RestoreReport(restored: max(0, before.outstanding.count - missing.count), missing: missing)

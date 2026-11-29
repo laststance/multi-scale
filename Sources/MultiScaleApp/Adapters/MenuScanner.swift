@@ -17,7 +17,8 @@ final class MenuScanner {
 
   /// How long a reading is trusted. Menus change when an app changes its mode.
   static let lifetime: TimeInterval = 60
-  /// A reading stops after this many menu items and counts as incomplete.
+  /// A reading stops after this many elements (menus and their items) and
+  /// counts as incomplete.
   static let itemLimit = 5000
   /// How deep a menu bar is followed: bar, bar item, menu, item, submenu, item.
   static let depthLimit = 8
@@ -112,8 +113,10 @@ final class MenuScanner {
         return
       }
       AXUIElementSetMessagingTimeout(child, accessibilityTimeLimit)
+      // Every element costs a question to the app, whatever it is: each one
+      // counts against the limit, not only the items.
+      count += 1
       if attribute(child, kAXRoleAttribute, complete: &complete) as? String == kAXMenuItemRole as String {
-        count += 1
         // Only the zoom keys are kept; no other key equivalent is stored.
         if let character = attribute(child, kAXMenuItemCmdCharAttribute, complete: &complete) as? String,
           ["+", "=", "-", "0"].contains(character)

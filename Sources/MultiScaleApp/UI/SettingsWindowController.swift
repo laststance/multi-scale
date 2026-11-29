@@ -15,8 +15,10 @@ final class SettingsWindowController: NSObject {
   var edit: (@escaping (inout MultiScaleCore.Settings) -> Void) -> Void = { _ in }
   /// Called when the user asks for the demo.
   var onShowDemo: () -> Void = {}
-  /// Called when an app is removed from the list, with its bundle id, so its zoom is reset too.
-  var onRemove: (String) -> Void = { _ in }
+  /// Puts an app that is being removed from the list back to 100%. The
+  /// second value is called on the main thread with whether the app is back
+  /// (or was not running): only then is its entry forgotten.
+  var onRemove: (String, @escaping (Bool) -> Void) -> Void = { _, done in done(true) }
   /// Produces the `doctor` report as text and hands it over on the main
   /// thread. The report asks the engine, so it is never made on the main thread.
   var doctorReport: (@escaping (String) -> Void) -> Void = { $0("") }
@@ -76,9 +78,13 @@ final class SettingsWindowController: NSObject {
         bundleID: bundleID, name: app.name, icon: Self.icon(forBundleID: bundleID), percent: running?.appliedPercent ?? app.step,
         keyOwner: app.keyOwner)
     }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    // Read once: the two values below must describe the same moment. A
+    // login item that waits for approval is registered, so the switch is on
+    // (with the hint), and switching it off takes the registration back.
+    let loginItem = SMAppService.mainApp.status
     return SettingsModel(
-      launchAtLogin: SMAppService.mainApp.status == .enabled, launchAtLoginAvailable: AppLocation.bundlePath != nil,
-      launchAtLoginNeedsApproval: SMAppService.mainApp.status == .requiresApproval, showHUD: settings.showHUD,
+      launchAtLogin: loginItem == .enabled || loginItem == .requiresApproval, launchAtLoginAvailable: AppLocation.bundlePath != nil,
+      launchAtLoginNeedsApproval: loginItem == .requiresApproval, showHUD: settings.showHUD,
       showHint: settings.showSelfZoomHint,
       keepPointerSpeed: settings.pointerSpeedCompensation, apps: rows, version: MultiScaleVersion.current)
   }
@@ -104,8 +110,16 @@ final class SettingsWindowController: NSObject {
       }
     }
     actions.removeApp = { [weak self] bundleID in
-      self?.onRemove(bundleID)
-      self?.edit { $0.apps[bundleID] = nil }
+      // A running app goes back to 100% first, and its entry goes only when
+      // that worked. With a window still away the row has to stay: it is
+      // where the user sees the app and can try again.
+      self?.onRemove(bundleID) { back in
+        guard back else {
+          self?.refresh()
+          return
+        }
+        self?.edit { $0.apps[bundleID] = nil }
+      }
     }
     actions.showDemo = { [weak self] in self?.onShowDemo() }
     actions.openRepository = {

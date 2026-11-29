@@ -63,6 +63,27 @@ MS_WEAK_CLASS
 /// The window-server number behind an Accessibility window element.
 /// Public Accessibility has no way to get it; restore needs it to find a
 /// journaled window again.
-extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *windowID);
+///
+/// A weak import, like the classes above: on a macOS that no longer has it
+/// the tool still starts, and can say what is missing. As a required import
+/// its absence would end the process in the dynamic linker, before one line
+/// of the tool ran. Call it through ``MSWindowNumber``.
+extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *windowID) __attribute__((weak_import));
+
+/// Whether this macOS has ``_AXUIElementGetWindow``.
+static inline BOOL MSCanReadWindowNumbers(void) {
+  return _AXUIElementGetWindow != NULL;
+}
+
+/// The window-server number behind an Accessibility window element.
+///
+/// @return `kAXErrorNotImplemented`, with the number left as it was, on a
+///   macOS without the private function.
+static inline AXError MSWindowNumber(AXUIElementRef element, CGWindowID *windowID) {
+  if (_AXUIElementGetWindow == NULL) {
+    return kAXErrorNotImplemented;
+  }
+  return _AXUIElementGetWindow(element, windowID);
+}
 
 NS_ASSUME_NONNULL_END

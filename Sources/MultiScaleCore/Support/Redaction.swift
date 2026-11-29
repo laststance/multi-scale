@@ -17,6 +17,31 @@ public enum Redaction {
     shorten(text, home: homeDirectory)
   }
 
+  /// A path as a report may show it: inside the home folder with `~`, and
+  /// outside it by its last part only.
+  ///
+  /// `doctor` prints where the state folder and the log are, and its output
+  /// is what people paste into an issue. The home folder is shortened
+  /// everywhere. A folder outside it (a state folder on another volume, a
+  /// checkout under a client's name) would be printed whole, with whatever
+  /// its path says. Its last part is enough to tell which folder is meant.
+  ///
+  /// ```swift
+  /// Redaction.pathForReport("/Users/me/Library/Logs/multi-scale/agent.log")  // "~/Library/Logs/multi-scale/agent.log"
+  /// Redaction.pathForReport("/Volumes/Work/Client/state")                    // "state (in a folder outside the home folder)"
+  /// ```
+  public static func pathForReport(_ path: String) -> String {
+    pathForReport(path, home: homeDirectory)
+  }
+
+  /// The rule of ``pathForReport(_:)`` for a given home folder.
+  static func pathForReport(_ path: String, home: String) -> String {
+    let shortened = shorten(path, home: home)
+    guard shortened.hasPrefix("/") else { return shortened }
+    let last = URL(fileURLWithPath: path).lastPathComponent
+    return "\(last) (in a folder outside the home folder)"
+  }
+
   /// Replaces one home folder with `~`. The rule of ``homeAsTilde(_:)``,
   /// without the shared setting, so that a test can name its own home.
   static func shorten(_ text: String, home: String) -> String {

@@ -29,7 +29,10 @@ final class AgentRuntime {
   /// Called on the main thread after each zoom command, for the HUD. The
   /// last value is the process the command was for, when it named one: a
   /// refusal must be shown for that app, not for whichever app is in front.
-  var onReply: ((Result<ZoomOutcome, MSFailure>, ZoomAction, Int32?) -> Void)?
+  /// The last value says whether the step began with a plain key (Command
+  /// without Control) that the tool took. It travels with the reply: kept
+  /// beside it, a second key pressed before the reply would change it.
+  var onReply: ((Result<ZoomOutcome, MSFailure>, ZoomAction, Int32?, Bool) -> Void)?
   /// Called on the engine queue whenever the zoom state changed.
   var onSnapshot: ((ZoomSnapshot) -> Void)?
   /// Whether the event tap is enabled, for `status` and the heartbeat.
@@ -203,10 +206,14 @@ final class AgentRuntime {
   /// - Parameters:
   ///   - target: Which app.
   ///   - action: In, out, reset or a step.
+  ///   - plainKey: Whether this is a plain key (Command without Control)
+  ///     that the tool took. Handed on to ``onReply`` with the step's result.
   ///   - completion: Called on the engine queue with the final result. A
   ///     press that is folded into the step that is running gets that step's
   ///     final result, which includes the press.
-  func submit(_ target: AppTarget, _ action: ZoomAction, completion: ((Result<ZoomOutcome, MSFailure>) -> Void)? = nil) {
+  func submit(
+    _ target: AppTarget, _ action: ZoomAction, plainKey: Bool = false, completion: ((Result<ZoomOutcome, MSFailure>) -> Void)? = nil
+  ) {
     // An agent that is quitting has put the windows back, or is about to. A
     // zoom that started now would move one away again, behind the restore.
     stateLock.lock()
@@ -224,6 +231,12 @@ final class AgentRuntime {
       default: return nil
       }
     }()
+    if case .frontmost = target, pid == nil {
+      // No app is in front now. Left as "frontmost", the engine would pick
+      // whichever app is in front when it gets to the request.
+      completion?(.failure(MSFailure(.noSuchApp, what: Strings.Failures.noFrontmostApp)))
+      return
+    }
     if let pid {
       stateLock.lock()
       if inFlight.contains(pid) {
@@ -265,7 +278,7 @@ final class AgentRuntime {
       if case .failure(let failure) = result { Log.info("\(failure.code.rawValue): \(failure.what)") }
       completion?(result)
       for done in waiting { done(result) }
-      DispatchQueue.main.async { self.onReply?(result, lastAction, pid) }
+      DispatchQueue.main.async { self.onReply?(result, lastAction, pid, plainKey) }
     }
   }
 
@@ -374,7 +387,15 @@ final class AgentRuntime {
         outcome = $0
         done.signal()
       }
-      done.wait()
+      // The command line gives up after 60 seconds, and asks again. Without
+      // a limit here every such request would keep a thread and a socket
+      // for as long as the engine is busy. The restore itself goes on.
+      guard done.wait(timeout: .now() + 60) == .success else {
+        return .failed(
+          MSFailure(
+            .unexpected, what: Strings.Failures.restoreDidNotFinish, leftChanged: "unknown; the restore is still running",
+            fix: "run `multi-scale status` to see which windows are still away"))
+      }
       if outcome.isComplete { return ControlReply(restore: outcome) }
       var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome)))
       reply.restore = outcome
@@ -385,8 +406,15 @@ final class AgentRuntime {
       return ControlReply(exitCode: report.isHealthy ? 0 : MSCode.accessibilityNotGranted.exitCode, doctor: report)
 
     case .quit:
-      // A second quit while the first is under way has nothing left to do.
-      guard beginQuit() else { return ControlReply(restore: RestoreReport()) }
+      // A second quit while the first is under way has nothing left to do,
+      // and nothing to report: "restored 0 of 0, exit 0" would say that
+      // every window is back, which only the first quit can know.
+      guard beginQuit() else {
+        return .failed(
+          MSFailure(
+            .agentNotRunning, what: Strings.Failures.quitUnderWay, leftChanged: "nothing; the first quit goes on",
+            fix: "wait for the first `multi-scale quit` to end; its answer says which windows are back"))
+      }
       let outcome = engineQueue.sync { engine.restoreAll(reason: .quit) }
       // Reply first, then end: the client must get its answer. The end runs
       // on the engine's queue, so that it never cuts into anything there.

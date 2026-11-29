@@ -7,14 +7,20 @@ import MultiScaleCore
 /// seconds each, from the same user only (decision R19). A request can only
 /// ask for status, zoom, restore, doctor or quit.
 final class ControlServer {
-  /// How long a whole request may take to arrive, in seconds.
+  /// How long a whole request may take to arrive, and its answer to be
+  /// written, in seconds.
   static let requestTimeLimit: TimeInterval = 5
+  /// How many requests are answered at once. The command line sends one at
+  /// a time; 32 is far more than any honest use, and few enough threads.
+  static let requestLimit = 32
 
   private let path: String
   private let handler: (ControlRequest) -> ControlReply
   private var listener: Int32 = -1
   /// Set by ``stop()``, read by the thread that accepts connections.
   private let stopped = Flag()
+  /// The requests that are being answered right now.
+  private let working = RequestSlots(limit: ControlServer.requestLimit)
 
   /// A flag one thread sets and another reads.
   private final class Flag: @unchecked Sendable {
@@ -51,6 +57,7 @@ final class ControlServer {
     let listener = self.listener
     let handler = self.handler
     let stopped = self.stopped
+    let working = self.working
     Thread.detachNewThread {
       // The flag ends the loop, not a look at the listener's number: once
       // the listener is closed, that number can belong to another file.
@@ -61,15 +68,31 @@ final class ControlServer {
           usleep(20_000)
           continue
         }
+        // Each request has a thread and a socket until it is answered. A
+        // client that asks again and again while the engine is busy must not
+        // be given more and more of them.
+        guard working.enter() else {
+          UnixSocket.setTimeout(Self.requestTimeLimit, on: connection)
+          try? UnixSocket.send(ControlReply.failed(MSFailure(.unexpected, what: Strings.Failures.agentBusy)), on: connection)
+          close(connection)
+          continue
+        }
         Thread.detachNewThread {
-          defer { close(connection) }
+          defer {
+            close(connection)
+            working.leave()
+          }
           // One limit for the whole request: the connection's own timeout
           // only bounds each read, and a sender that trickles its request
           // would hold this thread for hours.
           guard let request = try? UnixSocket.receive(ControlRequest.self, from: connection, within: Self.requestTimeLimit) else { return }
-          // A zoom can take a moment; the reply has no time limit.
+          // A zoom can take a moment: the answer may take as long as it takes.
           UnixSocket.setTimeout(0, on: connection)
-          try? UnixSocket.send(handler(request), on: connection)
+          let reply = handler(request)
+          // Writing it down may not: a client that stopped reading would
+          // hold this thread until it goes away.
+          UnixSocket.setTimeout(Self.requestTimeLimit, on: connection)
+          try? UnixSocket.send(reply, on: connection)
         }
       }
     }

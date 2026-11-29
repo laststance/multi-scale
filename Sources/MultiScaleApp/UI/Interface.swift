@@ -43,7 +43,6 @@ final class Interface {
   private var worldRefreshPending = false
   private var pendingCursor: BridgeOutput.Cursor?
   private var cursorScheduled = false
-  private var lastZoomInWasPlain = false
   /// Apps whose front window was in native full screen when last looked at.
   private var fullScreenApps: Set<Int32> = []
 
@@ -62,7 +61,7 @@ final class Interface {
     runtime.pointer = tap
     runtime.tapIsEnabled = { [tap] in tap.isEnabled }
     runtime.onSnapshot = { [weak self] snapshot in self?.snapshotChanged(snapshot) }
-    runtime.onReply = { [weak self] result, action, pid in self?.replied(result, action, target: pid) }
+    runtime.onReply = { [weak self] result, action, pid, plainKey in self?.replied(result, action, target: pid, plainKey: plainKey) }
     runtime.onNotices = { [weak self] notices in self?.show(notices) }
 
     presenter.onCaptureEnded = { [weak self] key in self?.captureEnded(key) }
@@ -91,6 +90,11 @@ final class Interface {
       forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main
     ) { [weak self] _ in self?.tap.keys.refresh() }
     startTapIfNeeded()
+    // Which of the tool's own windows has the keys decides what the zoom
+    // keys do while the demo is open.
+    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.refreshShortcuts() }
+    }
 
     let item = StatusItemController()
     item.makeModel = { [weak self] in self?.popoverModel() ?? PopoverModel(problem: nil, frontmost: nil, zoomedApps: []) }
@@ -200,16 +204,11 @@ final class Interface {
 
   /// Shows the HUD for the result of a zoom command. Main thread.
   ///
-  /// - Parameter target: The process the command was for, when it named one.
-  private func replied(_ result: Result<ZoomOutcome, MSFailure>, _ action: ZoomAction, target: Int32?) {
+  /// - Parameters:
+  ///   - target: The process the command was for, when it named one.
+  ///   - plainKey: Whether the step began with a plain key the tool took.
+  private func replied(_ result: Result<ZoomOutcome, MSFailure>, _ action: ZoomAction, target: Int32?, plainKey: Bool) {
     let (snapshot, settings) = state()
-    // The key press this reply belongs to is used up here, whatever the
-    // reply is: left standing after a failure or with the HUD off, it would
-    // make a later zoom from the popover look like a key the tool took.
-    lock.lock()
-    let plainKey = lastZoomInWasPlain
-    lastZoomInWasPlain = false
-    lock.unlock()
     switch result {
     case .success(let outcome):
       let app = outcome.app
@@ -230,7 +229,8 @@ final class Interface {
         let before = outcome.previousPercent
         giveBack = { [weak self] in
           self?.edit { $0.update(app.bundleID, name: app.name) { $0.keyOwner = .app } }
-          self?.runtime.submit(.pid(app.pid), before > ZoomSteps.base ? .percent(before) : .reset)
+          // A fitted percentage (148) is asked for by its step (150).
+          self?.runtime.submit(.pid(app.pid), before > ZoomSteps.base ? .percent(ZoomSteps.step(asking: before)) : .reset)
         }
       }
       hud.show(
@@ -349,10 +349,7 @@ final class Interface {
   private func run(_ command: ShortcutCommand, plainKey: Bool) {
     switch command {
     case .zoomIn:
-      lock.lock()
-      lastZoomInWasPlain = plainKey
-      lock.unlock()
-      runtime.submit(.frontmost, .zoomIn)
+      runtime.submit(.frontmost, .zoomIn, plainKey: plainKey)
     case .zoomOut:
       runtime.submit(.frontmost, .zoomOut)
     case .reset:
@@ -418,8 +415,10 @@ final class Interface {
     var reading = MenuReading.unknown
     if let identity {
       if identity.pid == getpid() {
-        // The tool's own windows: only the demo window is there to be zoomed.
-        hasApp = setup?.isDemo == true
+        // The tool's own windows: only the demo window is there to be zoomed,
+        // and only while it is the window the keys go to. With Settings in
+        // front of it the keys are Settings'.
+        hasApp = setup?.isDemoKey == true
         owner = .tool
       } else {
         owner = settings.apps[identity.bundleID]?.keyOwner ?? .automatic
@@ -614,7 +613,9 @@ final class Interface {
       let owner = settings.apps[app.bundleID]?.keyOwner ?? .automatic
       // "Reading the menus" is said only while they are being read.
       let reading = owner == .automatic && menus.reading(for: app.pid).zoomKeys == .unknown && menus.isScanning(pid: app.pid)
-      let atLargest = percent >= ZoomSteps.maximum || (zoom.map { $0.appliedPercent < $0.requestedStep } ?? false)
+      // At a fitted maximum (148% of 150%) the button stays: the window may
+      // have been made larger since, and the engine tries the step again.
+      let atLargest = percent >= ZoomSteps.maximum
       if !takes { startKey = Strings.Keys.alwaysZoomIn }
       let detail: String
       if paused {
@@ -638,13 +639,13 @@ final class Interface {
     }
     // The app in front has its row above; the list holds the others.
     let rows = snapshot.apps.filter { $0.app.pid != frontmost?.target.pid }.map { zoom -> ZoomedAppRow in
-      let atLargest = zoom.appliedPercent >= ZoomSteps.maximum || zoom.appliedPercent < zoom.requestedStep
+      let atLargest = zoom.appliedPercent >= ZoomSteps.maximum
       return ZoomedAppRow(
         target: AppRef(id: zoom.app.bundleID, pid: zoom.app.pid), name: zoom.app.name, icon: Self.icon(of: zoom.app.pid),
         percent: zoom.appliedPercent, canZoomIn: !atLargest && !paused, canZoomOut: !paused,
         zoomInHelp: atLargest ? Strings.Popover.largestTooltip(zoom.app.name) : nil)
     }
-    return PopoverModel(problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey)
+    return PopoverModel(problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: tapStarted)
   }
 
   private func popoverActions() -> PopoverActions {
@@ -708,6 +709,8 @@ final class Interface {
       controller.onGranted = { [weak self] in
         self?.startTapIfNeeded()
         self?.refreshStatusItem()
+        // The window is the demo now: the keys must know before the first press.
+        self?.refreshShortcuts()
       }
       setup = controller
     }
@@ -725,8 +728,21 @@ final class Interface {
       }
       controller.edit = { [weak self] change in self?.edit(change) }
       controller.onShowDemo = { [weak self] in self?.showSetup() }
-      // An app that is removed from the list goes back to 100% first.
-      controller.onRemove = { [weak self] bundleID in self?.runtime.submit(.bundleID(bundleID), .reset) }
+      // An app that is removed from the list goes back to 100% first. A
+      // window that could not be put back is told by the reply, as after
+      // any reset; here only "is it back" matters.
+      controller.onRemove = { [weak self] bundleID, done in
+        guard let self else { return }
+        runtime.submit(.bundleID(bundleID), .reset) { result in
+          let back: Bool
+          switch result {
+          case .success: back = true
+          // Not running: nothing to put back, and nothing in the way.
+          case .failure(let failure): back = failure.code == .noSuchApp
+          }
+          DispatchQueue.main.async { done(back) }
+        }
+      }
       controller.doctorReport = { [weak self] done in
         // The report asks the engine, which may be waiting for the main
         // thread, and can take seconds: it gets a thread of its own.

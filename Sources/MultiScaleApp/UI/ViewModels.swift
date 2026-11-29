@@ -149,6 +149,10 @@ struct PopoverModel: Equatable {
   /// The key named in the empty state's "Click an app and press …":
   /// ⌘ +, or ⌃ ⌘ + when the frontmost app keeps ⌘ +.
   var startKey: String = Strings.Keys.zoomIn
+  /// Whether ⌃ ⌥ ⌘ 0 restores every window right now. The keys come through
+  /// the event tap, which does not exist without Accessibility: the footer
+  /// names the shortcut only while it works.
+  var restoreKeyWorks = true
 
   /// Whether the popover shows its empty state: no other app is zoomed, and
   /// the app in front is not either.

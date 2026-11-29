@@ -41,6 +41,15 @@ public struct PathLayout: Equatable, Sendable {
   /// result here and the command line reads it. It holds no window title.
   public var restoreResultURL: URL { stateDirectory.appendingPathComponent("restore-result.json") }
 
+  /// Where a restore-only run leaves its result for the `multi-scale restore`
+  /// that started it: a file with that caller's process number in its name.
+  /// A run nobody asked for (the keeper's, after a crash) uses
+  /// ``restoreResultURL``.
+  public func restoreResultURL(askedBy asker: Int32?) -> URL {
+    guard let asker else { return restoreResultURL }
+    return stateDirectory.appendingPathComponent("restore-result-\(asker).json")
+  }
+
   /// The lock that keeps a single keeper.
   public var keeperLockURL: URL { stateDirectory.appendingPathComponent("keeper.lock") }
 

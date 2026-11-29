@@ -15,7 +15,7 @@ enum AgentMain {
   ///   - verbose: Print the log to stderr as well.
   static func run(foreground: Bool, verbose: Bool) -> Never {
     Log.verbose = verbose
-    relaunchThroughLaunchServicesIfNeeded(foreground: foreground)
+    relaunchThroughLaunchServicesIfNeeded(foreground: foreground, verbose: verbose)
 
     let application = NSApplication.shared
     application.setActivationPolicy(.accessory)
@@ -71,9 +71,15 @@ enum AgentMain {
   /// An installed app that is started from a terminal is started again
   /// through Launch Services, so that it runs under its own permission
   /// grants and not under the terminal's. A development build runs in place.
-  private static func relaunchThroughLaunchServicesIfNeeded(foreground: Bool) {
+  private static func relaunchThroughLaunchServicesIfNeeded(foreground: Bool, verbose: Bool) {
     // A parent other than launchd means a shell or a script started us.
     guard !foreground, let bundlePath = AppLocation.bundlePath, getppid() != 1 else { return }
+    if verbose {
+      // The agent that Launch Services starts has no terminal: its lines
+      // could not be seen here. Said instead of being dropped without a word.
+      let note = "multi-scale: --verbose prints here only together with --foreground; the log is at \(Redaction.pathForReport(Log.fileURL.path))\n"
+      FileHandle.standardError.write(Data(note.utf8))
+    }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     process.arguments = AppLocation.stateFolderForOpen + ["-a", bundlePath]

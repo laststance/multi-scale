@@ -36,7 +36,10 @@ if [[ -n "${MULTI_SCALE_FAKE_SWIFT_VERSION:-}" ]]; then
   swift_version="$MULTI_SCALE_FAKE_SWIFT_VERSION"
 elif command -v swift >/dev/null 2>&1; then
   # "Apple Swift version 6.4.2 (swiftlang-...)" -> "6.4.2"
-  swift_version="$(swift --version 2>&1 | sed -nE 's/.*Swift version ([0-9]+(\.[0-9]+)+).*/\1/p' | head -n 1)"
+  # A swift that is on the PATH and fails (a broken toolchain, a license that
+  # was not accepted) gives no version: that is the case below, with its fix,
+  # and not the end of this script by `set -e`.
+  swift_version="$(swift --version 2>&1 | sed -nE 's/.*Swift version ([0-9]+(\.[0-9]+)+).*/\1/p' | head -n 1 || true)"
 else
   swift_version=""
 fi

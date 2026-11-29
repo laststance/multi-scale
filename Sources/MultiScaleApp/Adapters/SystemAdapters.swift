@@ -92,7 +92,10 @@ final class AccessibilityWindows: WindowPort {
     case .success:
       break
     case .noValue, .attributeUnsupported, .invalidUIElement, .notImplemented:
-      // An app without windows, or one that is just going away.
+      // An app without windows, or one that is just going away. What was
+      // known about its windows is no longer true: an element kept from the
+      // listing before would be handed out for a window that is gone.
+      elements = elements.filter { $0.value.owner != pid }
       return []
     case .apiDisabled:
       throw WindowPortError.notPermitted
@@ -113,7 +116,7 @@ final class AccessibilityWindows: WindowPort {
       AXUIElementSetMessagingTimeout(element, accessibilityTimeLimit)
       guard let frame = Self.frame(of: element) else { continue }
       var number: CGWindowID = 0
-      _ = _AXUIElementGetWindow(element, &number)
+      _ = MSWindowNumber(element, &number)
       let subrole = Self.string(element, kAXSubroleAttribute)
       let info = WindowInfo(
         id: number, pid: pid, title: Self.string(element, kAXTitleAttribute) ?? "", frame: frame,
@@ -153,9 +156,14 @@ final class AccessibilityWindows: WindowPort {
     if error == .cannotComplete { throw WindowPortError.noAnswer }
     // Leaving full screen is animated; wait until the window says it is out.
     // Each look is a call of its own, so the main thread is free in between.
-    for _ in 0..<30 where (try? Self.ownWindows(pid) { Self.bool(element, "AXFullScreen") }) == true {
+    // Only a "no" counts: a window that is still in full screen after three
+    // seconds, or an app that does not say, has not left it, and a frame set
+    // on it now would be lost.
+    for _ in 0..<30 {
+      if (try? Self.ownWindows(pid) { Self.flag(element, "AXFullScreen") }) == .some(.some(false)) { return }
       usleep(100_000)
     }
+    throw WindowPortError.noAnswer
   }
 
   func bringForward(pid: Int32) {
@@ -226,6 +234,13 @@ final class AccessibilityWindows: WindowPort {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
     return value as? String
+  }
+
+  /// A yes-or-no attribute, or `nil` when the app did not say.
+  private static func flag(_ element: AXUIElement, _ attribute: String) -> Bool? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+    return value as? Bool
   }
 
   private static func bool(_ element: AXUIElement, _ attribute: String) -> Bool {

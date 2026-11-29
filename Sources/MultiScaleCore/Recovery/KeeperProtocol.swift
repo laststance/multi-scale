@@ -224,6 +224,11 @@ public enum KeeperPolicy {
     !saidGoodbye && heldDisplays > 0
   }
 
+  /// How often the keeper tries to start restore-only mode after the agent
+  /// ended, and how long it waits between two tries, in seconds.
+  public static let restoreStartTries = 3
+  public static let restoreStartPause: TimeInterval = 2
+
   /// How long a new connection may stay silent before the keeper closes it,
   /// in seconds.
   public static let firstMessageLimit: TimeInterval = 5

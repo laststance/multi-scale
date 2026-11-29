@@ -622,9 +622,29 @@ struct BridgeLogicTests {
     let forced = bridge.forceLeave(key125, world: world)
 
     // Assert
-    #expect(forced.release == [0])
-    #expect(close(forced.at, CGPoint(x: 2263.845, y: 1553.306)))
+    #expect(forced?.release == [0])
+    #expect(close(forced?.at, CGPoint(x: 2263.845, y: 1553.306)))
     #expect(bridge.state == .outside)
     #expect(bridge.buttonsDown.isEmpty)
+  }
+
+  @Test("A forced leave that comes after the level was left releases nothing: a button pressed elsewhere since is not the level's")
+  func aForcedLeaveOfALevelThatWasLeftDoesNothing() {
+    // Arrange: a drag on the level ends, the level is left, and a new press on the real display follows,
+    // all before the five-second limit is acted on.
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.down(button: 0, location: overPicture, time: 1), world: world, facts: facts)
+    _ = bridge.leave(key125, world: world)
+    _ = bridge.handle(.up(button: 0, location: CGPoint(x: 2263.845, y: 1553.306), time: 2), world: world, facts: facts)
+    _ = bridge.handle(.down(button: 0, location: CGPoint(x: 1500, y: 400), time: 3), world: BridgeWorld(levels: []), facts: facts)
+
+    // Act
+    let forced = bridge.forceLeave(key125, world: BridgeWorld(levels: []))
+
+    // Assert: the new press stays held, and no release is sent for it.
+    #expect(forced == nil)
+    #expect(bridge.buttonsDown == [0])
   }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CPrivateAPI
 import CoreGraphics
 import MultiScaleCore
 
@@ -62,11 +63,19 @@ enum Doctor {
         detail: missing.isEmpty ? "the private classes are present" : "missing: \(missing.joined(separator: ", "))",
         fix: MSCode.virtualDisplayUnavailable.defaultFix, code: MSCode.virtualDisplayUnavailable.rawValue))
 
+    // Without it no window has a number, and a window without a number is
+    // not zoomed: said here, where the missing classes are said too.
+    checks.append(
+      DoctorCheck(
+        name: "Window numbers", ok: MSCanReadWindowNumbers(),
+        detail: MSCanReadWindowNumbers() ? "the private function is present" : "missing: _AXUIElementGetWindow",
+        fix: MSCode.virtualDisplayUnavailable.defaultFix, code: MSCode.virtualDisplayUnavailable.rawValue))
+
     let keeper = KeeperClient.keeperExecutablePath()
     checks.append(
       DoctorCheck(
         name: "Keeper", ok: keeper != nil,
-        detail: keeper.map { "\($0), \(KeeperClient.isRunning(layout: .current) ? "running" : "not running")" }
+        detail: keeper.map { "\(Redaction.pathForReport($0)), \(KeeperClient.isRunning(layout: .current) ? "running" : "not running")" }
           ?? "multi-scale-keeper was not found beside the tool",
         fix: "run `make install` again", code: MSCode.virtualDisplayUnavailable.rawValue))
 
@@ -88,8 +97,10 @@ enum Doctor {
     let corner = DisplayPlacement.corner(avoiding: DisplayAdapter.hotCorners())
     checks.append(DoctorCheck(name: "Virtual display corner", ok: true, detail: "\(corner.rawValue), the first without a hot-corner action"))
 
-    checks.append(DoctorCheck(name: "State folder", ok: true, detail: PathLayout.current.stateDirectory.path))
-    checks.append(DoctorCheck(name: "Log", ok: true, detail: Log.fileURL.path))
+    // This report is pasted into issues: a folder outside the home folder is
+    // named by its last part only (``Redaction/pathForReport(_:)``).
+    checks.append(DoctorCheck(name: "State folder", ok: true, detail: Redaction.pathForReport(PathLayout.current.stateDirectory.path)))
+    checks.append(DoctorCheck(name: "Log", ok: true, detail: Redaction.pathForReport(Log.fileURL.path)))
     return DoctorReport(macOS: macOS, checks: checks)
   }
 }

@@ -224,4 +224,16 @@ struct ZoomStepsTests {
     #expect(above == nil)
     #expect(below == nil)
   }
+
+  @Test("An earlier zoom is asked for again by its step: a fitted 148% by 150%, and 125% by itself")
+  func aFittedPercentageIsAskedForByItsStep() {
+    // Arrange
+    let applied = [125, 148, 110, 111]
+
+    // Act
+    let steps = applied.map(ZoomSteps.step(asking:))
+
+    // Assert: a request for 148 itself would be refused as no step.
+    #expect(steps == [125, 150, 110, 125])
+  }
 }

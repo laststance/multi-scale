@@ -25,6 +25,8 @@ final class DisplayAdapter: DisplayPort {
     let corner: ScreenCorner
     /// The real display whose corner the slot hangs from.
     let hostBounds: CGRect
+    /// The largest size the display can ever get: it was created with it.
+    let limit: CGSize
     /// The size a level gave the slot. `nil` while no level uses it: an idle
     /// slot keeps whatever size macOS gave it.
     var levelSize: CGSize?
@@ -99,6 +101,20 @@ final class DisplayAdapter: DisplayPort {
       let online = Set(Self.onlineDisplayIDs())
       if slots.contains(where: { !online.contains($0.id) }) {
         Log.error("the display slots are gone (the keeper ended); making new ones")
+        slots = []
+        measuredMenuBarHeight = nil
+      }
+      // The slots were made for the real displays of that moment, and none
+      // of them can become larger than the largest of those. A level on a
+      // display that came later and is larger needs a new set, which is
+      // possible as long as no slot is in use.
+      if let limit = slots.first?.limit, display.bounds.width > limit.width || display.bounds.height > limit.height {
+        guard slots.allSatisfy({ !$0.inUse }) else {
+          throw DisplayPortError.unavailable(
+            "the display slots were made before this display was connected and are too small for it; reset the zoomed apps once")
+        }
+        try keeper.request(.removeAllDisplays)
+        Log.info("removed \(slots.count) display slots that were too small for a display of \(Int(display.bounds.width))x\(Int(display.bounds.height))")
         slots = []
         measuredMenuBarHeight = nil
       }
@@ -251,6 +267,12 @@ final class DisplayAdapter: DisplayPort {
     let size = CGSize(width: smallest.width, height: smallest.height + (measuredMenuBarHeight ?? 30))
     let found = places(for: display)
     guard !found.isEmpty else { throw DisplayPortError.unavailable("no corner of the display is free") }
+    // The slots serve every real display, so their limit is the largest of
+    // them, not the display that happens to be zoomed first.
+    let reals = realDisplays().map(\.bounds.size) + [display.bounds.size]
+    let limit = CGSize(
+      width: (reals.map(\.width).max() ?? display.bounds.width).rounded(.up),
+      height: (reals.map(\.height).max() ?? display.bounds.height).rounded(.up))
     let specs = found.map { place -> DisplaySpec in
       let origin = DisplayPlacement.origin(for: size, at: place.corner, of: place.hostBounds)
       return DisplaySpec(
@@ -258,7 +280,7 @@ final class DisplayAdapter: DisplayPort {
         originX: Double(origin.x), originY: Double(origin.y),
         serial: DisplayPlacement.serial(corner: place.corner, host: place.host), name: "multi-scale \(place.corner.rawValue)",
         // No level is ever larger than the real display it belongs to.
-        maxWidth: Int(display.bounds.width.rounded(.up)), maxHeight: Int(display.bounds.height.rounded(.up)))
+        maxWidth: Int(limit.width), maxHeight: Int(limit.height))
     }
     // All slots in one request: one configuration change instead of one per display.
     guard case .displays(let held) = try keeper.request(.createDisplays(specs)) else {
@@ -266,7 +288,7 @@ final class DisplayAdapter: DisplayPort {
     }
     for display in held {
       guard let index = specs.firstIndex(where: { $0.serial == display.serial }) else { continue }
-      slots.append(Slot(id: display.id, corner: found[index].corner, hostBounds: found[index].hostBounds))
+      slots.append(Slot(id: display.id, corner: found[index].corner, hostBounds: found[index].hostBounds, limit: limit))
     }
     guard !slots.isEmpty else { throw DisplayPortError.unavailable("macOS refused to create any virtual display") }
     // Wait for every slot to exist as a screen. Its size is not checked:
@@ -306,7 +328,17 @@ final class DisplayAdapter: DisplayPort {
       removeSlotsLaterIfIdle()
       return
     }
-    _ = try? keeper.request(.removeAllDisplays)
+    do {
+      try keeper.request(.removeAllDisplays)
+    } catch {
+      // The keeper did not hear it, or its answer was lost: the displays may
+      // still be there. Forgotten here, the next zoom would ask for a second
+      // set beside them. The records stay, and the removal is asked for
+      // again: asking twice does no harm.
+      Log.error("the idle display slots could not be removed (\(error)); trying again later")
+      removeSlotsLaterIfIdle()
+      return
+    }
     Log.info("removed \(slots.count) idle display slots")
     slots = []
     removal = nil
@@ -564,7 +596,7 @@ final class DisplayAdapter: DisplayPort {
     guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return false }
     for element in (value as? [AXUIElement]) ?? [] {
       var number: CGWindowID = 0
-      guard _AXUIElementGetWindow(element, &number) == .success, number == window else { continue }
+      guard MSWindowNumber(element, &number) == .success, number == window else { continue }
       guard let frame = AccessibilityWindows.frame(of: element), var origin = target(frame), let position = AXValueCreate(.cgPoint, &origin)
       else { return false }
       return AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position) == .success
@@ -608,9 +640,14 @@ final class DisplayAdapter: DisplayPort {
     }
     func stillThere() -> Int { strays().count }
     var moved = 0
-    for (window, home) in strays() {
+    for (window, _) in strays() {
       let done = try? AccessibilityWindows.ownWindows(window.owner) {
         move(window: window.id, pid: window.owner) { frame in
+          // The window list can lag behind a move by a moment. Where the
+          // window is, its app says: one that is back on a real display
+          // already stays there, and the others are placed from the display
+          // they are really on.
+          guard let home = homes.first(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else { return nil }
           // Below the menu bar, and with enough of the title bar on the screen to take hold of.
           let x = min(max(real.minX, real.minX + frame.minX - home.minX), real.maxX - 80)
           let y = min(max(real.minY + 40, real.minY + frame.minY - home.minY), real.maxY - 80)

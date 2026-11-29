@@ -14,15 +14,28 @@ final class SystemObserver {
   private var windowObservers: [Int32: AXObserver] = [:]
   /// The real displays as last seen, to tell a real change from the tool's own.
   private var displaySignature = ""
+  /// Waits for the session to be back for a while.
   private var settle: DispatchWorkItem?
   /// Waits to see whether a change of the real displays lasts.
   private var confirmation: DispatchWorkItem?
+  /// Waits for the real displays to be quiet for a while.
+  private var displaySettlement: DispatchWorkItem?
+  /// Whether the engine was told that the displays are changing and has not
+  /// yet been told that they settled. The engine keeps the two reasons to
+  /// pause apart, so each "changing" needs its own "settled".
+  private var settlementOwed = false
   private var paused = false
+  /// When an app's windows may be asked for an observer again, after the
+  /// app did not answer.
+  private var observeAgainAfter: [Int32: Date] = [:]
 
   /// How long the displays must be quiet before zoom is applied again (decision R11).
   static let settleTime: TimeInterval = 0.5
   /// How long a change of the real displays must last before it counts.
   static let confirmationTime: TimeInterval = 0.3
+  /// How long an app that did not answer is left alone before its windows
+  /// are asked for an observer again.
+  static let observeRetryPause: TimeInterval = 10
 
   init(runtime: AgentRuntime) {
     self.runtime = runtime
@@ -92,6 +105,9 @@ final class SystemObserver {
 
   private func pause() {
     settle?.cancel()
+    // What the displays do while the session is away is looked at when it
+    // is back: the settlement that is owed is sent then.
+    displaySettlement?.cancel()
     paused = true
     runtime.send(.sessionWillPause)
   }
@@ -103,6 +119,11 @@ final class SystemObserver {
       guard let self else { return }
       self.paused = false
       self.displaySignature = Self.signatureOfRealDisplays()
+      // The displays are taken as they are now.
+      if self.settlementOwed {
+        self.settlementOwed = false
+        self.runtime.send(.displaysSettled)
+      }
       self.runtime.send(.sessionResumed)
     }
     settle = work
@@ -122,6 +143,10 @@ final class SystemObserver {
       }
       return
     }
+    // "Settled" means quiet. A change that may be a new one stops the wait
+    // for the settlement of the one before; ``confirmDisplayChange()``
+    // starts it again, whether this change lasts or not.
+    displaySettlement?.cancel()
     // While the tool's own displays come and go, macOS rearranges the Dock
     // and the menu bar, and a real display's usable area can differ for a
     // moment. Only a change that is still there a little later counts.
@@ -134,15 +159,29 @@ final class SystemObserver {
   /// Acts on a change of the real displays that lasted.
   private func confirmDisplayChange() {
     let signature = Self.signatureOfRealDisplays()
-    guard signature != displaySignature else { return }
+    guard signature != displaySignature else {
+      // It did not last. The settlement of an earlier change is still owed.
+      if settlementOwed, !paused { settleDisplaysLater() }
+      return
+    }
     Log.info("the real displays changed from [\(displaySignature)] to [\(signature)]")
     displaySignature = signature
     guard !paused else { return }
     runtime.send(.displaysChanging)
-    // "Settled" means no further real change for half a second.
-    settle?.cancel()
-    let work = DispatchWorkItem { [weak self] in self?.runtime.send(.displaysSettled) }
-    settle = work
+    settlementOwed = true
+    settleDisplaysLater()
+  }
+
+  /// Tells the engine that the displays settled, once there was no further
+  /// real change for half a second.
+  private func settleDisplaysLater() {
+    displaySettlement?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.settlementOwed = false
+      self.runtime.send(.displaysSettled)
+    }
+    displaySettlement = work
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleTime, execute: work)
   }
 
@@ -170,10 +209,17 @@ final class SystemObserver {
   // MARK: Windows of zoomed apps
 
   private func observeWindows(of pid: Int32) {
+    // An app that did not answer a moment ago is not asked at every change
+    // of the state: each try can cost three seconds.
+    if let after = observeAgainAfter[pid], Date() < after { return }
     // The tool's own windows are served inside this process, on the calling
     // thread, and AppKit must be called on the main one.
     let made = try? AccessibilityWindows.ownWindows(pid) { makeObserver(for: pid) }
-    guard let observer = made ?? nil else { return }
+    guard let observer = made ?? nil else {
+      observeAgainAfter[pid] = Date().addingTimeInterval(Self.observeRetryPause)
+      return
+    }
+    observeAgainAfter[pid] = nil
     windowObservers[pid] = observer
   }
 
@@ -190,14 +236,26 @@ final class SystemObserver {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
     let context = Unmanaged.passUnretained(self).toOpaque()
+    var taken = 0
+    var unanswered = 0
     for notification in [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification] {
-      AXObserverAddNotification(observer, app, notification as CFString, context)
+      switch AXObserverAddNotification(observer, app, notification as CFString, context) {
+      case .success, .notificationAlreadyRegistered: taken += 1
+      // The app will never send it: asking again changes nothing.
+      case .notificationUnsupported: break
+      default: unanswered += 1
+      }
     }
+    // The app did not answer and nothing was taken: an observer that hears
+    // nothing must not count as one. Nothing is kept, and the next change of
+    // the state after a pause asks again.
+    guard taken > 0 || unanswered == 0 else { return nil }
     CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
     return observer
   }
 
   private func stopObservingWindows(of pid: Int32) {
+    observeAgainAfter[pid] = nil
     guard let observer = windowObservers.removeValue(forKey: pid) else { return }
     CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
   }

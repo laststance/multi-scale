@@ -333,6 +333,18 @@ public enum Strings {
       "check that \(folder) exists, belongs to you and can be written to, then start multi-scale again"
     }
     public static let agentQuitting = "the multi-scale agent is quitting"
+    /// `multi-scale restore` found a record it could not read, the run moved
+    /// it aside, and the run left no result.
+    public static let journalSetAsideNoResult =
+      "the record of moved windows could not be read and was moved aside; the restore did not say what it brought back"
+    public static let journalSetAsideNoResultLeft =
+      "unknown; windows on the tool's displays were brought back as far as the restore got"
+    /// The restore is still running after the time a request may take.
+    public static let restoreDidNotFinish = "the restore did not finish within 60 seconds"
+    /// More requests are waiting than the agent takes at once.
+    public static let agentBusy = "the multi-scale agent has too many requests waiting"
+    /// A second `multi-scale quit` while the first is at work.
+    public static let quitUnderWay = "the multi-scale agent is already quitting, and putting its windows back"
     /// A damaged record that could not be moved aside: nothing is written over it.
     public static func journalInTheWay(_ path: String) -> String {
       "the damaged record of moved windows at \(path) could not be moved aside, and nothing is written over it"

@@ -40,6 +40,11 @@ final class Presenter: PresentationPort {
     /// window on its way out is resized and moved on the level's display
     /// first, and the picture must not show that.
     var frozen: LevelPicture?
+    /// Counts the steps that used this still. A step that starts while the
+    /// one before is still settling keeps the still, and the end of the
+    /// older step's animation must not take it away under the newer one:
+    /// that end removes the still only when the count is the one it saw.
+    var claim = 0
   }
 
   private let lock = NSLock()
@@ -60,8 +65,12 @@ final class Presenter: PresentationPort {
     defer { Log.info("stills of \(windows.count) windows after \(Self.milliseconds(since: started)) ms") }
     let deadline = Date().addingTimeInterval(Self.stillLimit)
     // A window that is still covered keeps its still: it shows the picture
-    // from before the steps that are being merged.
-    let covered: Set<WindowID> = onMain { Set(stills.keys) }
+    // from before the steps that are being merged. The still is claimed by
+    // this step, and shown in full again if the step before was fading it.
+    let covered: Set<WindowID> = onMain {
+      for request in windows where stills[request.window] != nil { reclaimStill(of: request.window) }
+      return Set(stills.keys)
+    }
     let wanted = windows.filter { !covered.contains($0.window) }
     guard !wanted.isEmpty else { return }
 
@@ -436,10 +445,34 @@ final class Presenter: PresentationPort {
 
   // MARK: Stills (main thread)
 
+  /// Takes a still that an earlier step left for a new step. Main thread only.
+  ///
+  /// The earlier step's animation is cut short: its end would otherwise
+  /// remove the still, or leave it faded out, in the middle of the new step.
+  private func reclaimStill(of window: WindowID) {
+    guard var still = stills[window] else { return }
+    still.claim += 1
+    stills[window] = still
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    still.container.removeAllAnimations()
+    still.image.removeAllAnimations()
+    still.container.opacity = 1
+    CATransaction.commit()
+  }
+
   /// The click-through window that carries the stills on one real display.
   private func coverWindow(for display: CGDirectDisplayID, bounds: CGRect) -> NSWindow {
-    if let window = coverWindows[display] { return window }
     let frame = WindowServer.appKit(bounds)
+    if let window = coverWindows[display] {
+      // A display keeps its number through a change of resolution or of
+      // place: the window made for it earlier has to follow.
+      if window.frame != frame {
+        window.setFrame(frame, display: false)
+        window.contentView?.frame = NSRect(origin: .zero, size: frame.size)
+      }
+      return window
+    }
     let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
     window.isOpaque = false
     window.backgroundColor = .clear
@@ -553,8 +586,11 @@ final class Presenter: PresentationPort {
     CATransaction.setAnimationDuration(DisplayOptions.current.reduceMotion ? Tokens.Motion.zoomReduced : Tokens.Motion.zoom)
     CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
     CATransaction.setCompletionBlock { [weak self] in
-      // A newer step may have replaced this still with another one.
-      if self?.stills[window]?.container === still.container { self?.removeStill(window) }
+      // A newer step may have replaced this still with another one, or
+      // taken this very one for itself.
+      if let current = self?.stills[window], current.container === still.container, current.claim == still.claim {
+        self?.removeStill(window)
+      }
       if !fades { picture?.unblank(target) }
     }
     if DisplayOptions.current.reduceMotion {
@@ -579,7 +615,9 @@ final class Presenter: PresentationPort {
     }
     CATransaction.begin()
     CATransaction.setCompletionBlock { [weak self] in
-      if self?.stills[window]?.container === still.container { self?.removeStill(window) }
+      if let current = self?.stills[window], current.container === still.container, current.claim == still.claim {
+        self?.removeStill(window)
+      }
     }
     let animation = CAKeyframeAnimation(keyPath: "position.x")
     animation.values = [0, Tokens.Size.refusalNudge, 0]

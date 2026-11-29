@@ -26,9 +26,13 @@ enum RestoreOnly {
 
   /// Runs the restore and ends the process.
   ///
-  /// - Parameter afterCrash: Whether the agent ended unexpectedly, which
-  ///   decides the wording of the notice.
-  static func run(afterCrash: Bool) -> Never {
+  /// - Parameters:
+  ///   - afterCrash: Whether the agent ended unexpectedly, which decides the
+  ///     wording of the notice.
+  ///   - askedBy: The process number of the `multi-scale restore` that
+  ///     started this run, when one did: the result is left for that caller.
+  static func run(afterCrash: Bool, askedBy: Int32? = nil) -> Never {
+    resultURL = PathLayout.current.restoreResultURL(askedBy: askedBy)
     let layout = PathLayout.current
     // The same lock as the agent's: a running agent owns the journal and
     // restores at its own start, so this process has nothing to do.
@@ -219,6 +223,9 @@ enum RestoreOnly {
   /// That command starts this run through Launch Services, where it sees
   /// neither the exit code nor the output. The file holds no window title.
   private static func leaveResult(_ reply: ControlReply) {
-    try? AtomicFile.write(Data(CLIRenderer.json(reply).utf8), to: PathLayout.current.restoreResultURL)
+    try? AtomicFile.write(Data(CLIRenderer.json(reply).utf8), to: resultURL)
   }
+
+  /// The file this run's result goes to. Set once, before anything else runs.
+  nonisolated(unsafe) private static var resultURL = PathLayout.current.restoreResultURL
 }

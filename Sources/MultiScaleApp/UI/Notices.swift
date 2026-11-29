@@ -115,6 +115,16 @@ final class NoticePresenter {
   private var dismissal: DispatchWorkItem?
   /// Whether the notice on screen stays until it is dismissed.
   private var showsSticky = false
+  /// Whether the notice on screen has a button the user still needs: "Try
+  /// again" for windows that are away. It gives way only to a newer notice
+  /// of its own kind.
+  private var showsAction = false
+  /// Ends the notice on screen and tells whoever showed it. Set while a
+  /// notice is up.
+  private var endActive: ((Bool) -> Void)?
+  /// Notices that stay until dismissed and arrived while a notice with a
+  /// button was up. They are shown after it, oldest first.
+  private var waiting: [(content: NoticeContent, completion: (Bool) -> Void)] = []
 
   /// Shows the notice of a restore.
   ///
@@ -137,17 +147,30 @@ final class NoticePresenter {
     // A notice about windows that are still away stays until the user has
     // dealt with it: a passing notice must not take its place.
     if showsSticky, panel != nil, !content.isSticky { return }
+    // And the one with "Try again" is not pushed aside by another notice
+    // that stays either: that button is the user's way to the windows. The
+    // newcomer waits for its turn. A newer notice with a button of its own
+    // (a newer restore) takes the place: it says what is true now.
+    if showsAction, panel != nil, content.action == nil {
+      waiting.append((content, completion))
+      return
+    }
     let started = Date()
     defer { Log.info("a notice is on screen after \(Int(Date().timeIntervalSince(started) * 1000)) ms") }
+    // The notice that is up ends here, and whoever showed it is told.
     close()
     showsSticky = content.isSticky
+    showsAction = content.isSticky && content.action != nil
     var finished = false
     let finish: (Bool) -> Void = { [weak self] acted in
       guard !finished else { return }
       finished = true
-      self?.close()
+      // Off the screen first: the completion may show the next notice.
+      self?.takeDown()
       completion(acted)
+      self?.showNextWaiting()
     }
+    endActive = finish
     let view = NoticeView(content: content, onAction: { finish(true) }, onDismiss: { finish(false) })
     let hosting = NSHostingView(rootView: view)
     // A notice with buttons carries long text: at a fixed width the text
@@ -197,12 +220,31 @@ final class NoticePresenter {
     DispatchQueue.main.asyncAfter(deadline: .now() + Tokens.Motion.noticeHold, execute: work)
   }
 
-  /// Closes the notice that is showing, if any.
+  /// Closes the notice that is showing, if any. Whoever showed it is told
+  /// that it closed without its button: a notice never goes without that.
   func close() {
+    guard let end = endActive else {
+      takeDown()
+      return
+    }
+    end(false)
+  }
+
+  /// Takes the panel off the screen and forgets the notice. Tells nobody.
+  private func takeDown() {
     dismissal?.cancel()
     dismissal = nil
     panel?.orderOut(nil)
     panel = nil
     showsSticky = false
+    showsAction = false
+    endActive = nil
+  }
+
+  /// Shows the oldest notice that waited for the one with a button to go.
+  private func showNextWaiting() {
+    guard panel == nil, !waiting.isEmpty else { return }
+    let next = waiting.removeFirst()
+    show(next.content, completion: next.completion)
   }
 }
