@@ -61,14 +61,19 @@ extension BridgeLevel {
   ///   - windows: The windows on the level's display, front to back.
   ///   - leftOut: The numbers of the windows the capture leaves out now.
   ///   - pids: The apps that are zoomed at this level.
-  /// - Returns: The level, and the listed windows its picture leaves out.
+  /// - Returns: The level, and the windows its picture leaves out: the
+  ///   capture's whole list, also a window that is not on the level's
+  ///   display at this moment. Such a window can come onto the display
+  ///   before the windows are listed again, and the click check, which looks
+  ///   at the window under the pointer at that very moment, has to know that
+  ///   the picture does not show it.
   public static func make(
     key: LevelKey, geometry: LevelGeometry, windows: [Listed], leftOut: Set<Int>, zoomed pids: Set<Int32>
   ) -> (level: BridgeLevel, hidden: Set<Int>) {
     let shown = windows.filter { !leftOut.contains($0.number) }
     let level = BridgeLevel(
       key: key, geometry: geometry, contentFrames: shown.map(\.frame), zoomedFrames: shown.filter { pids.contains($0.owner) }.map(\.frame))
-    return (level, Set(windows.map(\.number)).intersection(leftOut))
+    return (level, leftOut)
   }
 }
 

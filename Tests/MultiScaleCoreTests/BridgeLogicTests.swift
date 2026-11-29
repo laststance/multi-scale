@@ -660,13 +660,13 @@ struct BridgeLogicTests {
       BridgeLevel.Listed(number: 90, frame: CGRect(x: 1728, y: 1147, width: 1382, height: 867), owner: 400),
     ]
 
-    // Act: the capture's list also names a window that is on another display.
+    // Act: the capture's list also names a window that is on another display at this moment.
     let made = BridgeLevel.make(key: key125, geometry: geometry125, windows: windows, leftOut: [90, 5], zoomed: [100])
 
-    // Assert
+    // Assert: that window stays left out for a click too. It can come onto this display before the windows are listed again.
     #expect(made.level.contentFrames == [fixture, palette])
     #expect(made.level.zoomedFrames == [fixture])
-    #expect(made.hidden == [90])
+    #expect(made.hidden == [90, 5])
   }
 
   @Test("A window that the capture was not yet told to leave out is in the picture, and takes clicks like any content")
