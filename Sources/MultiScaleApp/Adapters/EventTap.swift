@@ -174,6 +174,13 @@ final class EventTap: PointerPort {
   private let startLock = NSLock()
   /// Whether the tap was created. Guarded by `startLock`.
   private var started = false
+  /// When the creation last failed, by the system's uptime; `nil` when it
+  /// has not failed since the tap was last asked for. Guarded by `startLock`.
+  private var failedAt: TimeInterval?
+  /// How long a creation that failed is left alone before it is tried
+  /// again, in seconds. The interface asks at every refresh and the engine
+  /// before every zoom, and each try starts a thread and waits for it.
+  private static let retryPause: TimeInterval = 5
   /// `MULTI_SCALE_TRACE_BRIDGE=1` logs the bridge's decisions, for troubleshooting.
   private let trace = ProcessInfo.processInfo.environment["MULTI_SCALE_TRACE_BRIDGE"] == "1"
 
@@ -203,8 +210,17 @@ final class EventTap: PointerPort {
     defer { startLock.unlock() }
     if started { return true }
     guard AXIsProcessTrusted() else { return false }
+    let now = ProcessInfo.processInfo.systemUptime
+    // A try that failed a moment ago is not repeated at once.
+    if let failedAt, now - failedAt < Self.retryPause { return false }
     started = start()
-    if !started { Log.error("the event tap could not be created although Accessibility is granted") }
+    if started {
+      failedAt = nil
+    } else {
+      // Said once for a row of failures, not at every try.
+      if failedAt == nil { Log.error("the event tap could not be created although Accessibility is granted") }
+      failedAt = now
+    }
     return started
   }
 

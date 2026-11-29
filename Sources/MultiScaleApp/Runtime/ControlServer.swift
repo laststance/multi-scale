@@ -72,6 +72,18 @@ final class ControlServer {
       // The flag ends the loop, not a look at the listener's number: once
       // the listener is closed, that number can belong to another file.
       while !stopped.isSet {
+        // The wait for a connection ends by itself once a second, so that a
+        // stop is noticed. An accept on a path that is no longer there would
+        // wait for ever, and the listener would never be closed.
+        var waiting = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+        let ready = poll(&waiting, 1, 1000)
+        // Nobody came within the second: the flag is looked at again.
+        if ready == 0 { continue }
+        // Interrupted: looked at again, without spinning the processor.
+        if ready < 0 {
+          usleep(20_000)
+          continue
+        }
         guard let connection = UnixSocket.accept(on: listener, timeout: 5) else {
           // A refused peer does not end the loop, and a failure that stays
           // (no descriptor left) must not spin the processor.
@@ -115,7 +127,7 @@ final class ControlServer {
   ///
   /// The file goes at once, so no client reaches a server that is on its
   /// way out. The listener is closed by the thread that waits on it, when
-  /// its wait is over (five seconds at most): closed from here, its number
+  /// its wait is over (a second at most): closed from here, its number
   /// could be given to another file while that thread still waits on it.
   /// Called once, at the agent's end.
   func stop() {
