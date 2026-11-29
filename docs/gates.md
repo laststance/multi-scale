@@ -28,7 +28,7 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 | Gate | Result in the virtual machine |
 |---|---|
-| `steps` | Pass. First zoom 1.7 to 3.0 s, a step to a percentage not in use 0.6 to 1.8 s, over every run of the day. The slow runs came with a busy machine, not with slower code: the build from before the design review's last changes was as slow in the same minutes, and the last build of the day measured 3.0 s and up to 1.7 s right after a series of other flows, then 2.1 s and 0.7 to 1.1 s a few minutes later, the same as the build before it in the same minutes. Reset returned (220,260 900x600) exactly. |
+| `steps` | Pass. First zoom 1.7 to 3.0 s, a step to a percentage not in use 0.6 to 1.8 s, over every run of the day. The slow runs came with a busy machine, not with slower code: the build from before the design review's last changes was as slow in the same minutes, and the last build of the day measured 3.0 s and up to 1.7 s right after a series of other flows, then 2.1 s and 0.7 to 1.1 s a few minutes later, the same as the build before it in the same minutes. One first zoom took 5.9 s: the first of all after the virtual machine had been started and a build made (see "The findings that were left open, seen live"). Reset returned (220,260 900x600) exactly. |
 | `keys` | Pass. Command-plus 110%; five quick presses 175%; Command-minus and Control-Command-plus; Command-0 back to the exact frame. |
 | `bridge` | Pass. 30 of 30 clicks on the pictures of two fixture processes at 125% and 150%, 5 crossings between the levels; typed text arrived; the pointer returned to the real display. |
 | `crash` | Pass. Window back at its exact frame 120 to 145 ms after `kill -9` of the agent in the first three runs (100 to 925 ms over every run in the virtual machine; the 925 ms was a single run, and every other one was under 440 ms); restore-only ended by itself; none of the tool's displays left. The gate counts the tool's own displays, so a Mac with two real displays passes too. |
@@ -215,6 +215,24 @@ That new press brought out a defect of the gates themselves, older than this pul
 | After the new last press, Control-Option-Command-0 | All three stayed held. The clicks of the `bridge` gate were Option-clicks, which hide the app that was in front: the second fixture's window left the screen, its level had no window, and the gate failed, twelve times out of twelve and with the build before as well | The `bridge` gate passes, with plain clicks: a click on a picture brings the app of its window forward, as a click on the window does |
 
 The gates now press and release modifier keys as a keyboard does, and let go of whatever is held when they start and when they end. On a Mac the gates ran on before this repair, Command stayed held until a modifier key was pressed.
+
+## The findings that were left open, seen live
+
+2026-11-29, virtual machine. The last review before the first pull request was read only, and seven of its findings that a reviewer had marked as blocking stayed open in [issue #26](https://github.com/laststance/multi-scale/issues/26). Six of them are repaired in the pull request after it. Three could be staged, with `vm-blockers.sh` (kept with the other scripts of the day, outside the repository), once with the build of the first pull request's last commit (`396555c`) and once with the build that holds the repairs (`6530c6b`).
+
+| Flow | The build of `396555c` | The build with the repairs |
+|---|---|---|
+| The state folder takes no new file, then `multi-scale quit` with a window at 125% | "restored 1 of 1 windows", exit code 0, after 0.25 s. The journal file still said that the window was zoomed, and nothing was said about it | "the record of moved windows could not be written before multi-scale quit (MS9001)", exit code 1, after 1.08 s: five tries. The window was back. The keeper started restore-only mode, which put the window back once more and told of the record in its own notice |
+| The folder takes files again; `multi-scale restore` | "restored 1 of 1 windows": the window that was back for a long time already | the same, and the journal file names no window afterwards |
+| Two copies of the fixture app. Copy A at 125% quits; copy B, which kept running, is zoomed to 110% | The journal held copy B's window only: copy A's record was gone | The journal held copy A's record and copy B's window |
+| Copy A is opened again with the size it saved, 720 by 480 | It was zoomed from that size (654 by 436 on its level), and a reset left it at 720 by 480 | It got 900 by 600 back at (220,260), was zoomed from there (818 by 546), and a reset put it back at 900 by 600 |
+| A window that will not be smaller than 800 by 620, asked for 175% three times, with a reset in between | 154% each time: 1.8 s, then 0.36 s and 0.36 s | 154% each time: 2.1 s, then 0.35 s and 0.33 s. The second and third time the window is first asked for less than 620 points, and stops there again |
+
+The other three have no flow of their own here. A zoom with the event tap off is refused in a unit test; the tap cannot be switched off from a script, and `doctor` showed it as on. An entry whose window was not listed a moment ago, or whose state a later version of the tool wrote, is counted as away and restored in unit tests. Which windows a picture leaves out now comes from the capture, and the `bridge` gate is the check that nothing was lost by it: 30 of 30 clicks reached the two zoomed windows in both of its runs.
+
+Two of the notes of that review are repaired as well. The control server's listener is closed by its own thread: the quits of this section and of the gates ended as before. A frame that is not a finite number is kept out by unit tests alone; no app was seen to report one.
+
+The six gates passed twice in a row with the build that holds the repairs, and every flow of "The reviews' repairs, seen live" gave the same answers as before. The window was back 119 ms and 147 ms after the kill, and `status` answered 4.6 s and 4.4 s into the hang. The first zoom of the first run took 5.9 s, right after the virtual machine was started and the build was made; in the second run it took 1.8 s, and the steps after it 0.7 to 1.8 s in both.
 
 ## The zoom transition on a recording
 
