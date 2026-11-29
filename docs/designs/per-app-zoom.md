@@ -242,7 +242,7 @@ One job: confirm the app and its scale. Nothing lives only here.
   - First time the tool takes ⌘ + in an app, once per app: a second row "⌘ + now zooms Homebrew" with a button "Give it back". This variant holds 4 s and accepts a click on its button. "Give it back" returns the key to the app and undoes the step that key press made; a zoom the app already had stays. The same switch is always in the popover.
   - A fitted maximum: the percentage above, and the line "Largest for this window". The number is not repeated in the line.
   - Pressed again at the maximum: "Homebrew is at its largest zoom for this window".
-  - Not zoomed, and the window leaves no room for the first step: "Make Homebrew's window smaller to zoom it".
+  - Not zoomed, and the window cannot shrink enough for the first step: "Homebrew's window can't get small enough to zoom here". (Until the first review of the pull request: "Make Homebrew's window smaller to zoom it", which asked for something that cannot help. The window's smallest size is what stands in the way.)
   - Native full screen: "Leave full screen to zoom Homebrew".
   - Not available (MS3001): "Zoom isn't available on this macOS version. Nothing was moved."
   - Capture ended (MS3002): "Zoom stopped: screen capture ended. Your windows are back."
@@ -3384,6 +3384,41 @@ The rows from "A window that was resized" to "The unified log" answer the pull r
 Checked after these changes: the unit tests (221, 15 of them new; 12 of the new ones and one that was renamed were run once more with their fix taken out, and each failed; the other three guard the other direction), `make lint`, and in the virtual machine, freshly started: the six gates, 30 changes of level with no pipe left open in `replayd`, the journal file of a zoomed window without its title, the answers real menus give for an item without a key (Finder, TextEdit, Calculator and the fixture: "no value" every time, so each reading still counts as complete), and the idle display slots removed two minutes after a reset.
 
 Still open in #26: the pointer bridge and the capture can disagree for a moment about which windows a picture leaves out; a zoom can start while the event tap is not running; a quit whose last journal write fails; a crash in the middle of a second zoom step; entries that are closing do not count as away; two copies of one app; an old size hint. One finding was not accepted: that a development build's restore can be replaced on disk by another process of the user. A development build runs under the terminal's permissions by nature, and whoever can replace files in the checkout can replace the tool itself.
+
+### Changed by the first review of the pull request
+
+2026-11-29. CodeRabbit left 79 comments on the pull request and Devin Review 7. Each was checked against the code. What was repaired, in the order of the code's parts:
+
+| Where | Before | Now |
+|---|---|---|
+| A damaged journal that cannot be moved aside | Stayed at the journal's path, and the next zoom wrote a new journal over it: the only record of windows that were away | Nothing is written over it, and no zoom starts, until it is out of the way |
+| A new level | Went on record with a write whose failure was only noted; the windows moved all the same | The write is a condition of the step |
+| A window that fits its level by size and does not move in from the edge | Zoomed, with a part of it in no picture | The step is undone; a window an app opened later is left where it was |
+| A second zoom step | A crash in its middle put the window back to where it was before the user moved its picture | Where the picture is goes on record before the window moves on |
+| An app that does not answer when its level's picture fails | Stayed zoomed, so its next window went onto that level | No longer zoomed |
+| The displays settle while the session is paused | Zoom came back in the middle of the pause | Each reason to pause has its own end |
+| A window larger than the display it falls back to | Counted as "not restored" for ever | Restored when it is at the place it was sent to |
+| ⌘ 0 in an app with its own ⌘ + and nothing on ⌘ 0 | Went to the app, so the tool's zoom could not be reset with it | Judged by its own menu item |
+| The label on the accent colour | White except on Yellow; 2.2 to 1 on Orange and Green | White where it has 3 to 1 or more; dark on Yellow, Orange and Green |
+| `_AXUIElementGetWindow` | A required import: on a macOS without it the tool would not start at all | A weak import, with a line in `doctor` |
+| The display slots | Sized for the display that was zoomed first | Sized for the largest real display, and made anew for a larger one that comes later |
+| The removal of idle slots that the keeper did not hear | The slots were forgotten, and the next zoom made a second set | Kept, and asked for again |
+| A step that starts while the step before is still settling | The end of the older animation took the still away under the newer step | A still belongs to the step that claimed it last |
+| A capture that ends as it starts | Could be kept as a running one, with its last frame for ever | The start fails |
+| "Displays settled" | Could be sent 100 ms after a new change was seen | Waits until the new change has lasted or gone |
+| `multi-scale restore`, twice at nearly the same time | One command removed the other's result | Each has a result file of its own |
+| `multi-scale quit`, twice | The second answered "restored 0 of 0", exit 0 | It says that the agent is already quitting |
+| Requests to the agent while the engine is busy | Each kept a thread and a socket without limit | 32 at once; a restore answers after 60 seconds at the latest |
+| `doctor` | Printed a state folder outside the home folder with its whole path | By its last part only |
+| Remove in Settings | Forgot the app although a window was still away | Waits for the reset |
+| A login item that waits for approval | The switch was off, and could not take the registration back | On, with the hint |
+| The keeper | Did not try again when restore-only could not be started | Three tries |
+
+One item that the section before left open in #26 is repaired here: a crash in the middle of a second zoom step.
+
+Not changed, each with its reason in the pull request: the size hint that outlives its cause until the key is pressed a second time (#26), the place macOS insists on for a slot in use (#23), keyboard access to the notice's buttons (the same action leads the popover, and is on ⌃ ⌥ ⌘ 0), and three comments on the spikes, which are kept as they ran.
+
+Checked after these changes: the unit tests (243, 22 more; each new test of a repair was run once with the repair taken out, and failed), `make lint`, and the six gates in the virtual machine.
 
 ### Switches for development
 
