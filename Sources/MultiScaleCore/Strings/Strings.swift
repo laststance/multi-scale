@@ -525,6 +525,9 @@ public enum Strings {
     public static func journalNotWrittenAtQuit(path: String, cause: String?) -> String {
       "the record of moved windows (\(path)) could not be written before multi-scale quit" + (cause.map { ": \($0)" } ?? "")
     }
+    /// Why nothing is written while a record that cannot be read is still
+    /// where the new one would go.
+    public static let journalInTheWayOfAWrite = "a record that cannot be read is in its place, and is not written over"
     /// The same for restore-only mode, which ends right after its restore.
     public static func journalNotWrittenAfterRestore(path: String, cause: String?) -> String {
       "the record of moved windows (\(path)) could not be written after the restore" + (cause.map { ": \($0)" } ?? "")

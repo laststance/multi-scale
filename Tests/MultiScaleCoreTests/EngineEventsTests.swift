@@ -229,6 +229,53 @@ struct EngineReconcileTests {
     #expect(back?.realFrame == fixtureFrame)
   }
 
+  @Test("An app that starts its successor a moment before it is gone still gets its window's real frame back")
+  func aSuccessorThatStartsBeforeTheEndIsNotACopy() {
+    // Arrange: Homebrew is zoomed to 125%. It starts a new process of itself, which opens the window with
+    // the size that was saved, and ends a second later.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let successor = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(successor, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    _ = engine.handle(.appLaunched(successor))
+    world.clock.advance(1)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [successor]
+    _ = engine.handle(.appTerminated(pid: 100))
+
+    // Act
+    _ = engine.handle(.tick)
+
+    // Assert: the window was given its real frame before it was zoomed again.
+    #expect(world.journal.journal.entries.first { $0.windowNumber == 31 }?.realFrame == fixtureFrame)
+  }
+
+  @Test("A copy that was opened a minute before the other one quit does not spend that one's records")
+  func aCopyOpenedAMinuteEarlierIsACopy() {
+    // Arrange: Homebrew is zoomed to 125%. A second copy of it is opened, and a minute later the first one quits.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(125))
+    let copy = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 21, title: "Other", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    _ = engine.handle(.appLaunched(copy))
+    world.clock.advance(60)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [copy]
+    world.apps.front = copy
+    _ = engine.handle(.appTerminated(pid: 100))
+
+    // Act: the copy is zoomed, by its remembered step at the next check or by the user: either way a zoom of the copy.
+    _ = engine.handle(.tick)
+    _ = engine.apply(.pid(150), .percent(110))
+
+    // Assert: the record of the window of the copy that quit is still there.
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber) == [11])
+  }
+
   @Test("A new window of a copy that kept running is not given a size that the other copy saved")
   func aCopyThatRanBesideIsNotCorrected() {
     // Arrange: two copies of Homebrew, both at 125%. The first quits: its window was 720 by 505 on its level.

@@ -58,10 +58,21 @@ public final class ZoomEngine {
     let pid: Int32
     let window: WindowID
   }
-  /// The processes the engine knows to be running, with their bundle ids:
-  /// the ones that ran when it started, and every one whose launch it was
-  /// told of since, until its end.
-  private var alive: [Int32: String] = [:]
+  /// A process the engine knows to be running.
+  private struct Running {
+    var bundleID: String
+    /// When its launch was reported; `nil` for one that ran when the engine started.
+    var since: Date?
+  }
+  /// The processes the engine knows to be running: the ones that ran when
+  /// it started, and every one whose launch it was told of since, until its
+  /// end.
+  private var alive: [Int32: Running] = [:]
+  /// How long before the end of a process another process of its app can
+  /// have been launched and still be that app coming back, in seconds. Some
+  /// apps start their successor before they are gone themselves. A process
+  /// that has been running for longer than this is a second copy.
+  static let successorWindow: TimeInterval = 10
   /// For a process whose end was seen in this run and that left records:
   /// the other processes of its app that were running at that moment.
   ///
@@ -249,7 +260,7 @@ public final class ZoomEngine {
     for record in journal.levels { levels[record.key] = record }
     // Who runs now: a copy of an app that is here from the start is not the
     // launch that a record of this run waits for.
-    for app in ports.apps.runningApps() { alive[app.pid] = app.bundleID }
+    for app in ports.apps.runningApps() { alive[app.pid] = Running(bundleID: app.bundleID, since: nil) }
     publish()
   }
 
@@ -437,7 +448,7 @@ public final class ZoomEngine {
       return apps.keys.flatMap { reconcile(pid: $0) }
 
     case .appLaunched(let app):
-      alive[app.pid] = app.bundleID
+      alive[app.pid] = Running(bundleID: app.bundleID, since: ports.clock.now)
       let remembered = settings.step(for: app.bundleID) > ZoomSteps.base
       let hasRecords = hasRecords(of: app)
       // The app has no window yet. Wait for one before touching it.
@@ -1813,7 +1824,13 @@ public final class ZoomEngine {
     }
     journal.entries.removeAll { $0.pid == pid && $0.state != .record }
     if seen, let left = journal.entries.first(where: { $0.pid == pid && $0.state == .record }) {
-      ranBeside[pid] = Set(alive.filter { $0.value == left.bundleID }.keys)
+      ranBeside[pid] = Set(
+        alive.filter { _, running in
+          guard running.bundleID == left.bundleID else { return false }
+          // Here from the start, or for longer than a successor would be: a copy.
+          guard let since = running.since else { return true }
+          return now.timeIntervalSince(since) > Self.successorWindow
+        }.keys)
     }
     // What is known about ends whose records are all spent is of no use any more.
     ranBeside = ranBeside.filter { ended, _ in journal.entries.contains { $0.pid == ended && $0.state == .record } }
@@ -2247,6 +2264,8 @@ public final class ZoomEngine {
     // Nothing is written over a damaged journal that is still in place.
     guard damagedJournalIsAside() else {
       journalUnsaved = true
+      // Not the cause of an earlier failure: this is why nothing is written now.
+      journalWriteFailure = Strings.Failures.journalInTheWayOfAWrite
       return
     }
     do {

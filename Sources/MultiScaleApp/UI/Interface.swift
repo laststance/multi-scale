@@ -58,7 +58,9 @@ final class Interface {
 
     runtime.presentation = presenter
     runtime.pointer = tap
-    runtime.tapIsEnabled = { [tap] in tap.isEnabled }
+    // What `status` and `doctor` say is what a zoom would find: the same
+    // question, which creates the tap or switches it on again when it can.
+    runtime.tapIsEnabled = { [tap] in tap.isRunning }
     runtime.onSnapshot = { [weak self] snapshot in self?.snapshotChanged(snapshot) }
     runtime.onReply = { [weak self] result, action, pid, plainKey in self?.replied(result, action, target: pid, plainKey: plainKey) }
     runtime.onNotices = { [weak self] notices in self?.show(notices) }

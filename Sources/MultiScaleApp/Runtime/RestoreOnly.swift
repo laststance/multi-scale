@@ -266,7 +266,10 @@ enum RestoreOnly {
       // put them back itself before it ended, and what it could not do, the
       // record, is done now. "multi-scale quit unexpectedly. Your windows
       // are back." would tell of a crash to a user who chose Quit.
-      if outcome.nothingWasAway, report.isComplete {
+      // A record that named no window is another matter: then the agent
+      // ended without a word while its displays were still there, and the
+      // user is told of that as before.
+      if outcome.nothingWasAway, report.isComplete, report.total > 0 {
         Log.info("restore-only: every window was in its place and the record is written; nothing to tell")
         Log.flush()
         exit(0)
