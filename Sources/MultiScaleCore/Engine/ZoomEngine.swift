@@ -58,6 +58,23 @@ public final class ZoomEngine {
     let pid: Int32
     let window: WindowID
   }
+  /// The processes the engine knows to be running, with their bundle ids:
+  /// the ones that ran when it started, and every one whose launch it was
+  /// told of since, until its end.
+  private var alive: [Int32: String] = [:]
+  /// For a process whose end was seen in this run and that left records:
+  /// the other processes of its app that were running at that moment.
+  ///
+  /// A record waits for the app to be launched again. A second copy of the
+  /// app that ran beside the one that ended is not that launch: its windows
+  /// never had the shrunken sizes on record, and it must not spend the
+  /// records either (``isRecord(_:for:)``). Kept in memory only: after a
+  /// restart of the tool every process of the app counts, as before.
+  private var ranBeside: [Int32: Set<Int32>] = [:]
+  /// Records that are bound to a window of a running process, because that
+  /// window did not take its size (see ``correct(_:of:placing:)``): they
+  /// are that process's alone.
+  private var bound: Set<WindowKey> = []
   /// Relaunched windows that still owe their place as well as their size:
   /// the first correction was allowed to give the place back and the window
   /// refused the frame. Kept in memory only: after a restart of the tool
@@ -225,6 +242,9 @@ public final class ZoomEngine {
     settings = ports.settings.load()
     // Levels of a previous run: restore needs their geometry.
     for record in journal.levels { levels[record.key] = record }
+    // Who runs now: a copy of an app that is here from the start is not the
+    // launch that a record of this run waits for.
+    for app in ports.apps.runningApps() { alive[app.pid] = app.bundleID }
     publish()
   }
 
@@ -361,7 +381,7 @@ public final class ZoomEngine {
     var notices: [EngineNotice] = []
     for app in ports.apps.runningApps() where apps[app.pid] == nil {
       let step = settings.step(for: app.bundleID)
-      let hasRecords = journal.entries.contains { $0.bundleID == app.bundleID && $0.state == .record }
+      let hasRecords = hasRecords(of: app)
       guard step > ZoomSteps.base || hasRecords else { continue }
       // An app with records that shows no window yet may still be opening
       // its windows: the tool and the app can start at the same moment.
@@ -412,8 +432,9 @@ public final class ZoomEngine {
       return apps.keys.flatMap { reconcile(pid: $0) }
 
     case .appLaunched(let app):
+      alive[app.pid] = app.bundleID
       let remembered = settings.step(for: app.bundleID) > ZoomSteps.base
-      let hasRecords = journal.entries.contains { $0.bundleID == app.bundleID && $0.state == .record }
+      let hasRecords = hasRecords(of: app)
       // The app has no window yet. Wait for one before touching it.
       if remembered || hasRecords {
         pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now)
@@ -1236,7 +1257,8 @@ public final class ZoomEngine {
       guard let first = entries.first else { continue }
       // A process ID can be reused: the app must still be the one in the journal.
       guard running.contains(where: { $0.pid == pid && $0.bundleID == first.bundleID }) else {
-        appDidTerminate(pid: pid)
+        // Found gone, not seen ending: nobody knows which copies ran beside it.
+        appDidTerminate(pid: pid, seen: false)
         continue
       }
       if bringForward { ports.windows.bringForward(pid: pid) }
@@ -1403,7 +1425,7 @@ public final class ZoomEngine {
     // that gives sizes back and this one. Taken in now, its shrunken size
     // would go on record as the real one, and the record would be passed
     // over. It gets its size first, at the next check.
-    let records = journal.entries.filter { $0.bundleID == state.app.bundleID && $0.state == .record }
+    let records = journal.entries.filter { isRecord($0, for: state.app) }
     let untracked = windows.filter { window in
       window.isZoomable && !journal.entries.contains { $0.pid == pid && $0.windowNumber == window.id && $0.state != .record }
     }
@@ -1710,8 +1732,17 @@ public final class ZoomEngine {
 
   /// An app ended. The entries of its zoomed windows become records for the
   /// correction at its next launch.
-  private func appDidTerminate(pid: Int32) {
+  ///
+  /// - Parameter seen: Whether the end itself was reported (the event), and
+  ///   not found out later by a restore. Only then is it known which other
+  ///   copies of the app ran beside the one that ended (``ranBeside``).
+  private func appDidTerminate(pid: Int32, seen: Bool = true) {
     let now = ports.clock.now
+    alive[pid] = nil
+    // A record that was bound to a window of this process is, from here on,
+    // one that the process left behind, like the ones made below.
+    bound = bound.filter { $0.pid != pid }
+    for other in ranBeside.keys { ranBeside[other]?.remove(pid) }
     for index in journal.entries.indices where journal.entries[index].pid == pid && journal.entries[index].state != .record {
       if journal.entries[index].percent > ZoomSteps.base && journal.entries[index].zoomedFrame != nil {
         journal.entries[index].state = .record
@@ -1720,6 +1751,11 @@ public final class ZoomEngine {
       }
     }
     journal.entries.removeAll { $0.pid == pid && $0.state != .record }
+    if seen, let left = journal.entries.first(where: { $0.pid == pid && $0.state == .record }) {
+      ranBeside[pid] = Set(alive.filter { $0.value == left.bundleID }.keys)
+    }
+    // What is known about ends whose records are all spent is of no use any more.
+    ranBeside = ranBeside.filter { ended, _ in journal.entries.contains { $0.pid == ended && $0.state == .record } }
     apps[pid] = nil
     // A step whose picture was held back for further key presses: nobody
     // will show it now. Its stills go, and clicks where they were are no
@@ -1756,7 +1792,7 @@ public final class ZoomEngine {
         // at: its windows may be there with the sizes it saved, so its
         // records stay as well, for the look before its next zoom.
         if owesSizes, relaunch.looked, !relaunch.sizeOwed {
-          journal.entries.removeAll { $0.bundleID == relaunch.app.bundleID && $0.state == .record }
+          journal.entries.removeAll { isRecord($0, for: relaunch.app) }
           saveJournal()
         }
         pendingRezoom[pid] = nil
@@ -1808,9 +1844,32 @@ public final class ZoomEngine {
     return notices
   }
 
-  /// Whether the journal holds records of windows an app left shrunken.
+  /// Whether the journal holds records of windows that this process's app
+  /// left shrunken, and that this process can be the launch they wait for.
   private func hasRecords(of app: AppIdentity) -> Bool {
-    journal.entries.contains { $0.bundleID == app.bundleID && $0.state == .record }
+    journal.entries.contains { isRecord($0, for: app) }
+  }
+
+  /// Whether an entry is a record that a process's windows can be waited
+  /// for by: a record of its app, left by a process that this one can be
+  /// the next launch of.
+  ///
+  /// Not a record that is bound to a window of another running copy, and
+  /// not one left by a process beside which this one was already running
+  /// (``ranBeside``): two copies of one app have one bundle id, and a copy
+  /// that zooms would otherwise match its windows against the other copy's
+  /// records, or drop them as spent, and the app that comes back would keep
+  /// its shrunken windows for good. A record of unknown origin (read from
+  /// the journal file, or of a process that a restore found gone) is every
+  /// copy's, as it was before.
+  ///
+  /// Every place that gives sizes back or spends records asks here.
+  private func isRecord(_ entry: JournalEntry, for app: AppIdentity) -> Bool {
+    guard entry.state == .record, entry.bundleID == app.bundleID else { return false }
+    // Bound to a window of this very process, or left by a process whose number this one got.
+    if entry.pid == app.pid { return true }
+    if bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) { return false }
+    return ranBeside[entry.pid]?.contains(app.pid) != true
   }
 
   /// Gives the windows of apps that were launched a moment ago their real
@@ -1862,7 +1921,7 @@ public final class ZoomEngine {
     // A window that is there and refused its real size keeps its record.
     guard everySizeTaken else { return .sizeOwed }
     guard pendingRezoom[app.pid] == nil else { return .done }
-    journal.entries.removeAll { $0.bundleID == app.bundleID && $0.state == .record }
+    journal.entries.removeAll { isRecord($0, for: app) }
     saveJournal()
     return .done
   }
@@ -1889,7 +1948,7 @@ public final class ZoomEngine {
   ///   size. A record is spent only then; one whose window refused stays for
   ///   the next look.
   private func correct(_ windows: [WindowInfo], of app: AppIdentity, placing: Bool) -> Bool {
-    let records = journal.entries.filter { $0.bundleID == app.bundleID && $0.state == .record }
+    let records = journal.entries.filter { isRecord($0, for: app) }
     // A window the tool tracks has its size from the tool, not from what the app saved.
     let untracked = windows.filter { window in
       window.isZoomable && !journal.entries.contains { $0.pid == window.pid && $0.windowNumber == window.id && $0.state != .record }
@@ -1948,12 +2007,14 @@ public final class ZoomEngine {
           if correction.window.id != 0 {
             journal.entries[index].pid = app.pid
             journal.entries[index].windowNumber = correction.window.id
+            bound.insert(key)
             if place != nil { placeOwed.insert(key) }
           }
         }
         continue
       }
       placeOwed.remove(key)
+      bound.remove(key)
       if let index = journal.entries.firstIndex(where: { $0.state == .record && $0 == correction.record }) {
         journal.entries.remove(at: index)
       }
