@@ -171,6 +171,9 @@ final class EventTap: PointerPort {
   /// The key the tool took and that is still held. Touched on the tap's thread only.
   private var held = HeldShortcut()
   private let ready = DispatchSemaphore(value: 0)
+  private let startLock = NSLock()
+  /// Whether the tap was created. Guarded by `startLock`.
+  private var started = false
   /// `MULTI_SCALE_TRACE_BRIDGE=1` logs the bridge's decisions, for troubleshooting.
   private let trace = ProcessInfo.processInfo.environment["MULTI_SCALE_TRACE_BRIDGE"] == "1"
 
@@ -184,11 +187,32 @@ final class EventTap: PointerPort {
     return CGEvent.tapIsEnabled(tap: tap)
   }
 
+  /// Creates the tap once Accessibility allows it, and only once.
+  ///
+  /// Never before the grant: creating an event tap without it makes macOS
+  /// show its own "would like to control this computer" alert. On a first
+  /// run that alert came up over the setup window, before the window had
+  /// said what the permission is for. Called by the interface at the start
+  /// and after every grant, and by ``isRunning`` when the engine asks: the
+  /// engine can be asked for a zoom before the interface has started.
+  ///
+  /// - Returns: Whether the tap exists now.
+  @discardableResult
+  func startIfNeeded() -> Bool {
+    startLock.lock()
+    defer { startLock.unlock() }
+    if started { return true }
+    guard AXIsProcessTrusted() else { return false }
+    started = start()
+    if !started { Log.error("the event tap could not be created although Accessibility is granted") }
+    return started
+  }
+
   /// Starts the tap on its own thread.
   ///
   /// - Returns: `false` when macOS refuses the tap, which means Accessibility
   ///   is not granted.
-  func start() -> Bool {
+  private func start() -> Bool {
     let thread = Thread { [self] in
       let types: [CGEventType] = [
         .keyDown, .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
@@ -218,6 +242,17 @@ final class EventTap: PointerPort {
   }
 
   // MARK: PointerPort
+
+  /// Whether the keys and the pointer reach the tool right now.
+  ///
+  /// Asked by the engine before every zoom. A tap that was never created is
+  /// created here when Accessibility allows it, and one that macOS switched
+  /// off is switched on again: only a tap that stays off refuses the zoom.
+  var isRunning: Bool {
+    guard startIfNeeded(), let tap else { return false }
+    if !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
+    return CGEvent.tapIsEnabled(tap: tap)
+  }
 
   func leave(level key: LevelKey) {
     guard runLoop != nil else { return }

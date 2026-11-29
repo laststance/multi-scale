@@ -26,6 +26,9 @@ final class RestoringPointer: PointerPort {
     self.levels = levels
   }
 
+  /// No event tap runs here: this process only puts windows back.
+  var isRunning: Bool { false }
+
   func leave(level key: LevelKey) {
     guard let record = levels.first(where: { $0.key == key }), let location = CGEvent(source: nil)?.location,
       record.geometry.virtualBounds.contains(location)

@@ -189,6 +189,9 @@ final class FakePresentation: PresentationPort {
 }
 
 final class FakePointer: PointerPort {
+  /// Whether the event tap is on.
+  var running = true
+  var isRunning: Bool { running }
   var left: [LevelKey] = []
   func leave(level: LevelKey) { left.append(level) }
 }

@@ -489,13 +489,21 @@ public final class ZoomEngine {
     }
   }
 
-  /// Whether a zoom would be refused right now because of a missing permission.
+  /// Whether a zoom would be refused right now because of a missing
+  /// permission, or because macOS does not hand the keys and the pointer to
+  /// the tool although Accessibility is granted (``PointerPort/isRunning``).
   public func permissionFailure() -> MSFailure? {
     if !ports.permissions.accessibilityGranted() {
       return MSFailure(.accessibilityNotGranted, what: Strings.Failures.accessibilityMissing)
     }
     if !ports.permissions.screenRecordingGranted() {
       return MSFailure(.screenRecordingNotGranted, what: Strings.Failures.screenRecordingMissing)
+    }
+    // Both are granted, and the keys and the pointer still do not reach the
+    // tool. A window that was zoomed now could be seen and not clicked on,
+    // and no key would bring it back.
+    if !ports.pointer.isRunning {
+      return MSFailure(.grantRefusedForThisBuild, what: Strings.Failures.inputNotFollowed, fix: Strings.Failures.inputNotFollowedFix)
     }
     return nil
   }

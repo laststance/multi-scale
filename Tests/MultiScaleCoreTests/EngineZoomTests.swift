@@ -1551,6 +1551,42 @@ struct EngineRestoreTests {
     #expect(world.windows.frame(of: 11) == fixtureFrame)
   }
 
+  @Test("A zoom is refused while macOS does not hand the keys and the pointer to the tool, and no window moves")
+  func aZoomNeedsTheKeysAndThePointer() {
+    // Arrange: both permissions are granted, and the event tap is off.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.pointer.running = false
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert: MS1003, with nothing on record and nothing moved.
+    #expect(World.failure(reply)?.code == .grantRefusedForThisBuild)
+    #expect(World.failure(reply)?.leftChanged == "nothing")
+    #expect(world.windows.moves.isEmpty)
+    #expect(world.journal.journal.entries.isEmpty)
+    #expect(world.displays.created.isEmpty)
+  }
+
+  @Test("A reset still puts the window back while the keys and the pointer do not reach the tool")
+  func aResetNeedsNoKeys() {
+    // Arrange: Homebrew is zoomed to 125%, and then macOS switches the event tap off.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.pointer.running = false
+
+    // Act
+    let reply = engine.apply(.frontmost, .reset)
+
+    // Assert
+    #expect(World.outcome(reply)?.appliedPercent == 100)
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+  }
+
   @Test("A window that still refuses its smallest size is zoomed to the percentage that fits it with one display")
   func aRememberedSmallestSizeSavesADisplay() {
     // Arrange: a window of 1200 by 800 that will not be smaller than 1152 by 732. Asked for 150%, it got 148%,

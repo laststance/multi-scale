@@ -34,7 +34,6 @@ final class Interface {
   private var settingsWindow: SettingsWindowController?
   /// The app that was last in front, other than the tool itself.
   private var lastExternalApp: AppIdentity?
-  private var tapStarted = false
 
   private let lock = NSLock()
   // Guarded by `lock`.
@@ -130,16 +129,10 @@ final class Interface {
     }
   }
 
-  /// Creates the event tap once Accessibility allows it.
-  ///
-  /// Never before: creating an event tap without the grant makes macOS show
-  /// its own "would like to control this computer" alert. On a first run
-  /// that alert came up over the setup window, before the window had said
-  /// what the permission is for. Called at the start and after every grant.
+  /// Creates the event tap once Accessibility allows it, and never before
+  /// (``EventTap/startIfNeeded()``). Called at the start and after every grant.
   private func startTapIfNeeded() {
-    guard !tapStarted, AXIsProcessTrusted() else { return }
-    tapStarted = tap.start()
-    if !tapStarted { Log.error("the event tap could not be created; Accessibility is not granted") }
+    tap.startIfNeeded()
   }
 
   private func state() -> (snapshot: ZoomSnapshot, settings: Settings) {
@@ -663,7 +656,7 @@ final class Interface {
     // The key works while macOS delivers keys to the tap, which can end
     // after the tap was started: when Accessibility is taken away again.
     return PopoverModel(
-      problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: tapStarted && tap.isEnabled)
+      problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: tap.isEnabled)
   }
 
   private func popoverActions() -> PopoverActions {

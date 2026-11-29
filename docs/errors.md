@@ -43,8 +43,11 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 
 **Enabled in System Settings but refused for this build.** A build from source is signed ad hoc, and macOS ties a permission to the exact build. After `git pull && make install` the old switch still looks enabled, but it belongs to the previous build. multi-scale cannot tell an old grant from no grant, so it shows this path whenever a permission is refused.
 
+A zoom is also refused with this code when Accessibility is enabled and macOS still does not hand the zoom keys and the pointer to multi-scale: `multi-scale doctor` then shows the event tap as off. A window that was zoomed in that state could be seen and not clicked on, and no key would bring it back, so nothing is zoomed. `multi-scale restore` and a reset work without the event tap.
+
 - Fix: reset the one service that was refused, then enable it again:
   `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`.
+  With the event tap off: quit multi-scale and open it again first; reset Accessibility when `multi-scale doctor` still shows it as off.
 - Left changed: nothing.
 - Exit code: 3.
 
