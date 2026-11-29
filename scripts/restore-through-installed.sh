@@ -35,7 +35,7 @@ if [[ "$caller" == *uninstall* ]]; then verb="removed"; else verb="replaced"; fi
 readonly verb
 
 # Nothing installed: nothing to restore.
-if [[ ! -x "$exe" ]]; then
+if [[ ! -e "$app" ]]; then
   exit 0
 fi
 
@@ -53,6 +53,14 @@ stop() {
   } >&2
   exit 1
 }
+
+# An app that is there but cannot be run is not "nothing installed": windows
+# may be away, and only that build holds the grant that brings them back.
+if [[ ! -x "$exe" ]]; then
+  stop "$shown_exe is there but cannot be run, so the installed build cannot put its windows back" \
+    "nothing; the installed app was not $verb" \
+    "look for windows that are away with another copy of the tool (\`multi-scale status\`), then rerun with MULTI_SCALE_INSTALL_FORCE=1 to go on without the installed build"
+fi
 
 printf '==> Putting windows back through the installed build ... '
 

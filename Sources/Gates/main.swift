@@ -526,6 +526,48 @@ func isOnMainDisplay(_ frame: CGRect) -> Bool {
   mainBounds.contains(CGPoint(x: frame.midX, y: frame.midY))
 }
 
+/// How many pipes `replayd`, the capture service of macOS, holds open, or
+/// `nil` when that cannot be read.
+///
+/// A capture stream costs the service nine pipes, which it closes when the
+/// stream stops. A stop that overtakes a new list of windows leaves them
+/// open for good, also after the tool has ended (measured on macOS 26.5.2).
+/// The service may hold 256 files: once they are used up, no capture on the
+/// Mac delivers a frame, for any app, until the user logs out. So a gate
+/// that changes levels compares this number before and after.
+func captureServicePipes() -> Int? {
+  var all = [pid_t](repeating: 0, count: 8192)
+  let listed = proc_listallpids(&all, Int32(MemoryLayout<pid_t>.stride * all.count))
+  guard listed > 0 else { return nil }
+  let service = all.prefix(Int(listed)).first { pid in
+    guard pid > 0 else { return false }
+    var name = [CChar](repeating: 0, count: 256)
+    return proc_name(pid, &name, UInt32(name.count)) > 0 && String(cString: name) == "replayd"
+  }
+  // No service running: it holds nothing.
+  guard let service else { return 0 }
+  let size = proc_pidinfo(service, PROC_PIDLISTFDS, 0, nil, 0)
+  guard size > 0 else { return nil }
+  // Room for files that are opened between the two calls.
+  let room = Int(size) / MemoryLayout<proc_fdinfo>.stride + 64
+  var files = [proc_fdinfo](repeating: proc_fdinfo(), count: room)
+  let used = proc_pidinfo(service, PROC_PIDLISTFDS, 0, &files, Int32(MemoryLayout<proc_fdinfo>.stride * room))
+  guard used > 0 else { return nil }
+  return files.prefix(Int(used) / MemoryLayout<proc_fdinfo>.stride).filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_PIPE) }.count
+}
+
+/// Whether a point lies on one of the tool's own displays.
+///
+/// "Not on the main display" is not enough on a Mac with a second real
+/// display: a click sent there would land in a real window.
+func isOnToolDisplay(_ point: CGPoint) -> Bool {
+  var count: UInt32 = 0
+  var ids = [CGDirectDisplayID](repeating: 0, count: 8)
+  guard CGGetDisplaysWithPoint(point, 8, &ids, &count) == .success else { return false }
+  // The vendor and product numbers the keeper gives its displays ("LS", "MS").
+  return ids.prefix(Int(count)).contains { CGDisplayVendorNumber($0) == 0x4C53 && CGDisplayModelNumber($0) == 0x4D53 }
+}
+
 /// How many of the tool's own displays exist right now, or `nil` when the
 /// list of displays could not be read: "could not look" is not "none".
 ///
@@ -562,6 +604,8 @@ func gateSteps(_ harness: Harness) throws -> [String] {
   var evidence: [String] = []
   // The lower half of the fixture is plain red; this point stays inside it at every step.
   let probe = CGPoint(x: home.midX, y: home.maxY - 80)
+  // Before the first capture: what the capture service holds without the tool.
+  let pipesBefore = captureServicePipes()
 
   for percent in [110, 125, 150, 175] {
     let started = Date()
@@ -587,6 +631,22 @@ func gateSteps(_ harness: Harness) throws -> [String] {
   evidence.append("reset: window back at (220,260 900x600) exactly")
   let status = harness.cli(["status"]).output
   try expect(status.contains("windows away from their real frames: 0"), "status after reset: \(status)")
+  // Five captures were started and stopped, four of them at a change of
+  // level. None may be left in the capture service: see ``captureServicePipes()``.
+  if let pipesBefore {
+    var pipesAfter = captureServicePipes()
+    let closed = wait(upTo: 5) {
+      pipesAfter = captureServicePipes()
+      return pipesAfter == pipesBefore
+    }
+    try expect(
+      closed,
+      "the changes of level left pipes open in replayd, the capture service: \(pipesBefore) before, "
+        + "\(pipesAfter.map(String.init) ?? "unreadable") after (another app that started or stopped a capture meanwhile also changes the count)")
+    evidence.append("five captures started and stopped: no pipe left open in replayd, the capture service (\(pipesBefore) before and after)")
+  } else {
+    evidence.append("the open files of replayd could not be read: the check for pipes left open was not made")
+  }
   return evidence
 }
 
@@ -685,10 +745,11 @@ func gateBridge(_ harness: Harness) throws -> [String] {
   for round in 0..<3 {
     for (fixture, picture) in round == 1 ? [(b, frameB), (a, frameA)] : [(a, frameA), (b, frameB)] {
       input.move(to: try point(fixture, picture, role: kAXButtonRole as String, title: "Count"))
-      // No click is sent unless the pointer is on the level: a click that
-      // missed would land on whatever real window is behind the picture.
+      // No click is sent unless the pointer is on the level, which is one of
+      // the tool's own displays: a click that missed would land on whatever
+      // real window is behind the picture, or on a second real display.
       try expect(
-        wait(upTo: 1) { !mainBounds.contains(CGEvent(source: nil)?.location ?? .zero) },
+        wait(upTo: 1) { CGEvent(source: nil).map { isOnToolDisplay($0.location) } ?? false },
         "the pointer did not enter the level over the picture of a button; it is at \(CGEvent(source: nil)?.location ?? .zero)")
       for _ in 0..<5 { input.click() }
       if fixture === a { sent.a += 5 } else { sent.b += 5 }
@@ -705,7 +766,7 @@ func gateBridge(_ harness: Harness) throws -> [String] {
   // whichever app is in front.
   input.move(to: try point(b, frameB, role: kAXTextFieldRole as String, placeholder: "type here"))
   try expect(
-    wait(upTo: 1) { !mainBounds.contains(CGEvent(source: nil)?.location ?? .zero) },
+    wait(upTo: 1) { CGEvent(source: nil).map { isOnToolDisplay($0.location) } ?? false },
     "the pointer did not enter the level over the picture of the text field")
   input.click()
   try bringToFront(b)

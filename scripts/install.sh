@@ -76,6 +76,10 @@ scripts/bundle.sh >/dev/null
 mkdir -p "$HOME/Applications"
 readonly staged="$HOME/Applications/.multi-scale.app.installing"
 readonly replaced="$HOME/Applications/.multi-scale.app.replaced"
+# An earlier run that was ended between its two moves (a kill, a power cut)
+# left the app that worked under its hidden name: it goes back first, so
+# that the cleaning below does not remove the only copy.
+if [[ ! -e "$target" && -e "$replaced" ]]; then mv "$replaced" "$target"; fi
 if [[ -d "$target" ]]; then kept="nothing; the app that was installed before is still in place"; else kept="nothing"; fi
 rm -rf "$staged" "$replaced"
 if ! ditto "$root/build/multi-scale.app" "$staged"; then
@@ -84,6 +88,12 @@ if ! ditto "$root/build/multi-scale.app" "$staged"; then
     "$kept" \
     "check that ~/Applications is writable and that the disk has room, then rerun \`make install\`"
 fi
+# From here until the new app is in place, an interruption puts the old one
+# back at once, without waiting for the next run to do it.
+put_old_app_back() {
+  if [[ ! -e "$target" && -e "$replaced" ]]; then mv "$replaced" "$target"; fi
+}
+trap 'put_old_app_back; exit 130' INT TERM HUP
 # The old bundle was asked to stop in step 2; a running file keeps its old
 # copy until it exits, so moving it away is safe.
 if [[ -e "$target" ]] && ! mv "$target" "$replaced"; then
@@ -100,6 +110,7 @@ if ! mv "$staged" "$target"; then
     "$kept" \
     "check that ~/Applications is writable, then rerun \`make install\`"
 fi
+trap - INT TERM HUP
 rm -rf "$replaced"
 echo "==> Installed ~/Applications/multi-scale.app"
 
