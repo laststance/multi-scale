@@ -54,6 +54,12 @@ The first zoom of a session takes about 3 seconds, because the invisible display
 
 This is a deliberate trade: macOS moves displays and windows around whenever the set of displays changes, so the set is kept unchanged for as long as anything is zoomed. The reason is in [how-it-works.md](how-it-works.md#why-slots).
 
+## A zoom gets no picture although Screen Recording is on (MS3002)
+
+The message ends with what was missing. "the capture delivered no frame", with Screen Recording switched on, means that the capture service of macOS (`replayd`) has no open file left. It can hold 256, and a program that stops its captures in an unlucky order leaves nine behind each time. No app on the Mac gets a frame then, and a screen recording stays empty too.
+
+Log out and log in again: that starts the service anew. To see how many pipes it holds, run `lsof -p $(pgrep -x replayd) | grep -c PIPE`. On a Mac that captures nothing the answer is 0, and each running capture adds nine. Why multi-scale itself leaves none behind is in [how-it-works.md](how-it-works.md#the-capture-service).
+
 ## The capture indicator is on
 
 While a window is zoomed, macOS shows its screen capture indicator in the menu bar. multi-scale shows the zoomed window by capturing its invisible display. Frames stay in memory on this Mac and are never saved. The indicator cannot be hidden, and it goes away when nothing is zoomed.

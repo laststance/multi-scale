@@ -115,6 +115,28 @@ final class Presenter: PresentationPort {
     }
   }
 
+  /// Which of the three things a live picture needs is missing, for the
+  /// failure message: a frame from the capture, the window on the level's
+  /// display, or the window in the frame. They have different causes (Screen
+  /// Recording, an app that did not move, a display that is not where the
+  /// level thinks it is), and "no live frame" alone names none of them.
+  ///
+  /// - Parameters:
+  ///   - windows: The windows that were to be revealed.
+  ///   - frames: The ones that were seen in the picture.
+  private static func whatIsMissing(
+    of windows: [WindowID], seen frames: [WindowID: CGRect], level: LevelSnapshot, picture: LevelPicture
+  ) -> String {
+    guard picture.hasFrame else { return "the capture delivered no frame" }
+    for window in windows where frames[window] == nil {
+      guard let frame = WindowServer.window(window)?.frame else { return "a window is no longer there" }
+      if !level.geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+        return "a window did not arrive on the level's display"
+      }
+    }
+    return "the frames show nothing where a window is"
+  }
+
   func present(level: LevelSnapshot, revealing: [WindowID]) throws {
     // Starting a capture can take seconds; its end is a sign of life of the engine.
     defer { EngineProgress.mark() }
@@ -151,7 +173,8 @@ final class Presenter: PresentationPort {
       }
       if frames.count == revealing.count { break }
       guard Date() < deadline else {
-        throw PresentationError.captureFailed("no live frame arrived within \(Int(Self.liveFrameLimit)) second")
+        let why = Self.whatIsMissing(of: revealing, seen: frames, level: level, picture: picture)
+        throw PresentationError.captureFailed("no live frame arrived within \(Int(Self.liveFrameLimit)) second: \(why)")
       }
       usleep(4_000)
     }

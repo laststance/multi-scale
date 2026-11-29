@@ -37,6 +37,12 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   private var freezes = 0
   /// The windows the running capture leaves out, as last given to it.
   private var leftOut: Set<CGWindowID> = []
+  /// New lists of windows the capture has not answered yet.
+  private var updatesUnanswered = 0
+  /// The stream whose stop waits for those answers: see ``stop()``.
+  private var stopOwed: SCStream?
+  /// How long a stop waits for the answer to a new list of windows, in seconds.
+  static let answerLimit: TimeInterval = 2
   /// `MULTI_SCALE_TRACE_FRAMES=1` logs every five seconds how many frames
   /// arrived: with a still window there should be none with a new picture.
   private let traceFrames = ProcessInfo.processInfo.environment["MULTI_SCALE_TRACE_FRAMES"] == "1"
@@ -186,40 +192,70 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
 
   /// Replaces the list of windows the running capture leaves out.
   func refreshFilter(content: SCShareableContent) {
-    lock.lock()
-    let stream = self.stream
-    lock.unlock()
-    guard let stream, let display = content.displays.first(where: { $0.displayID == virtualDisplayID }) else { return }
+    guard isRunning, let display = content.displays.first(where: { $0.displayID == virtualDisplayID }) else { return }
     let (filter, excluded) = filter(display: display, content: content)
+    // Under one lock with ``stop()``: a stop either sees this list as
+    // unanswered and waits, or has taken the stream and the list is not sent.
+    lock.lock()
     // The same windows as before: the capture already leaves them out. A new
     // filter costs a round trip to the capture and makes it send a frame,
     // which a still window should not cause.
-    lock.lock()
-    let unchanged = excluded == leftOut
+    guard let stream, excluded != leftOut else {
+      lock.unlock()
+      return
+    }
+    updatesUnanswered += 1
     lock.unlock()
-    if unchanged { return }
-    stream.updateContentFilter(filter) { [weak self] error in
-      guard let self else { return }
+    // The picture is held until the answer: a stop may be waiting for it.
+    stream.updateContentFilter(filter) { [self] error in
+      lock.lock()
+      updatesUnanswered -= 1
       // Only a list the capture took counts as given to it. After a refusal
       // the old list is still in force, and the next round tries again.
+      if error == nil { leftOut = excluded }
+      let owed = updatesUnanswered == 0 ? stopOwed : nil
+      if owed != nil { stopOwed = nil }
+      lock.unlock()
       if let error {
-        Log.error("the capture of the \(self.key.percent)% level did not take its new list of windows: \(error.localizedDescription)")
-        return
+        Log.error("the capture of the \(key.percent)% level did not take its new list of windows: \(error.localizedDescription)")
       }
-      self.lock.lock()
-      self.leftOut = excluded
-      self.lock.unlock()
+      owed?.stopCapture { _ in }
     }
   }
 
   /// Stops the capture. The overlay stays until ``close()``.
+  ///
+  /// A stop never overtakes a new list of windows that the capture has not
+  /// answered yet. Measured with ScreenCaptureKit alone (macOS 26.5.2,
+  /// 2026-11-29): `stopCapture` right behind `updateContentFilter` left nine
+  /// pipes open in `replayd`, the capture service, five times out of five,
+  /// and they stayed open after the process had ended. With the stop sent
+  /// after the answer, none stayed. `replayd` may hold 256 files: after 28
+  /// such stops no capture on the Mac delivers a frame, for any app, until
+  /// the user logs out. A change of level is exactly that order: the level
+  /// that was left gets its new list, and is stopped a moment later.
   func stop() {
     lock.lock()
     endedOnPurpose = true
     let stream = self.stream
     self.stream = nil
+    let waits = stream != nil && updatesUnanswered > 0
+    if waits { stopOwed = stream }
     lock.unlock()
-    stream?.stopCapture { _ in }
+    guard let stream else { return }
+    guard waits else {
+      stream.stopCapture { _ in }
+      return
+    }
+    // An answer that never comes must not keep the capture running for ever.
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.answerLimit) { [self] in
+      lock.lock()
+      let owed = stopOwed
+      stopOwed = nil
+      lock.unlock()
+      if owed != nil { Log.error("the capture of the \(key.percent)% level did not answer its new list of windows; stopped without the answer") }
+      owed?.stopCapture { _ in }
+    }
   }
 
   /// Removes the overlay. Main thread only.
@@ -331,6 +367,13 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   // MARK: Reading the picture
+
+  /// Whether the capture delivered a live frame at all.
+  var hasFrame: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return latest != nil
+  }
 
   /// Whether the last live frame shows something at a point of the virtual display.
   ///
