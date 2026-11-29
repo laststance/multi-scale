@@ -48,6 +48,10 @@ final class KeeperClient {
     return connection >= 0
   }
 
+  /// Whether a keeper runs for this client's state folder, connected to it
+  /// or not.
+  var keeperIsRunning: Bool { Self.isRunning(layout: layout) }
+
   /// Whether a keeper is running, without starting one.
   static func isRunning(layout: PathLayout) -> Bool {
     guard let descriptor = try? UnixSocket.connect(to: layout.keeperSocketPath, timeout: 1) else { return false }

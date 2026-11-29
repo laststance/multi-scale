@@ -928,6 +928,9 @@ public final class ZoomEngine {
   ///     are stranded on another desktop.
   ///   - selected: Which entries to restore.
   private func restore(bringForward: Bool, where selected: (JournalEntry) -> Bool) -> RestoreReport {
+    // A journal that was found damaged and that somebody repaired since is
+    // taken over before the windows to bring back are chosen: they are in it.
+    _ = damagedJournalIsAside()
     var report = RestoreReport()
     let displays = ports.displays.realDisplays()
     let running = ports.apps.runningApps()
@@ -1506,15 +1509,23 @@ public final class ZoomEngine {
       let taken = try? ports.windows.setFrame(CGRect(origin: origin, size: correction.size), window: correction.window.id, pid: app.pid)
       guard let taken, RestorePlanner.sizesMatch(taken.size, correction.size) else {
         everySizeTaken = false
-        // A window that took a part of its size no longer has the size it
-        // is known by. Its record follows it, so that the next look finds
-        // the window again and asks once more: a record that lost its
-        // window would be dropped, and the part would pass for the real size.
-        if let taken, let index = journal.entries.firstIndex(where: { $0.state == .record && $0 == correction.record }),
-          var known = journal.entries[index].zoomedFrame
-        {
-          known.size = taken.size
-          journal.entries[index].zoomedFrame = known
+        // The record is bound to this window from here on: it names the
+        // window of this run and the size the window was left with. The
+        // next look tries this very window again, whatever else has that
+        // size or title by then, and leaves it alone once somebody has
+        // given it another size (see ``RestorePlanner/relaunchCorrections(records:windows:)``).
+        // Without this a window that took a part of its size would lose its
+        // record, and the part would pass for the real size.
+        if let index = journal.entries.firstIndex(where: { $0.state == .record && $0 == correction.record }) {
+          // A window whose number could not be read cannot be named.
+          if correction.window.id != 0 {
+            journal.entries[index].pid = app.pid
+            journal.entries[index].windowNumber = correction.window.id
+          }
+          if let taken, var known = journal.entries[index].zoomedFrame {
+            known.size = taken.size
+            journal.entries[index].zoomedFrame = known
+          }
         }
         continue
       }
@@ -1632,7 +1643,7 @@ public final class ZoomEngine {
   /// out of the way. Whenever something wants to write, the file is read
   /// again, because somebody may have repaired or removed it, and only a file
   /// that still cannot be read is moved aside.
-  /// Called by ``zoom(_:to:repeatIsNoOp:)`` and ``saveJournal()``.
+  /// Called by ``zoom(_:to:repeatIsNoOp:)``, ``saveJournal()`` and every restore.
   private func damagedJournalIsAside() -> Bool {
     guard damagedJournalPath != nil else { return true }
     // Somebody removed the file, or repaired it: then it can be read, and

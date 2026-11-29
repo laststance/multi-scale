@@ -133,17 +133,12 @@ final class DisplayAdapter: DisplayPort {
         let noRoom = !slots.contains { serves($0, display, among: reals) }
         if tooSmall || noRoom {
           guard slots.allSatisfy({ !$0.inUse }) else {
-            throw DisplayPortError.unavailable(
-              tooSmall
-                ? "the display slots were made before this display was connected and are too small for it; reset the zoomed apps once"
-                : "the display slots hang from corners where a level of this display would reach over another display; "
-                  + "reset the zoomed apps once")
+            throw DisplayPortError.unavailable(tooSmall ? Strings.Failures.slotsTooSmall : Strings.Failures.slotsHaveNoRoom)
           }
           // An idle slot can still hold a window of another app, as at the
           // idle removal: the set goes only when nothing sits on it.
           guard bringStraysHome() == 0 else {
-            throw DisplayPortError.unavailable(
-              "a window is still on one of the display slots that have to be made again for this display; try again in a moment")
+            throw DisplayPortError.unavailable(Strings.Failures.slotsStillHoldAWindow)
           }
           try keeper.request(.removeAllDisplays)
           Log.info(
@@ -173,7 +168,7 @@ final class DisplayAdapter: DisplayPort {
     // The menu bar height is a guess until the first display was measured.
     var size = CGSize(width: usable.width, height: usable.height + (measuredMenuBarHeight ?? 30))
     guard var measured = resize(index, to: size, refreshRate: refreshRate) else {
-      throw DisplayPortError.unavailable("the display for \(percent)% did not appear within 3 seconds")
+      throw DisplayPortError.unavailable(Strings.Failures.levelDisplayDidNotAppear(percent))
     }
 
     // The display has its own menu bar (or none). When the guess was wrong,
@@ -224,35 +219,55 @@ final class DisplayAdapter: DisplayPort {
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.idleSlotLifetime, execute: work)
   }
 
+  /// What became of the tool's displays at a quit.
+  enum Release: Equatable {
+    /// They are gone, or there were none.
+    case gone
+    /// They are kept: this many windows are still on them.
+    case occupied(Int)
+    /// They are kept: nobody could say what is on them.
+    case unknown
+  }
+
   /// Lets go of every display the keeper holds, once nothing sits on them.
   /// Called when the agent quits, after every window on record was restored.
   ///
   /// Every display, not only this run's slots: a display an earlier run left
   /// with a window on it is still held, and that window is on no record.
   ///
-  /// - Returns: Whether the displays are gone, or there were none. `false`
-  ///   when a window is still on one of them, or when nobody could say: the
-  ///   displays stay, and the caller does not tell the keeper goodbye, so
-  ///   that the keeper's restore-only mode looks at them once more.
-  func removeAllSlots() -> Bool {
+  /// - Returns: What became of them. Unless they are gone, the caller does
+  ///   not tell the keeper goodbye, so that the keeper's restore-only mode
+  ///   looks at them once more, and says so in its answer to the quit.
+  func removeAllSlots() -> Release {
     lock.lock()
     defer { lock.unlock() }
     removal?.cancel()
     removal = nil
-    // No connection in this whole run: this agent made no display, and a
-    // keeper it never spoke to is not told anything either.
-    guard keeper.isConnected else { return true }
-    guard let result = Self.letGoOfDisplays(heldBy: keeper) else {
+    var result = Self.letGoOfDisplays(heldBy: keeper)
+    if result == nil {
+      // Nobody answered. Without a keeper nothing holds a display.
+      guard keeper.keeperIsRunning else {
+        slots = []
+        return .gone
+      }
+      // A keeper runs, and this agent has no connection to it: it was lost,
+      // or never made because the keeper did not answer at the start. That
+      // is not "the keeper holds nothing": it is asked once more, over a
+      // new connection.
+      try? keeper.connect(role: .agent, startIfNeeded: false)
+      result = Self.letGoOfDisplays(heldBy: keeper)
+    }
+    guard let result else {
       Log.error("nobody could say what is on the tool's displays; they are kept for the keeper's restore")
-      return false
+      return .unknown
     }
     if result.moved > 0 { Log.info("brought \(result.moved) windows back from the tool's displays before removing them") }
     guard result.left == 0 else {
       Log.error("\(result.left) windows are still on the tool's displays; the displays are kept for the keeper's restore")
-      return false
+      return .occupied(result.left)
     }
     slots = []
-    return true
+    return .gone
   }
 
   /// Brings windows that still sit on one of this agent's displays onto the
@@ -347,7 +362,7 @@ final class DisplayAdapter: DisplayPort {
     let smallest = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: ZoomSteps.maximum)
     let size = CGSize(width: smallest.width, height: smallest.height + (measuredMenuBarHeight ?? 30))
     let found = places(for: display)
-    guard !found.isEmpty else { throw DisplayPortError.unavailable("no corner of the display is free") }
+    guard !found.isEmpty else { throw DisplayPortError.unavailable(Strings.Failures.noCornerFree) }
     // The slots serve every real display, so their limit is the largest of
     // them, not the display that happens to be zoomed first.
     let reals = realDisplays().map(\.bounds.size) + [display.bounds.size]
@@ -365,13 +380,13 @@ final class DisplayAdapter: DisplayPort {
     }
     // All slots in one request: one configuration change instead of one per display.
     guard case .displays(let held) = try keeper.request(.createDisplays(specs)) else {
-      throw DisplayPortError.unavailable("the keeper gave no displays")
+      throw DisplayPortError.unavailable(Strings.Failures.keeperGaveNoDisplays)
     }
     for display in held {
       guard let index = specs.firstIndex(where: { $0.serial == display.serial }) else { continue }
       slots.append(Slot(id: display.id, corner: found[index].corner, hostBounds: found[index].hostBounds, limit: limit))
     }
-    guard !slots.isEmpty else { throw DisplayPortError.unavailable("macOS refused to create any virtual display") }
+    guard !slots.isEmpty else { throw DisplayPortError.unavailable(Strings.Failures.noDisplayCreated) }
     // Wait for every slot to exist as a screen. Its size is not checked:
     // macOS brings a display back in the mode it last had, and an idle
     // slot's place simply follows the size it really has.
@@ -762,7 +777,6 @@ final class DisplayAdapter: DisplayPort {
     }
     guard let found = candidates() else { return nil }
     guard !found.isEmpty else { return (0, 0) }
-    let shown = WindowServer.windowsShownOnAnyDesktop()
     var listed: Set<CGWindowID> = []
     var moved = 0
     // One question to each app that owns such a window.
@@ -783,9 +797,13 @@ final class DisplayAdapter: DisplayPort {
       listed.formUnion(result?.listed ?? [])
       moved += result?.moved ?? 0
     }
-    // What is left: the windows that are still there and are somebody's.
+    // What is left: the windows that are there now and are somebody's.
+    // What is shown is asked again at every look, so that a window that was
+    // opened on one of the displays in the meantime counts as well.
     func stillThere() -> Int? {
-      candidates().map { windows in windows.filter { shown.contains($0.id) || listed.contains($0.id) }.count }
+      guard let windows = candidates() else { return nil }
+      let shown = WindowServer.windowsShownOnAnyDesktop()
+      return windows.filter { shown.contains($0.id) || listed.contains($0.id) }.count
     }
     // The window list can lag behind a move by a moment: behind the moves
     // made here, and behind a restore that brought a window home just

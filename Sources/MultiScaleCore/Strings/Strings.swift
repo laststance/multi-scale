@@ -291,6 +291,17 @@ public enum Strings {
     public static func displayUnavailable(_ app: AppIdentity, percent: Int, detail: String) -> String {
       "zoom \(named(app)) to \(percent)% failed: a virtual display could not be created (\(detail))"
     }
+    // Why a level's display could not be made: the detail of the line above.
+    public static let slotsTooSmall =
+      "the display slots were made before this display was connected and are too small for it; reset the zoomed apps once"
+    public static let slotsHaveNoRoom =
+      "the display slots hang from corners where a level of this display would reach over another display; reset the zoomed apps once"
+    public static let slotsStillHoldAWindow =
+      "a window is still on one of the display slots that have to be made again for this display; try again in a moment"
+    public static func levelDisplayDidNotAppear(_ percent: Int) -> String { "the display for \(percent)% did not appear within 3 seconds" }
+    public static let noCornerFree = "no corner of the display is free"
+    public static let keeperGaveNoDisplays = "the keeper gave no displays"
+    public static let noDisplayCreated = "macOS refused to create any virtual display"
     public static func captureFailed(_ app: AppIdentity, detail: String) -> String {
       "zoom \(named(app)) stopped: the capture stream failed (\(detail))"
     }

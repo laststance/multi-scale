@@ -148,7 +148,7 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 
 ## MS5001
 
-**Restore finished for some windows only.** A window could not be put back. The usual reason is that it sits on another desktop, where multi-scale cannot reach it: this happens to windows that were zoomed when both the tool and its keeper process were killed. Such a window is on your first desktop. The message can also speak of a window that is still on one of multi-scale's own displays without being on record (the record was lost, or the window belongs to another app), or say that nobody could tell what is on those displays. The displays are then kept, so that a later restore still finds the window.
+**Restore finished for some windows only.** A window could not be put back. The usual reason is that it sits on another desktop, where multi-scale cannot reach it: this happens to windows that were zoomed when both the tool and its keeper process were killed. Such a window is on your first desktop. The message can also speak of a window that is still on one of multi-scale's own displays without being on record (the record was lost, or the window belongs to another app), or say that nobody could tell what is on those displays. The displays are then kept, so that a later restore still finds the window. `multi-scale quit` answers the same way when it leaves the displays for that reason: the app has quit, and the window is still to be brought back.
 
 - Fix: run `multi-scale status` to see how many windows are left, bring that app forward (click its Dock icon), and run `multi-scale restore` again, up to three times. "Try again" in the notice does the same.
 - Left changed: the windows named in the message are not restored yet.

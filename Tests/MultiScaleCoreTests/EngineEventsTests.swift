@@ -671,6 +671,70 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
   }
 
+  @Test("Of two look-alike windows, the one that took a part of its size gets the rest, and the one that is right already is left alone")
+  func thePartIsCompletedOnTheWindowThatOwesIt() {
+    // Arrange: two windows called "Main", 900 by 632 and 800 by 560, at 125%. The app quits and comes back with both
+    // at their shrunken sizes. The first grows only to 800 by 560, which is the full size of the second.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.windows.windowsByPID[100]?.append(WindowInfo(id: 12, pid: 100, title: "Main", frame: CGRect(x: 300, y: 200, width: 800, height: 560)))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.windowsByPID[101]?.append(WindowInfo(id: 32, pid: 101, title: "Main", frame: CGRect(x: 300, y: 200, width: 640, height: 448)))
+    world.windows.maximumSizes[31] = CGSize(width: 800, height: 560)
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    let afterTheFirstLook = world.windows.windowsByPID[101]?.map(\.frame.size)
+
+    // Act: the app now lists the second window first, the first can grow again, and the tool looks once more.
+    world.windows.windowsByPID[101]?.reverse()
+    world.windows.maximumSizes[31] = nil
+    _ = engine.handle(.tick)
+
+    // Assert: both were 800 by 560 after the first look. The rest went to window 31, which owed it.
+    #expect(afterTheFirstLook == [CGSize(width: 800, height: 560), CGSize(width: 800, height: 560)])
+    let real = world.journal.journal.entries.sorted { $0.windowNumber < $1.windowNumber }.map { [$0.realFrame.width, $0.realFrame.height] }
+    #expect(world.journal.journal.entries.map(\.windowNumber).sorted() == [31, 32])
+    #expect(real == [[900, 632], [800, 560]])
+  }
+
+  @Test("A window the user resized by hand after it refused its real size is zoomed as it is")
+  func aWindowResizedByHandIsTakenAsItIs() {
+    // Arrange: Homebrew quit at 125% and is back at the shrunken 720 by 505. Its window refuses its real size, and a
+    // zoom is refused for that reason.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.stuckWindows = [31]
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+    let refused = engine.apply(.pid(101), .percent(125))
+
+    // Act: the user gives the window 760 by 520, and zooms. Then resets.
+    world.windows.stuckWindows = []
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 220, y: 225, width: 760, height: 520)))
+    let zoomed = engine.apply(.pid(101), .percent(125))
+    _ = engine.apply(.pid(101), .reset)
+
+    // Assert: the size the user chose is the real size now, not the 900 by 632 of the run before.
+    #expect(World.failure(refused)?.code == .sizeStillOwed)
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 760, height: 520))
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
   @Test("A relaunched window that takes only a part of its real size is not zoomed from that part, and a later reset gives the whole size back")
   func aPartOfTheRealSizeIsNotTakenForTheWhole() {
     // Arrange: Homebrew quit at 125% with a window of 900 by 632, and is back at the shrunken 720 by 505. For now the

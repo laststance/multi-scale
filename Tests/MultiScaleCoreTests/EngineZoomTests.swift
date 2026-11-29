@@ -1244,6 +1244,27 @@ struct EngineRestoreTests {
     #expect(world.journal.journal.entries.map(\.windowNumber) == [77, 11])
   }
 
+  @Test("A restore after somebody repaired the damaged journal brings its windows back at once, not at the second try")
+  func aRestoreReadsARepairedJournalFirst() {
+    // Arrange: Homebrew is at 125% on record. A new instance finds the journal unreadable and cannot move it aside;
+    // then somebody repairs the file, which names the window that is still away.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    world.journal.loadError = nil
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert
+    #expect(report.restored == 1)
+    #expect(report.missing.isEmpty)
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+  }
+
   @Test("A crash in the middle of a second zoom step finds on record where the picture was, not where it was before the user moved it")
   func theRecordFollowsThePictureBeforeASecondStep() {
     // Arrange: Homebrew at 125%. The user drags the picture 100 points right and down on the level's display,
@@ -1345,6 +1366,33 @@ struct EngineRestoreTests {
     // Assert: its own size and place, not those of the record that happened to come first.
     #expect(corrections.map(\.size) == [CGSize(width: 1080, height: 758)])
     #expect(corrections.map(\.origin) == [CGPoint(x: 300, y: 200)])
+  }
+
+  @Test("A record whose window took only a part of its size is tried again on that window, not on a look-alike that has that size by now")
+  func aBoundRecordIsTriedOnItsOwnWindow() {
+    // Arrange: two windows called "Untitled" came back. Window 32 got its real size, 800 by 562, and its record is
+    // spent. Window 31 grew only to 800 by 562 of its 900 by 632: its record is bound to it, with that size. The app
+    // lists window 32 first.
+    let bound = JournalEntry(
+      pid: 101, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 31, title: "Untitled",
+      realFrame: CGRect(x: 100, y: 100, width: 900, height: 632), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+      relativeFrame: CGRect(x: 100, y: 100, width: 900, height: 632), percent: 125,
+      zoomedFrame: CGRect(x: 10176, y: 2184, width: 800, height: 562), state: .record, stateSince: Date(timeIntervalSince1970: 0))
+    let windows = [
+      WindowInfo(id: 32, pid: 101, title: "Untitled", frame: CGRect(x: 300, y: 200, width: 800, height: 562)),
+      WindowInfo(id: 31, pid: 101, title: "Untitled", frame: CGRect(x: 100, y: 100, width: 800, height: 562)),
+    ]
+
+    // Act: as it is, and after the user gave window 31 a size of their own.
+    let corrections = RestorePlanner.relaunchCorrections(records: [bound], windows: windows)
+    let resizedByHand = [windows[0], WindowInfo(id: 31, pid: 101, title: "Untitled", frame: CGRect(x: 100, y: 100, width: 760, height: 520))]
+    let afterAResizeByHand = RestorePlanner.relaunchCorrections(records: [bound], windows: resizedByHand)
+
+    // Assert: window 31 and no other; and nothing at all once the window has a size somebody chose.
+    #expect(corrections.map(\.window.id) == [31])
+    #expect(corrections.map(\.size) == [CGSize(width: 900, height: 632)])
+    #expect(corrections.map(\.origin) == [nil])
+    #expect(afterAResizeByHand.isEmpty)
   }
 
   @Test("A window that came back under another name gets its real size although its look-alike kept the name")

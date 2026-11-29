@@ -227,8 +227,19 @@ enum CommandLineClient {
     }
     let missing = after.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") }
     let report = RestoreReport(restored: max(0, before.outstanding.count - missing.count), missing: missing)
-    if report.isComplete { return ControlReply(restore: report) }
-    var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(report)))
+    guard report.isComplete else {
+      var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(report)))
+      reply.restore = report
+      return reply
+    }
+    // Every window on record is back. Whether one that is on no record still
+    // sits on a display the keeper holds, only the run could say, and it did
+    // not. With a keeper still there, "complete" would be a guess.
+    guard KeeperClient.isRunning(layout: layout) else { return ControlReply(restore: report) }
+    var reply = ControlReply.failed(
+      MSFailure(
+        .partialRestore, what: Strings.Failures.restoreLeftNoResult, leftChanged: Strings.Failures.restoreLeftNoResultLeft,
+        fix: Strings.Failures.restoreLeftNoResultFix))
     reply.restore = report
     return reply
   }

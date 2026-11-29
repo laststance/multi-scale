@@ -154,6 +154,15 @@ public enum RestorePlanner {
   /// when exactly one window and one record match each other, because two
   /// windows called "Untitled" cannot be told apart (decision R28).
   ///
+  /// A record whose window refused the size, or took only a part of it, is
+  /// bound to that window by the engine: from then on it carries the process
+  /// and the number of that window of this run, and the size the window was
+  /// left with. Such a record is tried again on its own window and on no
+  /// other, before anything is matched by title or size: by then another
+  /// window can have that size, and the record would restore the wrong one.
+  /// It is tried only while the window still has the size it was left with.
+  /// A window that somebody gave another size since is taken as it is.
+  ///
   /// - Parameters:
   ///   - records: The journal entries left by the app that quit.
   ///   - windows: The relaunched app's windows.
@@ -161,12 +170,31 @@ public enum RestorePlanner {
     var corrections: [Correction] = []
     var used: Set<Int> = []
 
+    // Records that are bound to a window of this run come first, each on its
+    // own window. The others name a window of the run before, by a process
+    // that is gone, and are matched below.
+    var unbound: [JournalEntry] = []
+    for record in records {
+      guard windows.contains(where: { $0.pid == record.pid }) else {
+        unbound.append(record)
+        continue
+      }
+      // Its window is not listed, or has another size by now: nothing to do
+      // for this record, and no other window is its to take.
+      guard let known = record.zoomedFrame,
+        let index = windows.firstIndex(where: { $0.pid == record.pid && $0.id == record.windowNumber }),
+        sizesMatch(windows[index].frame.size, known.size)
+      else { continue }
+      used.insert(index)
+      corrections.append(Correction(window: windows[index], record: record, size: record.realFrame.size, origin: nil))
+    }
+
     // Records that look alike (same title, same shrunken size) form a group.
     // A record that was read from the journal file has no title (titles are
     // kept in memory only): such records are told apart by their size alone,
     // and match a window of that size whatever its title.
     var groups: [[JournalEntry]] = []
-    for record in records {
+    for record in unbound {
       guard let zoomed = record.zoomedFrame else { continue }
       if let index = groups.firstIndex(where: {
         $0[0].title == record.title && sizesMatch($0[0].zoomedFrame!.size, zoomed.size)

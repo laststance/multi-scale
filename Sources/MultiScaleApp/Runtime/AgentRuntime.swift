@@ -162,8 +162,36 @@ final class AgentRuntime {
   func quit(code: Int32 = 0) {
     guard beginQuit() else { return }
     engineQueue.async { [self] in
-      finishQuit(after: engine.restoreAll(reason: .quit), code: code)
+      finishQuit(restoreForQuit(), code: code)
     }
+  }
+
+  /// What a quit did before the process ends.
+  private struct QuitOutcome {
+    /// What the restore of the windows on record did.
+    let report: RestoreReport
+    /// What became of the displays. `nil` when they were not let go at all,
+    /// because a window on record is still away.
+    let displays: DisplayAdapter.Release?
+
+    /// Whether the keeper is told goodbye: every window is back, and the
+    /// displays are gone.
+    var isClean: Bool { displays == .gone }
+  }
+
+  /// Puts every window back for a quit and lets go of the displays, in that
+  /// order and both before anybody is answered: the answer to `multi-scale
+  /// quit` says what became of both. Runs on the engine's queue.
+  private func restoreForQuit() -> QuitOutcome {
+    let report = engine.restoreAll(reason: .quit)
+    // Only a complete restore is a clean end. Otherwise the keeper keeps the
+    // displays and starts restore-only mode, which tries again. The journal
+    // as it is now decides, not only the restore's report, and so do the
+    // displays themselves: a window that is on no record can sit on one (a
+    // window of another app, or one an earlier run could not bring back),
+    // and a display that goes takes its windows along.
+    guard report.isComplete, engine.currentJournal.outstanding.isEmpty else { return QuitOutcome(report: report, displays: nil) }
+    return QuitOutcome(report: report, displays: displays.removeAllSlots())
   }
 
   /// Marks the agent as quitting.
@@ -177,18 +205,13 @@ final class AgentRuntime {
     return true
   }
 
-  /// Says goodbye to the keeper and ends the process. Runs on the engine's queue.
-  private func finishQuit(after outcome: RestoreReport, code: Int32) -> Never {
-    Log.info("quitting; restored \(outcome.restored) of \(outcome.total) windows")
-    // Only a complete restore is a clean end. Otherwise the keeper keeps the
-    // displays and starts restore-only mode, which tries again. The journal
-    // as it is now decides, not only the restore's report, and so do the
-    // displays themselves: a window that is on no record can sit on one (a
-    // window of another app, or one an earlier run could not bring back),
-    // and a display that goes takes its windows along.
-    if outcome.isComplete, engine.currentJournal.outstanding.isEmpty, displays.removeAllSlots() {
-      _ = try? keeper.request(.goodbye)
-    }
+  /// Says goodbye to the keeper after a clean quit, and ends the process.
+  /// Runs on the engine's queue.
+  private func finishQuit(_ outcome: QuitOutcome, code: Int32) -> Never {
+    Log.info("quitting; restored \(outcome.report.restored) of \(outcome.report.total) windows")
+    // Without a goodbye the keeper takes the end of the connection for a
+    // crash, keeps the displays and starts restore-only mode.
+    if outcome.isClean { _ = try? keeper.request(.goodbye) }
     keeper.disconnect()
     server?.stop()
     Log.flush()
@@ -423,13 +446,31 @@ final class AgentRuntime {
             .agentNotRunning, what: Strings.Failures.quitUnderWay, leftChanged: Strings.Failures.quitUnderWayLeft,
             fix: Strings.Failures.quitUnderWayFix))
       }
-      let outcome = engineQueue.sync { engine.restoreAll(reason: .quit) }
+      let outcome = engineQueue.sync { restoreForQuit() }
       // Reply first, then end: the client must get its answer. The end runs
       // on the engine's queue, so that it never cuts into anything there.
-      engineQueue.asyncAfter(deadline: .now() + 0.2) { self.finishQuit(after: outcome, code: 0) }
-      if outcome.isComplete { return ControlReply(restore: outcome) }
-      var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome)))
-      reply.restore = outcome
+      engineQueue.asyncAfter(deadline: .now() + 0.2) { self.finishQuit(outcome, code: 0) }
+      // "Every window is back" is said only when the displays are gone too:
+      // a window that is on no record can still sit on one, and then the
+      // displays stay for the keeper's restore.
+      let failure: MSFailure?
+      switch outcome.displays {
+      case .gone?:
+        failure = nil
+      case .occupied(let count)?:
+        failure = MSFailure(
+          .partialRestore, what: Strings.Failures.windowsLeftOnDisplays(count), leftChanged: Strings.Failures.windowsLeftOnDisplaysLeft,
+          fix: Strings.Failures.windowsLeftOnDisplaysFix)
+      case .unknown?:
+        failure = MSFailure(
+          .partialRestore, what: Strings.Failures.displaysNotLookedAt, leftChanged: Strings.Failures.displaysNotLookedAtLeft,
+          fix: Strings.Failures.windowsLeftOnDisplaysFix)
+      case nil:
+        failure = MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome.report))
+      }
+      guard let failure else { return ControlReply(restore: outcome.report) }
+      var reply = ControlReply.failed(failure)
+      reply.restore = outcome.report
       return reply
     }
   }

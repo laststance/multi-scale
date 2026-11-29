@@ -233,6 +233,7 @@ enum GalleryShots {
       ("not-available", nil, .line(Strings.HUD.notAvailable), brew),
       ("capture-ended", nil, .line(Strings.HUD.captureEnded), brew),
       ("not-responding", nil, .line(Strings.HUD.notResponding(brew)), brew),
+      ("size-still-owed", nil, .line(Strings.HUD.sizeStillOwed(brew)), brew),
       ("self-zoom-hint", nil, .line(Strings.HUD.selfZoomHint("Safari")), "Safari"),
       ("too-many-levels", nil, .line(Strings.HUD.tooManyLevels(2)), brew),
       ("needs-permissions", nil, .line(Strings.HUD.needsPermissions), brew),
@@ -293,6 +294,8 @@ enum GalleryShots {
       ("screen-recording-off", PopoverModel(problem: .screenRecordingOff, frontmost: pausedFront, zoomedApps: [])),
       ("accessibility-off", PopoverModel(problem: .accessibilityOff, frontmost: pausedFront, zoomedApps: [])),
       ("windows-away", PopoverModel(problem: .windowsAway, frontmost: safariFront, zoomedApps: twoApps)),
+      // The same while macOS delivers no keys to the tool: the footer does not name the restore key.
+      ("windows-away-no-restore-key", PopoverModel(problem: .windowsAway, frontmost: safariFront, zoomedApps: twoApps, restoreKeyWorks: false)),
       // The app in front is zoomed: it has its row above and is not listed again.
       ("largest-zoom", PopoverModel(problem: nil, frontmost: homebrewFront, zoomedApps: [zoomed(activity, "Activity Monitor", 175, largest: true)])),
       ("frontmost-only", PopoverModel(problem: nil, frontmost: homebrewFront, zoomedApps: [])),
