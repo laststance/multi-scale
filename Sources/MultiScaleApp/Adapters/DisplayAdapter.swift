@@ -49,6 +49,10 @@ final class DisplayAdapter: DisplayPort {
   /// removes idle slots.
   private let lock = NSLock()
   private var removal: DispatchWorkItem?
+  /// Counts the timers for the idle removal. A timer that was started
+  /// before the last cancel may already be waiting for the lock: it finds
+  /// its number outdated and does nothing.
+  private var removalNumber = 0
 
   /// How long idle slots are kept after the last level went away. Long enough
   /// that zooming again soon does not pay for creating them a second time.
@@ -103,8 +107,7 @@ final class DisplayAdapter: DisplayPort {
   func createLevel(on display: RealDisplay, percent: Int) throws -> (virtualDisplayID: UInt32, geometry: LevelGeometry) {
     lock.lock()
     defer { lock.unlock() }
-    removal?.cancel()
-    removal = nil
+    cancelRemoval()
     var levelMade = false
     // However this ends without a level (no keeper, no display, a size macOS
     // refuses): when every slot is idle, the timer that removes them, which
@@ -148,7 +151,17 @@ final class DisplayAdapter: DisplayPort {
           measuredMenuBarHeight = nil
         }
       }
-      if slots.isEmpty { try createSlots(for: display) }
+      if slots.isEmpty {
+        // The keeper can hold displays this adapter knows nothing of: a set
+        // an earlier run left with a window on it, or one whose making was
+        // answered too late for this process to hear of it. A new set would
+        // hang from the same corners. They are let go first, and while that
+        // cannot be done, no new set is made.
+        guard let earlier = Self.letGoOfDisplays(heldBy: keeper), earlier.removed else {
+          throw DisplayPortError.unavailable(Strings.Failures.earlierDisplaysInTheWay)
+        }
+        try createSlots(for: display)
+      }
     } catch let error as DisplayPortError {
       throw error
     } catch {
@@ -209,12 +222,21 @@ final class DisplayAdapter: DisplayPort {
     removeSlotsLaterIfIdle()
   }
 
+  /// Stops the timer for the idle removal, also one that has fired and
+  /// waits for the lock. The caller holds the lock.
+  private func cancelRemoval() {
+    removal?.cancel()
+    removal = nil
+    removalNumber += 1
+  }
+
   /// Starts the timer that removes the slots, when none of them is in use.
   /// The caller holds the lock.
   private func removeSlotsLaterIfIdle() {
     guard !slots.isEmpty, slots.allSatisfy({ !$0.inUse }) else { return }
-    removal?.cancel()
-    let work = DispatchWorkItem { [weak self] in self?.removeIdleSlots() }
+    cancelRemoval()
+    let number = removalNumber
+    let work = DispatchWorkItem { [weak self] in self?.removeIdleSlots(timer: number) }
     removal = work
     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.idleSlotLifetime, execute: work)
   }
@@ -244,8 +266,7 @@ final class DisplayAdapter: DisplayPort {
   func removeAllSlots() -> Release {
     lock.lock()
     defer { lock.unlock() }
-    removal?.cancel()
-    removal = nil
+    cancelRemoval()
     var result = Self.letGoOfDisplays(heldBy: keeper)
     if result == nil {
       // Nobody answered. Without a keeper nothing holds a display.
@@ -426,9 +447,12 @@ final class DisplayAdapter: DisplayPort {
   }
 
   /// Removes all slots when none is in use any more.
-  private func removeIdleSlots() {
+  private func removeIdleSlots(timer number: Int) {
     lock.lock()
     defer { lock.unlock() }
+    // A level came and went while this timer waited for the lock: a newer
+    // timer counts the two minutes from then.
+    guard number == removalNumber else { return }
     guard !slots.isEmpty, slots.allSatisfy({ !$0.inUse }) else { return }
     // A window that would not move stays on a display that stays: the slots
     // are kept for another round, and the window is tried again then.

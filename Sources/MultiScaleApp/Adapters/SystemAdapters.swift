@@ -159,7 +159,15 @@ final class AccessibilityWindows: WindowPort {
     // Only a "no" counts: a window that is still in full screen after three
     // seconds, or an app that does not say, has not left it, and a frame set
     // on it now would be lost.
-    for _ in 0..<30 {
+    // Three seconds as a whole. An app that took the request and then stops
+    // answering would otherwise cost the time limit of a question at every
+    // look, thirty times over, with the engine waiting.
+    let deadline = ProcessInfo.processInfo.systemUptime + 3
+    defer { AXUIElementSetMessagingTimeout(element, accessibilityTimeLimit) }
+    while true {
+      let left = deadline - ProcessInfo.processInfo.systemUptime
+      guard left > 0 else { break }
+      AXUIElementSetMessagingTimeout(element, Float(min(Double(accessibilityTimeLimit), left)))
       if (try? Self.ownWindows(pid) { Self.flag(element, "AXFullScreen") }) == .some(.some(false)) { return }
       usleep(100_000)
     }

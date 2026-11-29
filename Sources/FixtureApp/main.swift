@@ -62,6 +62,12 @@ final class EventLog {
   init(path: String) {
     FileManager.default.createFile(atPath: path, contents: nil)
     handle = FileHandle(forWritingAtPath: path)
+    // Without its log the fixture tells a gate nothing, and the gate would
+    // report that no window opened: said here instead, with the path.
+    if handle == nil {
+      FileHandle.standardError.write(Data("multi-scale-fixture: the log at \(path) cannot be written (does its folder exist?)\n".utf8))
+      exit(2)
+    }
   }
 
   func write(_ event: String) {

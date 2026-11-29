@@ -83,7 +83,14 @@ enum AgentMain {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     process.arguments = AppLocation.stateFolderForOpen + ["-a", bundlePath]
-    try? process.run()
+    do {
+      try process.run()
+    } catch {
+      // Nothing was started, so there is no exit status to hand on.
+      let failure = MSFailure(.unexpected, what: Strings.Failures.launchServicesStartFailed(error.localizedDescription))
+      FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
+      exit(failure.exitCode)
+    }
     process.waitUntilExit()
     exit(process.terminationStatus)
   }

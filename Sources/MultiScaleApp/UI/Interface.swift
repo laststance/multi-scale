@@ -320,6 +320,9 @@ final class Interface {
     for notice in notices {
       switch notice {
       case .restored(let report, let reason):
+        // Every window is back: a notice that still offers "Try again" for
+        // some of them goes.
+        if report.isComplete { NoticePresenter.shared.retireActionNotice() }
         // Words are for windows that are still away, and for a crash. A
         // complete restore that the user asked for, or that a display change
         // caused, speaks for itself. A lost capture is told by its failure.

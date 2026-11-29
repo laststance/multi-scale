@@ -47,6 +47,12 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   private var ended = false
   /// New lists of windows the capture has not answered yet.
   private var updatesUnanswered = 0
+  /// How many lists were sent in all. It tells the newest request from an
+  /// older one that asked for the same list.
+  private var updatesSent = 0
+  /// Whether the overlay was removed. Frames that still arrive are dropped:
+  /// a capture can deliver one while its stop waits for an answer.
+  private var closed = false
   /// The stream whose stop waits for those answers: see ``stop()``.
   private var stopOwed: SCStream?
   /// How long a stop waits for the answer to a new list of windows, in seconds.
@@ -219,6 +225,8 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     askedFor = excluded
     updatesUnanswered += 1
+    updatesSent += 1
+    let mine = updatesSent
     lock.unlock()
     // The picture is held until the answer: a stop may be waiting for it.
     stream.updateContentFilter(filter) { [self] error in
@@ -228,7 +236,10 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
       // the old list is still in force, and the next round tries again.
       if error == nil {
         leftOut = excluded
-      } else if askedFor == excluded {
+      } else if updatesSent == mine {
+        // The newest request was refused: nothing is under way any more.
+        // An older one that asked for the same list must not say so while
+        // the newer one is still unanswered.
         askedFor = nil
       }
       let owed = updatesUnanswered == 0 ? stopOwed : nil
@@ -283,6 +294,7 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     live.contents = nil
     shown = nil
     lock.lock()
+    closed = true
     latest = nil
     lock.unlock()
   }
@@ -322,6 +334,12 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     let held = HeldSurface(surface)
     lock.lock()
+    // Not `stream == nil`: that is also true for a moment while a capture
+    // starts, and its first frames count.
+    guard !closed else {
+      lock.unlock()
+      return
+    }
     latest = held
     let frozen = freezes > 0
     lock.unlock()

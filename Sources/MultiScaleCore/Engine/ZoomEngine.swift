@@ -436,6 +436,19 @@ public final class ZoomEngine {
   /// The journal as it stands, for `status` and for restore-only mode.
   public var currentJournal: Journal { journal }
 
+  /// Writes the journal now, when a write is still owed.
+  ///
+  /// A write that fails is tried again at the periodic check. Restore-only
+  /// mode has no such check and ends right after its restore: a journal on
+  /// disk that still names a window that is back would have the next start
+  /// move that window once more.
+  ///
+  /// - Returns: Whether the file holds what the engine knows.
+  public func writeJournalNow() -> Bool {
+    if journalUnsaved { saveJournal() }
+    return !journalUnsaved
+  }
+
   // MARK: Zoom
 
   /// Applies a step above 100 to an app: the eleven steps of the plan.

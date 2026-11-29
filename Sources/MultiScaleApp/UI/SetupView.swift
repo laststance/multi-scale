@@ -120,7 +120,8 @@ struct PermissionRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(permission.name)
         .accessibilityValue(state.isGranted ? Strings.Setup.granted : Strings.Setup.notGranted)
-        .accessibilityHint(permission.reason)
+        // The same words as on screen: after 20 seconds that is the question about the reset.
+        .accessibilityHint(isStillWaiting ? Strings.Setup.alreadyEnabled : permission.reason)
         Spacer(minLength: Tokens.Space.xs)
         trailing
       }

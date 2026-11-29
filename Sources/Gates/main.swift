@@ -319,8 +319,14 @@ final class Input {
   /// layout, as a keyboard does. An event that only carries the character,
   /// without its key, is not typed everywhere (measured in a macOS 26
   /// virtual machine).
-  func type(_ text: String) {
+  ///
+  /// - Parameter isInFront: Asked before every key. When it says no, the
+  ///   rest is not typed: it would land in whatever app took the keyboard.
+  /// - Returns: Whether every character was typed.
+  @discardableResult
+  func type(_ text: String, whileInFront isInFront: () -> Bool = { true }) -> Bool {
     for character in text {
+      guard isInFront() else { return false }
       guard let key = Key.producing(String(character)) else { continue }
       for down in [true, false] {
         let event = CGEvent(keyboardEventSource: source, virtualKey: key.code, keyDown: down)
@@ -331,6 +337,7 @@ final class Input {
       nap(0.03)
     }
     nap(0.2)
+    return true
   }
 
   /// Presses a key with modifiers.
@@ -758,8 +765,9 @@ func gateBridge(_ harness: Harness) throws -> [String] {
 
   // Clicks on the picture of each app's button, crossing from one level to the other and back.
   var sent = (a: 0, b: 0)
-  for round in 0..<3 {
-    for (fixture, picture) in round == 1 ? [(b, frameB), (a, frameA)] : [(a, frameA), (b, frameB)] {
+  for _ in 0..<3 {
+    // A, B, A, B, A, B: five crossings from one level to the other.
+    for (fixture, picture) in [(a, frameA), (b, frameB)] {
       input.move(to: try point(fixture, picture, role: kAXButtonRole as String, title: "Count"))
       // No click is sent unless the pointer is on the level of this very
       // fixture: a click that missed would land on whatever real window is
@@ -793,7 +801,9 @@ func gateBridge(_ harness: Harness) throws -> [String] {
     "the pointer did not enter the level over the picture of the text field")
   input.click()
   try bringToFront(b)
-  input.type("zoom 150")
+  try expect(
+    input.type("zoom 150") { NSWorkspace.shared.frontmostApplication?.processIdentifier == b.pid },
+    "another app came to the front while the gate typed; the rest was not sent")
   try expect(wait(upTo: 2) { b.text() == "zoom 150" }, "typed text arrived as \(String(describing: b.text()))")
   evidence.append("text typed after a click on the picture arrived in the zoomed window's field")
 

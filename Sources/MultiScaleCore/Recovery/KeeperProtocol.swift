@@ -251,6 +251,17 @@ public enum KeeperPolicy {
   /// in seconds.
   public static let firstMessageLimit: TimeInterval = 5
 
+  /// How long the next message of a connection may take as a whole, or
+  /// `nil` for no limit.
+  ///
+  /// A connection that said hello may stay open for hours: only the
+  /// heartbeat has a rhythm. Until then every message has the limit of the
+  /// first one, also after a request that was refused: a client that never
+  /// says who it is must not keep a thread for ever.
+  public static func messageLimit(for peer: KeeperPeer) -> TimeInterval? {
+    peer.greeted ? nil : firstMessageLimit
+  }
+
   /// How long the agent waits for the keeper's answer to a request that
   /// changes the displays, in seconds. Creating every slot is one request and
   /// one change of the display configuration, which can take seconds; an

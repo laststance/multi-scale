@@ -178,6 +178,15 @@ public enum ShortcutPolicy {
     return decision
   }
 
+  /// Whether a key is one of the plain zoom keys: Command with plus, equals,
+  /// minus or zero, and no other modifier. Whoever owns it.
+  ///
+  /// The event tap asks before it has the app's menus read again: Command-C
+  /// is no reason to.
+  public static func isPlainZoomKey(_ key: KeyStroke) -> Bool {
+    key.command && !key.control && !key.option && command(for: key.character) != nil
+  }
+
   /// The command a character stands for, if any.
   static func command(for character: String) -> ShortcutCommand? {
     switch character {

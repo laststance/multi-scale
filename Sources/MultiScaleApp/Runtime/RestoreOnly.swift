@@ -117,7 +117,24 @@ enum RestoreOnly {
     let stranded = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : nil
     keeper.disconnect()
     if let stranded { return .failure(stranded) }
+    if let unwritten = journalNotWritten(by: engine) { return .failure(unwritten) }
     return .success(outcome)
+  }
+
+  /// The failure to report when the journal on disk does not hold what the
+  /// restore did, or `nil` when it does.
+  ///
+  /// The agent writes a journal that could not be written again at its
+  /// periodic check. This mode has no such check and ends right after the
+  /// restore: a file that still names a window that is back would have the
+  /// next start move that window once more, from wherever the user has put
+  /// it since. Called by both tries of a restore.
+  private static func journalNotWritten(by engine: ZoomEngine) -> MSFailure? {
+    guard !engine.writeJournalNow() else { return nil }
+    Log.error("restore-only: the journal could not be written after the restore")
+    return MSFailure(
+      .unexpected, what: Strings.Failures.journalNotWritten, leftChanged: Strings.Failures.journalNotWrittenLeft,
+      fix: Strings.Failures.journalNotWrittenFix)
   }
 
   /// Looks at the keeper's displays once every window on record is back,
@@ -244,6 +261,7 @@ enum RestoreOnly {
     if engine.currentJournal.outstanding.isEmpty, let stranded = lookAtDisplays(heldBy: keeper, layout: layout) {
       return .failure(stranded)
     }
+    if let unwritten = journalNotWritten(by: engine) { return .failure(unwritten) }
     return .success(outcome)
   }
 

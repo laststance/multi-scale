@@ -172,15 +172,22 @@ final class Presenter: PresentationPort {
     var frames: [WindowID: CGRect] = [:]
     while true {
       frames = [:]
+      // A window that closed since the step began never shows a frame. The
+      // step goes on for the others, as it does when a window closes while
+      // it is placed: waiting for it would undo the whole step.
+      var gone = 0
       for window in revealing {
-        guard let frame = WindowServer.window(window)?.frame else { continue }
+        guard let frame = WindowServer.window(window)?.frame else {
+          if WindowServer.isGone(window) { gone += 1 }
+          continue
+        }
         let center = CGPoint(x: frame.midX, y: frame.midY)
         let probe = CGPoint(
           x: min(max(center.x, level.geometry.virtualUsable.minX + 2), level.geometry.virtualUsable.maxX - 2),
           y: min(max(center.y, level.geometry.virtualUsable.minY + 2), level.geometry.virtualUsable.maxY - 2))
         if level.geometry.virtualBounds.contains(center), picture.showsContent(at: probe) { frames[window] = frame }
       }
-      if frames.count == revealing.count { break }
+      if frames.count == revealing.count - gone { break }
       guard Date() < deadline else {
         let why = Self.whatIsMissing(of: revealing, seen: frames, level: level, picture: picture)
         throw PresentationError.captureFailed("no live frame arrived within \(Int(Self.liveFrameLimit)) second: \(why)")
@@ -317,9 +324,17 @@ final class Presenter: PresentationPort {
 
     let content = try shareableContent(until: deadline)
     let picture: LevelPicture = onMain { LevelPicture(level: level) }
-    picture.onEnded = { [weak self] reason in
+    picture.onEnded = { [weak self, weak picture] reason in
       Log.error("the capture of the \(level.key.percent)% level ended: \(reason)")
-      self?.onCaptureEnded?(level.key)
+      guard let self, let picture else { return }
+      // Only the picture that is the level's now speaks for the level. An
+      // older one that ends after it was replaced must not take the new
+      // one's windows off their level.
+      lock.lock()
+      let current = pictures[level.key] === picture
+      lock.unlock()
+      guard current else { return }
+      onCaptureEnded?(level.key)
     }
     do {
       try picture.start(content: content, until: deadline)
@@ -543,7 +558,8 @@ final class Presenter: PresentationPort {
   /// picture would stay on the desktop, over whatever is there, and keep
   /// its level's live picture frozen.
   private func discardStillsOfClosedWindows() {
-    for window in Array(stills.keys) where WindowServer.window(window) == nil { removeStill(window) }
+    // Gone for certain: a list that could not be read is no reason to take a still down.
+    for window in Array(stills.keys) where WindowServer.isGone(window) { removeStill(window) }
   }
 
   private func removeStill(_ window: WindowID) {

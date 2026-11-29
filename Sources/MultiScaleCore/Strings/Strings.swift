@@ -195,8 +195,10 @@ public enum Strings {
     /// Two shortcuts that do the same thing, for example "⌘ + and ⌃ ⌘ +".
     public static func either(_ first: String, _ second: String) -> String { "\(first) and \(second)" }
     public static let ownershipRule =
-      "\(Keys.zoomIn), \(Keys.zoomOut) and \(Keys.reset) belong to an app when its menus have their own \(Keys.zoomIn) or \(Keys.zoomOut)."
-    public static let resetRule = "\(Keys.reset) and \(Keys.alwaysReset) are taken only while the app in front is zoomed."
+      "\(Keys.zoomIn) and \(Keys.zoomOut) belong to an app when its menus have their own \(Keys.zoomIn) or \(Keys.zoomOut)."
+    public static let resetRule =
+      "\(Keys.reset) and \(Keys.alwaysReset) are taken only while the app in front is zoomed, "
+      + "and \(Keys.reset) only when the app's menus have no \(Keys.reset) of their own."
     public static let restoreRule = "\(Keys.restoreAll) is taken only while something is zoomed."
     public static let apps = "Apps"
     public static let columnApp = "App"
@@ -302,6 +304,10 @@ public enum Strings {
     public static let noCornerFree = "no corner of the display is free"
     public static let keeperGaveNoDisplays = "the keeper gave no displays"
     public static let noDisplayCreated = "macOS refused to create any virtual display"
+    /// The keeper still holds displays this run did not make, and they could not be let go.
+    public static let earlierDisplaysInTheWay =
+      "displays of an earlier run are still there, with a window on one of them or without an answer about them; "
+      + "run `multi-scale restore`, then zoom again"
     public static func captureFailed(_ app: AppIdentity, detail: String) -> String {
       "zoom \(named(app)) stopped: the capture stream failed (\(detail))"
     }
@@ -321,6 +327,10 @@ public enum Strings {
       "zoom \(named(app)) failed and \(windows) of its windows could not be put back"
     }
     public static func unexpected(_ detail: String) -> String { "unexpected failure: \(detail)" }
+    /// `open` itself could not be run for an installed app that was started from a terminal.
+    public static func launchServicesStartFailed(_ detail: String) -> String {
+      unexpected("the app could not be started through Launch Services: \(detail)")
+    }
     public static let agentNotRunning = "the multi-scale agent is not running"
     /// The fix for a build that is not an installed app.
     public static let startDevelopmentAgent = "run `make run` in the checkout, in another terminal, then rerun"

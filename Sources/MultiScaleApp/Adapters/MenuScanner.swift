@@ -30,7 +30,13 @@ final class MenuScanner {
 
   private let lock = NSLock()
   private var readings: [Int32: Entry] = [:]
-  private var running: Set<Int32> = []
+  /// The reading that is under way for a process, by the generation it was
+  /// started in.
+  private var running: [Int32: Int] = [:]
+  /// How often a process number was forgotten. A reading that was started
+  /// before the last time belongs to a process that ended: macOS can give
+  /// the number to another app, which must not get that app's keys.
+  private var generations: [Int32: Int] = [:]
   private let queue = DispatchQueue(label: "io.laststance.multi-scale.menus", qos: .utility)
 
   /// The last reading of an app's menus, or "unknown".
@@ -44,32 +50,38 @@ final class MenuScanner {
   func isScanning(pid: Int32) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    return running.contains(pid)
+    return running[pid] != nil
   }
 
   /// Reads an app's menus in the background unless a fresh reading exists.
   func scan(pid: Int32) {
     lock.lock()
     let fresh = readings[pid].map { Date().timeIntervalSince($0.at) < Self.lifetime && $0.reading != .unknown } ?? false
-    let busy = running.contains(pid)
-    if !fresh, !busy { running.insert(pid) }
+    let busy = running[pid] != nil
+    let generation = generations[pid, default: 0]
+    if !fresh, !busy { running[pid] = generation }
     lock.unlock()
     guard !fresh, !busy else { return }
 
     queue.async { [self] in
       let reading = Self.read(pid: pid)
       lock.lock()
-      readings[pid] = Entry(reading: reading, at: Date())
-      running.remove(pid)
+      // A reading of a process that was forgotten meanwhile is thrown away,
+      // and it does not end a newer reading for the same number.
+      let current = generations[pid, default: 0] == generation
+      if current { readings[pid] = Entry(reading: reading, at: Date()) }
+      if running[pid] == generation { running[pid] = nil }
       lock.unlock()
-      onReading?(pid, reading)
+      if current { onReading?(pid, reading) }
     }
   }
 
-  /// Forgets an app that ended.
+  /// Forgets an app that ended, with a reading of it that is still under way.
   func forget(pid: Int32) {
     lock.lock()
     readings[pid] = nil
+    running[pid] = nil
+    generations[pid, default: 0] += 1
     lock.unlock()
   }
 
@@ -122,8 +134,16 @@ final class MenuScanner {
           ["+", "=", "-", "0"].contains(character)
         {
           // The mask: bit 0 Shift, bit 1 Option, bit 2 Control, bit 3 "no Command".
-          let mask = attribute(child, kAXMenuItemCmdModifiersAttribute, complete: &complete) as? Int ?? 0
-          items.append(MenuItemKey(character: character, command: mask & 8 == 0, control: mask & 4 != 0, option: mask & 2 != 0))
+          let answered = complete
+          let mask = attribute(child, kAXMenuItemCmdModifiersAttribute, complete: &complete) as? Int
+          // An item whose modifiers the app did not say is not "plain
+          // Command": it may be Option-Command-plus, and counted as plain it
+          // would leave the key with an app that does not zoom with it. An
+          // item without the attribute has no modifier but Command.
+          if complete == answered {
+            let bits = mask ?? 0
+            items.append(MenuItemKey(character: character, command: bits & 8 == 0, control: bits & 4 != 0, option: bits & 2 != 0))
+          }
         }
       }
       // An item that could not be read may be the one that owns a zoom key.

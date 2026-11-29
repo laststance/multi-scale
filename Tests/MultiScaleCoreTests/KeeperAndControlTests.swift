@@ -320,6 +320,37 @@ struct KeeperProtocolTests {
     #expect(removeAfterHello == nil)
   }
 
+  @Test("A connection that has not said hello has five seconds for each message, also after one that was refused")
+  func aConnectionWithoutAHelloKeepsItsLimit() {
+    // Act
+    let stranger = KeeperPolicy.messageLimit(for: KeeperPeer(greeted: false))
+    let greeted = KeeperPolicy.messageLimit(for: KeeperPeer(greeted: true))
+
+    // Assert
+    #expect(stranger == 5)
+    #expect(greeted == nil)
+  }
+
+  @Test("A Mac that wakes with its screen still locked is not back with its user")
+  func aWakeBehindALockedScreenIsNoReturn() {
+    // Arrange: the screen is locked, then the Mac sleeps.
+    var pauses = SessionPauses()
+    pauses.began(.lockedScreen)
+    pauses.began(.sleep)
+
+    // Act: it wakes, and later the screen is unlocked. A second unlock is told as well.
+    let afterTheWake = pauses.ended(.sleep)
+    let stillAway = pauses.isPaused
+    let afterTheUnlock = pauses.ended(.lockedScreen)
+    let aSecondUnlock = pauses.ended(.lockedScreen)
+
+    // Assert
+    #expect(afterTheWake == false)
+    #expect(stillAway == true)
+    #expect(afterTheUnlock == true)
+    #expect(aSecondUnlock == false)
+  }
+
   @Test("A start of the restore that did not work is tried again twice, and not once an agent is back or no display is left")
   func aFailedStartOfTheRestoreIsTriedAgain() {
     // Act: the first, second and third try failed while the keeper holds four displays and no agent is connected;

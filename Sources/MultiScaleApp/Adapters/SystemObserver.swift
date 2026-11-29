@@ -25,6 +25,8 @@ final class SystemObserver {
   /// pause apart, so each "changing" needs its own "settled".
   private var settlementOwed = false
   private var paused = false
+  /// Why the session is away: sleep, a locked screen, another user's session.
+  private var pauses = SessionPauses()
   /// When an app's windows may be asked for an observer again, after the
   /// app did not answer.
   private var observeAgainAfter: [Int32: Date] = [:]
@@ -72,18 +74,25 @@ final class SystemObserver {
     }
 
     // Sleep, another user's session, logout: windows go back first (decision R12).
-    for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willPowerOffNotification] {
-      workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.pause() }
+    let begins: [(Notification.Name, SessionPauses.Reason)] = [
+      (NSWorkspace.willSleepNotification, .sleep), (NSWorkspace.sessionDidResignActiveNotification, .otherSession),
+      (NSWorkspace.willPowerOffNotification, .poweringOff),
+    ]
+    for (name, reason) in begins {
+      workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.pause(reason) }
     }
-    for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
-      workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.resumeAfterSettling() }
+    let ends: [(Notification.Name, SessionPauses.Reason)] = [
+      (NSWorkspace.didWakeNotification, .sleep), (NSWorkspace.sessionDidBecomeActiveNotification, .otherSession),
+    ]
+    for (name, reason) in ends {
+      workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.resume(reason) }
     }
     let distributed = DistributedNotificationCenter.default()
     distributed.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
-      self?.pause()
+      self?.pause(.lockedScreen)
     }
     distributed.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
-      self?.resumeAfterSettling()
+      self?.resume(.lockedScreen)
     }
 
     // Displays: any reconfiguration is looked at, but only a change of the
@@ -112,7 +121,27 @@ final class SystemObserver {
 
   // MARK: Displays and session
 
-  private func pause() {
+  /// Whether the screen is locked, as the session itself says.
+  private static func screenIsLocked() -> Bool {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+    return session["CGSSessionScreenIsLocked"] as? Bool ?? false
+  }
+
+  /// One of the reasons for a pause ended. Zoom comes back only when none
+  /// is left: a Mac that wakes with its screen still locked is not back
+  /// with its user (see ``SessionPauses``).
+  private func resume(_ reason: SessionPauses.Reason) {
+    var back = pauses.ended(reason)
+    // The word of an unlock travels between processes and can be lost. The
+    // session says whether the screen is locked: when it is not, that
+    // reason is over, whoever said so.
+    if !back, pauses.isPaused, !Self.screenIsLocked() { back = pauses.ended(.lockedScreen) }
+    guard back else { return }
+    resumeAfterSettling()
+  }
+
+  private func pause(_ reason: SessionPauses.Reason) {
+    pauses.began(reason)
     settle?.cancel()
     // What the displays do while the session is away is looked at when it
     // is back: the settlement that is owed is sent then.

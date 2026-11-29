@@ -1286,6 +1286,30 @@ struct EngineRestoreTests {
     #expect(world.journal.journal.entries.map(\.windowNumber) == [77, 11])
   }
 
+  @Test("A restore whose journal could not be written says so when it is asked, and writes it once it can")
+  func aRestoreKnowsWhetherItsJournalIsWritten() {
+    // Arrange: Homebrew at 125%. The disk takes no write while the windows are put back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.failSaves = true
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Act: asked while the disk still refuses, and after it takes writes again.
+    let whileItFails = engine.writeJournalNow()
+    let onDiskWhileItFails = world.journal.journal.entries.count
+    world.journal.failSaves = false
+    let afterwards = engine.writeJournalNow()
+
+    // Assert: the window is back, the file still named it, and then no longer does.
+    #expect(report.restored == 1)
+    #expect(whileItFails == false)
+    #expect(onDiskWhileItFails == 1)
+    #expect(afterwards == true)
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
   @Test("A restore after somebody repaired the damaged journal brings its windows back at once, not at the second try")
   func aRestoreReadsARepairedJournalFirst() {
     // Arrange: Homebrew is at 125% on record. A new instance finds the journal unreadable and cannot move it aside;

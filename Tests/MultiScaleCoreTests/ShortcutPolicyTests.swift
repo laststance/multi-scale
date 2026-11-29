@@ -241,6 +241,24 @@ struct ShortcutPolicyTests {
     #expect(decisions == [.take(.reset), .pass, .pass])
   }
 
+  @Test("Only a plain zoom key makes the tool read an app's menus again: Command-C does not")
+  func onlyAPlainZoomKeyRenewsTheReading() {
+    // Arrange
+    func stroke(_ character: String, control: Bool = false, option: Bool = false) -> KeyStroke {
+      KeyStroke(character: character, command: true, control: control, option: option, isRepeat: false)
+    }
+
+    // Act
+    let zoomKeys = ["+", "=", "-", "0"].map { ShortcutPolicy.isPlainZoomKey(stroke($0)) }
+    let copy = ShortcutPolicy.isPlainZoomKey(stroke("c"))
+    let withControl = ShortcutPolicy.isPlainZoomKey(stroke("+", control: true))
+    let withOption = ShortcutPolicy.isPlainZoomKey(stroke("+", option: true))
+
+    // Assert
+    #expect(zoomKeys == [true, true, true, true])
+    #expect([copy, withControl, withOption] == [false, false, false])
+  }
+
   @Test("A held key stays the tool's when a modifier is let go and the key types another character")
   func aHeldKeyIsKnownByTheKey() {
     // Arrange: Control-Command-Shift-= in an app that owns the zoom keys. The tool takes "+". Then Control and

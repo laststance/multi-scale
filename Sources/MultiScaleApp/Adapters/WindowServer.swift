@@ -45,6 +45,13 @@ enum WindowServer {
     return list.first.flatMap(window(from:))
   }
 
+  /// Whether a window is known to be gone: the window server answered, and
+  /// it has no such window. An unanswered question is not "gone".
+  static func isGone(_ id: CGWindowID) -> Bool {
+    guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] else { return false }
+    return list.first.flatMap(window(from:)) == nil
+  }
+
   /// The window that would take a mouse-down at a point, or 0. Windows that
   /// ignore mouse events, and windows that are transparent there, are skipped.
   ///

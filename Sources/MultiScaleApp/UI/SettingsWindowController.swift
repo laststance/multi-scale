@@ -44,6 +44,11 @@ final class SettingsWindowController: NSObject {
     window.contentView = hosting
     window.center()
     window.setFrameAutosaveName("io.laststance.multi-scale.settings")
+    // The user allows the login item in System Settings and comes back: the
+    // hint about that must be gone then, without closing this window first.
+    NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+      self?.refresh()
+    }
   }
 
   /// Opens the window and brings it forward.

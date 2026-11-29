@@ -230,6 +230,17 @@ final class NoticePresenter {
     DispatchQueue.main.asyncAfter(deadline: .now() + Tokens.Motion.noticeHold, execute: work)
   }
 
+  /// Takes down the notice with "Try again" once every window is back.
+  ///
+  /// What it says is no longer true by then, and its button would restore
+  /// whatever is zoomed when somebody presses it later. Called by the
+  /// interface when a restore that was started elsewhere (the popover, the
+  /// key, the command line) came out complete.
+  func retireActionNotice() {
+    guard showsAction, panel != nil else { return }
+    close()
+  }
+
   /// Closes the notice that is showing, if any. Whoever showed it is told
   /// that it closed without its button: a notice never goes without that.
   func close() {

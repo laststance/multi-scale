@@ -50,6 +50,10 @@ final class AgentRuntime {
   /// Set once the agent is on its way out: no zoom starts any more, and a
   /// second quit does nothing. Guarded by `stateLock`.
   private var quitting = false
+  /// Whether displays an earlier run left could not be let go at the start:
+  /// a window still sits on one, or nobody could say. Then no remembered
+  /// zoom is applied. Used on the engine's queue only.
+  private var earlierDisplaysInTheWay = false
   /// Whether a periodic check waits for its turn on the engine's queue.
   /// Guarded by `stateLock`.
   private var tickWaiting = false
@@ -138,9 +142,15 @@ final class AgentRuntime {
       // whatever the record says: with the record lost, now or at an earlier
       // start, a window can still sit on one of them. They go only empty.
       guard engine.currentJournal.outstanding.isEmpty else { return }
-      if let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper), result.moved > 0 || result.left > 0 {
+      guard let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper) else {
+        // Nobody could say what a keeper that runs still holds.
+        earlierDisplaysInTheWay = keeperRunning
+        return
+      }
+      if result.moved > 0 || result.left > 0 {
         Log.info("brought \(result.moved) windows back from displays an earlier run left; \(result.left) are still there")
       }
+      earlierDisplaysInTheWay = !result.removed
     }
     // The zoom is remembered across restarts of the tool as well as of the
     // apps. An app that was running all along sends no launch event, so its
@@ -148,7 +158,9 @@ final class AgentRuntime {
     // is dealt with. With a window still away, or a record that could not be
     // read, nothing new is zoomed.
     engineQueue.async { [self] in
-      guard engine.startupFailure == nil, engine.currentJournal.outstanding.isEmpty else { return }
+      // A window that is on no record and still sits on a display of an
+      // earlier run is away too: nothing new is zoomed beside it.
+      guard engine.startupFailure == nil, engine.currentJournal.outstanding.isEmpty, !earlierDisplaysInTheWay else { return }
       report(engine.reapplyRemembered())
     }
   }
@@ -273,6 +285,24 @@ final class AgentRuntime {
     }
 
     engineQueue.async { [self] in
+      // A quit that began while this press waited comes right behind it on
+      // this queue. A step taken now would move windows only for the quit to
+      // bring them back, and hold the quit up.
+      stateLock.lock()
+      let leaving = quitting
+      var dropped: [(Result<ZoomOutcome, MSFailure>) -> Void] = []
+      if leaving, let pid {
+        inFlight.remove(pid)
+        _ = merger.merged(for: pid, appliedPercent: ZoomSteps.base)
+        dropped = folded.removeValue(forKey: pid) ?? []
+      }
+      stateLock.unlock()
+      if leaving {
+        let refused: Result<ZoomOutcome, MSFailure> = .failure(MSFailure(.agentNotRunning, what: Strings.Failures.agentQuitting))
+        completion?(refused)
+        for done in dropped { done(refused) }
+        return
+      }
       let fixed = pid.map(AppTarget.pid) ?? target
       var result = engine.apply(fixed, action)
       var lastAction = action
@@ -300,7 +330,11 @@ final class AgentRuntime {
       if case .failure(let failure) = result { Log.info("\(failure.code.rawValue): \(failure.what)") }
       completion?(result)
       for done in waiting { done(result) }
-      DispatchQueue.main.async { self.onReply?(result, lastAction, pid, plainKey) }
+      // The app the command was about, for whoever shows the result. A
+      // command by name or bundle id is not about the app in front: without
+      // this a failure would be told over that one, under its name.
+      let about = pid ?? (try? engine.resolve(target).get())?.pid
+      DispatchQueue.main.async { self.onReply?(result, lastAction, about, plainKey) }
     }
   }
 

@@ -387,20 +387,14 @@ func serve(_ connection: Int32) {
   // closed: each one has a thread, and a client that connects and stays
   // silent must not keep it for ever.
   UnixSocket.setTimeout(KeeperPolicy.firstMessageLimit, on: connection)
-  var heardFrom = false
+  var limitLifted = false
   while true {
-    // The first message has five seconds as a whole, not five for each read:
-    // a client that sends a byte now and then must not keep the thread.
-    let received =
-      heardFrom
-      ? try? UnixSocket.receive(KeeperRequest.self, from: connection)
-      : try? UnixSocket.receive(KeeperRequest.self, from: connection, within: KeeperPolicy.firstMessageLimit)
+    // Until the connection has said hello, each message has five seconds as
+    // a whole, not five for each read: a client that sends a byte now and
+    // then, or a request that is refused and then nothing, must not keep
+    // the thread.
+    let received = try? UnixSocket.receive(KeeperRequest.self, from: connection, within: KeeperPolicy.messageLimit(for: standing))
     guard let request = received else { break }
-    if !heardFrom {
-      heardFrom = true
-      // From here on a connection may stay open for hours; only the heartbeat has a rhythm.
-      UnixSocket.setTimeout(0, on: connection)
-    }
     var mine = standing
     let reply = DispatchQueue.main.sync { () -> KeeperReply in
       let reply = answer(request, peer: peer, connection: &mine)
@@ -412,6 +406,11 @@ func serve(_ connection: Int32) {
       return reply
     }
     standing = mine
+    if standing.greeted, !limitLifted {
+      limitLifted = true
+      // From here on a connection may stay open for hours; only the heartbeat has a rhythm.
+      UnixSocket.setTimeout(0, on: connection)
+    }
     // A heartbeat needs no answer; one byte a second is enough traffic.
     if request == .heartbeat { continue }
     guard (try? UnixSocket.send(reply, on: connection)) != nil else { break }

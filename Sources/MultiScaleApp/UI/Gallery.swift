@@ -234,6 +234,7 @@ enum GalleryShots {
       ("capture-ended", nil, .line(Strings.HUD.captureEnded), brew),
       ("not-responding", nil, .line(Strings.HUD.notResponding(brew)), brew),
       ("size-still-owed", nil, .line(Strings.HUD.sizeStillOwed(brew)), brew),
+      ("displays-changing", 100, .line(Strings.HUD.displaysChanging), brew),
       ("self-zoom-hint", nil, .line(Strings.HUD.selfZoomHint("Safari")), "Safari"),
       ("too-many-levels", nil, .line(Strings.HUD.tooManyLevels(2)), brew),
       ("needs-permissions", nil, .line(Strings.HUD.needsPermissions), brew),
@@ -300,7 +301,8 @@ enum GalleryShots {
       ("largest-zoom", PopoverModel(problem: nil, frontmost: homebrewFront, zoomedApps: [zoomed(activity, "Activity Monitor", 175, largest: true)])),
       ("frontmost-only", PopoverModel(problem: nil, frontmost: homebrewFront, zoomedApps: [])),
       ("full-screen", PopoverModel(problem: nil, frontmost: fullScreenFront, zoomedApps: [zoomed(activity, "Activity Monitor", 150)])),
-      ("menus-not-read", PopoverModel(problem: nil, frontmost: unreadFront, zoomedApps: twoApps)),
+      // Activity Monitor is in front here, so it is not in the list below as well.
+      ("menus-not-read", PopoverModel(problem: nil, frontmost: unreadFront, zoomedApps: [zoomed(homebrew, "Homebrew", 125)])),
       ("many-apps", PopoverModel(problem: nil, frontmost: safariFront, zoomedApps: many)),
       ("no-frontmost", PopoverModel(problem: nil, frontmost: nil, zoomedApps: twoApps)),
       (
@@ -353,7 +355,9 @@ enum GalleryShots {
     var development = empty
     development.launchAtLoginAvailable = false
     // macOS holds the login item back until the user allows it.
+    // The switch is on: the registration is made and waits for the user's yes.
     var approval = empty
+    approval.launchAtLogin = true
     approval.launchAtLoginNeedsApproval = true
     return [("apps", base), ("empty", empty), ("development-build", development), ("login-item-approval", approval)].map { state, model in
       GalleryShot(surface: "settings", state: state, chrome: .panel) { AnyView(SettingsView(model: model)) }

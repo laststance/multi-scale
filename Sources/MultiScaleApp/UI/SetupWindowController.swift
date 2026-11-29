@@ -147,6 +147,11 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     let accessibility = AXIsProcessTrusted()
     let screenRecording = CGPreflightScreenCaptureAccess()
     let before = (model.accessibility.isGranted, model.screenRecording == .granted)
+    // A grant that took effect ends its request. Kept, the time of that
+    // request would make a later one (the grant was taken away again) look
+    // twenty seconds old from its first moment.
+    if accessibility { askedAt[.accessibility] = nil }
+    if screenRecording { askedAt[.screenRecording] = nil }
 
     model.accessibility = accessibility ? .granted : waitingState(for: .accessibility, service: "Accessibility")
     if screenRecording {
