@@ -286,7 +286,7 @@ public enum Strings {
     public static let accessibilityMissing = "zoom needs Accessibility, which is not granted to multi-scale"
     public static let screenRecordingMissing = "zoom needs Screen Recording, which is not granted to multi-scale"
     public static let inputNotFollowed =
-      "zoom needs the zoom keys and the pointer, and macOS does not hand them to multi-scale although Accessibility is enabled (the event tap is off)"
+      "zoom needs the zoom keys and the pointer, and macOS does not hand them to multi-scale although Accessibility is enabled: the event tap is off"
     public static let inputNotFollowedFix =
       "quit multi-scale and open it again; if `multi-scale doctor` still shows the event tap as off, run "
       + "`tccutil reset Accessibility \(MultiScaleVersion.bundleIdentifier)` and enable multi-scale again"
