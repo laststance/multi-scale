@@ -1615,6 +1615,11 @@ struct FilesAndSocketsTests {
       free = flock(probe, LOCK_EX | LOCK_NB) == 0
       if !free { usleep(1_000) }
     }
+    // Given back by name: the probe took the lock to see that it is free. A
+    // close alone leaves it taken for as long as a program that another
+    // test starts in this moment holds its copy of the descriptor, and the
+    // third line below would then find the log locked and not set it aside.
+    flock(probe, LOCK_UN)
     close(probe)
     try #require(free)
     LogFile.append("third line\n", to: url, sizeLimit: 16)
