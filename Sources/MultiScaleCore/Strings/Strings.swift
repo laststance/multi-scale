@@ -59,9 +59,10 @@ public enum Strings {
     }
     public static let needsPermissions = "multi-scale needs two permissions. Open it from the menu bar."
     /// Both permissions are granted, and macOS still does not hand the keys
-    /// and the pointer to the tool (MS1003). The menu bar item shows nothing
-    /// to fix then, so the line names what helps and does not send there.
-    public static let keysNotFollowed = "Zoom can't start right now. Quit multi-scale and open it again."
+    /// and the pointer to the tool (MS1003). The menu bar item shows that
+    /// state with a "Restart" button (``Popover/keysNotFollowed``), so the
+    /// line sends the user there and names the step.
+    public static let keysNotFollowed = "Zoom can't start right now. Restart multi-scale from the menu bar."
     public static func selfZoomHint(_ app: String) -> String {
       "\(app) zooms itself. \(Keys.alwaysZoomIn) zooms the whole app."
     }
@@ -113,6 +114,12 @@ public enum Strings {
     public static func howToStart(key: String) -> String { "Click an app and press \(key)" }
     public static let screenRecordingOff = "Screen Recording is off. Zoom is paused."
     public static let accessibilityOff = "Accessibility is off. Zoom is paused."
+    /// Both permissions are on, and the keys and clicks still do not reach
+    /// the tool: the event tap is off. A restart is the first thing to try.
+    public static let keysNotFollowed = "macOS isn't passing keys and clicks to multi-scale. Zoom is paused."
+    public static let restart = "Restart"
+    public static let restartLabel = "Restart multi-scale"
+    public static let pausedUntilRestart = "Zoom starts again after a restart."
     public static let fix = "Fix…"
     public static func largestTooltip(_ app: String) -> String { HUD.atLargest(app) }
     public static let noFrontmostApp = "No app is in front"

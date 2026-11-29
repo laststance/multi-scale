@@ -298,6 +298,8 @@ enum GalleryShots {
       ("screen-recording-off", PopoverModel(problem: .screenRecordingOff, frontmost: pausedFront, zoomedApps: [])),
       // Without Accessibility macOS delivers no keys to the tool: the footer does not name the restore key.
       ("accessibility-off", PopoverModel(problem: .accessibilityOff, frontmost: pausedFront, zoomedApps: [], restoreKeyWorks: false)),
+      // Both permissions are granted and the event tap is off: no key reaches the tool, the restore key neither.
+      ("keys-not-followed", PopoverModel(problem: .keysNotFollowed, frontmost: pausedFront, zoomedApps: [], restoreKeyWorks: false)),
       ("windows-away", PopoverModel(problem: .windowsAway, frontmost: safariFront, zoomedApps: twoApps)),
       // The same while macOS delivers no keys to the tool: the footer does not name the restore key.
       ("windows-away-no-restore-key", PopoverModel(problem: .windowsAway, frontmost: safariFront, zoomedApps: twoApps, restoreKeyWorks: false)),

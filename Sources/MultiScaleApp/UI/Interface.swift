@@ -296,11 +296,12 @@ final class Interface {
       line = Strings.HUD.needsPermissions
       percent = nil
     case .grantRefusedForThisBuild:
-      // Granted, and the event tap is off all the same. The popover finds
-      // no permission to fix in that state: "open it from the menu bar"
-      // would send the user to a panel that says nothing is wrong.
+      // Granted, and the event tap is off all the same. The menu bar item
+      // shows that state with a button that restarts the tool: the line
+      // sends the user there, and the item is brought up to date for it.
       line = Strings.HUD.keysNotFollowed
       percent = nil
+      refreshStatusItem()
     case .partialRestore:
       // Without a report there is nothing to name: the journal could not be
       // read. There is nothing to try again from either, so the notice says
@@ -555,6 +556,9 @@ final class Interface {
       state = .attention(Strings.Popover.accessibilityOff)
     } else if !CGPreflightScreenCaptureAccess() {
       state = .attention(Strings.Popover.screenRecordingOff)
+    } else if !tap.isRunning {
+      // Both are granted, and the keys still do not reach the tool.
+      state = .attention(Strings.Popover.keysNotFollowed)
     } else if snapshot.hasUnresolvedWindows {
       state = .attention(Strings.Popover.restoreAllWindows)
     } else {
@@ -601,10 +605,19 @@ final class Interface {
 
   private func popoverModel() -> PopoverModel {
     let (snapshot, settings) = state()
-    let problem: PopoverProblem? =
-      !AXIsProcessTrusted()
-      ? .accessibilityOff
-      : (!CGPreflightScreenCaptureAccess() ? .screenRecordingOff : (snapshot.hasUnresolvedWindows ? .windowsAway : nil))
+    // In the order in which each stands in the way of the next: without
+    // Accessibility there is no event tap, and with a tap that is off every
+    // zoom is refused, whatever else is the matter.
+    let problem: PopoverProblem?
+    if !AXIsProcessTrusted() {
+      problem = .accessibilityOff
+    } else if !CGPreflightScreenCaptureAccess() {
+      problem = .screenRecordingOff
+    } else if !tap.isRunning {
+      problem = .keysNotFollowed
+    } else {
+      problem = snapshot.hasUnresolvedWindows ? .windowsAway : nil
+    }
     // While a permission is missing no zoom can start, so no stepper offers one.
     let paused = problem?.pausesZoom == true
     var frontmost: FrontmostRow?
@@ -684,6 +697,9 @@ final class Interface {
       switch problem {
       case .accessibilityOff: self?.showSetup(opening: .accessibility)
       case .screenRecordingOff: self?.showSetup(opening: .screenRecording)
+      // The first step of MS1003's fix: the windows go back, the tool ends
+      // and is started again, with a new event tap.
+      case .keysNotFollowed: self?.relaunch()
       case .windowsAway: self?.runtime.restoreAll(retry: true)
       }
     }
@@ -810,7 +826,8 @@ final class Interface {
   }
 
   /// Starts the tool again once this process has ended, so that a permission
-  /// granted meanwhile takes effect. Windows are restored first.
+  /// granted meanwhile takes effect, or so that the tool gets a new event
+  /// tap. Windows are restored first.
   private func relaunch() {
     // Launch Services gives the app a clean environment, so a state folder
     // of this agent's own is named to `open` itself: the new agent must read

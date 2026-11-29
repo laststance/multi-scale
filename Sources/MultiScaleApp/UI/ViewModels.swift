@@ -66,6 +66,11 @@ struct HUDActions {
 enum PopoverProblem: Equatable {
   case screenRecordingOff
   case accessibilityOff
+  /// Both permissions are granted, and macOS still does not hand the keys
+  /// and the pointer to the tool: the event tap is off, and every zoom is
+  /// refused with MS1003. The button restarts the tool, the first step of
+  /// that failure's fix.
+  case keysNotFollowed
   /// A window could not be put back yet. Zoom works; the window needs a restore.
   case windowsAway
 
@@ -73,13 +78,20 @@ enum PopoverProblem: Equatable {
   var pausesZoom: Bool { self != .windowsAway }
 
   /// The label of the button that fixes it.
-  var actionTitle: String { self == .windowsAway ? Strings.Popover.restoreNow : Strings.Popover.fix }
+  var actionTitle: String {
+    switch self {
+    case .screenRecordingOff, .accessibilityOff: return Strings.Popover.fix
+    case .keysNotFollowed: return Strings.Popover.restart
+    case .windowsAway: return Strings.Popover.restoreNow
+    }
+  }
 
   /// What VoiceOver says for that button: the action with its target.
   var actionLabel: String {
     switch self {
     case .screenRecordingOff: return Strings.Popover.fixLabel(Strings.Setup.screenRecordingName)
     case .accessibilityOff: return Strings.Popover.fixLabel(Strings.Setup.accessibilityName)
+    case .keysNotFollowed: return Strings.Popover.restartLabel
     case .windowsAway: return Strings.Popover.restoreAllWindows
     }
   }
@@ -89,8 +101,15 @@ enum PopoverProblem: Equatable {
     switch self {
     case .screenRecordingOff: return Strings.Popover.screenRecordingOff
     case .accessibilityOff: return Strings.Popover.accessibilityOff
+    case .keysNotFollowed: return Strings.Popover.keysNotFollowed
     case .windowsAway: return Strings.Popover.windowsAway
     }
+  }
+
+  /// What the popover says, with nothing zoomed, in place of how to start:
+  /// what has to happen before the keys do anything again.
+  var pausedHint: String {
+    self == .keysNotFollowed ? Strings.Popover.pausedUntilRestart : Strings.Popover.pausedHint
   }
 }
 
