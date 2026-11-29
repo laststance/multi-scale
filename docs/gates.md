@@ -170,7 +170,7 @@ How a minimized window looks to macOS 26.5 was measured before the repair was wr
 
 Not seen live: a window on another desktop (the virtual machine has one desktop), a level of a larger display beside two others (it has one display), and the keeper's second try when `open` fails (the installed bundle, issue #11).
 
-After the full review of the branch (88 findings, 54 repairs, see the build record) the six gates and all ten flows above ran once more with the build of `c4ac517`, with the same results. One thing was new, and it was found by looking at the screen and not by a check:
+After the full review of the branch (88 findings, 55 repairs, see the build record) the six gates and all ten flows above ran once more with the build of `c4ac517`, with the same results. One thing was new, and it was found by looking at the screen and not by a check:
 
 | What | The build before | The build with the repair (`cb78d4f`) |
 |---|---|---|

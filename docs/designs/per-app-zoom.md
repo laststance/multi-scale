@@ -3486,7 +3486,7 @@ Left as it is: the texts of the error codes stay in `MSError.swift`, where the e
 
 Checked after these changes: the unit tests (261, with the same check of each new one), `make lint`, the six gates in the virtual machine, and the flows of `docs/gates.md` once more; the quit with a window of another process on a display now answers MS5001 there.
 
-Then the first reviewer stopped reading new commits (rate limited, then paused). The branch was read as a whole once with that reviewer's command line tool, as the resolver's procedure says for this case: 88 findings on `60cf039`, many in code that the comment-by-comment rounds had not reached. 54 led to a repair, in four commits (`ae1dcbb` the engine, `9c9279f` files and sockets, `c4ac517` the agent and the interface, `cb78d4f` the notices). What changed for a user:
+Then the first reviewer stopped reading new commits (rate limited, then paused). The branch was read as a whole once with that reviewer's command line tool, as the resolver's procedure says for this case: 88 findings on `60cf039`, many in code that the comment-by-comment rounds had not reached. 55 led to a repair, in five commits (`ae1dcbb` the engine, `9c9279f` files and sockets, `c4ac517` the agent and the interface, `cb78d4f` the notices, `d8ed37b` the keeper's lock). What changed for a user:
 
 | Where | Before | Now |
 |---|---|---|
@@ -3508,9 +3508,11 @@ Then the first reviewer stopped reading new commits (rate limited, then paused).
 | The answer to `multi-scale quit` when it fails | Only the failure | What it brought back as well |
 | The bridge gate | Reported five crossings between the levels and made three | Makes five |
 
-34 findings were left, each with its reason in the audit of the review: 14 are in issue #30, the others were tracked already (#7, #16, #23, #25, #26), are about the spikes, or are no defects. The three that the tool marked as security findings are among the repairs.
+33 findings were left, each with its reason in the audit of the review: 15 are in issue #30, the others were tracked already (#7, #16, #23, #25, #26), are about the spikes, or are no defects. The three that the tool marked as security findings are among the repairs.
 
-Checked after these changes: the unit tests (283), `make lint`, the six gates, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it.
+The first reviewer's own review of `60cf039` arrived after all, with four comments, and the second reviewer left one more. All five are repaired in `d8ed37b`. Whether a keeper runs is asked of its lock when its socket does not answer: the full review had said so too, and was answered at first that a failed connection can only mean "no keeper". The look before displays are let go starts from what is there at every try, so a window that is opened or minimized there in between counts. A window that is bound to its record is that record's alone whatever size it has. And a window that was moved while it still refused its size is not sent back to its old place later.
+
+Checked after these changes: the unit tests (285), `make lint`, the six gates, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it.
 
 ### Switches for development
 
