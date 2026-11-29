@@ -649,7 +649,8 @@ public final class ZoomEngine {
     } catch {
       return .failure(windowFailure(error, app: app, percent: requested, leftChanged: nil))
     }
-    let standard = all.filter { $0.id != 0 && $0.isStandard && !$0.isMinimized }
+    // A window whose frame is not a finite number is left alone, like one without a number.
+    let standard = all.filter { $0.id != 0 && $0.isStandard && !$0.isMinimized && $0.frame.isFinite }
     let zoomable = standard.filter { !$0.isFullScreen }
     if zoomable.isEmpty && !standard.isEmpty {
       return .failure(MSFailure(.windowInFullScreen, what: Strings.Failures.fullScreen(app)))
@@ -949,7 +950,7 @@ public final class ZoomEngine {
           var less = target
           if limit.width > 0 { less.size.width = max(1, min(target.width, limit.width - Self.hintProbe)) }
           if limit.height > 0 { less.size.height = max(1, min(target.height, limit.height - Self.hintProbe)) }
-          let answer = try ports.windows.setFrame(less, window: member.info.id, pid: app.pid)
+          let answer = try setFrame(less, window: member.info.id, pid: app.pid)
           probed[member.info.id] = answer
           learn(about: member.info.id, asked: less, took: answer)
           // Asked for the level's size already: that was the placement.
@@ -958,7 +959,7 @@ public final class ZoomEngine {
             continue
           }
         }
-        let taken = try ports.windows.setFrame(target, window: member.info.id, pid: app.pid)
+        let taken = try setFrame(target, window: member.info.id, pid: app.pid)
         actual[member.info.id] = taken
         learn(about: member.info.id, asked: target, took: taken)
       } catch WindowPortError.windowGone where !ports.windows.exists(window: member.info.id) {
@@ -986,7 +987,7 @@ public final class ZoomEngine {
         // A window that had to grow keeps its corner unless it would leave the screen.
         for (window, frame) in shifted.sorted(by: { $0.key < $1.key }) {
           do {
-            let moved = try ports.windows.setFrame(frame, window: window, pid: app.pid)
+            let moved = try setFrame(frame, window: window, pid: app.pid)
             // A window that does not take the shift still sticks out of the
             // usable area, and that part of it would be in no picture.
             guard Self.liesInside(moved, window: window, geometry: record.geometry) else {
@@ -1020,6 +1021,23 @@ public final class ZoomEngine {
       return .tooLarge(fitted: fitted, minimum: worst.minimum, needed: worst.needed, onScreen: worst.onScreen)
     }
     return .placed(actual)
+  }
+
+  /// Moves and resizes a window and reads its frame back, as
+  /// ``WindowPort/setFrame(_:window:pid:)`` does, and takes a frame that is
+  /// not a finite number for no answer, asked for or read back.
+  ///
+  /// Every move of the engine goes through here. A frame is what goes on
+  /// record, and one number that is not finite in the journal makes every
+  /// later write of it fail. None was seen from any app; an answer nobody
+  /// can compute with is treated like no answer at all.
+  ///
+  /// - Throws: ``WindowPortError``; ``WindowPortError/noAnswer`` for such a frame.
+  private func setFrame(_ frame: CGRect, window: WindowID, pid: Int32) throws -> CGRect {
+    guard frame.isFinite else { throw WindowPortError.noAnswer }
+    let taken = try ports.windows.setFrame(frame, window: window, pid: pid)
+    guard taken.isFinite else { throw WindowPortError.noAnswer }
+    return taken
   }
 
   /// Takes what a window did with a size it was asked for as what is known
@@ -1117,7 +1135,7 @@ public final class ZoomEngine {
     for member in members where touched.contains(member.info.id) {
       guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
       do {
-        let actual = try ports.windows.setFrame(member.pre.frame, window: member.info.id, pid: app.pid)
+        let actual = try setFrame(member.pre.frame, window: member.info.id, pid: app.pid)
         if !RestorePlanner.framesMatch(actual, member.pre.frame) {
           stuck += 1
           journal.entries[index].state = .unresolved
@@ -1293,7 +1311,7 @@ public final class ZoomEngine {
         let goal = RestorePlanner.target(for: entry, currentFrame: window.frame, geometry: geometry, displays: displays)
         do {
           if window.isFullScreen { try ports.windows.leaveFullScreen(window: window.id, pid: pid) }
-          let actual = try ports.windows.setFrame(goal.frame, window: window.id, pid: pid)
+          let actual = try setFrame(goal.frame, window: window.id, pid: pid)
           if RestorePlanner.isRestored(actual: actual, target: goal.frame, exact: goal.exact, displays: displays) {
             removeEntry(entry)
             report.restored += 1
@@ -1393,7 +1411,7 @@ public final class ZoomEngine {
     for window in windows where window.isFullScreen {
       guard let entry = journal.entries.first(where: { $0.pid == pid && $0.windowNumber == window.id && $0.state == .active }) else { continue }
       try? ports.windows.leaveFullScreen(window: window.id, pid: pid)
-      let back = try? ports.windows.setFrame(entry.realFrame, window: window.id, pid: pid)
+      let back = try? setFrame(entry.realFrame, window: window.id, pid: pid)
       if let back, RestorePlanner.framesMatch(back, entry.realFrame) {
         removeEntry(entry)
         // Zoom stays off for this window until its app's zoom changes.
@@ -1574,7 +1592,7 @@ public final class ZoomEngine {
     publish()
 
     let target = record.geometry.toVirtual(place.onScreen)
-    guard var actual = try? ports.windows.setFrame(target, window: window.id, pid: window.pid) else {
+    guard var actual = try? setFrame(target, window: window.id, pid: window.pid) else {
       unsettle(window, to: place.pre)
       return giveUp(until: later)
     }
@@ -1584,7 +1602,7 @@ public final class ZoomEngine {
         // It sticks out of the usable area and has to move in. A window that
         // does not, because the call failed or because it stayed put, would
         // have a part of it in no picture: it is not taken in.
-        guard let moved = try? ports.windows.setFrame(frame, window: window.id, pid: window.pid),
+        guard let moved = try? setFrame(frame, window: window.id, pid: window.pid),
           Self.liesInside(moved, window: window.id, geometry: record.geometry)
         else {
           unsettle(window, to: place.pre)
@@ -1640,7 +1658,7 @@ public final class ZoomEngine {
       publish()
     }
     do {
-      let back = try ports.windows.setFrame(pre.frame, window: window.id, pid: window.pid)
+      let back = try setFrame(pre.frame, window: window.id, pid: window.pid)
       guard RestorePlanner.framesMatch(back, pre.frame) else {
         journal.entries[index].state = .unresolved
         journal.entries[index].stateSince = ports.clock.now
@@ -1989,7 +2007,7 @@ public final class ZoomEngine {
       }
       if let wanted = place, !isOnScreen(wanted, correction.size) { place = nil }
       let origin = place ?? correction.window.frame.origin
-      let taken = try? ports.windows.setFrame(CGRect(origin: origin, size: correction.size), window: correction.window.id, pid: app.pid)
+      let taken = try? setFrame(CGRect(origin: origin, size: correction.size), window: correction.window.id, pid: app.pid)
       guard let taken, RestorePlanner.sizesMatch(taken.size, correction.size) else {
         everySizeTaken = false
         // The record is bound to this window from here on: it names the

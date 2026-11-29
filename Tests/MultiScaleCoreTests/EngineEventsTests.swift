@@ -178,6 +178,31 @@ struct EngineReconcileTests {
     #expect(notices.count == 1)
   }
 
+  @Test("A window that answers its correction with a frame that is not a number keeps a record that can be written")
+  func aCorrectionThatIsAnsweredWithNonsenseKeepsASoundRecord() {
+    // Arrange: Homebrew quit at 125% and is back with the size it saved. Asked for its real size, the window
+    // stays as it is and reports a frame that is not a number.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.answersNonsense = [31]
+
+    // Act
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Assert: the record stays with the window, with the frame the window was listed with.
+    let records = world.journal.journal.entries.filter { $0.state == .record }
+    #expect(records.map(\.windowNumber) == [31])
+    #expect(records.map(\.zoomedFrame) == [CGRect(x: 220, y: 225, width: 720, height: 505)])
+  }
+
   @Test("A second copy of an app does not spend the records of the copy that quit while it was zoomed")
   func aCopyThatRanBesideDoesNotSpendTheRecords() {
     // Arrange: two copies of Homebrew run, two processes with one bundle id. The first is zoomed to 125% and quits.

@@ -59,6 +59,8 @@ final class FakeWindows: WindowPort {
   /// Frames that are refused the next time they are asked for, once each:
   /// the window stays where it is.
   var refuseOnce: [CGRect] = []
+  /// Windows that answer a move with a frame that is not a number, and stay where they are.
+  var answersNonsense: Set<WindowID> = []
 
   func windows(of pid: Int32) throws -> [WindowInfo] {
     beforeListing?()
@@ -78,6 +80,7 @@ final class FakeWindows: WindowPort {
     guard let index = windowsByPID[pid]?.firstIndex(where: { $0.id == window }) else { throw WindowPortError.windowGone }
     let old = windowsByPID[pid]![index]
     moves.append((window, frame))
+    if answersNonsense.contains(window) { return CGRect(x: CGFloat.nan, y: old.frame.minY, width: old.frame.width, height: old.frame.height) }
     if stuckWindows.contains(window) { return old.frame }
     if let refused = refuseOnce.firstIndex(of: frame) {
       refuseOnce.remove(at: refused)

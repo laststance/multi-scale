@@ -1137,6 +1137,31 @@ struct FilesAndSocketsTests {
     #expect(journal.entries.map(\.windowNumber) == [11])
   }
 
+  @Test("One frame that is not a number does not stop the journal from being written and read")
+  func aNumberThatIsNoneDoesNotStopTheJournal() throws {
+    // Arrange: two entries. The frame the first window took on its level is not a number.
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: url)
+    func entry(window: WindowID, zoomed: CGRect) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632), percent: 125,
+        zoomedFrame: zoomed, stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    let odd = entry(window: 11, zoomed: CGRect(x: CGFloat.nan, y: CGFloat.infinity, width: 720, height: 505))
+    let sound = entry(window: 12, zoomed: CGRect(x: 10176, y: 2184, width: 720, height: 505))
+
+    // Act
+    try store.save(Journal(entries: [odd, sound]))
+    let loaded = try store.load()
+
+    // Assert: both entries are back, the sound one as it was.
+    #expect(loaded.entries.map(\.windowNumber) == [11, 12])
+    #expect(loaded.entries[1] == sound)
+    #expect(loaded.entries[0].zoomedFrame?.minX.isNaN == true)
+    #expect(loaded.entries[0].zoomedFrame?.size == CGSize(width: 720, height: 505))
+  }
+
   @Test("Reading a journal that cannot be read changes nothing, so the second reader sees the damage too")
   func readingADamagedJournalHasNoSideEffect() throws {
     // Arrange

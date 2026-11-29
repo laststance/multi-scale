@@ -273,6 +273,7 @@ public final class FileJournalStore: JournalStore {
       if data.isEmpty { throw JournalError.unreadable(path: url.path) }
       let decoder = JSONDecoder()
       decoder.dateDecodingStrategy = .iso8601
+      decoder.nonConformingFloatDecodingStrategy = Self.numbersThatAreNone.decoding
       return try decoder.decode(Journal.self, from: data)
     } catch {
       throw JournalError.unreadable(path: url.path)
@@ -298,6 +299,20 @@ public final class FileJournalStore: JournalStore {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    encoder.nonConformingFloatEncodingStrategy = Self.numbersThatAreNone.encoding
     try AtomicFile.write(try encoder.encode(journal), to: url)
   }
+
+  /// How a number that JSON has no way to write (infinite, or "not a
+  /// number") is written and read.
+  ///
+  /// The engine lets no such frame in (``ZoomEngine``'s `setFrame`). Should
+  /// one get into an entry all the same, the encoder's default is to refuse
+  /// the whole journal: every later write would fail, for every window, and
+  /// with it every zoom. Written as a word, one entry is odd and the record
+  /// of all the others stays true.
+  private static let numbersThatAreNone = (
+    encoding: JSONEncoder.NonConformingFloatEncodingStrategy.convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"),
+    decoding: JSONDecoder.NonConformingFloatDecodingStrategy.convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+  )
 }

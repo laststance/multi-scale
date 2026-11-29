@@ -1551,6 +1551,61 @@ struct EngineRestoreTests {
     #expect(world.windows.frame(of: 11) == fixtureFrame)
   }
 
+  @Test("A window whose frame is not a number is left alone, and the app's other window is zoomed")
+  func aWindowWithoutAFrameIsLeftAlone() {
+    // Arrange: Homebrew has two windows, and the second reports a frame that is not a number.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, title: "Odd", frame: CGRect(x: CGFloat.nan, y: 100, width: 400, height: 300))
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert: zoomed with the one window that can be placed; the other never moved and is on no record.
+    #expect(World.outcome(reply)?.appliedPercent == 125)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+    #expect(world.windows.moves.allSatisfy { $0.window == 11 })
+  }
+
+  @Test("A window that answers a move with a frame that is not a number fails the step, and no such frame goes on record")
+  func anAnswerThatIsNotANumberFailsTheStep() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.windows.answersNonsense = [11]
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert: MS2005, as for an app that does not answer. What stays on record is the frame from before the step.
+    #expect(World.failure(reply)?.code == .appDidNotAnswer)
+    #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
+    #expect(world.journal.journal.entries.compactMap(\.zoomedFrame) == [])
+  }
+
+  @Test("A restore does not ask a window for a frame that is not a number: the window stays owed")
+  func aRestoreNeverAsksForAFrameThatIsNotANumber() throws {
+    // Arrange: the journal of an earlier run names Homebrew's zoomed window with a real frame that is not a number.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    let index = try #require(world.journal.journal.entries.firstIndex { $0.windowNumber == 11 })
+    world.journal.journal.entries[index].realFrame = CGRect(x: CGFloat.nan, y: 225, width: 900, height: 632)
+    let engine = world.makeEngine()
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    let report = engine.restoreAll(reason: .afterCrash)
+
+    // Assert: nothing was asked of the window, and it is named as not restored.
+    #expect(world.windows.moves.count == movesBefore)
+    #expect(report.restored == 0)
+    #expect(report.missing.count == 1)
+  }
+
   @Test("A quit whose last write of the record fails writes it again before the agent ends")
   func aQuitTriesItsLastWriteAgain() {
     // Arrange: Homebrew at 125%. The disk refuses the next two writes: the one of the quit's restore, and one more.
