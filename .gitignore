@@ -1,0 +1,10 @@
+.build/
+build/
+*.xcodeproj
+.swiftpm/
+.DS_Store
+.gstack/
+.claude/worktrees/
+
+# The gallery command writes here (make screenshots); the files are generated.
+docs/screenshots/

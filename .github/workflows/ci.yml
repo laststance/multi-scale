@@ -1,0 +1,54 @@
+# CI: build, unit tests and lint on every pull request and every push to main.
+#
+# The unit tests need no window server permissions: the core is tested against
+# fakes. The live gates (`make gates`) need Accessibility and Screen Recording
+# and run only on a developer's Mac, never here.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-lint:
+    name: Build, test, lint
+    # The newest generally available macOS image for Apple silicon.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        # Pinned to a commit: a tag can be moved to other code, a commit cannot.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the newest Xcode on the image
+        run: |
+          # Real installs only (Xcode_26.6.app), not the symlinks beside them,
+          # and no beta or release candidate.
+          newest="$(find /Applications -maxdepth 1 -name 'Xcode_*.app' -type d | grep -Eiv 'beta|_rc' | sort -t_ -k2 -V | tail -n 1)"
+          if [ -z "$newest" ]; then
+            echo "CI: no Xcode_*.app found in /Applications on this runner image"
+            echo "  fix: pick a runner image that has Xcode 16 or later"
+            exit 1
+          fi
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+          swift --version
+
+      - name: Build
+        run: swift build
+
+      - name: Test
+        run: swift test
+
+      - name: Lint
+        run: swift format lint --strict --recursive Sources Tests Package.swift

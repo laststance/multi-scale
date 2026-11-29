@@ -1,0 +1,309 @@
+import AppKit
+import MultiScaleCore
+
+/// Restore-only mode: put every window back from the journal, then exit.
+///
+/// The keeper starts the tool in this mode when the agent ended without
+/// restoring, and `multi-scale restore` starts it when no agent runs. It
+/// needs Accessibility only. It uses the same engine and the same restore
+/// path as an ordinary reset; it just has no picture and no event tap.
+enum RestoreOnly {
+  /// The exit code when another process owns the journal and this run did
+  /// nothing. Not 0: the keeper reads 0 as "every window is back" and lets
+  /// its displays go, and the other process may be an agent whose windows
+  /// are on them.
+  static let lockBusyExitCode: Int32 = 75
+
+  /// How long a run the keeper started waits for the agent's lock, in seconds.
+  static let lockWait = 5.0
+
+  /// The agent's lock, held until the process ends.
+  ///
+  /// A local of ``run(afterCrash:)`` would not do: a local may be let go
+  /// after its last use, which is long before the notice with "Try again"
+  /// closes, and the second try writes the journal too.
+  nonisolated(unsafe) private static var journalLock: FileLock?
+
+  /// Runs the restore and ends the process.
+  ///
+  /// - Parameters:
+  ///   - afterCrash: Whether the agent ended unexpectedly, which decides the
+  ///     wording of the notice.
+  ///   - askedBy: The process number of the `multi-scale restore` that
+  ///     started this run, when one did: the result is left for that caller.
+  static func run(afterCrash: Bool, askedBy: Int32? = nil) -> Never {
+    resultURL = PathLayout.current.restoreResultURL(askedBy: askedBy)
+    let layout = PathLayout.current
+    // The same lock as the agent's: a running agent owns the journal and
+    // restores at its own start, so this process has nothing to do.
+    do {
+      var taken = try FileLock.take(url: layout.agentLockURL)
+      // Started by the keeper, this run can be ahead of the agent's end: an
+      // agent whose quit left windows away closes its connection first and
+      // lets go of the lock only when its process is gone. A few seconds
+      // cover that. An agent that is really alive keeps the lock, and this
+      // run ends as before.
+      var waited = 0.0
+      while taken == nil, afterCrash, waited < lockWait {
+        usleep(100_000)
+        waited += 0.1
+        taken = try FileLock.take(url: layout.agentLockURL)
+      }
+      guard let taken else { exit(lockBusyExitCode) }
+      journalLock = taken
+    } catch {
+      // Not "an agent is at work": the lock cannot be taken by anybody, so
+      // the journal cannot be owned and nothing can be restored from here.
+      let failure = MSFailure(
+        .unexpected, what: Strings.Failures.stateFolderUnusable("\(error)"),
+        leftChanged: Strings.Failures.recordNotClaimed,
+        fix: Strings.Failures.stateFolderUnusableFix(layout.stateDirectory.path))
+      leaveResult(.failed(failure))
+      FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
+      Log.error("restore-only could not start: \(error)")
+      Log.flush()
+      exit(failure.exitCode)
+    }
+
+    let application = NSApplication.shared
+    application.setActivationPolicy(.accessory)
+
+    DispatchQueue.global(qos: .userInitiated).async {
+      let outcome = restore(layout: layout, afterCrash: afterCrash)
+      // Without a crash behind it, this run was started by `multi-scale restore`.
+      DispatchQueue.main.async { finish(outcome, afterCrash: afterCrash, byCommandLine: !afterCrash) }
+    }
+    application.run()
+    exit(0)
+  }
+
+  /// The restore itself, off the main thread.
+  private static func restore(layout: PathLayout, afterCrash: Bool) -> Result<RestoreReport, MSFailure> {
+    guard AXIsProcessTrusted() else {
+      return .failure(MSFailure(.accessibilityNotGranted, what: Strings.Failures.accessibilityMissing))
+    }
+    let keeper = KeeperClient(layout: layout)
+    try? keeper.connect(role: .restore, startIfNeeded: false)
+    let journal = FileJournalStore(url: layout.journalURL)
+    let levels = (try? journal.load())?.levels ?? []
+    let pointer = RestoringPointer(levels: levels)
+    // The pointer first: on a virtual display nobody can see it.
+    for record in levels { pointer.leave(level: record.key) }
+
+    let engine = ZoomEngine(
+      ports: EnginePorts(
+        apps: WorkspaceApps(), windows: AccessibilityWindows(), displays: DisplayAdapter(keeper: keeper),
+        presentation: NullPresentation(), pointer: pointer, permissions: SystemPermissions(), journal: journal,
+        settings: FileSettingsStore(url: layout.settingsURL)))
+    if let failure = engine.startupFailure {
+      // The record could not be read, so nobody knows which windows are
+      // away. Those on this state folder's displays come back onto the
+      // screen, and only then do the displays go: a display that goes with a
+      // window on it sends that window to the first desktop. A window that
+      // would not move keeps its display.
+      let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper)
+      Log.info(
+        "restore-only: brought \(result?.moved ?? 0) windows back from the tool's displays, without their record; "
+          + "\(result.map { String($0.left) } ?? "an unknown number") are still there")
+      keeper.disconnect()
+      return .failure(failure)
+    }
+    let outcome = engine.restoreAll(reason: afterCrash ? .afterCrash : .userRequest)
+    Log.info("restore-only: restored \(outcome.restored) of \(outcome.total) windows")
+    // With every window of the record back, the displays are looked at
+    // before they go. A window without a record can still sit on one: the
+    // record was lost in an earlier run and its app did not answer then, or
+    // it is a window of another app. This is the retry for such a window.
+    let looked: (failure: MSFailure?, moved: Int) = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : (nil, 0)
+    keeper.disconnect()
+    // The journal is written again whatever became of the displays: a file
+    // that still names a window that is back would have the next start
+    // move that window once more.
+    let unwritten = journalNotWritten(by: engine)
+    if let stranded = looked.failure { return .failure(stranded) }
+    if let unwritten { return .failure(unwritten) }
+    // A window without a record that came back from a display was brought
+    // back by this restore, and is counted: "nothing to restore" would not
+    // be what happened.
+    return .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing))
+  }
+
+  /// The failure to report when the journal on disk does not hold what the
+  /// restore did, or `nil` when it does.
+  ///
+  /// The agent writes a journal that could not be written again at its
+  /// periodic check. This mode has no such check and ends right after the
+  /// restore: a file that still names a window that is back would have the
+  /// next start move that window once more, from wherever the user has put
+  /// it since. Called by both tries of a restore.
+  private static func journalNotWritten(by engine: ZoomEngine) -> MSFailure? {
+    guard !engine.writeJournalNow() else { return nil }
+    Log.error("restore-only: the journal could not be written after the restore")
+    return MSFailure(
+      .unexpected, what: Strings.Failures.journalNotWritten, leftChanged: Strings.Failures.journalNotWrittenLeft,
+      fix: Strings.Failures.journalNotWrittenFix)
+  }
+
+  /// Looks at the keeper's displays once every window on record is back,
+  /// and lets them go when nothing sits on them. Called by both tries of a
+  /// restore.
+  ///
+  /// - Returns: No failure when the displays are gone, or there were none.
+  ///   Otherwise what to report: a window is still on one of them, or nobody
+  ///   could say what is on them. Either way the displays are kept, and
+  ///   "every window is back" must not be the answer. With it, how many
+  ///   windows without a record came back from the displays.
+  private static func lookAtDisplays(heldBy keeper: KeeperClient, layout: PathLayout) -> (failure: MSFailure?, moved: Int) {
+    guard let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper) else {
+      // No keeper, no displays: they went with it, and nothing is left to look at.
+      guard KeeperClient.isRunning(layout: layout) else { return (nil, 0) }
+      // A keeper that runs and did not say what it holds, or a window list
+      // that could not be read: an unknown number of windows is not zero.
+      Log.error("restore-only: nobody could say what is on the tool's displays; they are kept")
+      let unknown = MSFailure(
+        .partialRestore, what: Strings.Failures.displaysNotLookedAt, leftChanged: Strings.Failures.displaysNotLookedAtLeft,
+        fix: Strings.Failures.windowsLeftOnDisplaysFix)
+      return (unknown, 0)
+    }
+    if result.moved > 0 || result.left > 0 {
+      Log.info("restore-only: brought \(result.moved) windows without a record back from the tool's displays; \(result.left) are still there")
+    }
+    guard result.left > 0 else {
+      // Nothing is left on them. They are gone when the keeper said so, or
+      // when no keeper runs any more: they went with it. A keeper that runs
+      // and did not confirm may still hold them, and "the displays are gone"
+      // is not known.
+      guard !result.removed, KeeperClient.isRunning(layout: layout) else { return (nil, result.moved) }
+      Log.error("restore-only: the keeper did not confirm that the empty displays are gone")
+      let unconfirmed = MSFailure(
+        .partialRestore, what: Strings.Failures.displaysNotConfirmedGone, leftChanged: Strings.Failures.displaysNotConfirmedGoneLeft,
+        fix: Strings.Failures.displaysNotConfirmedGoneFix)
+      return (unconfirmed, result.moved)
+    }
+    let stillThere = MSFailure(
+      .partialRestore, what: Strings.Failures.windowsLeftOnDisplays(result.left), leftChanged: Strings.Failures.windowsLeftOnDisplaysLeft,
+      fix: Strings.Failures.windowsLeftOnDisplaysFix)
+    return (stillThere, result.moved)
+  }
+
+  /// Tells the user what happened; the process ends when the notice closes.
+  ///
+  /// It returns to the run loop that ``run(afterCrash:)`` started. It must
+  /// not start a run loop of its own: it is called from a block of the main
+  /// queue, and the main queue runs no further block (the timer that closes
+  /// the notice among them) until that block returns.
+  ///
+  /// - Parameters:
+  ///   - outcome: What the restore did.
+  ///   - afterCrash: Whether the notice speaks of an agent that ended
+  ///     unexpectedly. `false` for the second try of such a run.
+  ///   - byCommandLine: Whether `multi-scale restore` started this run. Its
+  ///     answer is the terminal's, so nothing is shown on screen and the
+  ///     process ends at once.
+  private static func finish(_ outcome: Result<RestoreReport, MSFailure>, afterCrash: Bool, byCommandLine: Bool) {
+    switch outcome {
+    case .failure(let failure):
+      leaveResult(.failed(failure))
+      FileHandle.standardError.write(Data((failure.terminalLines().joined(separator: "\n") + "\n").utf8))
+      Log.error("restore-only: \(failure.code.rawValue): \(failure.what)")
+      Log.flush()
+      // Started by the keeper after a crash, nobody reads this process's
+      // output: the user is told on screen, and the process ends with the
+      // notice. That also holds for the second try of such a run.
+      guard !byCommandLine else { exit(failure.exitCode) }
+      let content = NoticeContent(
+        text: Strings.Notices.restoreFailed, detail: Strings.Notices.restoreFailedDetail(failure.code), action: nil, isSticky: true)
+      NoticePresenter.shared.show(content) { _ in exit(failure.exitCode) }
+    case .success(let report):
+      leaveResult(reply(for: report))
+      print(CLIRenderer.text(ControlReply(restore: report)).out.joined(separator: "\n"))
+      // A restore that the command line asked for needs no notice, complete
+      // or not: the terminal says it, with the windows that are still away.
+      // A notice would also keep this process, and with it `multi-scale
+      // restore` and the scripts that call it, waiting for somebody to
+      // close it.
+      guard !byCommandLine else {
+        Log.flush()
+        exit(report.isComplete ? 0 : MSCode.partialRestore.exitCode)
+      }
+      // A second try that brought every window back has nothing left to say.
+      guard afterCrash || !report.isComplete else {
+        Log.flush()
+        exit(0)
+      }
+      // After a crash the user is told, on screen, that the windows are back.
+      Log.info("restore-only: showing the notice")
+      NoticePresenter.shared.showRestoreNotice(report, afterCrash: afterCrash) { retry in
+        if retry {
+          // "Try again": bring each app forward, restore, and tell again.
+          DispatchQueue.global(qos: .userInitiated).async {
+            let second = retryStranded()
+            DispatchQueue.main.async { finish(second, afterCrash: false, byCommandLine: false) }
+          }
+        } else {
+          Log.info("restore-only: ending")
+          Log.flush()
+          exit(report.isComplete ? 0 : MSCode.partialRestore.exitCode)
+        }
+      }
+    }
+  }
+
+  /// Brings each app with a stranded window forward and restores again.
+  ///
+  /// - Returns: What the second try did, or the failure when the record of
+  ///   moved windows could not be read this time: then nobody knows what is
+  ///   away, and "nothing left" must not be the answer.
+  private static func retryStranded() -> Result<RestoreReport, MSFailure> {
+    let layout = PathLayout.current
+    let keeper = KeeperClient(layout: layout)
+    try? keeper.connect(role: .restore, startIfNeeded: false)
+    defer { keeper.disconnect() }
+    let engine = ZoomEngine(
+      ports: EnginePorts(
+        apps: WorkspaceApps(), windows: AccessibilityWindows(), displays: DisplayAdapter(keeper: keeper),
+        presentation: NullPresentation(), pointer: RestoringPointer(levels: []), permissions: SystemPermissions(),
+        journal: FileJournalStore(url: layout.journalURL), settings: FileSettingsStore(url: layout.settingsURL)))
+    if let failure = engine.startupFailure {
+      // As at the first try: bring back what is on the displays, and let the
+      // displays go only when nothing is left on them.
+      let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper)
+      Log.info(
+        "restore-only: second try without a record: brought \(result?.moved ?? 0) windows back; "
+          + "\(result.map { String($0.left) } ?? "an unknown number") are still there")
+      return .failure(failure)
+    }
+    // In this mode no app is zoomed and every entry is owed, also one whose
+    // "waiting" mark the first try could not write.
+    let outcome = engine.retryUnresolved(includingActive: true)
+    // With every window back, the displays go, once nothing sits on them. A
+    // window that is on no record and still sits there keeps them, and is
+    // told like at the first try: "every window is back" would be wrong.
+    let looked: (failure: MSFailure?, moved: Int) = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : (nil, 0)
+    // As at the first try: the journal is written again in any case.
+    let unwritten = journalNotWritten(by: engine)
+    if let stranded = looked.failure { return .failure(stranded) }
+    if let unwritten { return .failure(unwritten) }
+    return .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing))
+  }
+
+  /// A restore's report as the reply the command line prints: a failure with
+  /// MS5001 when a window is still away.
+  private static func reply(for report: RestoreReport) -> ControlReply {
+    guard !report.isComplete else { return ControlReply(restore: report) }
+    var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(report)))
+    reply.restore = report
+    return reply
+  }
+
+  /// Leaves this run's result where `multi-scale restore` reads it.
+  ///
+  /// That command starts this run through Launch Services, where it sees
+  /// neither the exit code nor the output. The file holds no window title.
+  private static func leaveResult(_ reply: ControlReply) {
+    try? AtomicFile.write(Data(CLIRenderer.json(reply).utf8), to: resultURL)
+  }
+
+  /// The file this run's result goes to. Set once, before anything else runs.
+  nonisolated(unsafe) private static var resultURL = PathLayout.current.restoreResultURL
+}

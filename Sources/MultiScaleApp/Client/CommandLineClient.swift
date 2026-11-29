@@ -1,0 +1,251 @@
+import Foundation
+import MultiScaleCore
+
+/// The command line as a thin client.
+///
+/// It needs no permission of its own. When the agent runs it asks the agent
+/// over the control socket. When no agent runs, `status` and `doctor` report
+/// what can be known from here, and `restore` starts the app in restore-only
+/// mode, so that the app's own Accessibility grant applies and not the
+/// terminal's.
+enum CommandLineClient {
+  /// Runs one command and returns its exit code. Never prompts.
+  static func run(_ command: CLICommand) -> Int32 {
+    switch command {
+    case .version:
+      print("multi-scale \(MultiScaleVersion.current)")
+      return 0
+    case .help(let topic):
+      return help(topic)
+    case .status(let json):
+      return finish(ask(ControlRequest(command: .status), offline: offlineStatus), json: json)
+    case .zoom(let app, let action, let json):
+      // A wrong action is a mistake of this command line. It is said at
+      // once, also when no agent runs: "start the agent" would only lead to
+      // the same mistake one step later.
+      if case .failure(let failure) = ControlParsing.action(action) { return finish(.failed(failure), json: json) }
+      return finish(ask(ControlRequest(command: .zoom, app: app, action: action), offline: notRunning), json: json)
+    case .doctor(let json):
+      return finish(ask(ControlRequest(command: .doctor), offline: offlineDoctor), json: json)
+    case .quit(let json):
+      return finish(ask(ControlRequest(command: .quit), offline: notRunning), json: json)
+    case .restore(let json):
+      return finish(ask(ControlRequest(command: .restore), offline: offlineRestore), json: json)
+    case .agent, .restoreOnly, .gallery:
+      // Handled by main before the client is reached.
+      return 1
+    }
+  }
+
+  /// Sends one request to the agent.
+  ///
+  /// "Nobody listens" and "an agent took the request and did not answer" are
+  /// two things. Only the first may fall back to what can be done without an
+  /// agent: the second means that an agent is at work, with the journal in
+  /// its hands, and a second process must not start on the same windows.
+  ///
+  /// - Parameters:
+  ///   - request: What to ask.
+  ///   - offline: What to answer when no agent listens.
+  /// - Returns: The agent's reply, the offline answer, or MS9001 when an
+  ///   agent took the request and no reply could be read.
+  private static func ask(_ request: ControlRequest, offline: () -> ControlReply) -> ControlReply {
+    guard let connection = try? UnixSocket.connect(to: PathLayout.current.agentSocketPath, timeout: 5) else { return offline() }
+    defer { close(connection) }
+    // Somebody took the connection, so an agent is there. A request that
+    // cannot be written is then not "nobody listens": the agent may have
+    // answered already (it turns a caller away when it is busy) and closed.
+    // What it said is read; without it the answer is "did not answer".
+    if (try? UnixSocket.send(request, on: connection)) != nil {
+      // A zoom or a restore can take longer than the connect limit.
+      UnixSocket.setTimeout(60, on: connection)
+    }
+    if let reply = try? UnixSocket.receive(ControlReply.self, from: connection) { return reply }
+    return .failed(
+      MSFailure(
+        .unexpected, what: Strings.Failures.agentDidNotAnswer, leftChanged: Strings.Failures.agentMayStillWork,
+        fix: Strings.Failures.agentDidNotAnswerFix))
+  }
+
+  /// Prints a reply as text or JSON and returns its exit code.
+  private static func finish(_ reply: ControlReply, json: Bool) -> Int32 {
+    var reply = reply
+    // Every failure says which build and which macOS it came from, unless it
+    // already says more: a permission is granted to one exact build.
+    if reply.failure != nil, reply.failure?.context == nil { reply.failure?.context = context() }
+    if json {
+      print(CLIRenderer.json(reply))
+    } else {
+      let text = CLIRenderer.text(reply)
+      if !text.out.isEmpty { print(text.out.joined(separator: "\n")) }
+      if !text.err.isEmpty { FileHandle.standardError.write(Data((text.err.joined(separator: "\n") + "\n").utf8)) }
+    }
+    return reply.exitCode
+  }
+
+  private static func help(_ topic: String?) -> Int32 {
+    guard let topic else {
+      print(CLI.help())
+      return 0
+    }
+    guard let text = CLI.help(for: topic) else {
+      let error = UsageError(Strings.Failures.unknownCommand(topic), fix: Strings.Failures.unknownCommandFix)
+      FileHandle.standardError.write(Data((error.terminalLines().joined(separator: "\n") + "\n").utf8))
+      return UsageError.exitCode
+    }
+    print(text)
+    return 0
+  }
+
+  private static func notRunning() -> ControlReply {
+    // An installed app is opened by its name. A build in a checkout is not
+    // an app, so `open -a` would not find it: it is started from the checkout.
+    let fix = AppLocation.bundlePath == nil ? Strings.Failures.startDevelopmentAgent : nil
+    return .failed(MSFailure(.agentNotRunning, what: Strings.Failures.agentNotRunning, fix: fix))
+  }
+
+  /// The build and the macOS version, for a failure's context line.
+  private static func context() -> String {
+    let version = ProcessInfo.processInfo.operatingSystemVersion
+    let build = AppLocation.bundlePath ?? "a development build"
+    return "multi-scale \(MultiScaleVersion.current) (\(build)), macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+  }
+
+  /// What can be said about the tool's state while no agent runs.
+  private static func offlineStatus() -> ControlReply {
+    let journal: Journal
+    do {
+      journal = try FileJournalStore(url: PathLayout.current.journalURL).load()
+    } catch JournalError.unreadable(let path) {
+      // "0 windows away" would be a guess. This command only reads, so the
+      // file stays where it is for `multi-scale restore`.
+      return .failed(
+        MSFailure(
+          .partialRestore, what: Strings.Failures.journalUnreadableInPlace(path), leftChanged: Strings.Failures.recordUnreadableLeft,
+          fix: Strings.Failures.recordUnreadableStatusFix))
+    } catch {
+      return .failed(MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)")))
+    }
+    let status = StatusReport(
+      agentRunning: false, windowsAwayFromHome: journal.outstanding.count,
+      windowsWaitingForRestore: journal.entries.filter { $0.state == .unresolved }.count)
+    return ControlReply(exitCode: MSCode.agentNotRunning.exitCode, status: status)
+  }
+
+  private static func offlineDoctor() -> ControlReply {
+    let report = Doctor.report(agent: nil)
+    return ControlReply(exitCode: report.isHealthy ? 0 : MSCode.accessibilityNotGranted.exitCode, doctor: report)
+  }
+
+  /// Restores without an agent: starts the app in restore-only mode and
+  /// reads the journal afterwards to say what happened.
+  private static func offlineRestore() -> ControlReply {
+    let layout = PathLayout.current
+    let store = FileJournalStore(url: layout.journalURL)
+    var before = Journal()
+    var unreadable = false
+    do {
+      before = try store.load()
+    } catch JournalError.unreadable {
+      // Restore-only owns the journal: it moves the file aside and brings
+      // back what it finds on the tool's displays. It still has to run.
+      unreadable = true
+    } catch {
+      return .failed(MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)")))
+    }
+    // A keeper that runs without an agent holds displays, and they are the
+    // lasting sign that a window may still be away, also when the record
+    // names none: the record of such a window can have been lost in an
+    // earlier run. Restore-only looks at the displays before they go.
+    guard unreadable || !before.outstanding.isEmpty || KeeperClient.isRunning(layout: layout) else {
+      return ControlReply(restore: RestoreReport())
+    }
+    // Whether the run is for the keeper's displays alone: the record can be
+    // read and names no window.
+    let forDisplaysAlone = !unreadable && before.outstanding.isEmpty
+
+    // The run leaves its result in a file of this command's own: a second
+    // `multi-scale restore` at nearly the same time has another, and neither
+    // reads or removes the other's. An older one of the same number must not
+    // be read for this run's.
+    let result = layout.restoreResultURL(askedBy: getpid())
+    try? FileManager.default.removeItem(at: result)
+    defer { try? FileManager.default.removeItem(at: result) }
+    let asker = String(getpid())
+    let process = Process()
+    if let bundlePath = AppLocation.bundlePath {
+      // Through Launch Services, so that the app's own grant applies, also
+      // when the command was started through the link on the PATH.
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+      process.arguments = ["-W", "-n"] + AppLocation.stateFolderForOpen + ["-a", bundlePath, "--args", "restore-only", asker]
+    } else {
+      process.executableURL = AppLocation.executableURL
+      process.arguments = ["restore-only", asker]
+    }
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    do {
+      try process.run()
+      process.waitUntilExit()
+    } catch {
+      return .failed(MSFailure(.unexpected, what: Strings.Failures.unexpected("restore-only could not be started: \(error.localizedDescription)")))
+    }
+
+    // What the run itself said: the real failure and its fix, for example
+    // Accessibility that is not granted to the app.
+    if let data = try? Data(contentsOf: result), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) {
+      return reply
+    }
+    // It left no result: it found the lock taken (another restore is at
+    // work, or its notice is still on the screen), or it was stopped.
+    if forDisplaysAlone {
+      // The run was to look at the keeper's displays, and did not say what
+      // it found on them. The record, empty before and after, says nothing
+      // about a window that is on no record: "every window is back" would
+      // be read from it, and would be a guess.
+      return .failed(
+        MSFailure(
+          .partialRestore, what: Strings.Failures.restoreLeftNoResult, leftChanged: Strings.Failures.restoreLeftNoResultLeft,
+          fix: Strings.Failures.restoreLeftNoResultFix))
+    }
+    // The journal says what is left.
+    let after: Journal
+    do {
+      after = try store.load()
+    } catch {
+      // Still not readable, so nothing was restored. "Nothing to restore"
+      // would be a guess, and the wrong one.
+      return .failed(
+        MSFailure(
+          .partialRestore, what: Strings.Failures.journalUnreadableInPlace(layout.journalURL.path),
+          leftChanged: Strings.Failures.recordUnreadableNoRestoreLeft, fix: Strings.Failures.restoreLeftNoResultFix))
+    }
+    if unreadable {
+      // It could not be read before the run and can be read now: the run
+      // moved the damaged file aside, and then ended without a result. What
+      // was away is known to that file alone. "Every window is back" would
+      // be the same guess as above.
+      return .failed(
+        MSFailure(
+          .partialRestore, what: Strings.Failures.journalSetAsideNoResult, leftChanged: Strings.Failures.journalSetAsideNoResultLeft,
+          fix: Strings.Failures.journalUnreadableFix))
+    }
+    let missing = after.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") }
+    let report = RestoreReport(restored: max(0, before.outstanding.count - missing.count), missing: missing)
+    guard report.isComplete else {
+      var reply = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(report)))
+      reply.restore = report
+      return reply
+    }
+    // Every window on record is back. Whether one that is on no record still
+    // sits on a display the keeper holds, only the run could say, and it did
+    // not. With a keeper still there, "complete" would be a guess.
+    guard KeeperClient.isRunning(layout: layout) else { return ControlReply(restore: report) }
+    var reply = ControlReply.failed(
+      MSFailure(
+        .partialRestore, what: Strings.Failures.restoreLeftNoResult, leftChanged: Strings.Failures.restoreLeftNoResultLeft,
+        fix: Strings.Failures.restoreLeftNoResultFix))
+    reply.restore = report
+    return reply
+  }
+}

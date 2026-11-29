@@ -1,0 +1,292 @@
+# Gates
+
+A gate is a question the build must answer before it is trusted, with a pass condition fixed in advance. A failed gate changes the plan; it is not worked around silently. The gates and what happens when one fails are defined in [designs/per-app-zoom.md](designs/per-app-zoom.md) ("Gates before the build is trusted").
+
+Two test machines. The first, for every result below unless it says otherwise: macOS 27.2.1, Apple silicon, 16-inch built-in display at "looks like 1728x1117", one display, "Displays have separate Spaces" on. The second, named "the virtual machine": macOS 26.5.2 in a Lume virtual machine on the same Mac, one display at 1920x1080 at 1x, the Dock visible, nothing else running, built there from source with the Command Line Tools (Swift 6.3.3). Live gates touch only the fixture app (`multi-scale-fixture`), except G0, which was run against the motivating app before any window was moved by the product. The development builds run under the terminal's own permission grants.
+
+"not run yet" means no result has been recorded. "OPEN" means the gate cannot be closed without the owner.
+
+## Summary
+
+| Gate | Question | Pass condition | Command | Result | Date |
+|---|---|---|---|---|---|
+| G0 Reflow | Does the motivating app re-lay out when its window shrinks to 1/1.25 of its frame? | The window accepts the size, and a text block wraps earlier | `spikes/g0-reflow.swift sh.brew.app` | **Pass.** 110% and 125% accepted and re-laid out; 150% and 175% clamped by a 732-point minimum height, so a maximized window tops out at 148%. The window returned to 1728x1084 exactly. | 2026-11-28 |
+| G1 Virtual display | Can a HiDPI virtual display be created, placed and destroyed cleanly on macOS 27? | Created with the requested HiDPI mode and the expected usable area; the pointer stays out during normal movement; destroyed with no leftover display | `spikes/g1-virtual-display.m` | **Pass.** 1382x892 points (2764x1784 pixels) created in about 225 ms, placed touching the main display only at a corner, its own 30-point menu bar, no other window moved, removed cleanly. The fence that keeps the pointer out is part of the event tap and is not run yet. | 2026-11-28 |
+| G2 Capture | Does display capture with wallpaper excluded give a transparent background, and how late are frames? | Transparent background; added latency measured and recorded | `spikes/g2-capture.m` | **Pass.** Alpha 0 in empty areas. Content change to frame: mean 16.9 ms, p95 25.2 ms at 60 Hz; mean 10.8 ms, p95 17.2 ms at 120 Hz (n=40 each). | 2026-11-28 |
+| G3 Interaction | Do clicks, typing and menus reach the right target? | The interaction script ten times with zero wrong-target actions and no lost focus, through the running tool, with two fixture processes logging every event | `multi-scale-gates bridge` | **Pass, with a reduced script.** Through the running tool, with posted input: 30 of 30 clicks on the pictures of two fixture processes at 125% and 150% reached the right window, across 5 crossings between the levels (until the full review of the branch the gate made three and reported five; it makes five since, with the same result); typed text arrived; moving off a picture returned the pointer to the real display; both windows went back to their exact frames. Not in the script yet: a context menu, a real window overlapping a zoomed one, a desktop switch. See "G3 through the product" below. | 2026-11-29 |
+| G4 Feel | Is it pleasant to use? | The owner prefers the zoomed app after ten minutes; added click-to-highlight delay at the 95th percentile at or under 50 ms (a proposed threshold) | by hand, with the owner | **OPEN**: needs the owner. | not run yet |
+| G5 Unclean exit, development build | Do windows come back when the tool is killed? | `kill -9` while a window is zoomed; every window back at its journaled frame within two seconds | `multi-scale-gates crash` | **Pass.** The zoomed window was back at its exact frame 130 to 230 ms after the kill (five runs). Restore-only ended by itself and no virtual display was left. | 2026-11-29 |
+| Zoom steps | Does a window leave for its level's display, does its picture stay on screen, and is a reset exact? | 110, 125, 150 and 175 percent in turn: the window is on a virtual display with the size of that step, and the screen shows it at its place, live (the fixture changes its colour after each step, and the screen has to show the new one); out gives 150; reset returns the exact frame | `multi-scale-gates steps` | **Pass.** At every step the window was on its level's display with the step's size (818x546, 720x480, 600x400, 514x360; the fixture does not get lower than 360 points) and its live picture on screen; reset returned (220,260 900x600) exactly. The gate also counts the pipes of `replayd` before and after its changes of level: none was left open (see "The pipes of the capture service"). | 2026-11-29 |
+| Zoom keys | Do the keys work through the event tap? | In an app without its own zoom keys: Command-plus gives 110%; five quick presses end at 175%; Command-minus and Control-Command-plus step; Command-0 resets to the exact frame; Control-Option-Command-0 puts a zoomed window back; no modifier key is left held | `multi-scale-gates keys` | **Pass.** | 2026-11-29 |
+| First-run demo | Does the tool survive zooming its own window, and do its own windows open where they can be seen? | The setup window at 110% and 125% with the HUD over its picture on the real display; "Done" puts it back and then closes it; with a zoomed app in front, the popover and Settings open on the real display; quit with Settings open ends the agent with status 0 | `multi-scale-gates demo` | **Pass** in the virtual machine. Not run on the first machine. With the fix removed it fails at the first step. | 2026-11-29 |
+| Apps that stop answering | Does the tool stay usable while zoomed apps hang, and do their windows come back afterwards? | Three zoomed fixture processes stopped for 30 seconds: the agent still runs, `multi-scale status` answers within 8 seconds, and after they run again a reset returns each exact frame | `multi-scale-gates hang` | **Pass.** `status` answered in 4.4 s; without the limit of one periodic check in waiting it took 16.7 s and the gate failed. | 2026-11-29 |
+| G5 Unclean exit, installed bundle | The same, for `~/Applications/multi-scale.app` under its own grants, with restore-only started through Launch Services | As above | By hand, because `multi-scale-gates crash` starts the build beside itself and never the installed app: `make install`; open the app and grant both permissions; zoom an app with ⌘ +; `kill -9 $(pgrep -x multi-scale)` (the keeper has another name and lives on). Pass: the window is back at its frame within two seconds, the notice about the unexpected quit shows, `~/Library/Logs/multi-scale/keeper.log` says that restore-only was started, and, once that notice has gone (it leaves by itself after four seconds; while it is up, restore-only mode still holds the lock, and the command would say that the restore did not answer), `multi-scale restore` answers "nothing to restore" with exit code 0. (`multi-scale status` is no check here: the agent is gone after the kill, and without it `status` ends with exit code 4, whatever it says about the windows) | **OPEN**: waits for the owner's permission grant ([issue #11](https://github.com/laststance/multi-scale/issues/11)). | not run yet |
+
+## The live gates in the virtual machine
+
+2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times. After the changes made on the pull request all six passed once more, in the machine freshly started: the window was back 119 ms after the kill, and `status` answered 4.5 s into the hang. After the repairs that answered the pull request's reviews they passed again, twice, with 120 and 128 ms and 4.5 s. After the third round of those reviews: 122 ms and 4.5 s, and 140 ms and 4.5 s with its last two repairs. After the fourth: 139 ms and 4.5 s, and 122 ms and 4.6 s with its last two repairs (`7713136`). After the full review of the branch (`c4ac517`): 117 ms and 4.5 s. After the repairs that followed it (`d8ed37b`, `b485528`): 120 and 121 ms, 4.5 and 4.4 s.
+
+| Gate | Result in the virtual machine |
+|---|---|
+| `steps` | Pass. First zoom 1.7 to 3.0 s, a step to a percentage not in use 0.6 to 1.8 s, over every run of the day. The slow runs came with a busy machine, not with slower code: the build from before the design review's last changes was as slow in the same minutes, and the last build of the day measured 3.0 s and up to 1.7 s right after a series of other flows, then 2.1 s and 0.7 to 1.1 s a few minutes later, the same as the build before it in the same minutes. Reset returned (220,260 900x600) exactly. |
+| `keys` | Pass. Command-plus 110%; five quick presses 175%; Command-minus and Control-Command-plus; Command-0 back to the exact frame. |
+| `bridge` | Pass. 30 of 30 clicks on the pictures of two fixture processes at 125% and 150%, 5 crossings between the levels; typed text arrived; the pointer returned to the real display. |
+| `crash` | Pass. Window back at its exact frame 120 to 145 ms after `kill -9` of the agent in the first three runs (100 to 925 ms over every run in the virtual machine; the 925 ms was a single run, and every other one was under 440 ms); restore-only ended by itself; none of the tool's displays left. The gate counts the tool's own displays, so a Mac with two real displays passes too. |
+| `demo` | Pass. The tool zoomed its own setup window to 110% and 125%, with the HUD on the real display over the picture; "Done" put the window back and then closed it, with nothing zoomed and no window away; with a zoomed app in front, the popover and Settings opened on the real display; quit with Settings open ended the agent with status 0 and the fixture's window at its exact frame. |
+
+What the virtual machine adds to the first machine's results:
+
+- **A second macOS version.** The private virtual display API, the capture and the event tap work on macOS 26.5 as they do on 27.2.
+- **A machine nobody else uses.** On the first machine other automation moved the pointer and put windows in front of the fixture; here every failure was the product's or the gate's own.
+- **A visible Dock and a 1x display.** With the Dock visible, the real display's usable area differed for a moment while the display slots were created, and the engine put every window back and zoomed again. A change of the real displays now counts only when it lasts 0.3 seconds.
+- **The zoom transition on a recording**, below.
+
+- **The gates three times in a row.** The first such run failed in its last gate, and every gate after it: the gates shared one state folder, the previous gate's keeper ended a few seconds later and removed the socket file at a path that by then belonged to the next gate's keeper, so restore-only could not reach the keeper and the displays were held for ever. The keeper now removes only its own socket file, a restore it started itself lets the displays go when it ends with every window back, and each gate has a state folder of its own.
+
+What it found in the gates themselves: typed characters must be sent as the keys that produce them (an event that only carries the character was not typed in the virtual machine), and a posted click does not bring another app forward, here or on the first machine, so the gate types into the fixture that is already in front.
+
+## The real panels in the virtual machine
+
+2026-11-29, during the design review of the built interface. The gallery draws every state of every surface, but in windows that never become key and that no app is zoomed behind. So the HUD, the popover, the first-run demo and Settings were also opened in the running tool, with screenshots (`screencapture -x`) and with the windows' frames read through Accessibility.
+
+What it showed that the pictures could not:
+
+- **The first Command-plus of the first-run demo ended the agent** (`EXC_BREAKPOINT`, "Must only be used from the main thread", in `-[NSWMWindowCoordinator clearDisplayAffinityForWindow:]`). The demo zooms the tool's own window, and an Accessibility request to the own process is served by AppKit on the calling thread, which was the engine's queue. Seen again when `quit` moved a Settings window of the tool off a level's display. Fixed: such requests run on the main thread.
+- **The demo's second step was refused** with "110% is already the largest zoom its windows allow", and **its HUD could not be seen**: the tool's picture, as large as the screen, and its HUD counted as windows of the app being zoomed. Fixed: of the tool's own windows only those with a title bar count.
+- **"Done" left the tool zoomed** at 110% with one window "waiting to be restored": the window closed while its reset was on its way. Fixed: the reset finishes first.
+- **Settings opened at (-1028,1157)**, on one of the tool's own displays, when a zoomed app was in front: a window is centred on the main screen, and that is the zoomed app's display. Fixed: the tool's windows go to a real screen.
+- **The popover opened at the zoomed size, through the picture**, when its item was pressed through Accessibility, as the keyboard and VoiceOver do: while a zoomed app is in front, the active menu bar is the one of the tool's display. A click on the item of the real display's menu bar was not affected. Fixed: the popover opens under the same item on the real display.
+- **The menu bar on the real display is dimmed while a zoomed app is in front.** Its menus and items work with one click: a click on the app's menu title opened the menu on the real display at its normal size, and a click on the tool's item opened the popover there. Not fixed ([issue #14](https://github.com/laststance/multi-scale/issues/14)); `SLSSetActiveMenuBarDisplayIdentifier` with the real display's identifier returned 0 and changed nothing.
+
+With real key presses in the setup window: Command-plus gave 110%, a second one 125%, Command-minus 110%, and "Done" left nothing zoomed, no window away, and the agent running. The gate `demo` repeats this without posted input.
+
+Checked in Light appearance with Keyboard Navigation on. Dark, Increase Contrast, Reduce Transparency, a pass with the keyboard alone and VoiceOver are [issue #20](https://github.com/laststance/multi-scale/issues/20).
+
+## Apps that stop answering
+
+2026-11-29, during the code review, development build in the virtual machine. Three fixture processes were zoomed to 125% and then stopped (`kill -STOP`), first by hand for 75 and 120 seconds, then as the gate `hang` for 30.
+
+| | Before the fix | After |
+|---|---|---|
+| `multi-scale status`, asked 60 s into the hang | answered after 32.1 s | answered after 3.8 s |
+| The same, 30 s into the hang (the gate) | 16.7 s, with the fix taken out again: the gate fails | 4.4 s: the gate passes |
+| The agent after 75 s and after 120 s | running | running |
+| After the apps ran again | three resets at once, no window away | the same |
+
+What it showed: the periodic check asks every zoomed app, and an app that does not answer costs one second. With three such apps a check took longer than the two seconds to the next one, and the checks queued up without end. Everything else waited behind them, about half as long as the hang had lasted: here a question from the command line, in real use a zoom key for a healthy app. Now one check waits at most.
+
+What it did not show: the code review expected the keeper to end the agent in this case, because a busy engine cannot answer the heartbeat's question. It did not, before or after. The heartbeat stops only when one piece of the engine's work takes longer than about 15 seconds, and here each took three. The engine now also counts every request that comes back as a sign of life, which covers that case; it was not reproduced.
+
+## A still window
+
+2026-11-29, during the ship review, development build in the virtual machine. The design asks that a zoomed window that is still costs almost nothing: no frame with a new picture in 5 seconds, and under 2% of one core over 10 seconds. The agent ran with `MULTI_SCALE_TRACE_FRAMES=1`, which logs every five seconds how many frames a level's capture delivered and what the newest one reported as changed. CPU is the agent's own CPU time over 10 seconds.
+
+| Zoomed window | Frames with a new picture | CPU of the agent |
+|---|---|---|
+| The fixture, text field in focus, before the changes below | 60 a second | 3.0% of one core |
+| Calculator, nothing moving | 0 to 2 in 5 seconds (two runs: none at all after the first 5 seconds in one; up to 2 in 5 seconds in the other) | 1.2% and 1.8% |
+| The fixture, text field in focus | 60 a second, each reporting exactly the window's rectangle as changed | 2.9% |
+
+What it showed:
+
+- **A window with a blinking insertion point is not still.** The fixture's text field keeps the capture at 60 frames a second, and every frame names the window's rectangle as changed. The fixture has no timer and no animation of its own; the insertion point of a focused text field is the one thing in it that moves. The tool mirrors it, as it must. With Calculator, which has no insertion point, the capture is quiet.
+- **The capture got a new filter every two seconds, changed or not.** Now it gets one only when the list of windows it leaves out has changed.
+- **A frame that says nothing changed is left alone.** A frame whose list of changed rectangles is empty is the picture already on screen.
+
+What is still open, in [issue #22](https://github.com/laststance/multi-scale/issues/22): with Calculator the capture still delivered up to two frames in five seconds that reported the whole picture as changed, and the cause was not found; and none of this was measured on the first machine, whose numbers the design's limits were written for.
+
+## A damaged record of moved windows
+
+2026-11-29, during the code review, development build in the virtual machine. A fixture window at (220,260 900x600) was zoomed to 125%, so it stood on one of the tool's displays at (-1360,1294 720x480). Then `journal.json` was overwritten with text that is no journal, and the agent was killed with `kill -9`.
+
+| Step | Result |
+|---|---|
+| 4 s after the kill | The window was back at (220,260 900x600); one display online; the damaged file kept as `journal.unreadable-<time>-<id>.json`; restore-only's result MS5001, "the record of moved windows could not be read; it was kept at ...", and its notice on screen |
+| `multi-scale restore` while that notice was still up, with the record damaged once more | MS5001, "left changed: unknown; the record cannot be read and the restore did not run", fix "another multi-scale process may be at work: close its notice or wait a moment". Exit code 1. Before the fix: "nothing to restore", exit code 0 |
+| `multi-scale status` with a damaged record and no agent | MS5001, fix "run `multi-scale restore`". Exit code 1; the file is left where it is |
+| `multi-scale restore` with a damaged record and no agent | The file is moved aside; MS5001 names where it was kept. Exit code 1 |
+| `multi-scale status` afterwards | "the agent is not running", 0 windows away. Exit code 4 |
+
+The tool itself brought the window back onto the real display at its zoomed size, 720x480: without the record it does not know the real size. A moment later, when the tool's displays were removed, the window stood at its exact real frame. The fixture never sets its frame after its start, so that was macOS, which puts a window back where it stood when the set of displays is again one it has seen. The tool does not rely on it: its message says that a window may still have its zoomed size.
+
+## The ship review's fixes, seen live
+
+2026-11-29, virtual machine, development builds. Each flow ran first with the build from before the fixes (commit `c2bbac8`) and then with the fixes, with the same script (`vm-pass2.sh` and `vm-keeper-probe.sh`, kept with the other scripts of the day outside the repository).
+
+| Flow | Before | After |
+|---|---|---|
+| TextEdit zoomed to 125%, every window closed (the app stays zoomed, its level goes), then Command-N | The new window was on the level's display, the level was back with one window, and the tool had no window on the real display: the document could be seen nowhere | The same, and the level's picture is on the real display (an ordinary window of the tool, 1920x972 at 0,30) |
+| The fixture zoomed to 125%, `multi-scale quit`, then the tool started again with no command given | Five seconds later the fixture stood at its real frame, and `status` listed no zoomed app | Five seconds later the fixture was on its level's display at 720x480, and `status` listed it at 125% |
+| `multi-scale quit` with the fixture at 125% | (not compared) | "restored 1 of 1 windows", exit 0; two seconds later the window at (220,260 900x600), the agent gone, none of the tool's displays left; the keeper's log has one clean end, no unclean one and no refused request; the keeper ended by itself |
+| With the fixture zoomed, a second process says hello to the keeper as "the agent" under its own process number, names a script of its own as the program to start after a crash, and hangs up (`vm-keeper-probe.sh`) | The keeper ran the script, as its own child | The script did not run. The keeper started the tool beside it in restore-only mode, which found the agent alive and ended; the agent and its zoomed window were untouched |
+| `make install`, `make install` again over the installed app, `make uninstall` | (not compared) | Each ended with exit 0. After each install `~/Applications` held `multi-scale.app` and nothing else; after the uninstall it was empty, and no process was left |
+
+The six gates passed with the same build; see "The live gates in the virtual machine" above.
+
+## The pipes of the capture service
+
+2026-11-29, virtual machine. After six and a half hours of runs, `bridge` and `demo` failed in every run, with the build under test and with the build that had passed them earlier the same day: the second level of a run got no picture (MS3002). The system log named the cause in `replayd`, the capture service of macOS: `SCRemoteQueue_CreateSenderQueue: Unable to create FigRemoteQueueSender err=24`, too many open files. `lsof` showed 243 pipes open there, of the 256 files `replayd` may hold.
+
+What leaves them open was counted in the machine freshly started, with `lsof -p` on `replayd` after each use. `spikes/replayd-pipes.swift` is the part that needs nothing of the tool; the scripts that drive the tool (`vm-fdleak.sh`, `vm-fdleak2.sh`, `vm-soak.sh`) are kept with the other scripts of the day, outside the repository.
+
+| Use | Pipes left open in `replayd` |
+|---|---|
+| ScreenCaptureKit alone: two streams started and stopped in four orders, four rounds each | 0 |
+| ScreenCaptureKit alone: a new filter (`updateContentFilter`), and the stop without waiting for the filter's answer, five rounds | 45, nine each round, still open after the process had ended |
+| ScreenCaptureKit alone: a new filter, and the stop after its answer, five rounds | 0 |
+| ScreenCaptureKit alone: a process that ends while its stream runs, or with a filter unanswered, five processes each | 0 |
+| The tool: 125% and reset, ten times; quit while zoomed, five times; `kill -9` of the agent while zoomed, five times | 0 |
+| The tool: two apps at 125% and 150%, each reset, four rounds | 0 |
+| The tool before the fix: one app through 110%, 125%, 150% and reset | 54 after 10 changes of level; 36 after 20 in another run, with shorter pauses |
+| The tool with the fix: the same, 30 changes of level | 0 |
+
+One order of calls leaves a stream's nine pipes open for good, and a change of level made that order in 4 of 20 to 6 of 10 cases: the level that is left gets its new list of windows, and is stopped a moment later. With the stop held back until the list is answered, none stays open. The six gates passed with that build in the machine freshly started, and `steps` now fails when the number of pipes differs before and after its changes of level.
+
+## The reviews' repairs, seen live
+
+2026-11-29, virtual machine, development build of the commit that holds the repairs (`6bdba53`), with `vm-review-checks.sh` and `vm-lost-record.sh` (kept with the other scripts of the day, outside the repository). The six gates passed with the same build.
+
+| Flow | Seen |
+|---|---|
+| The fixture at 125%, then the agent and the keeper both ended with `kill -9`, then `multi-scale restore` | "restored 1 of 1 windows", exit 0, the window at (220,260 900x600); no result file left in the state folder (each command has its own, and removes it) |
+| The fixture at 125%, the agent ended with `kill -9` and the journal file removed while the keeper is held still, then the keeper goes on | Restore-only: "restored 0 of 0 windows", then "brought 1 windows without a record back from the tool's displays; 0 are still there". The window came onto the real display at (176,214) with its zoomed size, 720x480; the keeper removed every display. 0.2 s later macOS itself put the window at the frame it had before those displays existed, (220,260 900x600) |
+| The fixture at 125%, its window resized from outside five times | The new size was in the journal 0.7 s later every time. The periodic check alone comes every two seconds |
+| `multi-scale doctor` with the state folder under `/tmp` | "State folder: ms-review-home (in a folder outside the home folder)", and the same for the log; "Window numbers: the private function is present" |
+| Two `multi-scale quit` at the same moment, the fixture at 125% | One: "restored 1 of 1 windows", exit 0. The other: "the multi-scale agent is already quitting, and putting its windows back (MS4001)", exit 4. The window at its exact frame |
+| One app through 110%, 125%, 150% and reset, 30 changes of level | No pipe left open in `replayd`, and no zoom failed |
+
+The second row shows something about macOS 26.5 that the tool does not rely on: when the displays went, the window returned to its old frame by itself.
+
+After the third and the fourth round of the reviews the same six flows ran again, with the builds of `7a5ae36`, `345438b` and `7713136` and with the same results, and the six gates passed with each. Four flows are new (`vm-minimized-probe.sh`, `vm-quit-stray.sh`). Each ran with the build before the repair as well; the last column is the build of `345438b`:
+
+| Flow | The build before | The build with the repair |
+|---|---|---|
+| A minimized window of the fixture on one of the tool's displays, the agent ended with `kill -9` and the journal file removed; then restore-only | "restored 0 of 0 windows", and every display removed with the window on one: its frame stayed (-1360,1294) for as long as it was in the Dock | "brought 1 windows without a record back from the tool's displays; 0 are still there". The window, still minimized, at (176,214) on the real display |
+| A window of a second fixture process on the level's display, that process stopped, then `multi-scale quit` | "restored 1 of 1 windows", and every display removed with the other window on one | "a window is still on one of multi-scale's displays, and could not be moved (MS5001)", exit code 1. The fixture's own window is back at its exact frame, and the four displays stay. The log: "1 windows are still on the tool's displays; the displays are kept for the keeper's restore". Restore-only, started by the keeper, reports the same. (The third round's build kept the displays as well, and still answered "restored 1 of 1 windows" with exit code 0) |
+| `multi-scale restore` while that restore's notice is up | "nothing to restore", exit code 0 | "the restore ended without saying what it did (MS5001)", exit code 1, with the fix "close its notice or wait a moment, then run `multi-scale restore` again" |
+| The notice closed and the second process running again; `multi-scale restore` | Nothing was left to do | "nothing to restore", exit code 0. The log: "brought 1 windows without a record back from the tool's displays; 0 are still there". One display online |
+
+How a minimized window looks to macOS 26.5 was measured before the repair was written (`winprobe.swift`, kept with the scripts): the window server lists it with the frame it had and shows nothing of it; AppKit's list of the windows on all desktops leaves it out; Accessibility lists it, and moved it to (300,300) while it was minimized. The same listing held 19 windows of the fixture process, 18 of them not on screen, among them four strips at the top of each display: "every window the window server knows" cannot be the rule for what keeps a display.
+
+Not seen live: a window on another desktop (the virtual machine has one desktop), a level of a larger display beside two others (it has one display), and the keeper's second try when `open` fails (the installed bundle, issue #11).
+
+After the full review of the branch (88 findings, 55 repairs, see the build record) the six gates and all ten flows above ran once more with the build of `c4ac517`, with the same results. One thing was new, and it was found by looking at the screen and not by a check:
+
+| What | The build before | The build with the repair (`cb78d4f`) |
+|---|---|---|
+| The notice of a restore that leaves a window away (restore-only mode, after the quit with a window of another process on a display) | The notice's window was 520 by 2188 points (`winprobe`), with its content in the middle: below the screen's edge. A capture of the screen showed no notice. The process waited for a button nobody could see, holding the lock | 520 by 88 points; the capture shows the notice with its text and its Dismiss button. The log says "a notice is on screen after 29 ms, 520x88" |
+
+Every notice that stays until it is dismissed was measured that way, also the agent's "Try again" notice. The gallery had drawn these notices correctly all along, because it gave them their width in another way than the screen did; both take the view from one place now (`NoticeView.sized`). No gate looks at a notice: `vm-notice-probe.sh` does, by hand.
+
+One more flow came with the repairs that followed (`vm-leftover-displays.sh`): an agent that starts while a keeper still holds displays of an earlier run, with a window of another process on one of them that does not answer.
+
+| Step | Seen, with the build of `d45764d` |
+|---|---|
+| The agent starts; `multi-scale zoom` | Refused with MS3001: "a virtual display could not be created (displays of an earlier run are still there, with a window on one of them or without an answer about them)", nothing moved, and the fix names `multi-scale restore` |
+| `multi-scale restore`, the agent running, the other process still stopped | "a window is still on one of multi-scale's displays, and could not be moved (MS5001)", exit code 1 |
+| The other process runs again; `multi-scale restore` | "nothing to restore", exit code 0; the window at its place; one display online |
+| `multi-scale zoom` | 125% |
+
+After the second review of the whole branch with the CodeRabbit CLI (94 findings, 57 repairs, see the build record) the six gates and every flow above ran again with the build of `177e095`, with the same results: the window was back 120 ms after the kill, and `status` answered 4.5 s into the hang. The notice of a restore that failed was looked at on a capture of the screen once more: 520 by 88 points, with its new second line, "Close this notice, then run `multi-scale restore` in a terminal to see the fix."
+
+Three gates ask for more than they did, because what they said was also true when the product had failed:
+
+| Gate | What it checks now, in addition | What passed before although it proved nothing |
+|---|---|---|
+| `steps` | The window has the size of each step on its level's display, and the screen shows the fixture's change of colour, which the gate asks for after the step (SIGUSR2) | "The picture is on screen" was a red point on the screen. A still that was left from the step before is red too |
+| `crash` | Restore-only's restore is in the log before its end is waited for | "No restore-only process runs" also holds before that process has started |
+| `keys` | The fixture is in front before each of the five quick presses, not only before the first | A press goes to whichever app is in front |
+
+One more flow came from a reviewer's comment on that build (`vm-stray-on-slot.sh`): a window of another process on a display of the agent that runs, idle after a reset, while that process does not answer. A zoom that needs a new set of slots is refused for as long as such a window is there, and the HUD of the refusal names "Restore all windows".
+
+| Step | The build of `177e095` | The build with the repair |
+|---|---|---|
+| The zoomed app is reset while the other process is stopped | 100%, the fixture's window at its exact frame; four displays online, the other window on one | The same |
+| `multi-scale restore`, the other process still stopped | "nothing to restore", exit code 0 | "a window is still on one of multi-scale's displays, and could not be moved (MS5001)", exit code 1 |
+| The other process runs again; `multi-scale restore` | "nothing to restore", exit code 0; the window still on the tool's display, at (-1320,1334) | "nothing to restore", exit code 0; the window on the real display, at (216,254) |
+
+After the third and last pass of the CLI (77 findings, 37 repairs) the six gates and every flow of this section ran once more with the build that holds them, with the same results. One answer reads differently since the commit after it: a restore that brings a window without a record back from one of the tool's displays counts that window. Where the tables above quote "nothing to restore" for such a restore (the last step of the quit with another process's window, of the displays an earlier run left, and of the window on an idle slot), the answer is now "restored 1 of 1 windows", with exit code 0 as before. Two more things about the gates changed in that pass: the `crash` gate follows the displays its own agent made by their numbers, where it counted all of the tool's displays before; and a click of the `bridge` gate is sent at the very place that was checked, one place for the press and the release. The `steps` gate asks for the window on the tool's display that has the step's width; "not on the main display" would also be true on a second real one, and "on one of the tool's" of an idle slot. And the `keys` gate presses Control-Option-Command-0 with a zoomed app: for the length of one commit that key, and "Restore all windows" in the popover, only tried again what an earlier restore had left away and did not touch what was zoomed. No gate and no unit test saw it, because none pressed the key; a reviewer did.
+
+That new press brought out a defect of the gates themselves, older than this pull request's reviews: they left modifier keys held down. A key event that is posted with its modifiers as flags only, without events for the modifier keys, makes macOS keep those modifiers as held for every click and key that follows, in any process, until somebody touches a real modifier key (`CGEventSource.flagsState` and `keyState` said so in the virtual machine: Command, Control and Option down after the `keys` gate).
+
+| | Before | Now |
+|---|---|---|
+| After the `keys` gate | It ended on Command-0, so Command stayed held. The `bridge` gate after it clicked with Command held: a Command-click, which does not bring the clicked app forward. A comment in the gate took that for a property of posted clicks | No modifier is held; the gate checks it |
+| After the new last press, Control-Option-Command-0 | All three stayed held. The clicks of the `bridge` gate were Option-clicks, which hide the app that was in front: the second fixture's window left the screen, its level had no window, and the gate failed, twelve times out of twelve and with the build before as well | The `bridge` gate passes, with plain clicks: a click on a picture brings the app of its window forward, as a click on the window does |
+
+The gates now press and release modifier keys as a keyboard does, and let go of whatever is held when they start and when they end. On a Mac the gates ran on before this repair, Command stayed held until a modifier key was pressed.
+
+## The zoom transition on a recording
+
+2026-11-29, in the virtual machine: `screencapture -v` of the fixture's area at 60 frames a second while the fixture went 110% to 125%, 125% to 175%, a refused step at 175%, 175% to 150%, and 150% to 100%. The frames were cut out with `ffmpeg` and looked at one by one around each step.
+
+- **Zoom in (110% to 125%):** the still stays in place while the display slot is resized (about 0.9 s), then its content grows from the window's top-left corner, clipped to the window, for about five frames at 30 frames a second, and the live picture with the re-wrapped text replaces it in one frame. No blank frame and no frame with the window somewhere else.
+- **Zoom out (175% to 150%):** the new picture replaces the old one within a frame or two.
+- **Reset (150% to 100%):** the still shrinks toward the top-left corner and fades over the real window, which is already in place, for about seven frames at 60 frames a second.
+- **Refusal at the largest step:** the HUD's line appears. The 4-point nudge of the picture is too small to see at the size the frames were looked at.
+
+Recorded again after the code review changed how a picture keeps its frames (the frame on screen and the newest one are now kept out of the capture's pool): the same five steps, looked at 10 frames a second over the whole recording and 30 frames a second around the step to 175% and the reset. As above: no blank frame, no torn frame, and the still stood until the live picture replaced it.
+
+The recording found three defects, all fixed before the result above: on the way back the live picture showed the window larger than its still for one frame; the still's stand-in shadow showed as a dark area while the still shrank; and the still flew toward a place the window list still reported from the window's way back. The design asks for a recording at 120 frames a second next to a still window of another app; this one is 60 frames a second with no other window, so that acceptance stays open.
+
+## G3, first bridge run (lite)
+
+`spikes/g3-bridge.m` with `spikes/fixture.m`, 2026-11-28. This run posted events itself; it did not go through the product's event tap, so it does not close G3.
+
+- The fixture's window moved to a 125% virtual display with one 2 ms Accessibility call and returned to its exact frame.
+- 30 of 30 clicks posted at the pointer's position on the virtual display reached the fixture.
+- Typed text arrived in its text field. The system cursor over the text field was the I-beam.
+- The entry test returned "the picture owns the point".
+- The picture on the real display trailed the window itself by a mean of 11.2 ms (median 11.0, p95 17.0, n=30), both ends observed through ScreenCaptureKit.
+
+The full G3 adds: two windows of one app, a context menu, a real window overlapping the zoomed one, a click-through window from another process above the picture, two overlapping zoom levels in both orders, and a desktop switch.
+
+## G3 through the product
+
+`multi-scale-gates bridge`, 2026-11-29, development build. Two fixture processes, A at 125% and B at 150%, on two display slots. The gate posts pointer and key events as hardware would send them: movement is relative, and a click is sent wherever the system's pointer is at that moment.
+
+- 30 of 30 clicks on the pictures of the two "Count" buttons reached the right window, in three rounds with 5 crossings from one level to the other.
+- After a click on the picture of A's text field, typed text arrived in the field.
+- Moving off a picture returned the pointer to the real display.
+- Both windows went back to their exact frames.
+
+What the gate found before it passed, each fixed in the build: the bridge's own jump came back as a reported movement and threw the pointer out; asking for the windows above the overlay took 24 to 37 ms per question; a level in front that showed only another tool's panel hid the zoomed window behind it; and another program's click was swallowed while a display was changing size. The design's "Build Record" lists them.
+
+Three things limit what this result says:
+
+- The test machine was in use by other automation during the runs. Click-through windows of other tools were above the pictures the whole time, which the entry test has to see through, and it did. But another program also moved the pointer and clicked, and a window of another app was at times in front of the fixtures. The gate failed several times for those reasons before the runs recorded here.
+- A posted click does not always bring an app forward as a real click does. The gate therefore brings the fixture forward itself before it types. Whether a real click on a picture brings the app forward is part of G4.
+- The script is shorter than the one the pass condition names.
+
+## Display loss probe
+
+`spikes/g5-display-loss.sh`, 2026-11-28. Not a pass-or-fail gate: a measurement that decided where the virtual displays live. The process that owned a 125% virtual display was ended with `kill -9` while the fixture's window was on it.
+
+| Observed | Before | On the virtual display | After the kill |
+|---|---|---|---|
+| Window frame | (220,225 900x632) | (1904,1301 720x505) | (220,225 720x505) |
+| On screen, per the window server | yes | yes | no |
+| Windows the app reports through Accessibility | 1 | 1 | 0 |
+| Desktop holding the window | 5, the current one | the virtual display's | 4, the first of 17 |
+| Pointer | on the real display | (1984,1409), on the virtual display | (1727,1116), the real display's bottom-right corner |
+
+A private call to move the window to the current desktop had no effect. So a window on a display that vanishes leaves the current desktop and Accessibility's reach, and the pointer lands on the corner where the two displays touched. This is why a separate process, `multi-scale-keeper`, holds the virtual displays ([how-it-works.md](how-it-works.md#why-a-keeper)).
+
+## Restore after `kill -9` of the agent
+
+2026-11-29, development build under the terminal's grants. With the keeper holding the virtual displays, `kill -9` of the agent started restore-only mode, which put the zoomed window back at its exact frame in about 150 ms. This is the G5 result for the development build above. The same run for an installed bundle under its own grants is [issue #11](https://github.com/laststance/multi-scale/issues/11).
+
+## Other measurements
+
+| What | Command | Result | Date |
+|---|---|---|---|
+| Zoom keys in app menus | `spikes/ax-menu-keys.swift` | Terminal: 325 items, 558 ms, owns ⌘ +, ⌘ − and ⌘ 0. Finder: 287 items, 75 ms, uses ⌃ ⌘ 0 and ⌃ ⌥ ⌘ 0. The motivating app: 158 items, 92 ms, no zoom keys. | 2026-11-28 |
+| First zoom of a session | `multi-scale-gates steps` | 2.9 to 3.5 seconds, because the display slots are created then | 2026-11-29 |
+| A step to a percentage not in use | `multi-scale-gates steps` | 0.8 to 1.3 seconds: about 0.5 s to resize the slot, about 0.2 s to start its capture, 0.03 to 0.17 s for the stills. The design's budget was 0.6 s. | 2026-11-29 |
+| Reset of one app | the agent's log | about 0.2 seconds | 2026-11-29 |
+| The entry test's question on the event tap's thread | the agent's log with `MULTI_SCALE_TRACE_BRIDGE=1` | 24 to 37 ms when the windows above the overlay were listed (about 270 windows open); under 20 ms, the log's threshold, with two hit tests | 2026-11-29 |
+| Time to first zoom from a fresh clone (target 2 to 5 minutes) | the README's quick start in the virtual machine, which had never seen the project and has the Command Line Tools only | `make install` 40 to 44 s (the release build is 40 to 43 s of it), the setup window on screen right after; a second `make install` 1 s. The two grants, the restart and the first Command-plus need a hand and were not timed: about two more minutes by the steps. The clone itself was not timed, because the branch was not on GitHub yet. | 2026-11-29 |
+| `make test` with the Command Line Tools only | `make test` in the virtual machine | 143 tests pass in 15 s with the build; a bare `swift test` ends in "no such module 'Testing'" there | 2026-11-29 |
+| Pointer warp per event at 120 Hz | not decided | not run yet | not run yet |
+| CPU and frames while a zoomed window is still (under 2% of one core over 10 s; no complete frame in 5 s) | the agent's log with `MULTI_SCALE_TRACE_FRAMES=1`, and the agent's CPU time over 10 s, in the virtual machine | With a window in which nothing moves (Calculator): 1.2% and 1.8% of one core in two runs; 0 to 2 frames with a new picture in 5 s. With a blinking insertion point: 60 frames a second and 2.9%. See "A still window". Not measured on the first machine. | 2026-11-29 (virtual machine) |
+| The zoom transition, recorded at 120 fps | a screen recording next to a still window | Recorded at 60 frames a second in the virtual machine; see "The zoom transition on a recording". At 120 frames a second, next to another app's window: not run yet. | 2026-11-29 (60 fps) |

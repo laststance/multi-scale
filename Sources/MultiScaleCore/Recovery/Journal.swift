@@ -1,0 +1,289 @@
+import CoreGraphics
+import Foundation
+
+/// What a journal entry is waiting for.
+///
+/// A string and not a closed enum, so that a build reading a newer journal
+/// keeps states it does not know instead of failing to decode.
+public struct EntryState: RawRepresentable, Hashable, Codable, Sendable {
+  public let rawValue: String
+
+  public init(rawValue: String) {
+    self.rawValue = rawValue
+  }
+
+  /// The window is tracked and where the journal says.
+  public static let active = EntryState(rawValue: "active")
+  /// A restore or a rollback could not put the window back. It is tried again.
+  public static let unresolved = EntryState(rawValue: "unresolved")
+  /// The window disappeared. The entry waits 3 seconds to learn whether its
+  /// app is quitting (decision R28).
+  public static let closing = EntryState(rawValue: "closing")
+  /// The app quit while zoomed. The entry corrects the window's size when the
+  /// app is launched again.
+  public static let record = EntryState(rawValue: "record")
+}
+
+/// Where a window was at one moment: at which percentage, and its frame there.
+public struct Placement: Equatable, Codable, Sendable {
+  /// 100 means on the real display.
+  public var percent: Int
+  /// The frame at that placement, in global coordinates.
+  public var frame: CGRect
+
+  public init(percent: Int, frame: CGRect) {
+    self.percent = percent
+    self.frame = frame
+  }
+}
+
+/// The record of one window the tool moved.
+///
+/// The recovery fields are the process ID, the window number and the real
+/// frame. They never change meaning: later versions only add fields, and a
+/// reader ignores fields it does not know.
+public struct JournalEntry: Equatable, Codable, Sendable {
+  public var pid: Int32
+  public var bundleID: String
+  public var appName: String
+  public var windowNumber: WindowID
+  /// The window's title, in memory only: to find the window of a relaunched
+  /// app again, and to name a window in a notice.
+  ///
+  /// It is never written to the journal file and never logged. A file can be
+  /// read by every process of the user, and a window's title is one of the
+  /// things Accessibility and Screen Recording keep from a process that has
+  /// neither. An entry that was read from the file has an empty title.
+  public var title: String
+  /// The window's frame before it was zoomed, in global coordinates.
+  public var realFrame: CGRect
+  /// The real display the window was on.
+  public var realDisplayID: UInt32
+  public var realDisplayUUID: String
+  /// `realFrame` with its origin relative to that display's usable area, for
+  /// a restore after the display is gone (decision R29).
+  public var relativeFrame: CGRect
+  /// The percentage in effect for this window. 100 until the first commit.
+  public var percent: Int
+  /// The frame the window took on the virtual display at the last commit.
+  public var zoomedFrame: CGRect?
+  /// Where the window was before the step in progress. A failed step returns
+  /// to it (decision R22). `nil` when no step is running.
+  public var preStep: Placement?
+  public var state: EntryState
+  /// When `state` last changed.
+  public var stateSince: Date
+  /// The bounds of the real display, in global coordinates, when `realFrame`
+  /// was recorded. A display keeps its UUID when it is moved in the
+  /// arrangement or changes its mode; these bounds tell that it did, and by
+  /// how much the frame has to move with it. `nil` in a journal written
+  /// before this field existed.
+  public var realDisplayBounds: CGRect?
+
+  public init(
+    pid: Int32, bundleID: String, appName: String, windowNumber: WindowID, title: String, realFrame: CGRect,
+    realDisplayID: UInt32, realDisplayUUID: String, relativeFrame: CGRect, percent: Int = ZoomSteps.base,
+    zoomedFrame: CGRect? = nil, preStep: Placement? = nil, state: EntryState = .active, stateSince: Date,
+    realDisplayBounds: CGRect? = nil
+  ) {
+    self.pid = pid
+    self.bundleID = bundleID
+    self.appName = appName
+    self.windowNumber = windowNumber
+    self.title = title
+    self.realFrame = realFrame
+    self.realDisplayID = realDisplayID
+    self.realDisplayUUID = realDisplayUUID
+    self.relativeFrame = relativeFrame
+    self.percent = percent
+    self.zoomedFrame = zoomedFrame
+    self.preStep = preStep
+    self.state = state
+    self.stateSince = stateSince
+    self.realDisplayBounds = realDisplayBounds
+  }
+
+  // No `title`: what is not a key here is not written (see ``title``).
+  private enum CodingKeys: String, CodingKey {
+    case pid, bundleID, appName, windowNumber, realFrame, realDisplayID, realDisplayUUID, relativeFrame
+    case percent, zoomedFrame, preStep, state, stateSince, realDisplayBounds
+  }
+
+  /// A key that builds before the first release wrote. It is read, so that
+  /// such a file still loads, and never written.
+  private enum EarlierKeys: String, CodingKey {
+    case title
+  }
+
+  /// Decodes an entry written by this or a later version.
+  ///
+  /// Only the recovery fields are required. Everything else falls back to a
+  /// safe value, so an older build can still restore from a newer journal.
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    pid = try values.decode(Int32.self, forKey: .pid)
+    windowNumber = try values.decode(WindowID.self, forKey: .windowNumber)
+    title = (try? decoder.container(keyedBy: EarlierKeys.self).decodeIfPresent(String.self, forKey: .title)) ?? ""
+    realFrame = try values.decode(CGRect.self, forKey: .realFrame)
+    bundleID = try values.decodeIfPresent(String.self, forKey: .bundleID) ?? ""
+    appName = try values.decodeIfPresent(String.self, forKey: .appName) ?? bundleID
+    realDisplayID = try values.decodeIfPresent(UInt32.self, forKey: .realDisplayID) ?? 0
+    realDisplayUUID = try values.decodeIfPresent(String.self, forKey: .realDisplayUUID) ?? ""
+    relativeFrame = try values.decodeIfPresent(CGRect.self, forKey: .relativeFrame) ?? realFrame
+    percent = try values.decodeIfPresent(Int.self, forKey: .percent) ?? ZoomSteps.base
+    zoomedFrame = try values.decodeIfPresent(CGRect.self, forKey: .zoomedFrame)
+    preStep = try values.decodeIfPresent(Placement.self, forKey: .preStep)
+    state = try values.decodeIfPresent(EntryState.self, forKey: .state) ?? .active
+    stateSince = try values.decodeIfPresent(Date.self, forKey: .stateSince) ?? Date(timeIntervalSince1970: 0)
+    realDisplayBounds = try values.decodeIfPresent(CGRect.self, forKey: .realDisplayBounds)
+  }
+}
+
+/// A level that existed when the journal was written.
+///
+/// Restore-only mode has no engine state of its own. It needs the geometry to
+/// map a window the user moved while zoomed, and to return the pointer.
+public struct LevelRecord: Equatable, Codable, Sendable {
+  public var realDisplayID: UInt32
+  public var percent: Int
+  public var virtualDisplayID: UInt32
+  public var geometry: LevelGeometry
+
+  public init(realDisplayID: UInt32, percent: Int, virtualDisplayID: UInt32, geometry: LevelGeometry) {
+    self.realDisplayID = realDisplayID
+    self.percent = percent
+    self.virtualDisplayID = virtualDisplayID
+    self.geometry = geometry
+  }
+
+  public var key: LevelKey { LevelKey(realDisplayID: realDisplayID, percent: percent) }
+}
+
+/// The write-ahead record of every window the tool has moved.
+///
+/// It is written and flushed *before* a window moves, and every restore reads
+/// it, an ordinary reset included. So the path that runs after a crash is the
+/// path that runs every day (decision R2).
+public struct Journal: Equatable, Codable, Sendable {
+  /// The schema this build writes.
+  public static let currentSchema = 1
+
+  public var schema: Int
+  /// The version of the tool that wrote the file.
+  public var writer: String
+  public var entries: [JournalEntry]
+  public var levels: [LevelRecord]
+
+  public init(entries: [JournalEntry] = [], levels: [LevelRecord] = []) {
+    self.schema = Self.currentSchema
+    self.writer = MultiScaleVersion.current
+    self.entries = entries
+    self.levels = levels
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case schema, writer, entries, levels
+  }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    schema = try values.decodeIfPresent(Int.self, forKey: .schema) ?? 1
+    writer = try values.decodeIfPresent(String.self, forKey: .writer) ?? "unknown"
+    entries = try values.decode([JournalEntry].self, forKey: .entries)
+    levels = try values.decodeIfPresent([LevelRecord].self, forKey: .levels) ?? []
+  }
+
+  /// Whether nothing is recorded: no window is away from its real frame.
+  public var isEmpty: Bool { entries.isEmpty }
+
+  /// Entries whose windows are, or should be, away from their real frames.
+  public var outstanding: [JournalEntry] {
+    entries.filter { $0.state == .active || $0.state == .unresolved }
+  }
+}
+
+/// Failures of the journal file.
+public enum JournalError: Error, Equatable {
+  /// The file exists but cannot be decoded. It is still where it was:
+  /// reading never changes anything on disk.
+  case unreadable(path: String)
+}
+
+/// Where the journal is kept. The engine talks to this protocol so that unit
+/// tests can use memory and can make a write fail.
+public protocol JournalStore: AnyObject {
+  /// Reads the journal. A missing file is an empty journal.
+  ///
+  /// Reading has no side effect, so every caller that finds the journal
+  /// damaged gets the same error, however many have looked before.
+  ///
+  /// - Throws: ``JournalError/unreadable(path:)`` when the file is damaged.
+  func load() throws -> Journal
+
+  /// Moves a damaged journal aside, so that a new one can be written, and
+  /// keeps it for a person to look at.
+  ///
+  /// Only the owner of the journal calls it, once: the engine at its start,
+  /// which holds the agent's lock.
+  ///
+  /// - Returns: Where the file is now, or `nil` when it could not be moved.
+  func quarantine() -> String?
+
+  /// Replaces the journal on disk and flushes it.
+  func save(_ journal: Journal) throws
+}
+
+/// The journal as a JSON file with mode 0600.
+public final class FileJournalStore: JournalStore {
+  private let url: URL
+
+  /// - Parameter url: The journal file, normally ``PathLayout/journalURL``.
+  public init(url: URL) {
+    self.url = url
+  }
+
+  public func load() throws -> Journal {
+    do {
+      let data: Data
+      do {
+        data = try Data(contentsOf: url)
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        // No file: nothing was ever moved. Only this is "nothing is away".
+        // A file that is there and cannot be reached (a folder that may not
+        // be entered, a file without the right to read it) is not.
+        return Journal()
+      }
+      // The writer renames a complete file into place, so it never leaves an
+      // empty one: a file of zero bytes is damage, and "nothing is away"
+      // would be a guess that lets the displays go with windows on them.
+      if data.isEmpty { throw JournalError.unreadable(path: url.path) }
+      let decoder = JSONDecoder()
+      decoder.dateDecodingStrategy = .iso8601
+      return try decoder.decode(Journal.self, from: data)
+    } catch {
+      throw JournalError.unreadable(path: url.path)
+    }
+  }
+
+  public func quarantine() -> String? {
+    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    // Never delete evidence. The name is unique, so two damaged journals in
+    // the same second do not take each other's place.
+    let stamp = Int(Date().timeIntervalSince1970)
+    let name = "journal.unreadable-\(stamp)-\(UUID().uuidString.prefix(8)).json"
+    let kept = url.deletingLastPathComponent().appendingPathComponent(name)
+    do {
+      try FileManager.default.moveItem(at: url, to: kept)
+      return kept.path
+    } catch {
+      return nil
+    }
+  }
+
+  public func save(_ journal: Journal) throws {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try AtomicFile.write(try encoder.encode(journal), to: url)
+  }
+}

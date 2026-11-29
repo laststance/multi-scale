@@ -1,0 +1,163 @@
+# Errors
+
+Every failure of multi-scale has a stable code. The same failure is shown in the HUD, printed on stderr and returned in `--json`, and always carries four things: what failed with the real values, the code, what was left changed, and the fix. The command line adds a `context` line with the build and the macOS version when the failure does not already carry one. A mistake in the command line itself (MS2000) is refused before anything starts, so it has no "left changed" line, and it is printed as text also with `--json`.
+
+```
+multi-scale: zoom Homebrew (sh.brew.app) to 150% refused: the app will not shrink below 1152x732, and 150% needs 1152x723 (MS2001)
+  left changed: nothing; the window is back at 1728x1084
+  context: multi-scale 0.1.0, macOS 27.2.1, display 1728x1117
+  fix: run `multi-scale zoom sh.brew.app 125`, the largest step at which the window fits
+  docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2001
+```
+
+Exit codes of the command line: `0` done, `1` unexpected failure, `2` usage, `3` a precondition is not met, `4` the agent is not running, `5` the target app refused.
+
+The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A unit test fails when a code has no entry here.
+
+## MS0001
+
+**Build tool missing or too old.** `make install` found no Swift toolchain, or one older than Swift 6.0.
+
+- Fix, when none was found: run `xcode-select --install`, wait until the Command Line Tools are installed, then rerun `make install`.
+- Fix, when it is too old: update the Command Line Tools in Software Update, or install Xcode 16 or later and run `sudo xcode-select -s /Applications/Xcode.app`, then rerun `make install`.
+- Left changed: nothing.
+- Exit code: 3.
+
+## MS1001
+
+**Accessibility not granted.** multi-scale moves windows and passes your pointer to them through Accessibility.
+
+- Fix: run `open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"`, enable multi-scale, then try again.
+- Left changed: nothing.
+- Exit code: 3.
+
+## MS1002
+
+**Screen Recording not granted.** multi-scale shows a zoomed window by capturing an invisible display. Frames stay in memory and are never saved.
+
+- Fix: run `open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"`, enable multi-scale, then restart it. macOS applies this permission only after a restart of the app.
+- Left changed: nothing.
+- Exit code: 3.
+
+## MS1003
+
+**Enabled in System Settings but refused for this build.** A build from source is signed ad hoc, and macOS ties a permission to the exact build. After `git pull && make install` the old switch still looks enabled, but it belongs to the previous build. multi-scale cannot tell an old grant from no grant, so it shows this path whenever a permission is refused.
+
+- Fix: reset the one service that was refused, then enable it again:
+  `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`.
+- Left changed: nothing.
+- Exit code: 3.
+
+## MS2000
+
+**Not a command line multi-scale understands.** An unknown command or option, a missing argument, or an argument too many. Nothing was started.
+
+- Fix: the message names it; `multi-scale --help` lists the commands and `multi-scale <command> --help` explains one.
+- Left changed: nothing.
+- Exit code: 2.
+
+## MS2001
+
+**The app will not shrink enough for this step.** Zoom works by giving the app less room. An app with a minimum window size stops shrinking at some point. multi-scale then applies the largest zoom at which every window of the app still fits the screen, and shows that true percentage, for example 148%. This error is raised only when the app is already at that largest zoom, or when no zoom of at least 110% fits.
+
+- Fix: nothing when the app is already at its largest zoom. An app that is not zoomed is told the largest step that fits; when none does, its window is too large to be zoomed on this display. A larger window does not help: the app's smallest window has to fit, whatever size it has on screen.
+- Left changed: nothing; the window is back at its size.
+- Exit code: 5.
+
+## MS2002
+
+**The window is in native full screen.** A full screen window has a desktop of its own and cannot be moved.
+
+- Fix: leave full screen, then zoom.
+- Left changed: nothing.
+- Exit code: 5.
+
+## MS2003
+
+**No running app matches the name.** `multi-scale zoom <app>` takes `frontmost`, a bundle id, an app name, or `pid:<number>` for one running copy. A name may be shortened to a unique beginning.
+
+- Fix: the message names the closest running app; or use `frontmost`.
+- Left changed: nothing.
+- Exit code: 2.
+
+## MS2004
+
+**Not a zoom step.** The steps are 100, 110, 125, 150 and 175 percent.
+
+- Fix: use one of the steps, or `in`, `out` or `reset`.
+- Left changed: nothing.
+- Exit code: 2.
+
+## MS2005
+
+**The app did not answer within the time limit.** Every question to an app has a limit of one second, so that a hung app can never stall your pointer or keyboard.
+
+- Fix: wait until the app responds, then zoom again.
+- Left changed: nothing; every window is where it was.
+- Exit code: 5.
+
+## MS2006
+
+**Too many different zoom percentages at once.** Each zoom percentage in use needs its own invisible display, and each of those hangs from one corner of your screen. Corners with a hot-corner action are not used, and one corner is kept free for the moment an app moves from one percentage to another. So a screen carries two or three different percentages at once.
+
+- Fix: reset another zoomed app, or use a percentage that is already in use; the message names one.
+- Left changed: nothing.
+- Exit code: 3.
+
+## MS2007
+
+**A window did not take its real size back.** An app that quits while it is zoomed saves its windows at their zoomed, smaller sizes. When it runs again, multi-scale gives each such window its real size back before it zooms the app. This window refused that size, or took only a part of it. Zoomed from the smaller size, the window would keep it for good, so the zoom stops instead.
+
+- Fix: zoom again in a moment; if the window keeps its small size, resize it by hand, then zoom. A window you resized yourself is taken as it is.
+- Left changed: nothing was zoomed; windows that took their real size back keep it.
+- Exit code: 5.
+
+## MS3001
+
+**A virtual display could not be created on this macOS.** multi-scale uses a private part of macOS to create its invisible displays. It is tested on macOS 27 on Apple silicon; an update can change it.
+
+- Fix: run `multi-scale doctor --json` and open an issue with its output at https://github.com/laststance/multi-scale/issues/new.
+- Left changed: nothing; no window was moved.
+- Exit code: 3.
+
+## MS3002
+
+**The capture stream failed.** The picture of a zoomed window could not be shown. The message says what was missing: the capture delivered no frame, a window did not arrive on its level's display, or the frames show nothing where a window is.
+
+"The capture delivered no frame" usually means that Screen Recording was switched off or that macOS asked for it again. When it is on and no zoom gets a picture any more, the capture service of macOS (`replayd`) may have no open file left: it can hold 256, and a program that stops its captures in an unlucky order leaves nine behind each time. Then no app on the Mac gets a frame until you log out. [troubleshooting.md](troubleshooting.md#a-zoom-gets-no-picture-although-screen-recording-is-on-ms3002) says how to count them first. multi-scale stops its captures in an order that leaves none behind ([how-it-works.md](how-it-works.md#the-capture-service)); another program still can.
+
+- Fix: check Screen Recording in System Settings, then zoom again; if it is on and the zoom keeps failing, see "A zoom gets no picture" in [troubleshooting.md](troubleshooting.md#a-zoom-gets-no-picture-although-screen-recording-is-on-ms3002).
+- Left changed: nothing; the windows were restored.
+- Exit code: 3.
+
+## MS3003
+
+**The displays or the session are changing.** A display was just connected, removed or rearranged, or the login session is being switched. While that goes on, every window is put back and no new zoom starts, because the sizes a zoom would be built from are changing.
+
+- Fix: wait a moment until the displays have settled, then zoom again. Apps with a remembered zoom are zoomed again by themselves.
+- Left changed: nothing.
+- Exit code: 3.
+
+## MS4001
+
+**The agent is not running.** The command needs the menu bar agent. `multi-scale restore` is the exception: it works without it.
+
+- Fix: run `open -a multi-scale`, then try again. A build in a checkout is not an installed app; there the message says `make run` instead, in another terminal.
+- Left changed: nothing.
+- Exit code: 4.
+
+## MS5001
+
+**Restore finished for some windows only.** A window could not be put back. The usual reason is that it sits on another desktop, where multi-scale cannot reach it: this happens to windows that were zoomed when both the tool and its keeper process were killed. Such a window is on your first desktop. The message can also speak of a window that is still on one of multi-scale's own displays without being on record (the record was lost, or the window belongs to another app), or say that nobody could tell what is on those displays. The displays are then kept, so that a later restore still finds the window. It is also the answer of a restore that finds the record of moved windows unreadable and still in its place ("0 windows" would not be "every window is back"), and of one after which the keeper did not confirm that its empty displays are gone. `multi-scale quit` answers the same way when it leaves the displays for that reason: the app has quit, and the window is still to be brought back.
+
+- Fix: run `multi-scale status` to see how many windows are left, bring that app forward (click its Dock icon), and run `multi-scale restore` again, up to three times. "Try again" in the notice does the same.
+- Left changed: the windows named in the message are not restored yet.
+- Exit code: 1.
+
+## MS9001
+
+**Unexpected failure.** Something failed that has no code of its own.
+
+- Fix: run `multi-scale restore`, which is always safe, and attach the log named in the message to an issue.
+- Left changed: windows were restored where possible.
+- Exit code: 1.

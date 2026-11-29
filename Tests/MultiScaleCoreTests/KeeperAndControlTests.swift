@@ -1,0 +1,2000 @@
+import CoreGraphics
+import Foundation
+import Testing
+
+@testable import MultiScaleCore
+
+/// The repository's root, found from this file's place in it.
+private let repositoryRoot = URL(fileURLWithPath: #filePath)
+  .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+/// A fresh folder for one test.
+/// Takes a lock that was just let go, trying for up to a second.
+///
+/// Tests run side by side, and a program that another test starts holds a
+/// copy of every descriptor of this process from its start until it becomes
+/// that program, the lock with it. For that instant the lock is not free
+/// although its holder let it go.
+private func takeOnceFree(_ url: URL) throws -> FileLock? {
+  for _ in 0..<100 {
+    if let lock = try FileLock.take(url: url) { return lock }
+    usleep(10_000)
+  }
+  return nil
+}
+
+private func temporaryFolder() -> URL {
+  let url = FileManager.default.temporaryDirectory.appendingPathComponent("multi-scale-tests-\(UUID().uuidString)")
+  try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+  return url
+}
+
+@Suite("Keeper and watchdog")
+struct KeeperProtocolTests {
+  @Test("Ten seconds without a heartbeat while armed means the agent hangs")
+  func silenceWhileArmedIsOverdue() {
+    // Arrange
+    var watchdog = Watchdog()
+    watchdog.arm(at: 100)
+    watchdog.beat(at: 101)
+
+    // Act
+    let afterNineSeconds = watchdog.isOverdue(at: 110)
+    let afterTenSeconds = watchdog.isOverdue(at: 111)
+
+    // Assert
+    #expect(afterNineSeconds == false)
+    #expect(afterTenSeconds == true)
+  }
+
+  @Test("With nothing zoomed, silence is never a hang")
+  func aDisarmedWatchdogIsNeverOverdue() {
+    // Arrange
+    var watchdog = Watchdog()
+    watchdog.arm(at: 100)
+    watchdog.disarm()
+
+    // Act
+    let overdue = watchdog.isOverdue(at: 1_000)
+
+    // Assert
+    #expect(overdue == false)
+  }
+
+  @Test("A heartbeat is sent only while the main thread, the engine and the event tap all work")
+  func aHeartbeatNeedsEveryPartThatARestoreNeeds() {
+    // Arrange
+    let now: TimeInterval = 1_000
+
+    // Act
+    let healthy = HeartbeatRule.shouldBeat(now: now, mainAnsweredAt: 999, engineAnsweredAt: 998, tapEnabled: true)
+    let mainSilent = HeartbeatRule.shouldBeat(now: now, mainAnsweredAt: 994, engineAnsweredAt: 999, tapEnabled: true)
+    let engineSilent = HeartbeatRule.shouldBeat(now: now, mainAnsweredAt: 999, engineAnsweredAt: 994, tapEnabled: true)
+    let tapDisabled = HeartbeatRule.shouldBeat(now: now, mainAnsweredAt: 999, engineAnsweredAt: 999, tapEnabled: false)
+
+    // Assert
+    #expect(healthy == true)
+    #expect(mainSilent == false)
+    #expect(engineSilent == false)
+    #expect(tapDisabled == false)
+  }
+
+  @Test("Restore-only mode is started when the agent ends without goodbye while displays are held")
+  func anUncleanEndStartsARestore() {
+    // Arrange
+    let heldDisplays = 1
+
+    // Act
+    let afterCrash = KeeperPolicy.shouldStartRestore(saidGoodbye: false, heldDisplays: heldDisplays)
+    let afterCleanExit = KeeperPolicy.shouldStartRestore(saidGoodbye: true, heldDisplays: heldDisplays)
+    let nothingHeld = KeeperPolicy.shouldStartRestore(saidGoodbye: false, heldDisplays: 0)
+
+    // Assert
+    #expect(afterCrash == true)
+    #expect(afterCleanExit == false)
+    #expect(nothingHeld == false)
+  }
+
+  @Test("A virtual display hangs from the first corner that has no hot-corner action")
+  func theCornerAvoidsHotCorners() {
+    // Arrange: on the owner's Mac the bottom-right corner puts the display to sleep.
+    let ownersMac = HotCorners(bottomRight: true)
+
+    // Act
+    let corner = DisplayPlacement.corner(avoiding: ownersMac)
+    let unconfigured = DisplayPlacement.corner(avoiding: HotCorners())
+    let allTaken = DisplayPlacement.corner(avoiding: HotCorners(topLeft: true, topRight: true, bottomLeft: true, bottomRight: true))
+
+    // Assert
+    #expect(corner == .bottomLeft)
+    #expect(unconfigured == .bottomRight)
+    #expect(allTaken == .bottomRight)
+  }
+
+  @Test("Each virtual display hangs from its own free corner of the real display, never from another virtual one")
+  func eachDisplayTakesItsOwnCorner() {
+    // Arrange: the owner's Mac, where the bottom-right corner is a hot corner.
+    let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    let size = CGSize(width: 1382, height: 897)
+    let hot = HotCorners(bottomRight: true)
+
+    // Act
+    let first = DisplayPlacement.freeOrigins(for: size, home: main, realDisplays: [main], heldVirtual: [], avoiding: hot)
+    let second = DisplayPlacement.freeOrigins(
+      for: size, home: main, realDisplays: [main], heldVirtual: [CGRect(origin: first[0], size: size)], avoiding: hot)
+
+    // Assert
+    #expect(first == [CGPoint(x: -1382, y: 1117), CGPoint(x: 1728, y: -897), CGPoint(x: -1382, y: -897)])
+    #expect(second == [CGPoint(x: 1728, y: -897), CGPoint(x: -1382, y: -897)])
+  }
+
+  @Test("A corner where the new display would lie along another real display's edge is not used")
+  func cornersBesideAnotherDisplayAreSkipped() {
+    // Arrange: an external display to the right of the built-in one.
+    let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    let external = CGRect(x: 1728, y: 0, width: 1920, height: 1080)
+    let size = CGSize(width: 1382, height: 897)
+
+    // Act
+    let origins = DisplayPlacement.freeOrigins(for: size, home: main, realDisplays: [main, external], heldVirtual: [], avoiding: HotCorners())
+
+    // Assert
+    #expect(
+      origins == [
+        CGPoint(x: 1728, y: 1117), CGPoint(x: -1382, y: 1117), CGPoint(x: -1382, y: -897), CGPoint(x: 3648, y: 1080),
+        CGPoint(x: 3648, y: -897),
+      ])
+  }
+
+  @Test("A level of a larger display is not put at a corner from which it would reach over another display")
+  func aSlotIsAskedAgainForALargerLevel() {
+    // Arrange: three displays side by side. The slots were made for the first one, whose largest level is 1571 by 1065.
+    // The largest level of the third display is 2327 by 1349.
+    let first = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    let second = CGRect(x: 1728, y: 0, width: 1920, height: 1080)
+    let third = CGRect(x: 3648, y: 0, width: 2560, height: 1440)
+    let reals = [first, second, third]
+    let own = CGSize(width: 1571, height: 1065)
+    let larger = CGSize(width: 2327, height: 1349)
+
+    // Act: the slot at the first display's bottom-right corner, and the one at the third display's.
+    let ownLevelAtFirst = DisplayPlacement.hasRoom(for: own, at: .bottomRight, of: first, realDisplays: reals)
+    let largerLevelAtFirst = DisplayPlacement.hasRoom(for: larger, at: .bottomRight, of: first, realDisplays: reals)
+    let largerLevelAtThird = DisplayPlacement.hasRoom(for: larger, at: .bottomRight, of: third, realDisplays: reals)
+
+    // Assert: from (1728, 1117) the larger level would reach to x 4055, over the third display, which starts at 3648.
+    #expect(ownLevelAtFirst == true)
+    #expect(largerLevelAtFirst == false)
+    #expect(largerLevelAtThird == true)
+  }
+
+  @Test("When every corner is taken there is no place for one more display")
+  func noCornerLeft() {
+    // Arrange
+    let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    let size = CGSize(width: 1382, height: 897)
+    let held = ScreenCorner.allCases.map { CGRect(origin: DisplayPlacement.origin(for: size, at: $0, of: main), size: size) }
+
+    // Act
+    let origins = DisplayPlacement.freeOrigins(for: size, home: main, realDisplays: [main], heldVirtual: held, avoiding: HotCorners())
+
+    // Assert
+    #expect(origins.isEmpty)
+  }
+
+  @Test("After a crash the keeper of an installed app starts that app, through Launch Services")
+  func theKeeperOfAnAppStartsThatApp() {
+    // Arrange
+    let keeper = "/Users/someone/Applications/multi-scale.app/Contents/MacOS/multi-scale-keeper"
+
+    // Act
+    let target = RestoreTarget.beside(keeperAt: keeper)
+
+    // Assert: macOS checks the app itself before its permissions apply.
+    #expect(target == .bundle("/Users/someone/Applications/multi-scale.app"))
+  }
+
+  @Test("After a crash the keeper of a development build starts the tool beside it, also from a folder that only looks like an app")
+  func theKeeperOfADevelopmentBuildStartsItsSibling() {
+    // Arrange
+    let build = "/Users/someone/src/multi-scale/.build/arm64-apple-macosx/debug/multi-scale-keeper"
+    let lookAlike = "/Users/someone/tools.app/bin/multi-scale-keeper"
+
+    // Act
+    let fromTheBuild = RestoreTarget.beside(keeperAt: build)
+    let fromTheLookAlike = RestoreTarget.beside(keeperAt: lookAlike)
+
+    // Assert
+    #expect(fromTheBuild == .executable("/Users/someone/src/multi-scale/.build/arm64-apple-macosx/debug/multi-scale"))
+    #expect(fromTheLookAlike == .executable("/Users/someone/tools.app/bin/multi-scale"))
+  }
+
+  @Test("A hello cannot name a program for the keeper to start: it carries none, and one that is sent anyway is not read")
+  func aHelloNamesNoProgram() throws {
+    // Arrange: what an agent sends, and what a process that wants its own program started could send.
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let withAProgram = #"{"hello":{"pid":4242,"restore":{"executablePath":"/Users/someone/Downloads/other"},"role":"agent"}}"#
+
+    // Act
+    let sent = String(decoding: try encoder.encode(KeeperRequest.hello(role: .agent, pid: 4242)), as: UTF8.self)
+    let read = try JSONDecoder().decode(KeeperRequest.self, from: Data(withAProgram.utf8))
+
+    // Assert: a program the keeper started would run under the tool's Accessibility and Screen Recording.
+    #expect(sent == #"{"hello":{"pid":4242,"role":"agent"}}"#)
+    #expect(read == .hello(role: .agent, pid: 4242))
+  }
+
+  @Test("A request to the keeper survives the trip through one line of JSON")
+  func requestsRoundTripAsJSON() throws {
+    // Arrange
+    let request = KeeperRequest.createDisplay(
+      DisplaySpec(width: 1382, height: 897, refreshRate: 120, originX: -1382, originY: 1117, serial: 1125, name: "multi-scale 125%"))
+
+    // Act
+    let line = try JSONEncoder().encode(request)
+    let decoded = try JSONDecoder().decode(KeeperRequest.self, from: line)
+
+    // Assert
+    #expect(decoded == request)
+    #expect(!line.contains(0x0A))
+  }
+
+  @Test("The keeper refuses an agent whose claimed process number is not the process on its connection")
+  func theKeeperRefusesAClaimedNumberThatIsNotThePeer() {
+    // Arrange: the kernel says process 5555 is on the connection, or cannot say.
+    let claimed: Int32 = 4242
+
+    // Act
+    let another = KeeperPolicy.agentHelloProblem(peer: 5555, claimed: claimed)
+    let unknown = KeeperPolicy.agentHelloProblem(peer: nil, claimed: claimed)
+    let itself = KeeperPolicy.agentHelloProblem(peer: 4242, claimed: claimed)
+
+    // Assert: the watchdog would otherwise end a process a message chose.
+    #expect(another == "the process number 4242 is not the process on this connection")
+    #expect(unknown == "the process number 4242 is not the process on this connection")
+    #expect(itself == nil)
+  }
+
+  @Test("The end of an agent's older connection changes nothing once the agent has connected again")
+  func anOlderConnectionOfTheAgentNoLongerCounts() {
+    // Arrange: the agent lost its connection and opened a second one.
+    var agents = AgentConnections()
+    let first = agents.register()
+    let second = agents.register()
+
+    // Act
+    let olderIsTheAgent = agents.isCurrent(first)
+    let newestIsTheAgent = agents.isCurrent(second)
+    let strangerIsTheAgent = agents.isCurrent(nil)
+
+    // Assert: only the end of the newest one starts restore-only mode.
+    #expect(first == 1)
+    #expect(second == 2)
+    #expect(olderIsTheAgent == false)
+    #expect(newestIsTheAgent == true)
+    #expect(strangerIsTheAgent == false)
+  }
+
+  @Test("Only the agent's own connection can switch the watch over the agent on or off")
+  func theWatchListensToTheAgentOnly() {
+    // Arrange: the agent on its second connection, its first connection, and restore-only mode.
+    var agents = AgentConnections()
+    _ = agents.register()
+    _ = agents.register()
+    let agent = KeeperPeer(greeted: true, agentConnection: 2)
+    let olderConnection = KeeperPeer(greeted: true, agentConnection: 1)
+    let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
+    let watchRequests: [KeeperRequest] = [.arm, .heartbeat, .disarm, .goodbye]
+
+    // Act
+    let fromTheAgent = watchRequests.map { KeeperPolicy.refusal(of: $0, from: agent, agents: agents) }
+    let fromItsOlderConnection = watchRequests.map { KeeperPolicy.refusal(of: $0, from: olderConnection, agents: agents) }
+    let fromRestoreOnly = watchRequests.map { KeeperPolicy.refusal(of: $0, from: restoreOnly, agents: agents) }
+
+    // Assert: a goodbye from anybody else would make the agent's crash look like a clean end.
+    let refusal = "only the agent's own connection can change the watch over the agent"
+    #expect(fromTheAgent == [nil, nil, nil, nil])
+    #expect(fromItsOlderConnection == [refusal, refusal, refusal, refusal])
+    #expect(fromRestoreOnly == [refusal, refusal, refusal, refusal])
+  }
+
+  @Test("A second hello on a connection is refused, so an outdated connection cannot make itself the agent's own again")
+  func oneHelloForEachConnection() {
+    // Arrange: the agent opened a new connection, and its old one is still open.
+    var agents = AgentConnections()
+    let older = KeeperPeer(greeted: true, agentConnection: agents.register())
+    _ = agents.register()
+    let hello = KeeperRequest.hello(role: .agent, pid: 4242)
+
+    // Act
+    let again = KeeperPolicy.refusal(of: hello, from: older, agents: agents)
+    let onAFreshConnection = KeeperPolicy.refusal(of: hello, from: KeeperPeer(), agents: agents)
+
+    // Assert
+    #expect(again == "this connection has said hello already")
+    #expect(onAFreshConnection == nil)
+  }
+
+  @Test("An unlock that is told after the screen was locked again does not bring zoom back behind the locked screen")
+  func aLateUnlockDoesNotEndANewLock() {
+    // Arrange: the screen is locked.
+    var pauses = SessionPauses()
+    pauses.began(.lockedScreen)
+
+    // Act: the word of an earlier unlock arrives, and the screen itself says "locked".
+    let back = pauses.ended(.lockedScreen, screenIsLocked: true)
+
+    // Assert
+    #expect(back == false)
+    #expect(pauses.waitsForUnlock == true)
+  }
+
+  @Test("When the session gives no answer about the screen, a lock that is known stays, and the word of an unlock still counts")
+  func noAnswerAboutTheScreenChangesNothing() {
+    // Arrange: the Mac sleeps behind a locked screen.
+    var pauses = SessionPauses()
+    pauses.began(.lockedScreen)
+    pauses.began(.sleep)
+
+    // Act: the wake, with no answer from the session; then the unlock is told, still without an answer.
+    let afterTheWake = pauses.ended(.sleep, screenIsLocked: nil)
+    let afterTheUnlock = pauses.ended(.lockedScreen, screenIsLocked: nil)
+
+    // Assert: a missing answer is not "the screen is open".
+    #expect(afterTheWake == false)
+    #expect(afterTheUnlock == true)
+  }
+
+  @Test("A connection that has not said hello gets no display, and a hello is always heard")
+  func aConnectionMustSayHelloFirst() {
+    // Arrange
+    let agents = AgentConnections()
+    let stranger = KeeperPeer()
+    let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
+    let hello = KeeperRequest.hello(role: .restore, pid: 4242)
+
+    // Act
+    let removeAsStranger = KeeperPolicy.refusal(of: .removeAllDisplays, from: stranger, agents: agents)
+    let listAsStranger = KeeperPolicy.refusal(of: .listDisplays, from: stranger, agents: agents)
+    let helloAsStranger = KeeperPolicy.refusal(of: hello, from: stranger, agents: agents)
+    let removeAfterHello = KeeperPolicy.refusal(of: .removeAllDisplays, from: restoreOnly, agents: agents)
+
+    // Assert
+    #expect(removeAsStranger == "this connection has not said hello")
+    #expect(listAsStranger == "this connection has not said hello")
+    #expect(helloAsStranger == nil)
+    #expect(removeAfterHello == nil)
+  }
+
+  @Test("The doctor report gives no number of displays when macOS gave no list, and does not call a corner free when none is")
+  func theDoctorSaysWhatItDoesNotKnow() {
+    // Arrange: a Mac with one display of its own and three of the tool's, whose slots hang from the bottom right.
+    let main = "1728x1117"
+    let corner = "bottomRight"
+
+    // Act
+    let counted = Strings.Doctor.displays(real: 1, virtual: 3, main: main)
+    let notListed = Strings.Doctor.displaysNotListed(main: main)
+    let free = Strings.Doctor.cornerWithoutAction(corner)
+    let noneFree = Strings.Doctor.cornerAlthoughAllHaveActions(corner)
+
+    // Assert
+    #expect(counted == "1 real (main 1728x1117), 3 virtual")
+    #expect(notListed == "macOS did not list the displays (main 1728x1117)")
+    #expect(free == "bottomRight, the first without a hot-corner action")
+    #expect(noneFree == "bottomRight, although every corner has a hot-corner action")
+  }
+
+  @Test("With a hot-corner action at every corner, the corner that is used is not reported as a free one")
+  func noCornerIsCalledFreeWhenNoneIs() {
+    // Arrange
+    let everyCorner = HotCorners(topLeft: true, topRight: true, bottomLeft: true, bottomRight: true)
+    let oneLeft = HotCorners(topLeft: true, topRight: true, bottomRight: true)
+
+    // Act
+    let corner = DisplayPlacement.corner(avoiding: everyCorner)
+    let noneFree = DisplayPlacement.hasNoFreeCorner(avoiding: everyCorner)
+    let oneFree = DisplayPlacement.hasNoFreeCorner(avoiding: oneLeft)
+
+    // Assert: the first of the order is used, and the report can say that it has an action too.
+    #expect(corner == .bottomRight)
+    #expect(noneFree == true)
+    #expect(oneFree == false)
+  }
+
+  @Test("A connection that never says hello is closed five seconds after it opened, however many refused requests it sends")
+  func aConnectionWithoutAHelloHasFiveSecondsInAll() {
+    // Arrange: a client that sends a request every four seconds and is refused each time.
+    let stranger = KeeperPeer(greeted: false)
+
+    // Act
+    let atTheStart = KeeperPolicy.messageLimit(for: stranger, openFor: 0)
+    let afterFourSeconds = KeeperPolicy.messageLimit(for: stranger, openFor: 4)
+    let afterEightSeconds = KeeperPolicy.messageLimit(for: stranger, openFor: 8)
+    let greeted = KeeperPolicy.messageLimit(for: KeeperPeer(greeted: true), openFor: 8)
+
+    // Assert: one second is left for the second request, and none for a third.
+    #expect(atTheStart == 5)
+    #expect(afterFourSeconds == 1)
+    #expect(afterEightSeconds == 0)
+    #expect(greeted == nil)
+  }
+
+  @Test("A connection of the agent's that a newer one replaced can no longer make or remove displays")
+  func anOutdatedAgentConnectionGetsNoDisplay() {
+    // Arrange: the agent lost its connection and opened a new one.
+    var agents = AgentConnections()
+    let older = KeeperPeer(greeted: true, agentConnection: agents.register())
+    let newest = KeeperPeer(greeted: true, agentConnection: agents.register())
+    let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
+
+    // Act
+    let onTheOlderOne = KeeperPolicy.refusal(of: .removeAllDisplays, from: older, agents: agents)
+    let onTheNewest = KeeperPolicy.refusal(of: .removeAllDisplays, from: newest, agents: agents)
+    let fromRestoreOnly = KeeperPolicy.refusal(of: .removeAllDisplays, from: restoreOnly, agents: agents)
+
+    // Assert
+    #expect(onTheOlderOne == "a newer connection of the agent's has replaced this one")
+    #expect(onTheNewest == nil)
+    #expect(fromRestoreOnly == nil)
+  }
+
+  @Test("A display that is asked for with a largest size below its size is refused before the keeper tries to make it")
+  func aDisplayLargerThanItsLimitIsRefused() throws {
+    // Arrange: a request as it arrives over the socket, which does not pass through the initializer.
+    let text =
+      #"{"width":800,"height":600,"refreshRate":60,"originX":0,"originY":0,"serial":1,"name":"level","maxWidth":640,"maxHeight":600}"#
+    let spec = try JSONDecoder().decode(DisplaySpec.self, from: Data(text.utf8))
+
+    // Act
+    let problem = KeeperPolicy.problem(with: .createDisplay(spec))
+
+    // Assert
+    #expect(problem == "a display of 800x600 points (at most 640x600) cannot be made")
+  }
+
+  @Test("A screen lock whose end nobody announces is still waited for, so that the screen itself can be asked")
+  func aLockIsWaitedForUntilTheScreenIsOpen() {
+    // Arrange: the Mac wakes behind a locked screen, and the word of the lock never came.
+    var pauses = SessionPauses()
+    pauses.began(.sleep)
+
+    // Act
+    let whileAsleep = pauses.waitsForUnlock
+    _ = pauses.ended(.sleep, screenIsLocked: true)
+    let afterTheWake = pauses.waitsForUnlock
+    // The unlock is never told: the observer asks the screen, finds it open and ends the reason itself.
+    let back = pauses.ended(.lockedScreen, screenIsLocked: false)
+    let afterwards = pauses.waitsForUnlock
+
+    // Assert
+    #expect(whileAsleep == false)
+    #expect(afterTheWake == true)
+    #expect(back == true)
+    #expect(afterwards == false)
+  }
+
+  @Test("A Mac that wakes with its screen still locked is not back with its user")
+  func aWakeBehindALockedScreenIsNoReturn() {
+    // Arrange: the screen is locked, then the Mac sleeps.
+    var pauses = SessionPauses()
+    pauses.began(.lockedScreen)
+    pauses.began(.sleep)
+
+    // Act: it wakes, and later the screen is unlocked. A second unlock is told as well.
+    let afterTheWake = pauses.ended(.sleep)
+    let stillAway = pauses.isPaused
+    let afterTheUnlock = pauses.ended(.lockedScreen)
+    let aSecondUnlock = pauses.ended(.lockedScreen)
+
+    // Assert
+    #expect(afterTheWake == false)
+    #expect(stillAway == true)
+    #expect(afterTheUnlock == true)
+    #expect(aSecondUnlock == false)
+  }
+
+  @Test("A Mac that wakes behind a locked screen stays paused, also when nobody has told of the lock yet")
+  func aWakeAsksTheScreenItself() {
+    // Arrange: the Mac sleeps. The screen is locked while it sleeps, and the word of that has not come.
+    var pauses = SessionPauses()
+    pauses.began(.sleep)
+
+    // Act: the wake, with the screen locked; then the unlock is told.
+    let afterTheWake = pauses.ended(.sleep, screenIsLocked: true)
+    let afterTheUnlock = pauses.ended(.lockedScreen, screenIsLocked: false)
+    // And a session whose unlock was never told: the next end of a reason finds the screen open.
+    var lost = SessionPauses()
+    lost.began(.lockedScreen)
+    lost.began(.sleep)
+    let withALostUnlock = lost.ended(.sleep, screenIsLocked: false)
+    // Nothing was paused: an "ended" out of nowhere brings nothing back.
+    var idle = SessionPauses()
+    let outOfNowhere = idle.ended(.sleep, screenIsLocked: false)
+
+    // Assert
+    #expect(afterTheWake == false)
+    #expect(afterTheUnlock == true)
+    #expect(withALostUnlock == true)
+    #expect(outOfNowhere == false)
+  }
+
+  @Test("A start of the restore that did not work is tried again twice, and not once an agent is back or no display is left")
+  func aFailedStartOfTheRestoreIsTriedAgain() {
+    // Act: the first, second and third try failed while the keeper holds four displays and no agent is connected;
+    // then the first try failed and an agent connected, and the first try failed and the displays are gone.
+    let afterEachTry = [1, 2, 3].map { KeeperPolicy.restoreStartIsTriedAgain(after: $0, agentConnected: false, heldDisplays: 4) }
+    let withAnAgent = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: true, heldDisplays: 4)
+    let withoutDisplays = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: false, heldDisplays: 0)
+
+    // Assert
+    #expect(afterEachTry == [true, true, false])
+    #expect(withAnAgent == false)
+    #expect(withoutDisplays == false)
+  }
+
+  @Test("A display request that took twelve seconds does not end the agent: an answered request on the agent's connection counts as a heartbeat")
+  func anAnsweredRequestOfTheAgentIsASignOfLife() {
+    // Arrange: the agent on its newest connection, on an older one, and restore-only mode.
+    var agents = AgentConnections()
+    let old = KeeperPeer(greeted: true, agentConnection: agents.register())
+    let agent = KeeperPeer(greeted: true, agentConnection: agents.register())
+    let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
+    var watched = Watchdog()
+    var unwatched = Watchdog()
+    watched.arm(at: 0)
+    unwatched.arm(at: 0)
+
+    // Act: the request is answered at second 12, and the watch is looked at half a second later.
+    let counts = [agent, old, restoreOnly].map { KeeperPolicy.answeredRequestIsASignOfLife(from: $0, agents: agents) }
+    watched.beat(at: 12)
+
+    // Assert
+    #expect(counts == [true, false, false])
+    #expect(watched.isOverdue(at: 12.5) == false)
+    #expect(unwatched.isOverdue(at: 12.5) == true)
+  }
+}
+
+@Suite("Command line")
+struct CommandLineTests {
+  @Test("With no argument the tool starts the menu bar agent")
+  func noArgumentStartsTheAgent() {
+    // Arrange
+    let arguments: [String] = []
+
+    // Act
+    let command = try? CLI.parse(arguments).get()
+
+    // Assert
+    #expect(command == .agent(foreground: false, verbose: false))
+  }
+
+  @Test("zoom takes an app and an action, and --json may come anywhere")
+  func zoomIsParsed() {
+    // Arrange
+    let arguments = ["zoom", "--json", "sh.brew.app", "125"]
+
+    // Act
+    let command = try? CLI.parse(arguments).get()
+
+    // Assert
+    #expect(command == .zoom(app: "sh.brew.app", action: "125", json: true))
+  }
+
+  @Test("zoom without an action is a usage error whose last line is the fix")
+  func aMissingArgumentIsAUsageError() {
+    // Arrange
+    let arguments = ["zoom", "frontmost"]
+
+    // Act
+    let result = CLI.parse(arguments)
+
+    // Assert
+    guard case .failure(let error) = result else {
+      Issue.record("expected a usage error")
+      return
+    }
+    #expect(
+      error.terminalLines() == [
+        "multi-scale: zoom needs an app and an action (MS2000)",
+        "  fix: run `multi-scale zoom frontmost in`, or `multi-scale zoom --help`",
+        "  docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2000",
+      ])
+    #expect(UsageError.exitCode == 2)
+  }
+
+  @Test("An unknown option is refused with the code MS2000, the fix and the link to the code's entry")
+  func anUnknownOptionCarriesItsCode() {
+    // Arrange
+    let arguments = ["status", "--yaml"]
+
+    // Act
+    let result = CLI.parse(arguments)
+
+    // Assert
+    guard case .failure(let error) = result else {
+      Issue.record("expected a usage error")
+      return
+    }
+    #expect(
+      error.terminalLines() == [
+        "multi-scale: unknown option --yaml (MS2000)",
+        "  fix: run `multi-scale --help`",
+        "  docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2000",
+      ])
+  }
+
+  @Test("A percentage that is not a step is refused before any agent is asked, with the steps in the fix")
+  func aWrongPercentageIsRefusedByTheParser() {
+    // Arrange
+    let text = "999"
+
+    // Act
+    let result = ControlParsing.action(text)
+
+    // Assert
+    guard case .failure(let failure) = result else {
+      Issue.record("expected a failure")
+      return
+    }
+    #expect(failure.code == .notAZoomStep)
+    #expect(failure.exitCode == 2)
+    #expect(failure.fix == "use one of 100, 110, 125, 150, 175, or `in`, `out` or `reset`")
+  }
+
+  @Test("--json without a command is refused instead of starting the menu bar agent")
+  func aFlagWithoutItsCommandIsRefused() {
+    // Arrange
+    let arguments = ["--json"]
+
+    // Act
+    let result = CLI.parse(arguments)
+
+    // Assert
+    guard case .failure(let error) = result else {
+      Issue.record("expected a usage error")
+      return
+    }
+    #expect(
+      error.terminalLines() == [
+        "multi-scale: --json does not go with starting the agent (MS2000)",
+        "  fix: use --json with: doctor, quit, restore, status, zoom",
+        "  docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2000",
+      ])
+  }
+
+  @Test("A flag given to a command it does not belong to is refused")
+  func aMisplacedFlagIsRefused() {
+    // Arrange
+    let arguments = ["status", "--foreground"]
+
+    // Act
+    let result = CLI.parse(arguments)
+
+    // Assert
+    guard case .failure(let error) = result else {
+      Issue.record("expected a usage error")
+      return
+    }
+    #expect(error.terminalLines().first == "multi-scale: --foreground does not go with `status` (MS2000)")
+  }
+
+  @Test("A percentage with a minus sign is a word, so it is judged as a zoom step and not as an option")
+  func aNumberWithASignIsAWord() {
+    // Arrange
+    let arguments = ["zoom", "Finder", "-50"]
+
+    // Act
+    let command = try? CLI.parse(arguments).get()
+
+    // Assert
+    #expect(command == .zoom(app: "Finder", action: "-50", json: false))
+  }
+
+  @Test("Only the home folder and paths inside it are shortened; a folder that merely begins like it is left alone")
+  func theHomeFolderIsShortenedAtPathBoundariesOnly() {
+    // Arrange
+    let text = "log: /Users/bob/Library/Logs/agent.log, not /Users/bobby/notes.txt, not /private/Users/bob/x, and /Users/bob itself"
+
+    // Act
+    let shortened = Redaction.shorten(text, home: "/Users/bob")
+
+    // Assert
+    #expect(shortened == "log: ~/Library/Logs/agent.log, not /Users/bobby/notes.txt, not /private/Users/bob/x, and ~ itself")
+  }
+
+  @Test("An unknown command and an unknown option are usage errors")
+  func unknownWordsAreRefused() {
+    // Arrange
+    let unknownCommand = ["enlarge"]
+    let unknownOption = ["status", "--yaml"]
+
+    // Act
+    let first = CLI.parse(unknownCommand)
+    let second = CLI.parse(unknownOption)
+
+    // Assert
+    #expect((try? first.get()) == nil)
+    #expect((try? second.get()) == nil)
+  }
+
+  @Test("The help lists every command of the command table")
+  func helpComesFromTheCommandTable() {
+    // Arrange
+    let names = CLI.commands.map(\.name)
+
+    // Act
+    let help = CLI.help()
+
+    // Assert
+    #expect(names == ["status", "zoom", "restore", "doctor", "quit"])
+    for name in names {
+      #expect(help.contains("multi-scale \(name)"))
+    }
+    #expect(CLI.help(for: "zoom")?.contains("100, 110, 125, 150, 175") == true)
+  }
+
+  @Test("The help shows every command's usage in full, however long it is")
+  func helpNeverCutsAUsageShort() {
+    // Arrange
+    let expected = "  multi-scale zoom <app> <in|out|reset|PERCENT> [--json]  change one app's zoom"
+
+    // Act
+    let help = CLI.help()
+
+    // Assert
+    #expect(help.contains(expected))
+  }
+
+  @Test("A window title of hundreds of characters is cut short in the notice, so the notice stays on the screen")
+  func aLongTitleDoesNotStretchTheNotice() {
+    // Arrange: a browser window that is called after its page.
+    let title = String(repeating: "A very long page title ", count: 40)
+
+    // Act
+    let text = Strings.Notices.partialRestore(restored: 1, total: 2, app: "Safari", title: title)
+    let short = Strings.Notices.partialRestore(restored: 1, total: 2, app: "Safari", title: "Inbox")
+
+    // Assert: 59 characters of the title and an ellipsis.
+    #expect(text == "1 of 2 windows restored. Safari: 'A very long page title A very long page title A very long p…' was not found.")
+    #expect(short == "1 of 2 windows restored. Safari: 'Inbox' was not found.")
+  }
+
+  @Test("The help for `quit` names --json, which the command accepts")
+  func quitHelpNamesItsOutputFormat() {
+    // Arrange
+    let command = "quit"
+
+    // Act
+    let help = CLI.help(for: command)
+
+    // Assert
+    #expect(help?.contains("multi-scale quit [--json]") == true)
+  }
+
+  @Test("The text of a zoom request becomes a target and an action")
+  func zoomTextIsParsed() {
+    // Arrange
+    let targets = ["frontmost", "sh.brew.app", "System Settings", "pid:4711"]
+    let actions = ["in", "out", "reset", "125", "150%"]
+
+    // Act
+    let parsedTargets = targets.map(ControlParsing.target)
+    let parsedActions = actions.map { try? ControlParsing.action($0).get() }
+
+    // Assert
+    #expect(parsedTargets == [.frontmost, .bundleID("sh.brew.app"), .name("System Settings"), .pid(4711)])
+    #expect(parsedActions == [.zoomIn, .zoomOut, .reset, .percent(125), .percent(150)])
+  }
+
+  @Test("A fitted zoom is printed with the percentage in effect and the step that was asked for")
+  func aFittedZoomIsPrintedHonestly() {
+    // Arrange
+    let reply = ControlReply(zoom: ZoomOutcome(app: homebrew, requestedStep: 150, appliedPercent: 148, previousPercent: 125, isFittedMaximum: true))
+
+    // Act
+    let text = CLIRenderer.text(reply)
+
+    // Assert
+    #expect(text.out == ["Homebrew (sh.brew.app): 148%, the largest zoom its windows allow (asked for 150%)"])
+    #expect(text.err.isEmpty)
+  }
+
+  @Test("Without the agent, status also names the windows a restore could not put back yet")
+  func offlineStatusNamesBothCounts() {
+    // Arrange: three windows are away, and two of them are waiting since an earlier restore.
+    let status = StatusReport(agentRunning: false, version: "0.1.0", windowsAwayFromHome: 3, windowsWaitingForRestore: 2)
+
+    // Act
+    let text = CLIRenderer.text(ControlReply(status: status))
+
+    // Assert
+    #expect(
+      text.out == [
+        "multi-scale 0.1.0: the agent is not running",
+        "windows away from their real frames: 3",
+        "windows that a restore could not put back yet: 2",
+        "  fix: run `multi-scale restore` to put them back",
+      ])
+  }
+
+  @Test("status prints the agent, the permissions, each zoomed app and each level with its memory")
+  func statusIsPrinted() {
+    // Arrange
+    let status = StatusReport(
+      agentRunning: true, version: "0.1.0", pid: 4242, accessibility: true, screenRecording: true, tapEnabled: true,
+      keeperRunning: true, apps: [AppStatus(name: "Homebrew", bundleID: "sh.brew.app", requestedStep: 150, appliedPercent: 148)],
+      levels: [LevelStatus(display: 1, percent: 148, windows: 1, pictureMemoryMB: 41)], windowsAwayFromHome: 1,
+      windowsWaitingForRestore: 0)
+
+    // Act
+    let text = CLIRenderer.text(ControlReply(status: status))
+
+    // Assert
+    #expect(
+      text.out == [
+        "multi-scale 0.1.0: the agent is running (pid 4242)",
+        "permissions: Accessibility granted, Screen Recording granted",
+        "event tap: on; keeper: running",
+        "zoomed apps:",
+        "  Homebrew (sh.brew.app): 148%, asked for 150%",
+        "levels:",
+        "  display 1 at 148%: 1 window, about 41 MB for its picture",
+        "windows away from their real frames: 1; waiting to be restored: 0",
+      ])
+  }
+
+  @Test("The picture of a 125% level of the test display can hold about 59 MB")
+  func pictureMemoryIsDerivedFromTheDisplaySize() {
+    // Arrange
+    let width = 1382.0
+    let height = 897.0
+
+    // Act
+    let megabytes = LevelStatus.pictureMemoryMB(width: width, height: height)
+
+    // Assert
+    #expect(megabytes == 60)
+  }
+
+  @Test("JSON output carries the same failure as the text and shows the home folder as a tilde")
+  func jsonIsRedacted() {
+    // Arrange
+    let failure = MSFailure(.unexpected, what: "unexpected failure: boom", logPath: "/Users/someone/Library/Logs/multi-scale/agent.log")
+
+    // Act
+    let json = CLIRenderer.json(.failed(failure), home: "/Users/someone")
+    let text = CLIRenderer.text(.failed(failure), home: "/Users/someone")
+
+    // Assert
+    #expect(json.contains("\"logPath\" : \"~/Library/Logs/multi-scale/agent.log\""))
+    #expect(json.contains("\"exitCode\" : 1"))
+    #expect(!json.contains("/Users/someone"))
+    #expect(text.err.last == "  log: ~/Library/Logs/multi-scale/agent.log")
+  }
+
+  @Test("A path typed on the command line is shown with a tilde in the complaint about it")
+  func aUsageErrorDoesNotShowTheHomeFolder() {
+    // Arrange: `multi-scale status /Users/someone/project`.
+    let error = UsageError("status takes no argument, got \"/Users/someone/project\"", fix: "run `multi-scale status --help`")
+
+    // Act
+    let lines = error.terminalLines(home: "/Users/someone")
+
+    // Assert
+    #expect(lines.first == "multi-scale: status takes no argument, got \"~/project\" (MS2000)")
+  }
+
+  @Test("A quit that brought every window on record back and left another on a display says both")
+  func aFailedQuitStillSaysWhatCameBack() {
+    // Arrange: two windows restored; a window of another app is still on one of the tool's displays.
+    var reply = ControlReply.failed(
+      MSFailure(.partialRestore, what: "a window is still on one of multi-scale's displays, and could not be moved"))
+    reply.restore = RestoreReport(restored: 2, missing: [])
+    // And the ordinary partial restore, whose failure names the count itself.
+    let missing = RestoreReport(restored: 1, missing: [RestoreReport.Missing(appName: "Notes", bundleID: "com.example.notes", title: "")])
+    var partial = ControlReply.failed(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(missing)))
+    partial.restore = missing
+
+    // Act
+    let text = CLIRenderer.text(reply, home: "/Users/someone")
+    let partialText = CLIRenderer.text(partial, home: "/Users/someone")
+
+    // Assert
+    #expect(text.out == ["restored 2 of 2 windows"])
+    #expect(text.err.first == "multi-scale: a window is still on one of multi-scale's displays, and could not be moved (MS5001)")
+    #expect(partialText.out == [])
+  }
+
+  @Test("restore-only takes the number of the process that asked for it, and nothing else")
+  func restoreOnlyTakesTheAskersNumber() {
+    // Arrange
+    let byTheKeeper = ["restore-only", "--after-crash"]
+    let byTheCommandLine = ["restore-only", "4711"]
+    let notANumber = ["restore-only", "../../somewhere"]
+
+    // Act
+    let parsed = [byTheKeeper, byTheCommandLine].map { try? CLI.parse($0).get() }
+    let refused = CLI.parse(notANumber)
+
+    // Assert
+    #expect(parsed == [.restoreOnly(afterCrash: true, askedBy: nil), .restoreOnly(afterCrash: false, askedBy: 4711)])
+    #expect((try? refused.get()) == nil)
+  }
+}
+
+@Suite("Error contract")
+struct ErrorContractTests {
+  @Test("A failure prints what failed with its code, what was left changed, the context, the fix and the link, in that order")
+  func aFailureHasTheContractsShape() {
+    // Arrange
+    let failure = MSFailure(
+      .appWillNotShrink,
+      what: "zoom Homebrew (sh.brew.app) to 150% refused: the app will not shrink below 1152x732, and 150% needs 1152x723",
+      leftChanged: "nothing; the window is back at 1728x1084",
+      fix: "run `multi-scale zoom sh.brew.app 125`, the largest step at which the window fits",
+      context: "multi-scale 0.1.0, macOS 27.2.1, display 1728x1117")
+
+    // Act
+    let lines = failure.terminalLines()
+
+    // Assert
+    #expect(
+      lines == [
+        "multi-scale: zoom Homebrew (sh.brew.app) to 150% refused: the app will not shrink below 1152x732, and 150% needs 1152x723 (MS2001)",
+        "  left changed: nothing; the window is back at 1728x1084",
+        "  context: multi-scale 0.1.0, macOS 27.2.1, display 1728x1117",
+        "  fix: run `multi-scale zoom sh.brew.app 125`, the largest step at which the window fits",
+        "  docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2001",
+      ])
+  }
+
+  @Test("A failure as JSON carries the link to its code's entry, as the terminal does")
+  func anEncodedFailureCarriesItsLink() throws {
+    // Arrange
+    let failure = MSFailure(.agentNotRunning, what: "the multi-scale agent is not running")
+
+    // Act
+    let encoded = String(decoding: try JSONEncoder().encode(failure), as: UTF8.self)
+    let decoded = try JSONDecoder().decode(MSFailure.self, from: Data(encoded.utf8))
+
+    // Assert
+    #expect(encoded.contains("\"docs\":\"https:\\/\\/github.com\\/laststance\\/multi-scale\\/blob\\/main\\/docs\\/errors.md#ms4001\""))
+    #expect(decoded == failure)
+  }
+
+  @Test("A failure that travels to the command line carries no window title")
+  func anEncodedFailureCarriesNoWindowTitle() throws {
+    // Arrange
+    let failure = MSFailure(
+      .captureFailed, what: "zoom Homebrew (sh.brew.app) stopped",
+      restore: RestoreReport(restored: 0, missing: [RestoreReport.Missing(appName: "Homebrew", bundleID: "sh.brew.app", title: "Salary 2026.numbers")]))
+
+    // Act
+    let encoded = String(decoding: try JSONEncoder().encode(failure), as: UTF8.self)
+    let decoded = try JSONDecoder().decode(MSFailure.self, from: Data(encoded.utf8))
+
+    // Assert
+    #expect(encoded.contains("Salary") == false)
+    #expect(decoded.restore == nil)
+    #expect(decoded.what == "zoom Homebrew (sh.brew.app) stopped")
+  }
+
+  @Test("Exit codes: usage is 2, a missing precondition 3, no agent 4, a refusing app 5, anything else 1")
+  func exitCodesFollowTheFailureClass() {
+    // Arrange
+    let codes: [MSCode] = [
+      .noSuchApp, .notAZoomStep, .accessibilityNotGranted, .virtualDisplayUnavailable, .agentNotRunning, .appWillNotShrink, .appDidNotAnswer, .sizeStillOwed,
+      .partialRestore, .unexpected,
+    ]
+
+    // Act
+    let exitCodes = codes.map(\.exitCode)
+
+    // Assert
+    #expect(exitCodes == [2, 2, 3, 3, 4, 5, 5, 5, 1, 1])
+  }
+
+  @Test("Every code has a fix, a statement of what is left changed, and an entry in docs/errors.md")
+  func everyCodeIsDocumented() throws {
+    // Arrange
+    let document = try String(contentsOf: repositoryRoot.appendingPathComponent("docs/errors.md"), encoding: .utf8)
+    let headings = document.split(separator: "\n").filter { $0.hasPrefix("## ") }.map { String($0.dropFirst(3)) }
+
+    // Act
+    let codes = MSCode.allCases.map(\.rawValue)
+
+    // Assert
+    #expect(headings == codes)
+    for code in MSCode.allCases {
+      #expect(!code.defaultFix.isEmpty)
+      #expect(!code.defaultLeftChanged.isEmpty)
+      #expect(code.docsURL.hasSuffix("#\(code.rawValue.lowercased())"))
+    }
+  }
+
+  @Test("No file of the pure core imports AppKit, Accessibility or ScreenCaptureKit")
+  func theCoreStaysPure() throws {
+    // Arrange
+    let core = repositoryRoot.appendingPathComponent("Sources/MultiScaleCore")
+    let forbidden = ["AppKit", "ApplicationServices", "ScreenCaptureKit", "Cocoa", "SwiftUI", "CPrivateAPI"]
+    let files =
+      FileManager.default.enumerator(at: core, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
+
+    // Act
+    var offenders: [String] = []
+    for file in files {
+      let source = try String(contentsOf: file, encoding: .utf8)
+      for line in source.split(separator: "\n") where forbiddenImport(in: line, of: forbidden) != nil {
+        offenders.append("\(file.lastPathComponent): \(line)")
+      }
+    }
+
+    // Assert
+    #expect(files.count >= 15)
+    #expect(offenders == [])
+  }
+
+  @Test("The check for imports the core must not have sees one behind an attribute, and one of a single declaration")
+  func aForbiddenImportIsSeenInEveryForm() {
+    // Arrange
+    let lines: [Substring] = [
+      "import AppKit", "@preconcurrency import AppKit", "  @_exported import SwiftUI", "import struct AppKit.NSRect", "import Foundation",
+      "// import AppKit is what the core must not do", "let importAppKit = 1",
+    ]
+
+    // Act
+    let found = lines.map { forbiddenImport(in: $0, of: ["AppKit", "SwiftUI"]) }
+
+    // Assert
+    #expect(found == ["AppKit", "AppKit", "SwiftUI", "AppKit", nil, nil, nil])
+  }
+}
+
+/// The forbidden module a line of Swift imports, if it imports one.
+///
+/// A line can import in several ways: plainly, behind an attribute
+/// (`@preconcurrency import AppKit`), or one declaration of a module
+/// (`import struct AppKit.NSRect`). Each makes the core depend on the module.
+///
+/// - Parameters:
+///   - line: One line of a source file.
+///   - modules: The modules the core must not import.
+private func forbiddenImport(in line: Substring, of modules: [String]) -> String? {
+  var words = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+  // Attributes stand before the keyword.
+  while let first = words.first, first.hasPrefix("@") { words.removeFirst() }
+  guard words.first == "import", words.count >= 2 else { return nil }
+  // "import struct AppKit.NSRect": the kind of declaration stands before the module.
+  let kinds: Set<Substring> = ["class", "struct", "enum", "protocol", "func", "var", "let", "typealias"]
+  let named = kinds.contains(words[1]) && words.count >= 3 ? words[2] : words[1]
+  let module = named.split(separator: ".").first.map(String.init) ?? ""
+  return modules.contains(module) ? module : nil
+}
+
+@Suite("Journal file and local sockets")
+struct FilesAndSocketsTests {
+  @Test("A journal written by a newer version, with fields this build does not know, still gives the recovery fields")
+  func aNewerJournalStillDecodes() throws {
+    // Arrange
+    let newer = """
+      {"schema": 9, "writer": "9.9.9", "somethingNew": {"a": 1},
+       "entries": [{"pid": 100, "windowNumber": 11, "title": "Main", "realFrame": [[220, 225], [900, 632]],
+                    "state": "paused-by-the-future", "futureField": true}]}
+      """
+
+    // Act
+    let journal = try JSONDecoder().decode(Journal.self, from: Data(newer.utf8))
+
+    // Assert
+    #expect(journal.schema == 9)
+    #expect(journal.entries.count == 1)
+    #expect(journal.entries[0].pid == 100)
+    #expect(journal.entries[0].windowNumber == 11)
+    #expect(journal.entries[0].title == "Main")
+    #expect(journal.entries[0].realFrame == CGRect(x: 220, y: 225, width: 900, height: 632))
+    #expect(journal.entries[0].state.rawValue == "paused-by-the-future")
+    #expect(journal.entries[0].percent == 100)
+  }
+
+  @Test("The journal file can only be read by its owner, holds no window title, and survives a save and a load")
+  func theJournalFileIsPrivateAndHoldsNoTitle() throws {
+    // Arrange: a window whose title says something about its owner.
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: url)
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Quarterly numbers, not public",
+      realFrame: CGRect(x: 220, y: 225, width: 900, height: 632), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+      relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632), stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+
+    // Act
+    try store.save(Journal(entries: [entry]))
+    let onDisk = try String(contentsOf: url, encoding: .utf8)
+    let loaded = try store.load()
+    let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+
+    // Assert: a file can be read by every process of the user, also one that may not read window titles.
+    #expect(onDisk.contains("Quarterly") == false)
+    #expect(onDisk.contains("title") == false)
+    #expect(loaded.entries.map(\.title) == [""])
+    #expect(loaded.entries.map(\.windowNumber) == [11])
+    #expect(loaded.entries.map(\.realFrame) == [CGRect(x: 220, y: 225, width: 900, height: 632)])
+    #expect(mode == 0o600)
+  }
+
+  @Test("A journal file with a title in it, as builds before the first release wrote, still loads")
+  func aJournalWithATitleStillLoads() throws {
+    // Arrange
+    let earlier = #"{"entries":[{"pid":100,"windowNumber":11,"title":"Main","realFrame":[[220,225],[900,632]]}]}"#
+
+    // Act
+    let journal = try JSONDecoder().decode(Journal.self, from: Data(earlier.utf8))
+
+    // Assert
+    #expect(journal.entries.map(\.title) == ["Main"])
+    #expect(journal.entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("Reading a journal that cannot be read changes nothing, so the second reader sees the damage too")
+  func readingADamagedJournalHasNoSideEffect() throws {
+    // Arrange
+    let folder = temporaryFolder()
+    let url = folder.appendingPathComponent("journal.json")
+    try Data("{ this is not a journal".utf8).write(to: url)
+    let store = FileJournalStore(url: url)
+
+    // Act
+    var failures: [JournalError] = []
+    for _ in 1...2 {
+      do {
+        _ = try store.load()
+      } catch let error as JournalError {
+        failures.append(error)
+      }
+    }
+
+    // Assert
+    #expect(failures == [.unreadable(path: url.path), .unreadable(path: url.path)])
+    #expect(try String(contentsOf: url, encoding: .utf8) == "{ this is not a journal")
+  }
+
+  @Test("A journal that cannot be read is kept aside for a person to look at, not deleted")
+  func anUnreadableJournalIsKept() throws {
+    // Arrange
+    let folder = temporaryFolder()
+    let url = folder.appendingPathComponent("journal.json")
+    try Data("{ this is not a journal".utf8).write(to: url)
+    let store = FileJournalStore(url: url)
+
+    // Act
+    let keptAt = store.quarantine()
+
+    // Assert
+    let kept = try #require(keptAt)
+    #expect(try String(contentsOfFile: kept, encoding: .utf8) == "{ this is not a journal")
+    #expect(FileManager.default.fileExists(atPath: url.path) == false)
+    #expect(try store.load() == Journal())
+  }
+
+  @Test("An engine that finds an unreadable journal moves it aside once and says where it kept it")
+  func theEngineReportsAnUnreadableJournal() {
+    // Arrange
+    let world = World()
+    world.journal.loadError = JournalError.unreadable(path: "/tmp/journal.json")
+    world.journal.quarantinedTo = "/tmp/journal.unreadable-1.json"
+
+    // Act
+    let engine = world.makeEngine()
+
+    // Assert
+    #expect(engine.startupFailure?.code == .partialRestore)
+    #expect(engine.startupFailure?.what == "the record of moved windows could not be read; it was kept at /tmp/journal.unreadable-1.json")
+    #expect(
+      engine.startupFailure?.leftChanged
+        == "windows that were zoomed are brought back onto the screen; one may still have its zoomed size, because the real sizes were in the record")
+    #expect(world.journal.quarantines == 1)
+  }
+
+  @Test("A restore report that travels to the command line carries no window title")
+  func anEncodedRestoreReportCarriesNoWindowTitle() throws {
+    // Arrange
+    let report = RestoreReport(
+      restored: 2, missing: [RestoreReport.Missing(appName: "Numbers", bundleID: "com.apple.iWork.Numbers", title: "Salary 2026.numbers")])
+    let reply = ControlReply(exitCode: 1, restore: report)
+
+    // Act
+    let encoded = CLIRenderer.json(reply)
+    let decoded = try JSONDecoder().decode(ControlReply.self, from: Data(encoded.utf8))
+
+    // Assert
+    #expect(encoded.contains("Salary") == false)
+    #expect(decoded.restore == RestoreReport(restored: 2, missing: [RestoreReport.Missing(appName: "Numbers", bundleID: "com.apple.iWork.Numbers", title: "")]))
+  }
+
+  @Test("The keeper refuses a display whose numbers would stop it: negative, not a number, or far too large")
+  func theKeeperChecksNumbersBeforeItUsesThem() {
+    // Arrange
+    let negative = KeeperRequest.resizeDisplay(id: 7, width: -1, height: 900, refreshRate: 60, originX: 0, originY: 0)
+    let notANumber = KeeperRequest.placeDisplays([DisplayOrigin(id: 7, x: .nan, y: 0)])
+    let tooLarge = KeeperRequest.createDisplay(
+      DisplaySpec(width: 1382, height: 897, refreshRate: 60, originX: 1728, originY: 1117, serial: 1, name: "multi-scale", maxWidth: 5_000_000_000))
+    let usable = KeeperRequest.createDisplay(
+      DisplaySpec(width: 1382, height: 897, refreshRate: 120, originX: 1728, originY: 1117, serial: 1, name: "multi-scale", maxWidth: 3456, maxHeight: 2234))
+
+    // Act
+    let problems = [negative, notANumber, tooLarge, usable].map { KeeperPolicy.problem(with: $0) }
+
+    // Assert
+    #expect(
+      problems == [
+        "a display cannot be -1x900 points",
+        "a display cannot be placed at one of the given origins",
+        "a display of 1382x897 points (at most 5000000000x897) cannot be made",
+        nil,
+      ])
+  }
+
+  // Value: protects=the keeper refuses a refresh rate or origin that would stop it, also inside a batch; fails_when=the rate check
+  // or the per-spec check of createDisplays is removed; why_new=the existing test covers sizes and placeDisplays only;
+  // seam=none; no_claim=the keeper process answering .failed over its socket (policy only)
+  @Test("The keeper refuses a refresh rate it cannot use, and one bad display in a batch refuses the batch")
+  func theKeeperChecksRatesAndBatches() {
+    // Arrange
+    let zeroRate = KeeperRequest.createDisplay(
+      DisplaySpec(width: 1382, height: 897, refreshRate: 0, originX: 1728, originY: 1117, serial: 1, name: "multi-scale"))
+    let nanRate = KeeperRequest.resizeDisplay(id: 7, width: 1382, height: 897, refreshRate: .nan, originX: 0, originY: 0)
+    let batch = KeeperRequest.createDisplays([
+      DisplaySpec(width: 1382, height: 897, refreshRate: 120, originX: 1728, originY: 1117, serial: 1, name: "multi-scale"),
+      DisplaySpec(width: 1382, height: 897, refreshRate: 120, originX: .infinity, originY: 0, serial: 2, name: "multi-scale"),
+    ])
+
+    // Act
+    let problems = [zeroRate, nanRate, batch].map { KeeperPolicy.problem(with: $0) }
+
+    // Assert
+    #expect(
+      problems == [
+        "a refresh rate of 0.0 cannot be used",
+        "a refresh rate of nan cannot be used",
+        "a display cannot be placed at (inf, 0.0)",
+      ])
+  }
+
+  @Test("The keeper refuses an agent whose process number would make its watchdog end a group of processes, or every one")
+  func theKeeperRefusesAnAgentNumberThatIsNoProcess() {
+    // Arrange: 0 and negative numbers name process groups to kill(2), down to every process of the user; 1 is launchd.
+    let everything = KeeperRequest.hello(role: .agent, pid: -1)
+    let ownGroup = KeeperRequest.hello(role: .agent, pid: 0)
+    let launchd = KeeperRequest.hello(role: .agent, pid: 1)
+    let agent = KeeperRequest.hello(role: .agent, pid: 4242)
+    let restore = KeeperRequest.hello(role: .restore, pid: 0)
+
+    // Act
+    let problems = [everything, ownGroup, launchd, agent, restore].map { KeeperPolicy.problem(with: $0) }
+
+    // Assert: restore-only mode is never sent a signal, so its number is not judged.
+    #expect(
+      problems == [
+        "an agent cannot have the process number -1",
+        "an agent cannot have the process number 0",
+        "an agent cannot have the process number 1",
+        nil,
+        nil,
+      ])
+  }
+
+  @Test("A label on the accent colour is white where white can be read, and dark on Yellow, Orange and Green")
+  func theLabelIsWhiteWhereWhiteCanBeRead() {
+    // Arrange: the system's accent colours in sRGB. White on them has a contrast of 1.5, 2.2 and 2.2 to 1 on the
+    // first three, and of 4.0, 3.6, 3.6 and 3.3 on the others.
+    let yellow = (red: 1.0, green: 0.8, blue: 0.0)
+    let orange = (red: 1.0, green: 0.584, blue: 0.0)
+    let green = (red: 0.204, green: 0.78, blue: 0.349)
+    let blue = (red: 0.0, green: 0.478, blue: 1.0)
+    let red = (red: 1.0, green: 0.231, blue: 0.188)
+    let pink = (red: 1.0, green: 0.176, blue: 0.333)
+    let graphite = (red: 0.557, green: 0.557, blue: 0.576)
+
+    // Act
+    let dark = [yellow, orange, green, blue, red, pink, graphite].map {
+      ContrastRule.prefersDarkLabel(red: $0.red, green: $0.green, blue: $0.blue)
+    }
+
+    // Assert
+    #expect(dark == [true, true, true, false, false, false, false])
+  }
+
+  @Test("The contrast of two luminances is 21 to 1 between black and white and 1 to 1 between equals")
+  func contrastFollowsTheWCAGFormula() {
+    // Arrange
+    let white = 1.0
+    let black = 0.0
+
+    // Act
+    let extremes = ContrastRule.contrast(white, black)
+    let reversed = ContrastRule.contrast(black, white)
+    let equals = ContrastRule.contrast(0.4, 0.4)
+
+    // Assert
+    #expect(extremes == 21)
+    #expect(reversed == 21)
+    #expect(equals == 1)
+  }
+
+  @Test("Only one process can hold the lock; it is free again when the holder lets go")
+  func theLockIsExclusive() throws {
+    // Arrange
+    let url = temporaryFolder().appendingPathComponent("agent.lock")
+    var first = try FileLock.take(url: url)
+
+    // Act
+    let secondWhileHeld = try FileLock.take(url: url)
+    first = nil
+    let secondAfterRelease = try takeOnceFree(url)
+
+    // Assert
+    #expect(secondWhileHeld == nil)
+    #expect(secondAfterRelease != nil)
+    _ = first
+  }
+
+  @Test("Whether a process holds a lock can be asked without keeping the lock")
+  func aLockCanBeAskedAbout() throws {
+    // Arrange: a lock that is held, and a folder where nobody ever took one.
+    let url = temporaryFolder().appendingPathComponent("keeper.lock")
+    var holder = try FileLock.take(url: url)
+    let never = temporaryFolder().appendingPathComponent("keeper.lock")
+
+    // Act
+    let whileHeld = FileLock.isHeld(url: url)
+    holder = nil
+    // Asked for up to a second: a program that another test starts holds a
+    // copy of the lock for an instant (see `takeOnceFree`).
+    var afterRelease = FileLock.isHeld(url: url)
+    for _ in 0..<100 where afterRelease != false {
+      usleep(10_000)
+      afterRelease = FileLock.isHeld(url: url)
+    }
+    let takenAfterAsking = try takeOnceFree(url)
+    let neverTaken = FileLock.isHeld(url: never)
+
+    // Assert: asking leaves the lock free for the next one who wants it, and makes no file.
+    #expect(whileHeld == true)
+    #expect(afterRelease == false)
+    #expect(takenAfterAsking != nil)
+    #expect(neverTaken == false)
+    #expect(!FileManager.default.fileExists(atPath: never.path))
+    _ = holder
+  }
+
+  @Test("A child process that outlives the holder does not keep the lock held")
+  func theLockIsNotInheritedByAChild() throws {
+    // Arrange: take the lock, then start a child the way the agent starts
+    // the keeper, without asking for any descriptor to be closed.
+    let url = temporaryFolder().appendingPathComponent("agent.lock")
+    var holder = try FileLock.take(url: url)
+    var child: pid_t = 0
+    let arguments: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("5"), nil]
+    defer { for argument in arguments { free(argument) } }
+    // Only a child that exists is ended afterwards: the process number 0
+    // would mean every process of this test run.
+    try #require(posix_spawn(&child, "/bin/sleep", nil, nil, arguments, nil) == 0)
+    try #require(child > 0)
+    defer {
+      kill(child, SIGKILL)
+      var status: Int32 = 0
+      waitpid(child, &status, 0)
+    }
+
+    // Act: the holder goes away while the child lives on.
+    holder = nil
+    let next = try takeOnceFree(url)
+
+    // Assert
+    #expect(next != nil)
+    _ = holder
+  }
+
+  @Test("A request sent over the local socket arrives, and the reply comes back")
+  func aRequestCrossesTheSocket() throws {
+    // Arrange: a socket address holds at most 103 bytes, so the folder is a short one.
+    let folder = "/tmp/ms-test-\(UUID().uuidString.prefix(8))"
+    defer { try? FileManager.default.removeItem(atPath: folder) }
+    let path = folder + "/agent.sock"
+    let listener = try UnixSocket.listen(at: path)
+    defer { close(listener) }
+    let server = Thread {
+      guard let connection = UnixSocket.accept(on: listener) else { return }
+      defer { close(connection) }
+      if let request = try? UnixSocket.receive(ControlRequest.self, from: connection), request.command == .status {
+        try? UnixSocket.send(ControlReply(status: StatusReport(agentRunning: true, version: "0.1.0", pid: 7)), on: connection)
+      }
+    }
+    server.start()
+
+    // Act
+    let client = try UnixSocket.connect(to: path)
+    defer { close(client) }
+    let peer = UnixSocket.peerPID(client)
+    try UnixSocket.send(ControlRequest(command: .status), on: client)
+    let reply = try UnixSocket.receive(ControlReply.self, from: client)
+    let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
+
+    // Assert: the other end is this test process itself, and the kernel says so.
+    #expect(reply.status?.pid == 7)
+    #expect(mode == 0o600)
+    #expect(peer == getpid())
+  }
+
+  @Test("A socket path that is too long for a socket address falls back to a short folder under /tmp")
+  func aLongSocketPathFallsBack() {
+    // Arrange
+    let deep = URL(fileURLWithPath: "/Users/someone-with-a-very-long-account-name/Library/Application Support/multi-scale-with-a-long-suffix-for-testing")
+    let layout = PathLayout(stateDirectory: deep)
+
+    let other = PathLayout(
+      stateDirectory: URL(
+        fileURLWithPath: "/Users/someone-with-a-very-long-account-name/Library/Application Support/multi-scale-with-another-suffix-for-testing"))
+
+    // Act
+    let path = layout.socketPath(named: "agent.sock")
+    let otherPath = other.socketPath(named: "agent.sock")
+
+    // Assert: each state folder gets a socket of its own.
+    #expect(path == "/tmp/multi-scale-\(getuid())/ad2c7536-agent.sock")
+    #expect(otherPath == "/tmp/multi-scale-\(getuid())/eccf4791-agent.sock")
+  }
+
+  @Test("A state folder and a link to it lead to the same control socket, so the command line finds the agent")
+  func aLinkToTheStateFolderSharesItsSocket() throws {
+    // Arrange: a folder whose path is too long for a socket address, and a short link to it.
+    let long = temporaryFolder().appendingPathComponent(String(repeating: "state-folder-with-a-long-name-", count: 3))
+    try FileManager.default.createDirectory(at: long, withIntermediateDirectories: true)
+    let link = "/tmp/ms-link-\(UUID().uuidString.prefix(8))"
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: long.path)
+    defer { try? FileManager.default.removeItem(atPath: link) }
+
+    // Act: the agent was started with the folder, the command line with the link.
+    let agent = PathLayout.forOverride(long.path).agentSocketPath
+    let commandLine = PathLayout.forOverride(link).agentSocketPath
+
+    // Assert
+    #expect(commandLine == agent)
+    #expect(agent.hasPrefix("/tmp/multi-scale-\(getuid())/"))
+  }
+
+  @Test("A state folder that is named relative to the working directory or through `..` is one absolute folder")
+  func aStateFolderHasOneName() {
+    // Arrange: `MULTI_SCALE_HOME=state` typed in /Users/bob/work, and a path with `..` and `.` in it.
+    let typed = "state"
+    let withDots = "/Users/bob/work/../other/./state"
+
+    // Act
+    let relative = PathLayout.forOverride(typed, workingDirectory: "/Users/bob/work").stateDirectory.path
+    let throughDots = PathLayout.forOverride(withDots).stateDirectory.path
+
+    // Assert
+    #expect(relative == "/Users/bob/work/state")
+    #expect(throughDots == "/Users/bob/other/state")
+  }
+
+  @Test("A path that starts in the home folder and leaves it through `..` is shown by its last part only")
+  func aPathThatLeavesTheHomeFolderIsNotShown() {
+    // Arrange
+    let leaving = "/Users/bob/../../Volumes/Work/Client Name/recovery"
+
+    // Act
+    let shown = Redaction.pathForReport(leaving, home: "/Users/bob")
+
+    // Assert
+    #expect(shown == "recovery (in a folder outside the home folder)")
+  }
+
+  @Test("A socket is not opened in a folder that belongs to another user")
+  func aSocketIsNotOpenedInAForeignFolder() {
+    // Arrange: the system's temporary folder belongs to root.
+    let path = "/private/tmp/ms-test-\(UUID().uuidString.prefix(8)).sock"
+
+    // Act / Assert
+    #expect(throws: SocketError.foreignFolder("/private/tmp")) { try UnixSocket.listen(at: path) }
+    #expect(!FileManager.default.fileExists(atPath: path))
+  }
+
+  @Test("A lock whose file cannot be created is reported as unusable, not as held by somebody else")
+  func anUnusableLockIsNotTakenForAHeldOne() {
+    // Arrange: nothing can be created below a regular file.
+    let file = temporaryFolder().appendingPathComponent("not-a-folder")
+    FileManager.default.createFile(atPath: file.path, contents: Data())
+    let url = file.appendingPathComponent("agent.lock")
+
+    // Act / Assert
+    #expect(throws: FileLockError.unavailable(path: url.path, reason: "Not a directory")) { try FileLock.take(url: url) }
+  }
+
+  @Test("A log that reached its size limit is set aside and a new one is begun, so the logs cannot grow without bound")
+  func aFullLogIsSetAside() throws {
+    // Arrange
+    let url = temporaryFolder().appendingPathComponent("agent.log")
+
+    // Act: 11 bytes, then 23, which is over the limit of 16 at the third line.
+    LogFile.append("first line\n", to: url, sizeLimit: 16)
+    LogFile.append("second line\n", to: url, sizeLimit: 16)
+    LogFile.append("third line\n", to: url, sizeLimit: 16)
+
+    // Assert
+    #expect(try String(contentsOf: url, encoding: .utf8) == "third line\n")
+    #expect(try String(contentsOf: URL(fileURLWithPath: url.path + ".1"), encoding: .utf8) == "first line\nsecond line\n")
+  }
+
+  @Test("Settings that cannot be read are kept beside the new file instead of being overwritten by the defaults")
+  func unreadableSettingsAreKept() throws {
+    // Arrange: a hand edit gone wrong.
+    let url = temporaryFolder().appendingPathComponent("settings.json")
+    try Data("{ \"showHUD\": \"yes\" ".utf8).write(to: url)
+    let store = FileSettingsStore(url: url)
+
+    // Act
+    let loaded = store.load()
+    try store.save(loaded)
+
+    // Assert
+    #expect(loaded == Settings())
+    #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == "{ \"showHUD\": \"yes\" ")
+    #expect(store.unreadableURL.lastPathComponent == "settings.unreadable.json")
+    #expect(store.load() == Settings())
+  }
+
+  @Test("A macOS without the private display classes is named as the problem, with the classes that are missing")
+  func missingPrivateClassesAreNamed() {
+    // Arrange
+    let present: Set = ["CGVirtualDisplay", "CGVirtualDisplayMode"]
+
+    // Act
+    let missing = PrivateDisplayAPI.missingClasses { present.contains($0) }
+
+    // Assert
+    #expect(missing == ["CGVirtualDisplayDescriptor", "CGVirtualDisplaySettings"])
+    #expect(
+      PrivateDisplayAPI.problem(missing: missing)
+        == "this macOS has no virtual display API (missing: CGVirtualDisplayDescriptor, CGVirtualDisplaySettings)")
+  }
+
+  @Test("A sender that hands over its request a byte at a time is cut off after the time for the whole request")
+  func aTricklingSenderIsCutOff() throws {
+    // Arrange: a byte every 50 ms, and never the line break that ends a request.
+    var pair: [Int32] = [0, 0]
+    #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    let reader = pair[0]
+    let sender = pair[1]
+    // The reader closes while the sender still writes. Without this the
+    // signal for that write would end the whole test run, not this test.
+    var noSignal: Int32 = 1
+    #expect(setsockopt(sender, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size)) == 0)
+    defer { close(reader) }
+    let trickle = Thread {
+      var byte = UInt8(ascii: "x")
+      for _ in 0..<40 {
+        if write(sender, &byte, 1) != 1 { break }
+        usleep(50_000)
+      }
+      close(sender)
+    }
+    trickle.start()
+    let started = ProcessInfo.processInfo.systemUptime
+
+    // Act / Assert: without the limit the read would end only when the sender closes, after two seconds.
+    #expect(throws: SocketError.timedOut) { try UnixSocket.readLine(from: reader, within: 0.3) }
+    #expect(ProcessInfo.processInfo.systemUptime - started < 1)
+  }
+
+  @Test("A full log that another process is setting aside right now is not set aside a second time")
+  func aLogIsSetAsideByOneProcessOnly() throws {
+    // Arrange: the log is over its limit of 16 bytes, and "another process" holds the lock of the one that sets it aside.
+    let url = temporaryFolder().appendingPathComponent("agent.log")
+    LogFile.append("first line, long enough\n", to: url, sizeLimit: 16)
+    // Close-on-exec: tests run side by side, and a program that another test
+    // starts at this moment would inherit the descriptor and keep the lock.
+    let other = open(url.path, O_RDONLY | O_CLOEXEC)
+    try #require(other >= 0)
+    try #require(flock(other, LOCK_EX | LOCK_NB) == 0)
+
+    // Act: this writer finds the log full too.
+    LogFile.append("second line\n", to: url, sizeLimit: 16)
+    let asideWhileLocked = FileManager.default.fileExists(atPath: url.path + ".1")
+    close(other)
+    // Tests run side by side, and one of them starts a program. A program
+    // that is started in this very moment holds a copy of every descriptor
+    // for an instant, the lock with it: wait until the lock is really free.
+    let probe = open(url.path, O_RDONLY | O_CLOEXEC)
+    try #require(probe >= 0)
+    // For two seconds at most: a lock that never comes free fails the test instead of holding it for ever.
+    var free = false
+    for _ in 0..<2000 where !free {
+      free = flock(probe, LOCK_EX | LOCK_NB) == 0
+      if !free { usleep(1_000) }
+    }
+    close(probe)
+    try #require(free)
+    LogFile.append("third line\n", to: url, sizeLimit: 16)
+
+    // Assert: a second rename would have put a nearly empty log over the full one.
+    #expect(asideWhileLocked == false)
+    #expect(try String(contentsOf: URL(fileURLWithPath: url.path + ".1"), encoding: .utf8) == "first line, long enough\nsecond line\n")
+    #expect(try String(contentsOf: url, encoding: .utf8) == "third line\n")
+  }
+
+  @Test("The journal keeps where a window's display was, and a journal from before that was recorded still loads")
+  func theDisplaysBoundsTravelWithTheEntry() throws {
+    // Arrange
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Main",
+      realFrame: CGRect(x: 2000, y: 100, width: 900, height: 632), realDisplayID: 2, realDisplayUUID: "DISPLAY-2",
+      relativeFrame: CGRect(x: 272, y: 75, width: 900, height: 632), stateSince: Date(timeIntervalSince1970: 0),
+      realDisplayBounds: CGRect(x: 1728, y: 0, width: 1920, height: 1080))
+    let older = #"{"entries":[{"pid":100,"windowNumber":11,"title":"Main","realFrame":[[220,225],[900,632]]}]}"#
+
+    // Act
+    let copy = try JSONDecoder().decode(JournalEntry.self, from: try JSONEncoder().encode(entry))
+    let fromOlder = try JSONDecoder().decode(Journal.self, from: Data(older.utf8))
+
+    // Assert
+    #expect(copy.realDisplayBounds == CGRect(x: 1728, y: 0, width: 1920, height: 1080))
+    #expect(fromOlder.entries.map(\.realDisplayBounds) == [nil])
+    #expect(fromOlder.entries.map(\.realFrame) == [CGRect(x: 220, y: 225, width: 900, height: 632)])
+  }
+
+  @Test("A journal file of zero bytes is damage, not \"nothing is away\"")
+  func anEmptyJournalFileIsDamage() throws {
+    // Arrange: the writer never leaves an empty file, so something else emptied this one.
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    FileManager.default.createFile(atPath: url.path, contents: Data())
+    let store = FileJournalStore(url: url)
+
+    // Act / Assert: "nothing is away" would let the displays go with windows on them.
+    #expect(throws: JournalError.unreadable(path: url.path)) { try store.load() }
+  }
+
+  @Test("Settings written by a newer version are kept beside the file before this version writes its own")
+  func settingsOfANewerVersionAreKept() throws {
+    // Arrange: a newer version added a preference this one does not know.
+    let url = temporaryFolder().appendingPathComponent("settings.json")
+    let newer = #"{"schema":2,"showHUD":false,"somethingNew":"kept"}"#
+    try Data(newer.utf8).write(to: url)
+    let store = FileSettingsStore(url: url)
+    var settings = store.load()
+
+    // Act: this version changes a preference and saves.
+    settings.showSelfZoomHint = false
+    try store.save(settings)
+    // And once more: the file is this version's own by now, and the copy must not be replaced by it.
+    settings.pointerSpeedCompensation = false
+    try store.save(settings)
+
+    // Assert: what the newer version wrote is still there, word for word.
+    #expect(settings.showHUD == false)
+    #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == newer)
+    #expect(store.load().showSelfZoomHint == false)
+    #expect(store.load().pointerSpeedCompensation == false)
+  }
+
+  @Test("Settings that could not be read when the tool started are kept beside the file when they can be read at the first save")
+  func settingsThatWereNotReadAreNotWrittenOver() throws {
+    // Arrange: the file cannot be read at the start, so the tool runs with the defaults. Then it can be read again.
+    let url = temporaryFolder().appendingPathComponent("settings.json")
+    try Data("{ \"showHUD\": ".utf8).write(to: url)
+    let store = FileSettingsStore(url: url)
+    var settings = store.load()
+    let theUsersSettings = #"{"schema":1,"showHUD":false,"apps":{"sh.brew.app":{"name":"Homebrew","step":150}}}"#
+    try Data(theUsersSettings.utf8).write(to: url)
+
+    // Act: one preference is changed, and the defaults plus that change are saved.
+    settings.showSelfZoomHint = false
+    try store.save(settings)
+
+    // Assert: the user's file was not lost under the defaults.
+    #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == theUsersSettings)
+    #expect(store.load().apps.isEmpty)
+  }
+
+  @Test("Settings that cannot be read are not written over when no copy of them can be kept")
+  func unreadableSettingsAreNotLostWithoutACopy() throws {
+    // Arrange: a hand edit gone wrong, and the place for its copy is taken by a file that cannot be removed.
+    let url = temporaryFolder().appendingPathComponent("settings.json")
+    try Data("{ \"showHUD\": \"yes\" ".utf8).write(to: url)
+    let store = FileSettingsStore(url: url)
+    try Data("an older copy".utf8).write(to: store.unreadableURL)
+    #expect(chflags(store.unreadableURL.path, UInt32(UF_IMMUTABLE)) == 0)
+    defer { chflags(store.unreadableURL.path, 0) }
+
+    // Act
+    let saved = Result { try store.save(Settings()) }
+
+    // Assert: the save fails, and the file still holds what the user wrote.
+    #expect(throws: (any Error).self) { try saved.get() }
+    #expect(try String(contentsOf: url, encoding: .utf8) == "{ \"showHUD\": \"yes\" ")
+  }
+
+  @Test("Each `multi-scale restore` has a result file of its own, and a restore nobody asked for has the shared one")
+  func theRestoreResultIsTheAskersOwn() {
+    // Arrange
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/state", isDirectory: true))
+
+    // Act
+    let names = [layout.restoreResultURL(askedBy: 4711), layout.restoreResultURL(askedBy: 4712), layout.restoreResultURL(askedBy: nil)]
+      .map(\.lastPathComponent)
+
+    // Assert
+    #expect(names == ["restore-result-4711.json", "restore-result-4712.json", "restore-result.json"])
+  }
+
+  @Test("A report shows a path inside the home folder with a tilde, and of a folder outside it only the last part")
+  func aReportDoesNotShowAPathOutsideTheHomeFolder() {
+    // Arrange
+    let inside = "/Users/bob/Library/Logs/multi-scale/agent.log"
+    let outside = "/Volumes/Work/Client Name/recovery"
+
+    // Act
+    let shown = [inside, outside].map { Redaction.pathForReport($0, home: "/Users/bob") }
+
+    // Assert
+    #expect(shown == ["~/Library/Logs/multi-scale/agent.log", "recovery (in a folder outside the home folder)"])
+  }
+
+  @Test("A folder whose name only begins like the home folder is not shown as if it were inside it")
+  func aFolderBesideTheHomeFolderIsNotShortened() {
+    // Arrange: the home folder is /Users/bob; the state folder is in /Users/bob+Client.
+    let beside = "/Users/bob+Client/Project/state"
+
+    // Act
+    let inAReport = Redaction.pathForReport(beside, home: "/Users/bob")
+    let inASentence = Redaction.shorten("the folder \(beside) cannot be written to", home: "/Users/bob")
+    let homeItself = Redaction.shorten("the folder \"/Users/bob\" cannot be written to", home: "/Users/bob")
+
+    // Assert: the last part only in a report, and untouched in a sentence. The home folder itself is still shortened.
+    #expect(inAReport == "state (in a folder outside the home folder)")
+    #expect(inASentence == "the folder /Users/bob+Client/Project/state cannot be written to")
+    #expect(homeItself == "the folder \"~\" cannot be written to")
+  }
+
+  @Test("A journal in a folder that may not be entered is not taken for no journal")
+  func aJournalThatCannotBeReachedIsNotMissing() throws {
+    // Arrange: a journal with one entry, in a folder without any permission; and a folder with no journal at all.
+    let locked = temporaryFolder().appendingPathComponent("locked")
+    try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+    try Data("{\"entries\":[],\"levels\":[]}".utf8).write(to: locked.appendingPathComponent("journal.json"))
+    #expect(chmod(locked.path, 0o000) == 0)
+    defer { chmod(locked.path, 0o700) }
+    let empty = temporaryFolder()
+
+    // Act
+    let unreachable = Result { try FileJournalStore(url: locked.appendingPathComponent("journal.json")).load() }
+    let missing = try FileJournalStore(url: empty.appendingPathComponent("journal.json")).load()
+
+    // Assert
+    #expect(throws: JournalError.unreadable(path: locked.appendingPathComponent("journal.json").path)) { try unreachable.get() }
+    #expect(missing.entries.isEmpty)
+  }
+
+  @Test("Settings that cannot be read at all are kept beside the new file, not written over")
+  func settingsWithoutTheRightToReadAreKept() throws {
+    // Arrange: a settings file that this user may not read.
+    let url = temporaryFolder().appendingPathComponent("settings.json")
+    try Data("{\"showHUD\":false}".utf8).write(to: url)
+    #expect(chmod(url.path, 0o000) == 0)
+    let store = FileSettingsStore(url: url)
+
+    // Act
+    try store.save(store.load())
+    chmod(store.unreadableURL.path, 0o600)
+
+    // Assert: the old file is still there, under the other name, with what it held.
+    #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == "{\"showHUD\":false}")
+    #expect(FileManager.default.fileExists(atPath: url.path))
+  }
+
+  @Test("The largest message can be sent as well as received, and one byte more is refused both ways")
+  func oneLimitForBothDirections() throws {
+    // Arrange: a message of exactly 64 KB, and one that is a byte longer.
+    var pair: [Int32] = [0, 0]
+    try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    let reader = pair[0]
+    let sender = pair[1]
+    defer {
+      close(reader)
+      close(sender)
+    }
+    let largest = Data(repeating: UInt8(ascii: "a"), count: 65_536)
+    let tooLong = Data(repeating: UInt8(ascii: "a"), count: 65_537)
+    // The socket holds less than the message: somebody has to read while it is written.
+    // Read by the thread, and looked at here only once that thread has ended.
+    final class Received: @unchecked Sendable { var line: Data? }
+    let received = Received()
+    let reading = Thread { received.line = try? UnixSocket.readLine(from: reader, within: 5) }
+    reading.start()
+
+    // Act
+    let sent = Result { try UnixSocket.writeLine(largest, to: sender) }
+    while !reading.isFinished { usleep(1_000) }
+
+    // Assert
+    #expect(throws: Never.self) { try sent.get() }
+    #expect(received.line?.count == 65_536)
+    #expect(throws: SocketError.messageTooLong) { try UnixSocket.writeLine(tooLong, to: sender) }
+  }
+
+  @Test("A socket folder of this user's that others may write to is closed to them before a socket is made in it")
+  func aSocketFolderIsThisUsersAlone() throws {
+    // Arrange: a folder under /tmp that everybody may write to.
+    let folder = "/tmp/ms-test-\(UUID().uuidString.prefix(8))"
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    try #require(chmod(folder, 0o777) == 0)
+    defer { try? FileManager.default.removeItem(atPath: folder) }
+
+    // Act
+    let listener = try UnixSocket.listen(at: folder + "/agent.sock")
+    defer { close(listener) }
+    var after = stat()
+    try #require(stat(folder, &after) == 0)
+
+    // Assert
+    #expect(after.st_mode & 0o777 == 0o700)
+    #expect(SocketFolderRule.isOpenToOthers(mode: 0o40755) == false)
+    #expect(SocketFolderRule.isOpenToOthers(mode: 0o40775) == true)
+    #expect(SocketFolderRule.isOpenToOthers(mode: 0o40702) == true)
+  }
+
+  @Test("A silent sender is cut off by the connection's own limit when that is shorter than the time a whole line may take")
+  func theShorterLimitHolds() throws {
+    // Arrange: the connection allows 200 ms for a read, and the line may take five seconds in all. Nobody sends.
+    var pair: [Int32] = [0, 0]
+    try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    let reader = pair[0]
+    let sender = pair[1]
+    defer {
+      close(reader)
+      close(sender)
+    }
+    UnixSocket.setTimeout(0.2, on: reader)
+    let started = ProcessInfo.processInfo.systemUptime
+
+    // Act / Assert: the read ends after the 200 ms, not after the five seconds.
+    #expect(throws: SocketError.timedOut) { try UnixSocket.readLine(from: reader, within: 5) }
+    #expect(ProcessInfo.processInfo.systemUptime - started < 2)
+  }
+
+  @Test("A sender that goes silent after one byte is cut off when the time for the request is over, not when the connection's own timeout is")
+  func aSenderThatGoesSilentIsCutOff() throws {
+    // Arrange: one byte after 150 ms, then nothing. The connection itself would wait five seconds for each read.
+    var pair: [Int32] = [0, 0]
+    #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+    let reader = pair[0]
+    let sender = pair[1]
+    defer {
+      close(reader)
+      close(sender)
+    }
+    UnixSocket.setTimeout(5, on: reader)
+    let silent = Thread {
+      usleep(150_000)
+      var byte = UInt8(ascii: "x")
+      _ = write(sender, &byte, 1)
+    }
+    silent.start()
+    let started = ProcessInfo.processInfo.systemUptime
+
+    // Act / Assert
+    #expect(throws: SocketError.timedOut) { try UnixSocket.readLine(from: reader, within: 0.4) }
+    #expect(ProcessInfo.processInfo.systemUptime - started < 1.5)
+  }
+
+  @Test("A link that another account made is no folder for the tool's sockets, also when it leads into this user's own folder")
+  func aForeignLinkIsNoSocketFolder() {
+    // Act: this user is 501. A link made by 502 into a folder of 501's; a link 501 made; a folder of 502's; a file.
+    let foreignLink = SocketFolderRule.accepts(entryOwner: 502, targetOwner: 501, targetIsDirectory: true, user: 501)
+    let ownLink = SocketFolderRule.accepts(entryOwner: 501, targetOwner: 501, targetIsDirectory: true, user: 501)
+    let foreignFolder = SocketFolderRule.accepts(entryOwner: 502, targetOwner: 502, targetIsDirectory: true, user: 501)
+    let aFile = SocketFolderRule.accepts(entryOwner: 501, targetOwner: 501, targetIsDirectory: false, user: 501)
+
+    // Assert
+    #expect([foreignLink, ownLink, foreignFolder, aFile] == [false, true, false, false])
+  }
+
+  @Test("A window that is dragged for longer than the engine needs gets one look at a time, and one more for its last frame")
+  func aDragDoesNotPileUpLooks() {
+    // Arrange
+    var looks = PendingLooks<Int32>()
+
+    // Act: three changes during the wait, three more while the engine is at the look, then the engine is done twice.
+    let duringTheWait = [looks.changed(7), looks.changed(7), looks.changed(7)]
+    let first = looks.started(7)
+    let whileTheEngineWorks = [looks.changed(7), looks.changed(7), looks.changed(7)]
+    let afterTheFirstLook = looks.finished(7, look: first)
+    let second = looks.started(7)
+    let afterTheSecondLook = looks.finished(7, look: second)
+    let afterEverything = looks.changed(7)
+
+    // Assert: one wait is started for the first change, one more after the first look, and none after the second.
+    #expect(duringTheWait == [true, false, false])
+    #expect(whileTheEngineWorks == [false, false, false])
+    #expect(afterTheFirstLook == true)
+    #expect(afterTheSecondLook == false)
+    #expect(afterEverything == true)
+  }
+
+  @Test("A look that ends after its app was forgotten does not start a second look beside the next one")
+  func aLateLookLeavesTheNextOneAlone() {
+    // Arrange: a look at app 7 is with the engine when the app is forgotten, and the app is watched again at once.
+    var looks = PendingLooks<Int32>()
+    _ = looks.changed(7)
+    let old = looks.started(7)
+    looks.forget(7)
+    let watchedAgain = looks.changed(7)
+
+    // Act: the old look ends while the new wait runs, and the window changes once more.
+    let afterTheOldLook = looks.finished(7, look: old)
+    let oneMoreChange = looks.changed(7)
+
+    // Assert: the wait that runs sees that change. No second one is started.
+    #expect(watchedAgain == true)
+    #expect(afterTheOldLook == false)
+    #expect(oneMoreChange == false)
+  }
+
+  @Test("A look that ends after its app was forgotten does not end the look that runs for the app now")
+  func aLateLookDoesNotEndTheNextOne() {
+    // Arrange: a look at app 7 is with the engine when the app is forgotten. The app is watched again, and its new
+    // look is with the engine too before the old one ends.
+    var looks = PendingLooks<Int32>()
+    _ = looks.changed(7)
+    let old = looks.started(7)
+    looks.forget(7)
+    _ = looks.changed(7)
+    let new = looks.started(7)
+
+    // Act: the old look ends, the window changes while the new look runs, and then the new look ends.
+    let afterTheOldLook = looks.finished(7, look: old)
+    let changeWhileTheNewRuns = looks.changed(7)
+    let afterTheNewLook = looks.finished(7, look: new)
+
+    // Assert: the change is kept for one more look after the one that runs. No second look starts beside it.
+    #expect(afterTheOldLook == false)
+    #expect(changeWhileTheNewRuns == false)
+    #expect(afterTheNewLook == true)
+  }
+
+  @Test("An app that is no longer watched gets no further look, and two apps do not hold each other up")
+  func looksOfOneAppDoNotConcernAnother() {
+    // Arrange: a look at app 7 is with the engine, and its window changed again.
+    var looks = PendingLooks<Int32>()
+    _ = looks.changed(7)
+    let look = looks.started(7)
+    _ = looks.changed(7)
+
+    // Act: app 8 changes, and app 7 is no longer watched before its look ends.
+    let otherApp = looks.changed(8)
+    looks.forget(7)
+    let afterForgetting = looks.finished(7, look: look)
+
+    // Assert
+    #expect(otherApp == true)
+    #expect(afterForgetting == false)
+  }
+
+  @Test("The agent answers a fixed number of requests at once: the next one is turned away, and a place is free again when a request ends")
+  func requestPlacesAreLimited() {
+    // Arrange
+    let slots = RequestSlots(limit: 2)
+
+    // Act
+    let first = slots.enter()
+    let second = slots.enter()
+    let third = slots.enter()
+    slots.leave()
+    let afterOneEnded = slots.enter()
+
+    // Assert
+    #expect([first, second, third, afterOneEnded] == [true, true, false, true])
+  }
+}
