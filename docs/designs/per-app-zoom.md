@@ -3437,6 +3437,37 @@ The reviewers read the repairs and the commits before them, and left 16 more com
 
 Checked after these changes: the unit tests (248, 27 more than before the review; each new test of a repair was run once with the repair taken out, and failed), `make lint`, and the six gates in the virtual machine.
 
+The reviewers read those repairs as well, and left 22 comments more (15 and 7; five things were named by both). Repaired from those:
+
+| Where | Before | Now |
+|---|---|---|
+| A relaunched window that refuses its real size, or takes only a part of it, and the user zooms | Zoomed from the size it had: that size went on record as the real one | The zoom stops with a code of its own, MS2007. The record follows the size the window has now, until the window takes its real size or the user resizes it by hand |
+| A journal that was found damaged and that somebody repaired | Moved aside at the next write, its records out of reach | Read first, and taken over |
+| Two records with one title and one size, when one of the windows comes back under another name | That window kept its shrunken size | What is left of such a group takes a window of its size in the second round, without a place |
+| The tool's displays at a quit | Removed in any case, with whatever was on them | Looked at first, as at a start: they go only empty. Otherwise the keeper is not told goodbye, and its restore-only mode looks once more |
+| A minimized window, or a window on another desktop, on a display that is about to go | Not seen: only what the desktop in front shows was counted | Counted. A minimized window is found through its app and moved; a window on another desktop keeps the displays |
+| A list of windows that cannot be read, or a keeper that does not answer, in restore-only mode | Counted as "no window": the restore was reported as done | Reported as incomplete |
+| "Try again" in restore-only mode with a window still on a display | Ended with exit code 0 and without a notice | Reported like at the first try |
+| `multi-scale restore` that runs for a keeper's displays alone, when the run leaves no result | "nothing to restore", read from the empty record | A failure that says that the run did not answer |
+| A new set of display slots for a larger display | Made without a look at the old ones | Only once nothing sits on the old ones |
+| A level of a larger display in a slot at another display's corner | Resized there, also when it then reached over a real display | A slot is taken only where the display's largest level has room; with no such slot, and none in use, a new set is made |
+| A drag that outruns the engine | One look every quarter of a second queued up, in front of a reset or a quit | One look at a time, and one more for the last frame |
+| The keeper's start of the installed app after a crash | Tried again only when `open` itself could not be started | Also when `open` ends with a code other than 0 |
+| A restart from the interface with a state folder of its own | The new agent read the default folder | The folder is handed on |
+| A newer notice with a button while others wait | A waiting notice came up in between, and stayed with nobody to take it down | The queue moves on only when a notice ends by itself or by its buttons |
+| The restore key's line in the popover | Went by whether the tap was started | Goes by whether macOS still delivers keys to it |
+| Failure texts written where they were used | Sixteen of them | In `Strings.swift`. The doctor's table of checks and the command table keep their own texts, each written once |
+| A display place that macOS did not take into a change of the configuration, in the keeper | Not looked at: only the change as a whole was | `placeDisplays` answers with a failure, and a create or a resize says so in the log |
+| The bridge gate's five clicks on a button | One check of the pointer before the first | One before each |
+
+The last two rows answer what the first reviewer still asked for after reading the replies to its first round. Left as they are, with the reason in the thread: "Give it back" after a fitted maximum grew into its step (#26), the notice of restore-only mode and the keyboard (#29), a resize in the last quarter of a second before a quit (now said in "How it works"), and the label colours at 3:1.
+
+Three documents were corrected: the by-hand check of the installed bundle ended on `multi-scale status`, which needs the agent that the check has just killed; "How it works" promised a record of every resize, also one a quarter of a second before a quit; and the changelog left out that a capture is stopped after two seconds without an answer.
+
+How a minimized window looks to macOS was measured first, in the virtual machine (macOS 26.5): the window server lists it with the frame it had, shows nothing of it, AppKit's list of the windows on all desktops leaves it out, and Accessibility lists it and can move it. The same listing showed why "every window the window server knows" cannot be the rule: one small app held 19 windows there, 18 of which were not on screen, among them four strips at the top of each display.
+
+Checked after these changes: the unit tests (256; each new test of a repair was run once with the repair taken out, and failed), `make lint`, the six gates in the virtual machine, and the flows in `docs/gates.md` under "The reviews' repairs, seen live", four of them new and run against the build before the repair as well.
+
 ### Switches for development
 
 `MULTI_SCALE_HOME` (an isolated state folder), `MULTI_SCALE_NO_SETUP=1` (no setup window), `MULTI_SCALE_ONLY=<bundle id>` (the keys act in one app only), `MULTI_SCALE_TRACE_FRAMES=1` (every five seconds the log counts each capture's frames), `MULTI_SCALE_TRACE_BRIDGE=1` (the bridge's decisions go to the log, with coordinates), `MULTI_SCALE_NO_WATCHDOG=1` (the keeper does not end a silent agent).

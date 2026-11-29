@@ -24,7 +24,7 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 ## The live gates in the virtual machine
 
-2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times. After the changes made on the pull request all six passed once more, in the machine freshly started: the window was back 119 ms after the kill, and `status` answered 4.5 s into the hang. After the repairs that answered the pull request's reviews they passed again, twice, with 120 and 128 ms and 4.5 s.
+2026-11-29, `multi-scale-gates` with no arguments, development build. Four gates ran three times in a row and passed each time; after the design review's changes all five ran twice in a row and passed each time; after the code review's changes all six did. After the ship review's changes all six passed again, twice: the window was back 167 ms and 160 ms after the kill, and `status` answered 4.4 s into the hang both times. After the changes made on the pull request all six passed once more, in the machine freshly started: the window was back 119 ms after the kill, and `status` answered 4.5 s into the hang. After the repairs that answered the pull request's reviews they passed again, twice, with 120 and 128 ms and 4.5 s. After the third round of those reviews: 122 ms and 4.5 s, and 140 ms and 4.5 s with its last two repairs.
 
 | Gate | Result in the virtual machine |
 |---|---|
@@ -156,6 +156,19 @@ One order of calls leaves a stream's nine pipes open for good, and a change of l
 | One app through 110%, 125%, 150% and reset, 30 changes of level | No pipe left open in `replayd`, and no zoom failed |
 
 The second row shows something about macOS 26.5 that the tool does not rely on: when the displays went, the window returned to its old frame by itself.
+
+After the third round of the reviews the same six flows ran again, with the build of `7a5ae36` and with the same results, and the six gates passed with it. Four flows are new (`vm-minimized-probe.sh`, `vm-quit-stray.sh`). Each ran with the build before the repair as well:
+
+| Flow | The build before | The build with the repair |
+|---|---|---|
+| A minimized window of the fixture on one of the tool's displays, the agent ended with `kill -9` and the journal file removed; then restore-only | "restored 0 of 0 windows", and every display removed with the window on one: its frame stayed (-1360,1294) for as long as it was in the Dock | "brought 1 windows without a record back from the tool's displays; 0 are still there". The window, still minimized, at (176,214) on the real display |
+| A window of a second fixture process on the level's display, that process stopped, then `multi-scale quit` | "restored 1 of 1 windows", and every display removed with the other window on one | "restored 1 of 1 windows", and the four displays stay. The log: "1 windows are still on the tool's displays; the displays are kept for the keeper's restore". Restore-only, started by the keeper: "a window is still on one of multi-scale's displays, and could not be moved (MS5001)" |
+| `multi-scale restore` while that restore's notice is up | "nothing to restore", exit code 0 | "the restore ended without saying what it did (MS5001)", exit code 1, with the fix "close its notice or wait a moment, then run `multi-scale restore` again" |
+| The notice closed and the second process running again; `multi-scale restore` | Nothing was left to do | "nothing to restore", exit code 0. The log: "brought 1 windows without a record back from the tool's displays; 0 are still there". One display online |
+
+How a minimized window looks to macOS 26.5 was measured before the repair was written (`winprobe.swift`, kept with the scripts): the window server lists it with the frame it had and shows nothing of it; AppKit's list of the windows on all desktops leaves it out; Accessibility lists it, and moved it to (300,300) while it was minimized. The same listing held 19 windows of the fixture process, 18 of them not on screen, among them four strips at the top of each display: "every window the window server knows" cannot be the rule for what keeps a display.
+
+Not seen live: a window on another desktop (the virtual machine has one desktop), a level of a larger display beside two others (it has one display), and the keeper's second try when `open` fails (the installed bundle, issue #11).
 
 ## The zoom transition on a recording
 
