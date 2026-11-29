@@ -133,6 +133,24 @@ struct EngineZoomTests {
     #expect(World.failure(reply)?.restore?.missing.count == 1)
   }
 
+  @Test("A window whose first move ends with \"gone\" although it is still there fails the step and stays on record")
+  func aWindowThatOnlySeemsGoneAtTheStartIsNotForgotten() {
+    // Arrange: the window's Accessibility element is stale: every move says "gone", and the window is still listed.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.windows.staleWindows = [11]
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert: not "zoomed, with no window": the step fails, and the window is owed its frame.
+    #expect(World.failure(reply) != nil)
+    #expect(engine.snapshot.zoom(ofPID: 100) == nil)
+    #expect(world.journal.journal.entries.map(\.state) == [.unresolved])
+    #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
+  }
+
   @Test("After a window refused to shrink once, the next zoom goes straight to the percentage that fits")
   func aRememberedMinimumSkipsTheFailedAttempt() {
     // Arrange: the first try at 150% learns that the window stops at 732 points.
@@ -1047,11 +1065,16 @@ struct EngineRestoreTests {
       actual: CGRect(x: 221, y: 225.5, width: 900.5, height: 632), target: fixtureFrame, exact: true, displays: [display])
     let offEveryDisplay = RestorePlanner.isRestored(
       actual: CGRect(x: 3000, y: 225, width: 900, height: 632), target: fixtureFrame, exact: false, displays: [display])
+    // The same question for a frame that is not at its place either, and is on the display: without the look at
+    // the displays both would be refused, and the line above would prove nothing about that look.
+    let elsewhereOnTheDisplay = RestorePlanner.isRestored(
+      actual: CGRect(x: 300, y: 100, width: 900, height: 632), target: fixtureFrame, exact: false, displays: [display])
 
     // Assert
     #expect(twoOff == false)
     #expect(rounded == true)
     #expect(offEveryDisplay == false)
+    #expect(elsewhereOnTheDisplay == true)
   }
 
   @Test("A zoomed window that can only be found by its title stays on record as owed, because it cannot be moved without its number")
@@ -1456,9 +1479,10 @@ struct EngineRestoreTests {
     let engine = world.makeEngine()
     _ = engine.apply(.frontmost, .percent(125))
     world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 10276, y: 2284, width: 720, height: 505)))
-    var onRecordAtTheFirstMove: [CGRect] = []
+    // Empty at first is "not looked yet": an empty journal at the first move stays an answer of its own.
+    var onRecordAtTheFirstMove: [CGRect]?
     world.windows.beforeMove = {
-      if onRecordAtTheFirstMove.isEmpty { onRecordAtTheFirstMove = world.journal.journal.entries.map(\.realFrame) }
+      if onRecordAtTheFirstMove == nil { onRecordAtTheFirstMove = world.journal.journal.entries.map(\.realFrame) }
     }
 
     // Act

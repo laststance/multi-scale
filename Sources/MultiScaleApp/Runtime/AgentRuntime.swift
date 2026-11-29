@@ -399,9 +399,12 @@ final class AgentRuntime {
   ///
   /// - Parameters:
   ///   - retry: Also bring apps with stranded windows forward first.
-  ///   - completion: Called on the engine's queue with what the restore did
-  ///     and what became of displays an earlier run left.
-  func restoreAll(retry: Bool, completion: ((RestoreReport, DisplayAdapter.Release) -> Void)? = nil) {
+  ///   - completion: Called on the engine's queue with what the restore
+  ///     did, what became of displays that carry no level, and the failure
+  ///     to answer with when a damaged record is still in the way. All three
+  ///     come from the restore's own turn on the queue: asked for afterwards,
+  ///     the last one would wait behind whatever was queued meanwhile.
+  func restoreAll(retry: Bool, completion: ((RestoreReport, DisplayAdapter.Release, MSFailure?) -> Void)? = nil) {
     engineQueue.async { [self] in
       var outcome = engine.restoreAll(reason: .userRequest)
       if retry && !outcome.isComplete {
@@ -417,7 +420,7 @@ final class AgentRuntime {
         if leftover == .gone || leftover == .empty { earlierDisplaysInTheWay = false }
       }
       report([.restored(outcome, .userRequest)])
-      completion?(outcome, leftover)
+      completion?(outcome, leftover, engine.unreadableRecordFailure())
     }
   }
 
@@ -495,9 +498,11 @@ final class AgentRuntime {
       let done = DispatchSemaphore(value: 0)
       var outcome = RestoreReport()
       var leftover = DisplayAdapter.Release.gone
+      var unreadable: MSFailure?
       restoreAll(retry: false) {
         outcome = $0
         leftover = $1
+        unreadable = $2
         done.signal()
       }
       // The command line gives up after 60 seconds, and asks again. Without
@@ -514,7 +519,7 @@ final class AgentRuntime {
       var failure = outcome.isComplete ? Self.failure(for: leftover) : MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome))
       // "0 of 0" beside a record that cannot be read is not "every window
       // is back": nobody knows which windows the record named.
-      if failure == nil { failure = engineQueue.sync { engine.unreadableRecordFailure() } }
+      if failure == nil { failure = unreadable }
       guard let failure else { return ControlReply(restore: outcome) }
       var reply = ControlReply.failed(failure)
       reply.restore = outcome

@@ -308,6 +308,21 @@ struct MenuReadingTests {
     #expect(reading == MenuReading(zoomKeys: .free, resetKey: .free))
   }
 
+  @Test("A menu item on Command-Shift-0 does not make Command-0 the app's, and Shift with \"=\" is still Command-plus")
+  func shiftIsPartOfTheKey() {
+    // Arrange: "Actual Size" on Command-Shift-0 in one app; "Zoom In" on Command-Shift-= in another.
+    let shiftedZero = [MenuItemKey(character: "0", shift: true)]
+    let shiftedEquals = [MenuItemKey(character: "=", shift: true)]
+
+    // Act
+    let withShiftedZero = MenuReading.classify(shiftedZero, complete: true)
+    let withShiftedEquals = MenuReading.classify(shiftedEquals, complete: true)
+
+    // Assert
+    #expect(withShiftedZero == MenuReading(zoomKeys: .free, resetKey: .free))
+    #expect(withShiftedEquals == MenuReading(zoomKeys: .owns, resetKey: .free))
+  }
+
   @Test("A reading that failed part-way does not say the keys are free")
   func anIncompleteReadingIsUnknown() {
     // Arrange

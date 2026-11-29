@@ -36,12 +36,16 @@ public struct MenuItemKey: Equatable, Sendable {
   public let command: Bool
   public let control: Bool
   public let option: Bool
+  /// Whether the item asks for Shift as well. Command-Shift-0 is another
+  /// key than Command-0; Shift with "=" is how "+" is typed.
+  public let shift: Bool
 
-  public init(character: String, command: Bool = true, control: Bool = false, option: Bool = false) {
+  public init(character: String, command: Bool = true, control: Bool = false, option: Bool = false, shift: Bool = false) {
     self.character = character
     self.command = command
     self.control = control
     self.option = option
+    self.shift = shift
   }
 }
 
@@ -81,7 +85,11 @@ public struct MenuReading: Equatable, Sendable {
   /// - Returns: `owns` for a key that was seen. A key that was not seen is
   ///   `free` only when the reading was complete.
   public static func classify(_ items: [MenuItemKey], complete: Bool) -> MenuReading {
-    let plain = items.filter { $0.command && !$0.control && !$0.option }
+    // Shift is part of the plain key only where it types the character:
+    // "+" is Shift with "=" on most layouts. An item on Command-Shift-0 or
+    // Command-Shift-minus leaves the plain key free. Counted as the plain
+    // key, it would hand that key to an app that does nothing with it.
+    let plain = items.filter { $0.command && !$0.control && !$0.option && (!$0.shift || $0.character == "+" || $0.character == "=") }
     let ownsZoom = plain.contains { ["+", "=", "-"].contains($0.character) }
     let ownsReset = plain.contains { $0.character == "0" }
     let missing: Result = complete ? .free : .unknown

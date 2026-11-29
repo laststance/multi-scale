@@ -153,7 +153,13 @@ final class AccessibilityWindows: WindowPort {
   func leaveFullScreen(window: WindowID, pid: Int32) throws {
     let element = try element(for: window, pid: pid)
     let error = try Self.ownWindows(pid) { AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, kCFBooleanFalse) }
-    if error == .cannotComplete { throw WindowPortError.noAnswer }
+    switch error {
+    case .cannotComplete: throw WindowPortError.noAnswer
+    // Answers that three seconds of waiting do not change.
+    case .apiDisabled: throw WindowPortError.notPermitted
+    case .invalidUIElement: throw WindowPortError.windowGone
+    default: break
+    }
     // Leaving full screen is animated; wait until the window says it is out.
     // Each look is a call of its own, so the main thread is free in between.
     // Only a "no" counts: a window that is still in full screen after three

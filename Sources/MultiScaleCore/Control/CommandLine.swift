@@ -267,7 +267,11 @@ public enum CLIRenderer {
     guard status.agentRunning else {
       var lines = ["multi-scale \(status.version): the agent is not running"]
       lines.append("windows away from their real frames: \(status.windowsAwayFromHome)")
-      if status.windowsAwayFromHome > 0 { lines.append("  fix: run `multi-scale restore` to put them back") }
+      // Another count, as in the JSON: windows that an earlier restore could not put back.
+      if status.windowsWaitingForRestore > 0 { lines.append("windows that a restore could not put back yet: \(status.windowsWaitingForRestore)") }
+      if status.windowsAwayFromHome > 0 || status.windowsWaitingForRestore > 0 {
+        lines.append("  fix: run `multi-scale restore` to put them back")
+      }
       return lines
     }
     var lines = ["multi-scale \(status.version): the agent is running" + (status.pid.map { " (pid \($0))" } ?? "")]

@@ -267,6 +267,24 @@ struct EngineReconcileTests {
     #expect(engine.snapshot.hasUnresolvedWindows == true)
   }
 
+  @Test("A window that does not come back from full screen is told as still away, not as \"zoom is off for this window\"")
+  func aWindowStuckInFullScreenIsToldAsAway() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 10000, y: 2000, width: 1382, height: 897), isFullScreen: true))
+    world.windows.stuckWindows = [11]
+
+    // Act
+    let notices = engine.handle(.windowsChanged(pid: 100))
+
+    // Assert: the notice that names the window and offers "Try again".
+    let stillAway = RestoreReport(restored: 0, missing: [RestoreReport.Missing(appName: "Homebrew", bundleID: "sh.brew.app", title: "Main")])
+    #expect(notices == [.restored(stillAway, .userRequest)])
+  }
+
   @Test("A new window of a zoomed app that moved and then could not be moved back stays in the journal with its real frame")
   func aNewWindowThatCannotBeUndoneStaysInTheJournal() {
     // Arrange: the app is at 125%. It opens a second window, which takes its
@@ -683,6 +701,70 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.filter { $0.state == .record }.isEmpty)
   }
 
+  @Test("A window that opens between the two looks of one check is not taken in with the size its app saved")
+  func aWindowThatOpensBetweenTwoLooksGetsItsSizeFirst() {
+    // Arrange: Homebrew quit at 125% with two windows. It is back with the first one, which is zoomed again.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    // One check lists the app twice: once to give sizes back, once to take windows in. The second window opens
+    // after the first of the two, with its shrunken size.
+    var looks = 0
+    world.windows.beforeListing = {
+      looks += 1
+      if looks == 2 { world.launch(relaunched, window: 32, title: "Second", frame: CGRect(x: 300, y: 300, width: 640, height: 480)) }
+    }
+
+    // Act: that check, and the two after it.
+    _ = engine.handle(.tick)
+    let takenInAtOnce = world.journal.journal.entries.contains { $0.windowNumber == 32 && $0.state != .record }
+    world.windows.beforeListing = nil
+    _ = engine.handle(.tick)
+    _ = engine.handle(.tick)
+
+    // Assert: it follows the zoom from its real size.
+    #expect(takenInAtOnce == false)
+    let second = world.journal.journal.entries.first { $0.windowNumber == 32 && $0.state != .record }
+    #expect(second?.realFrame.size == CGSize(width: 800, height: 600))
+  }
+
+  @Test("An app that runs without a window when the tool starts keeps its records until its windows are there")
+  func recordsWaitForAnAppThatIsStillOpening() {
+    // Arrange: Homebrew quit at 125%. The tool starts again while Homebrew is running and has not opened its
+    // window yet.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.apps.running = [relaunched]
+    world.apps.front = relaunched
+    let engine = world.makeEngine()
+
+    // Act: the start of the tool, then the window opens with the size the app saved, and a check follows.
+    _ = engine.reapplyRemembered()
+    let recordsWhileItOpens = world.journal.journal.entries.filter { $0.state == .record }.count
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    _ = engine.handle(.tick)
+
+    // Assert: zoomed from its real size, not from the shrunken one.
+    #expect(recordsWhileItOpens == 1)
+    #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+    #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
+  }
+
   @Test("The records of an app that never answered while it was waited for are kept, and its window gets its real size before the next zoom")
   func recordsNobodyLookedForAreKept() {
     // Arrange: Homebrew quit at 125% and is back with the shrunken size, and does not answer for longer than the
@@ -858,6 +940,28 @@ struct EngineReconcileTests {
     // Assert: still on record with the frame it resets to, and its level is still there.
     #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
     #expect(world.journal.journal.entries.map(\.state) == [.active])
+    #expect(world.displays.removed.isEmpty)
+  }
+
+  @Test("A window that is on another desktop when its three seconds are over keeps its record and its display")
+  func aWindowOnAnotherDesktopIsNotDropped() {
+    // Arrange: Homebrew at 125%. Its window disappears for a moment, and is then there again on another desktop,
+    // where the app does not list it.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    _ = engine.handle(.tick)
+    world.windows.elsewhere = [11]
+
+    // Act: the periodic check that comes four seconds later.
+    world.clock.advance(4)
+    _ = engine.handle(.tick)
+
+    // Assert: the entry a restore finds the window by is still there, and so is the display the window is on.
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+    #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
     #expect(world.displays.removed.isEmpty)
   }
 
@@ -1274,13 +1378,15 @@ struct EngineSystemEventsTests {
     let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
     world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
     world.windows.silentPIDs = [101]
+    // The tool starts again: a new engine, which has the record from the journal only.
+    let restarted = world.makeEngine()
 
     // Act: the first look gets no answer; the second one does.
-    _ = engine.reapplyRemembered()
+    _ = restarted.reapplyRemembered()
     let recordsAfterTheSilence = world.journal.journal.entries.filter { $0.state == .record }.count
     world.windows.silentPIDs = []
     let movesBefore = world.windows.moves.count
-    _ = engine.reapplyRemembered()
+    _ = restarted.reapplyRemembered()
 
     // Assert: the window gets its real size back before it is zoomed again.
     #expect(recordsAfterTheSilence == 1)
@@ -1369,6 +1475,27 @@ struct EngineHeldRevealTests {
 
     // Assert: its stills are gone, and nothing is held back where they were.
     #expect(heldBack == [fixtureFrame])
+    #expect(engine.snapshot.covered == [])
+    #expect(engine.hasHeldReveal(pid: 100) == false)
+    #expect(world.presentation.uncovers == 1)
+  }
+
+  @Test("A picture that fails while a step is held back leaves no place on screen where clicks are swallowed")
+  func aFailedPictureEndsTheHoldOnClicks() {
+    // Arrange: Homebrew's step is done, and its picture waits for further key presses.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    engine.shouldHoldReveal = { _ in true }
+    _ = engine.apply(.frontmost, .percent(125))
+    let heldBack = engine.snapshot.covered
+
+    // Act: the level's capture ends by itself.
+    _ = engine.handle(.captureFailed(LevelKey(realDisplayID: 1, percent: 125)))
+
+    // Assert: the window is back, its stills are gone, and nothing is held back where they were.
+    #expect(heldBack == [fixtureFrame])
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
     #expect(engine.snapshot.covered == [])
     #expect(engine.hasHeldReveal(pid: 100) == false)
     #expect(world.presentation.uncovers == 1)

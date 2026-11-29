@@ -125,9 +125,10 @@ final class SystemObserver {
 
   // MARK: Displays and session
 
-  /// Whether the screen is locked, as the session itself says.
-  private static func screenIsLocked() -> Bool {
-    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+  /// Whether the screen is locked, as the session itself says; `nil` when
+  /// it says nothing at all. A session that names no lock is not locked.
+  private static func screenIsLocked() -> Bool? {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return nil }
     return session["CGSSessionScreenIsLocked"] as? Bool ?? false
   }
 
@@ -140,6 +141,10 @@ final class SystemObserver {
     // whether the screen is locked, at every end of a reason.
     let back = pauses.ended(reason, screenIsLocked: Self.screenIsLocked())
     followUnlock()
+    // The screen turned out to be locked, and no pause was ever announced
+    // (the word of the sleep or of the lock was missed): the engine is told
+    // now, or zoom would stay on behind the locked screen.
+    if pauses.isPaused, !paused { enterPause() }
     guard back else { return }
     resumeAfterSettling()
   }
@@ -159,8 +164,8 @@ final class SystemObserver {
     }
     guard unlockCheck == nil else { return }
     let timer = Timer(timeInterval: Self.unlockCheckInterval, repeats: true) { [weak self] _ in
-      // Still locked: the next look comes in a few seconds.
-      guard let self, !Self.screenIsLocked() else { return }
+      // Still locked, or no answer: the next look comes in a few seconds.
+      guard let self, Self.screenIsLocked() == false else { return }
       self.resume(.lockedScreen)
     }
     RunLoop.main.add(timer, forMode: .common)
@@ -170,6 +175,12 @@ final class SystemObserver {
   private func pause(_ reason: SessionPauses.Reason) {
     pauses.began(reason)
     followUnlock()
+    enterPause()
+  }
+
+  /// Tells the engine that the session is away. Called with every reason
+  /// that begins, and when the screen is found locked without one.
+  private func enterPause() {
     settle?.cancel()
     // What the displays do while the session is away is looked at when it
     // is back: the settlement that is owed is sent then.
@@ -185,7 +196,7 @@ final class SystemObserver {
       guard let self else { return }
       // Locked in the meantime, and the word of it has not come: the
       // session is not back, and the lock is waited for like any other.
-      if Self.screenIsLocked() {
+      if Self.screenIsLocked() == true {
         self.pauses.began(.lockedScreen)
         self.followUnlock()
         return
@@ -370,11 +381,13 @@ final class SystemObserver {
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
       frameTimers[pid] = nil
-      frameLooks.started(pid)
+      // The look's number comes back with its end: an end that belongs to a
+      // look from before the app was forgotten says nothing about this one.
+      let look = frameLooks.started(pid)
       runtime.send(.windowsChanged(pid: pid), quiet: true) { [weak self] in
         // The engine is done. A change that came meanwhile gets its look now.
         DispatchQueue.main.async {
-          guard let self, self.frameLooks.finished(pid) else { return }
+          guard let self, self.frameLooks.finished(pid, look: look) else { return }
           self.lookAtFramesLater(of: pid)
         }
       }

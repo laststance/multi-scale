@@ -14,8 +14,13 @@ enum AppLocation {
   /// The app bundle the executable lives in, or `nil` for a development build.
   static let bundlePath: String? = {
     // An app keeps its executable in <name>.app/Contents/MacOS.
-    let bundle = executableURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    return bundle.pathExtension == "app" ? bundle.path : nil
+    let folder = executableURL.deletingLastPathComponent()
+    let contents = folder.deletingLastPathComponent()
+    let bundle = contents.deletingLastPathComponent()
+    // All three, not only the ".app": a build in a checkout that somebody
+    // keeps inside a folder called "Workbench.app" is still a build.
+    guard folder.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents", bundle.pathExtension == "app" else { return nil }
+    return bundle.path
   }()
 
   /// The arguments that make `/usr/bin/open` hand this process's state

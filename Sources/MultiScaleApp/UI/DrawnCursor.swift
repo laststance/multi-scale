@@ -43,6 +43,10 @@ final class DrawnCursor {
       window.orderOut(nil)
     case .shown(_, let point):
       refreshImage()
+      // Without an image there is nothing to show yet: an empty window in
+      // the pointer's place would be worse than none. The next update asks
+      // for the image again.
+      guard imageView.image != nil else { return }
       // The hot spot is measured from the image's top-left corner.
       let size = window.frame.size
       window.setFrameOrigin(NSPoint(x: point.x - hotSpot.x, y: WindowServer.primaryHeight - (point.y - hotSpot.y) - size.height))

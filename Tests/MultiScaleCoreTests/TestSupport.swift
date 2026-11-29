@@ -51,6 +51,9 @@ final class FakeWindows: WindowPort {
   var leftFullScreen: [WindowID] = []
   /// Runs before each move. Lets a test look at the journal at that moment.
   var beforeMove: (() -> Void)?
+  /// Runs before each listing of an app's windows. Lets a test open a
+  /// window between two looks of one check.
+  var beforeListing: (() -> Void)?
   /// How many of the next listings get no answer; counted down.
   var failNextListings = 0
   /// Frames that are refused the next time they are asked for, once each:
@@ -58,6 +61,7 @@ final class FakeWindows: WindowPort {
   var refuseOnce: [CGRect] = []
 
   func windows(of pid: Int32) throws -> [WindowInfo] {
+    beforeListing?()
     if silentPIDs.contains(pid) { throw WindowPortError.noAnswer }
     if failNextListings > 0 {
       failNextListings -= 1

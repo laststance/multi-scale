@@ -53,7 +53,10 @@ enum AgentMain {
       Log.flush()
       // Started from the Finder or at login, nobody reads this process's
       // output: there it is said on screen. In a terminal the lines above do.
-      if isatty(STDERR_FILENO) == 0 {
+      // Not with --foreground either: that is a terminal or a script (the
+      // gates), whose output may go to a file, and an alert that waits for a
+      // click would keep the process from ending with its exit code.
+      if isatty(STDERR_FILENO) == 0, !foreground {
         let alert = NSAlert()
         alert.alertStyle = .critical
         alert.messageText = Strings.Failures.couldNotStart

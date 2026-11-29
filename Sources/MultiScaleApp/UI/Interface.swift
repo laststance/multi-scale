@@ -194,7 +194,7 @@ final class Interface {
       runtime.send(.captureFailed(key))
       return
     }
-    runtime.restoreAll(retry: false) { [weak self] report, _ in
+    runtime.restoreAll(retry: false) { [weak self] report, _, _ in
       // An incomplete restore is told by its own notice. Every level reports
       // the loss, and only the first of these restores has windows to put back.
       guard report.isComplete, report.total > 0 else { return }
@@ -626,8 +626,9 @@ final class Interface {
       let owner = settings.apps[app.bundleID]?.keyOwner ?? .automatic
       // "Reading the menus" is said only while they are being read.
       let reading = owner == .automatic && menus.reading(for: app.pid).zoomKeys == .unknown && menus.isScanning(pid: app.pid)
-      // At a fitted maximum (148% of 150%) the button stays: the window may
-      // have been made larger since, and the engine tries the step again.
+      // At a fitted maximum (148% of 150%) the button stays: what the app
+      // allows can have changed since (a sidebar that was closed), and the
+      // engine tries the step again. A larger window alone changes nothing.
       let atLargest = percent >= ZoomSteps.maximum
       if !takes { startKey = Strings.Keys.alwaysZoomIn }
       let detail: String
@@ -766,8 +767,14 @@ final class Interface {
           pending.enter()
           runtime.submit(.pid(copy.pid), .reset) { result in
             DispatchQueue.main.async {
+              switch result {
+              // A key press that arrived during the reset is folded into
+              // it, and the answer is then the zoom's: above 100% the copy
+              // is not back.
+              case .success(let outcome): if outcome.appliedPercent > ZoomSteps.base { back = false }
               // A copy that quit in the meantime has nothing to put back.
-              if case .failure(let failure) = result, failure.code != .noSuchApp { back = false }
+              case .failure(let failure): if failure.code != .noSuchApp { back = false }
+              }
               pending.leave()
             }
           }

@@ -52,9 +52,14 @@ enum CommandLineClient {
   private static func ask(_ request: ControlRequest, offline: () -> ControlReply) -> ControlReply {
     guard let connection = try? UnixSocket.connect(to: PathLayout.current.agentSocketPath, timeout: 5) else { return offline() }
     defer { close(connection) }
-    guard (try? UnixSocket.send(request, on: connection)) != nil else { return offline() }
-    // A zoom or a restore can take longer than the connect limit.
-    UnixSocket.setTimeout(60, on: connection)
+    // Somebody took the connection, so an agent is there. A request that
+    // cannot be written is then not "nobody listens": the agent may have
+    // answered already (it turns a caller away when it is busy) and closed.
+    // What it said is read; without it the answer is "did not answer".
+    if (try? UnixSocket.send(request, on: connection)) != nil {
+      // A zoom or a restore can take longer than the connect limit.
+      UnixSocket.setTimeout(60, on: connection)
+    }
     if let reply = try? UnixSocket.receive(ControlReply.self, from: connection) { return reply }
     return .failed(
       MSFailure(

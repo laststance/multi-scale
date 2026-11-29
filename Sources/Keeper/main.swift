@@ -308,7 +308,11 @@ let ownExecutablePath = URL(fileURLWithPath: Bundle.main.executablePath ?? Comma
 ///   agent has taken over: nothing else would bring the windows back.
 ///   "Fails" is a program that cannot be started, and for an installed app
 ///   also an `open` that ends with a code other than 0.
-func startRestore(attempt: Int = 1) {
+///   - agents: How many agents had said hello when the first try was made;
+///     `nil` for a first try. A retry is for the agent whose end asked for
+///     the restore, and for no later one.
+func startRestore(attempt: Int = 1, agents: Int? = nil) {
+  let agents = agents ?? state.agents.newest
   let process = Process()
   let target = RestoreTarget.beside(keeperAt: ownExecutablePath)
   switch target {
@@ -354,13 +358,15 @@ func startRestore(attempt: Int = 1) {
     // lets them go.
     process.terminationHandler = { finished in
       guard finished.terminationStatus != 0 else { return }
-      DispatchQueue.main.async { retryRestoreStart(after: attempt, because: "`open` ended with code \(finished.terminationStatus)") }
+      DispatchQueue.main.async {
+        retryRestoreStart(after: attempt, agents: agents, because: "`open` ended with code \(finished.terminationStatus)")
+      }
     }
   }
   do {
     try process.run()
   } catch {
-    retryRestoreStart(after: attempt, because: error.localizedDescription)
+    retryRestoreStart(after: attempt, agents: agents, because: error.localizedDescription)
   }
 }
 
@@ -371,7 +377,7 @@ func startRestore(attempt: Int = 1) {
 /// - Parameters:
 ///   - attempt: The try that failed, counted from 1.
 ///   - reason: Why it failed, for the log.
-func retryRestoreStart(after attempt: Int, because reason: String) {
+func retryRestoreStart(after attempt: Int, agents: Int, because reason: String) {
   log("could not start restore-only (try \(attempt) of \(KeeperPolicy.restoreStartTries)): \(reason)")
   // The last try: nothing is scheduled.
   guard attempt < KeeperPolicy.restoreStartTries else { return }
@@ -380,7 +386,11 @@ func retryRestoreStart(after attempt: Int, because reason: String) {
     // without displays has no window to bring back.
     guard KeeperPolicy.restoreStartIsTriedAgain(after: attempt, agentConnected: state.agentConnected, heldDisplays: state.displays.count)
     else { return }
-    startRestore(attempt: attempt + 1)
+    // An agent that said hello since, whether it is still connected or
+    // not, has a restore of its own: its end started one. A second one
+    // beside it would work on the same windows.
+    guard state.agents.newest == agents else { return }
+    startRestore(attempt: attempt + 1, agents: agents)
   }
 }
 

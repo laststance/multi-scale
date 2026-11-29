@@ -83,6 +83,13 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
   /// Takes the result of a zoom of this window during the demo.
   func zoomReplied(_ result: Result<ZoomOutcome, MSFailure>) {
     guard case .demo = model.phase else { return }
+    // A window that could not be put back keeps saying so, with its way
+    // back, until it is zoomed again: an answer that arrives late (a reset
+    // that was under way) must not put "Press ⌘ +" in its place.
+    if restoreOwed {
+      guard case .success(let outcome) = result, outcome.appliedPercent > ZoomSteps.base else { return }
+      restoreOwed = false
+    }
     switch result {
     case .success(let outcome):
       // Zooming back to 100% returns to the instruction.
@@ -178,7 +185,9 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     } else {
       model.phase = .permissions
     }
-    if (accessibility, screenRecording) != before, accessibility || screenRecording { onGranted() }
+    // Only a permission that was not there before: one that was taken away
+    // changes the pair too, and is no grant.
+    if (accessibility && !before.0) || (screenRecording && !before.1) { onGranted() }
     render()
   }
 

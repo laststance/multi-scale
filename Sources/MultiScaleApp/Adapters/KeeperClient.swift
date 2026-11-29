@@ -110,8 +110,17 @@ final class KeeperClient {
       throw KeeperClientError.refused(reason)
     }
     // The keeper does not watch a connection it has just been greeted on.
-    // An agent with something zoomed says again that it wants to be watched.
-    if wantsWatch { _ = try? exchange(.arm) }
+    // An agent with something zoomed says again that it wants to be watched,
+    // and the connection counts only when the keeper said yes: one that is
+    // open without the watch would look fine, and nobody would ask again.
+    // Closed here, the next tick of the heartbeat opens it anew.
+    if wantsWatch {
+      guard case .ok? = try? exchange(.arm) else {
+        if connection >= 0 { close(connection) }
+        connection = -1
+        throw KeeperClientError.noAnswer
+      }
+    }
   }
 
   /// Opens the connection again after it was lost, without starting a keeper:

@@ -31,6 +31,15 @@ public enum SocketFolderRule {
   public static func accepts(entryOwner: UInt32, targetOwner: UInt32, targetIsDirectory: Bool, user: UInt32) -> Bool {
     entryOwner == user && targetOwner == user && targetIsDirectory
   }
+
+  /// Whether a folder with this mode can be written to by its group or by
+  /// everybody. Such a folder is not this user's alone, whoever owns it:
+  /// another account can remove the socket in it, or put one in its place.
+  ///
+  /// - Parameter mode: The folder's mode, as `stat` gives it.
+  public static func isOpenToOthers(mode: mode_t) -> Bool {
+    mode & 0o022 != 0
+  }
 }
 
 /// Small helpers for the two local sockets: command line to agent, and agent
@@ -66,6 +75,13 @@ public enum UnixSocket {
         entryOwner: entry.st_uid, targetOwner: target.st_uid, targetIsDirectory: (target.st_mode & S_IFMT) == S_IFDIR, user: getuid())
     else {
       throw SocketError.foreignFolder(folder)
+    }
+    // Its own, and its own alone: a folder that the group or everybody may
+    // write to lets another account remove or replace the socket in it. It
+    // is this user's, so it is closed to the others here. When that cannot
+    // be done, no socket is made in it.
+    if SocketFolderRule.isOpenToOthers(mode: target.st_mode) {
+      guard chmod(folder, 0o700) == 0 else { throw SocketError.foreignFolder(folder) }
     }
     unlink(path)
     let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -168,7 +184,8 @@ public enum UnixSocket {
   ///
   /// - Throws: ``SocketError`` when the peer is gone or the message is too long.
   public static func writeLine(_ data: Data, to descriptor: Int32) throws {
-    guard data.count < maximumMessageBytes else { throw SocketError.messageTooLong }
+    // The same limit as for reading: the bytes of the message, without its line break.
+    guard data.count <= maximumMessageBytes else { throw SocketError.messageTooLong }
     var message = data
     message.append(0x0A)
     try message.withUnsafeBytes { buffer in

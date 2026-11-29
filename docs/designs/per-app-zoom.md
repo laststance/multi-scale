@@ -3525,7 +3525,19 @@ Then the whole branch was read once more by the CodeRabbit CLI, at `0783da8`: 94
 
 The gates were read too, and three of them said things that were also true of a product that had failed (`docs/gates.md` has the table): the picture of a step is now proved to be live by a change of the fixture's colour.
 
-Checked after these changes: the unit tests (312), `make lint`, the six gates, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it and the new flow for displays an earlier run left.
+The second reviewer read that round and found that "Restore all windows", which the HUD of a blocked zoom names, never looked at the idle displays of the agent that runs: a window of another app that sat on one stayed there, and `multi-scale restore` said "nothing to restore". A restore the user asks for now looks at those displays too (`59f2b29`).
+
+The third and last pass of the CLI, at `36ae043`, had 77 findings: 37 are repaired in the commit after `59f2b29`, and 40 are left with a reason each. Nine of the repairs are of repairs made one round earlier, which is the reason for a last pass:
+
+- Settings of a newer version were kept beside the file at the first save and lost at the second, because the file this version wrote still carried the newer schema's number. The file is now written with this version's own number, and the copy is made before the file is replaced, not by moving it away.
+- "The screen is locked" followed the word of an unlock even when the screen itself said "locked", and a session that gave no answer counted as "not locked". The lock now follows what the screen says, and no answer changes nothing. A lock that is found before any pause was announced pauses the engine.
+- The end of a look at an app's windows could be taken for the end of a later look at the same app. Each look has a number now.
+- A second hello on a connection made an outdated connection the agent's own again. A connection that was opened again counted although the keeper had not said yes to watching it.
+- The failure for a damaged record was asked for after the restore, behind whatever else waited for the engine.
+
+The others are older: a window whose first move says "gone" although it is there was dropped from the record and its app shown as zoomed without a window; a closing window that is back on another desktop lost its entry and its display; a window that opens between the two looks of one check was taken in with the size its app saved; an app that runs without a window when the tool starts lost its records; a picture that fails while a step is held back left the place where clicks are swallowed; a window that stays in full screen was told as "zoom is off for this window"; a menu item on Command-Shift-0 made Command-0 the app's; a socket folder of this user's that others may write to was used as it was.
+
+Checked after these changes: the unit tests (326), `make lint`, the six gates, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it and the new flows for displays that carry no level.
 
 ### Switches for development
 

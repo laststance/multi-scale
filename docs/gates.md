@@ -205,6 +205,8 @@ One more flow came from a reviewer's comment on that build (`vm-stray-on-slot.sh
 | `multi-scale restore`, the other process still stopped | "nothing to restore", exit code 0 | "a window is still on one of multi-scale's displays, and could not be moved (MS5001)", exit code 1 |
 | The other process runs again; `multi-scale restore` | "nothing to restore", exit code 0; the window still on the tool's display, at (-1320,1334) | "nothing to restore", exit code 0; the window on the real display, at (216,254) |
 
+After the third and last pass of the CLI (77 findings, 37 repairs) the six gates and every flow of this section ran once more with the build that holds them, with the same results. Two more things about the gates changed in that pass: the `crash` gate follows the displays its own agent made by their numbers, where it counted all of the tool's displays before; and a click of the `bridge` gate is sent at the very place that was checked, one place for the press and the release.
+
 ## The zoom transition on a recording
 
 2026-11-29, in the virtual machine: `screencapture -v` of the fixture's area at 60 frames a second while the fixture went 110% to 125%, 125% to 175%, a refused step at 175%, 175% to 150%, and 150% to 100%. The frames were cut out with `ffmpeg` and looked at one by one around each step.

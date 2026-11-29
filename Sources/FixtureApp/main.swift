@@ -129,6 +129,10 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   func applicationDidFinishLaunching(_ notification: Notification) {
     buildMenu()
     log.write("LAUNCHED pid=\(getpid())")
+    // The signals first: a gate takes the fixture for ready when it has
+    // logged its window, and a signal that arrives before its handler is in
+    // place ends the process.
+    listenForSignals()
     makeWindow(title: options.title, frame: options.frame, resizable: true)
     if options.secondWindow {
       makeWindow(title: options.title + " 2", frame: options.frame.offsetBy(dx: 60, dy: 60), resizable: true)
@@ -138,7 +142,11 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         title: options.title + " panel", frame: CGRect(x: options.frame.minX + 100, y: options.frame.minY + 100, width: 400, height: 300), resizable: false)
     }
     NSApp.activate(ignoringOtherApps: true)
+  }
 
+  /// Takes the two signals the gates send. Called before the first window
+  /// is made.
+  private func listenForSignals() {
     // SIGUSR1: open one more window, as an app does when the user opens a document.
     signal(SIGUSR1, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
@@ -255,6 +263,9 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     windows.append(window)
     counts[number] = 0
+    // The colour of the moment: a window that opens after SIGUSR2 turned
+    // the others starts turned as well.
+    recolor(number)
     window.makeKeyAndOrderFront(nil)
     log.write("WINDOW id=\(number) title=\(title.replacingOccurrences(of: " ", with: "_"))")
     logFrame(of: window)

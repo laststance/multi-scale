@@ -12,9 +12,9 @@
 /// ```swift
 /// if looks.changed(pid) { startTheWait(pid) }
 /// // when the wait is over:
-/// looks.started(pid)
+/// let look = looks.started(pid)
 /// // when the engine is done:
-/// if looks.finished(pid) { startTheWait(pid) }
+/// if looks.finished(pid, look: look) { startTheWait(pid) }
 /// ```
 public struct PendingLooks<Source: Hashable> {
   private enum Stage {
@@ -27,6 +27,10 @@ public struct PendingLooks<Source: Hashable> {
   }
 
   private var stages: [Source: Stage] = [:]
+  /// The look that is with the engine, by source: a number that is handed
+  /// out at its start and comes back with its end.
+  private var running: [Source: Int] = [:]
+  private var lastLook = 0
 
   public init() {}
 
@@ -50,16 +54,35 @@ public struct PendingLooks<Source: Hashable> {
   }
 
   /// The wait is over, and the look was handed to the engine.
-  public mutating func started(_ source: Source) {
-    guard stages[source] != nil else { return }
+  ///
+  /// - Returns: The look's number, to hand to ``finished(_:look:)`` when the
+  ///   engine is done; `nil` when the source was forgotten during the wait.
+  public mutating func started(_ source: Source) -> Int? {
+    guard stages[source] != nil else { return nil }
     stages[source] = .running
+    lastLook += 1
+    running[source] = lastLook
+    return lastLook
   }
 
-  /// The engine is done with the look.
+  /// The engine is done with a look.
   ///
+  /// A source can be forgotten and watched again while a look of it is
+  /// still with the engine. That look's end says nothing about the look
+  /// that runs now: taken for it, it would mark the source as idle while
+  /// the engine is still at work, and the next change would start a second
+  /// look beside the first. So an end counts only for the look it names.
+  ///
+  /// - Parameters:
+  ///   - source: The source.
+  ///   - look: The number ``started(_:)`` gave out for this look.
   /// - Returns: Whether the caller starts the wait for one more look,
   ///   because something changed while the engine was at this one.
-  public mutating func finished(_ source: Source) -> Bool {
+  public mutating func finished(_ source: Source, look: Int?) -> Bool {
+    // A look from before the source was forgotten, or of a source that was
+    // forgotten during its wait.
+    guard let look, running[source] == look else { return false }
+    running[source] = nil
     switch stages[source] {
     case .runningAndChanged?:
       // One more look, however many changes came in the meantime.
@@ -69,10 +92,6 @@ public struct PendingLooks<Source: Hashable> {
       stages[source] = nil
       return false
     case .waiting?, nil:
-      // No look of this source is with the engine: the one that ended was
-      // started before the source was forgotten. The wait that runs now, for
-      // a source that is watched again, is left alone. Cleared here, the
-      // next change would start a second look beside it.
       return false
     }
   }
@@ -81,5 +100,6 @@ public struct PendingLooks<Source: Hashable> {
   /// with the engine ends without a successor.
   public mutating func forget(_ source: Source) {
     stages[source] = nil
+    running[source] = nil
   }
 }

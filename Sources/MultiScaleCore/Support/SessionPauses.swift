@@ -60,16 +60,26 @@ public struct SessionPauses: Equatable, Sendable {
   /// nobody has said "locked" yet, and a screen that is open ends that
   /// reason although nobody has said "unlocked".
   ///
+  /// What the screen says counts for more than the word: an unlock that is
+  /// told after the screen was locked again does not end the lock. And when
+  /// the screen gives no answer, nothing about the lock changes: a lock that
+  /// is known stays known.
+  ///
   /// - Parameters:
   ///   - reason: The reason that ended.
-  ///   - screenIsLocked: Whether the screen is locked right now.
+  ///   - screenIsLocked: Whether the screen is locked right now, or `nil`
+  ///     when the session did not say.
   /// - Returns: Whether the session is back.
-  public mutating func ended(_ reason: Reason, screenIsLocked: Bool) -> Bool {
+  public mutating func ended(_ reason: Reason, screenIsLocked: Bool?) -> Bool {
     let wasPaused = isPaused
     reasons.remove(reason)
-    // An unlock that was just told is taken at its word.
-    if screenIsLocked, reason != .lockedScreen { reasons.insert(.lockedScreen) }
-    if !screenIsLocked { reasons.remove(.lockedScreen) }
+    switch screenIsLocked {
+    case true?: reasons.insert(.lockedScreen)
+    case false?: reasons.remove(.lockedScreen)
+    // Nobody could say. The word of an unlock was taken above; a lock that
+    // nobody ended stays.
+    case nil: break
+    }
     return wasPaused && reasons.isEmpty
   }
 }

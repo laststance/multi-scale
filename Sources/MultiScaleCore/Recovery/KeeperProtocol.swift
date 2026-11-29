@@ -377,8 +377,8 @@ public enum KeeperPolicy {
   /// Why a request is refused on the connection it came on, or `nil` when
   /// the connection may ask for it.
   ///
-  /// Three kinds of request exist. A hello may come from any connection: it
-  /// is how a connection says who it is. The requests that change the watch
+  /// Three kinds of request exist. A hello may come from any connection that
+  /// has not said one yet: it is how a connection says who it is. The requests that change the watch
   /// over the agent (arm, heartbeat, disarm, goodbye) count only on the
   /// agent's own newest connection: on any other one they would switch off
   /// the recovery of an agent that knows nothing about it, or keep a hung
@@ -399,7 +399,11 @@ public enum KeeperPolicy {
   public static func refusal(of request: KeeperRequest, from peer: KeeperPeer, agents: AgentConnections) -> String? {
     switch request {
     case .hello:
-      return nil
+      // Once for each connection. A second hello on a connection of the
+      // agent's that a newer one replaced would make the old one the
+      // agent's own again: the keeper would stop watching, and the
+      // heartbeats on the newer connection would no longer count.
+      return peer.greeted ? "this connection has said hello already" : nil
     case .arm, .heartbeat, .disarm, .goodbye:
       return agents.isCurrent(peer.agentConnection) ? nil : "only the agent's own connection can change the watch over the agent"
     default:

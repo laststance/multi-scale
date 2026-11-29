@@ -142,7 +142,8 @@ final class MenuScanner {
           // item without the attribute has no modifier but Command.
           if complete == answered {
             let bits = mask ?? 0
-            items.append(MenuItemKey(character: character, command: bits & 8 == 0, control: bits & 4 != 0, option: bits & 2 != 0))
+            items.append(
+              MenuItemKey(character: character, command: bits & 8 == 0, control: bits & 4 != 0, option: bits & 2 != 0, shift: bits & 1 != 0))
           }
         }
       }

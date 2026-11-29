@@ -267,7 +267,8 @@ enum GalleryShots {
     pausedFront.ownerActionTitle = nil
     let homebrewFront = FrontmostRow(
       target: homebrew, name: "Homebrew", icon: icon(homebrew.id), percent: 148, detail: Strings.Popover.toolTakesKey("Homebrew"),
-      ownerActionTitle: Strings.Popover.giveKeyBack, canZoomIn: false, canZoomOut: true, zoomInHelp: Strings.Popover.largestTooltip("Homebrew"),
+      // As the popover itself: at a fitted maximum the button stays (see ``Interface``).
+      ownerActionTitle: Strings.Popover.giveKeyBack, canZoomIn: true, canZoomOut: true,
       canReset: true, ownerActionLabel: Strings.Popover.giveKeyBackLabel("Homebrew"))
     let fullScreenFront = FrontmostRow(
       target: homebrew, name: "Homebrew", icon: icon(homebrew.id), percent: 100, detail: Strings.Popover.appInFullScreen("Homebrew"),
@@ -294,7 +295,8 @@ enum GalleryShots {
       ("empty", PopoverModel(problem: nil, frontmost: finderFront, zoomedApps: [])),
       ("empty-app-keeps-key", PopoverModel(problem: nil, frontmost: safariFront, zoomedApps: [], startKey: Strings.Keys.alwaysZoomIn)),
       ("screen-recording-off", PopoverModel(problem: .screenRecordingOff, frontmost: pausedFront, zoomedApps: [])),
-      ("accessibility-off", PopoverModel(problem: .accessibilityOff, frontmost: pausedFront, zoomedApps: [])),
+      // Without Accessibility macOS delivers no keys to the tool: the footer does not name the restore key.
+      ("accessibility-off", PopoverModel(problem: .accessibilityOff, frontmost: pausedFront, zoomedApps: [], restoreKeyWorks: false)),
       ("windows-away", PopoverModel(problem: .windowsAway, frontmost: safariFront, zoomedApps: twoApps)),
       // The same while macOS delivers no keys to the tool: the footer does not name the restore key.
       ("windows-away-no-restore-key", PopoverModel(problem: .windowsAway, frontmost: safariFront, zoomedApps: twoApps, restoreKeyWorks: false)),

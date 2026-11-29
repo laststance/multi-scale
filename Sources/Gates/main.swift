@@ -306,13 +306,26 @@ final class Input {
     nap(0.08)
   }
 
-  /// Presses and releases the left button where the pointer is.
-  func click() {
+  /// Presses and releases the left button where the pointer is, when that
+  /// place is allowed.
+  ///
+  /// The place is read once: it is the one that is asked about, and the one
+  /// the press and the release carry. Read again for each of them, the
+  /// pointer could have left the fixture's level in between, and the click
+  /// would land in whatever is there.
+  ///
+  /// - Parameter allowed: Whether a click may be sent at a place.
+  /// - Returns: Whether the click was sent.
+  @discardableResult
+  func click(where allowed: (CGPoint) -> Bool = { _ in true }) -> Bool {
+    let place = pointer
+    guard allowed(place) else { return false }
     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-      CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: pointer, mouseButton: .left)?.post(tap: .cghidEventTap)
+      CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: place, mouseButton: .left)?.post(tap: .cghidEventTap)
       nap(0.04)
     }
     nap(0.12)
+    return true
   }
 
   /// Types text into whatever has the keyboard, key by key.
@@ -602,14 +615,20 @@ func pointerIsOnLevel(of fixture: Fixture) -> Bool {
 /// Counted by the identity the keeper gives them, not as "every display but
 /// one": a Mac with two real displays has two left when the tool's are gone.
 func toolDisplayCount() -> Int? {
+  toolDisplays()?.count
+}
+
+/// The tool's own displays that exist right now, by their numbers, or `nil`
+/// when the list of displays could not be read.
+func toolDisplays() -> Set<CGDirectDisplayID>? {
   var count: UInt32 = 0
   guard CGGetOnlineDisplayList(0, nil, &count) == .success else { return nil }
-  guard count > 0 else { return 0 }
+  guard count > 0 else { return [] }
   var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
   guard CGGetOnlineDisplayList(count, &ids, &count) == .success else { return nil }
   // The vendor and product numbers the keeper gives its displays ("LS", "MS").
   // Written out here: the gates look at the product from outside and share no code with it.
-  return ids.prefix(Int(count)).filter { CGDisplayVendorNumber($0) == 0x4C53 && CGDisplayModelNumber($0) == 0x4D53 }.count
+  return Set(ids.prefix(Int(count)).filter { CGDisplayVendorNumber($0) == 0x4C53 && CGDisplayModelNumber($0) == 0x4D53 })
 }
 
 /// Brings a fixture to the front and makes sure it is there.
@@ -809,10 +828,10 @@ func gateBridge(_ harness: Harness) throws -> [String] {
       for click in 1...5 {
         // Before each one, not only the first: a pointer that something
         // moved between two clicks would send the next one elsewhere.
+        guard let window = fixture.frame() else { throw GateFailure(message: "the fixture's window was not found before click \(click) of 5") }
         try expect(
-          pointerIsOnLevel(of: fixture),
+          input.click { isOnDisplay(of: window, $0) },
           "the pointer left the level before click \(click) of 5; it is at \(CGEvent(source: nil)?.location ?? .zero)")
-        input.click()
       }
       if fixture === a { sent.a += 5 } else { sent.b += 5 }
     }
@@ -830,7 +849,8 @@ func gateBridge(_ harness: Harness) throws -> [String] {
   try expect(
     wait(upTo: 1) { pointerIsOnLevel(of: b) },
     "the pointer did not enter the level over the picture of the text field")
-  input.click()
+  guard let fieldWindow = b.frame() else { throw GateFailure(message: "the fixture's window was not found before the click on its field") }
+  try expect(input.click { isOnDisplay(of: fieldWindow, $0) }, "the pointer left the level before the click on the text field")
   try bringToFront(b)
   try expect(
     input.type("zoom 150") { NSWorkspace.shared.frontmostApplication?.processIdentifier == b.pid },
@@ -857,7 +877,7 @@ func gateCrash(_ harness: Harness) throws -> [String] {
   let home = CGRect(x: 220, y: 260, width: 900, height: 600)
   // The tool's displays that are there before this gate's agent makes any:
   // a developer's own agent may hold some, and they are not this gate's to judge.
-  guard let displaysBefore = toolDisplayCount() else { throw GateFailure(message: "the displays could not be listed") }
+  guard let displaysBefore = toolDisplays() else { throw GateFailure(message: "the displays could not be listed") }
   let fixture = try harness.startFixture("A", frame: home)
   try harness.startAgent()
   let reply = harness.cli(["zoom", "multi-scale-fixture", "125"])
@@ -865,6 +885,10 @@ func gateCrash(_ harness: Harness) throws -> [String] {
   try expect(wait(upTo: 2) { fixture.frame().map { !isOnMainDisplay($0) } ?? false }, "the window did not move to its level")
   nap(0.5)
   guard let agent = harness.agent else { throw GateFailure(message: "no agent") }
+  // The displays this gate's agent made: the ones that were not there before.
+  guard let ownDisplays = toolDisplays().map({ $0.subtracting(displaysBefore) }), !ownDisplays.isEmpty else {
+    throw GateFailure(message: "none of the tool's displays appeared for this gate's zoom")
+  }
 
   let killed = Date()
   kill(agent.processIdentifier, SIGKILL)
@@ -880,10 +904,13 @@ func gateCrash(_ harness: Harness) throws -> [String] {
     wait(upTo: 5) { harness.agentLog().contains("restore-only: restored 1 of 1 windows") },
     "the log does not show the restore of restore-only mode 5 seconds after the window came back")
   try expect(wait(upTo: 20) { !Harness.isRunning(restoreOnly) }, "restore-only is still running 20 seconds after the kill")
+  // This gate's own displays, by their numbers: a count of all the tool's
+  // displays would also come out right when this gate left one and another
+  // agent removed one of its own in the same moment.
   try expect(
-    wait(upTo: 8) { toolDisplayCount() == displaysBefore },
-    "\(toolDisplayCount().map(String.init) ?? "an unknown number") of the tool's displays are there after the restore; "
-      + "\(displaysBefore) were there before the gate")
+    wait(upTo: 8) { toolDisplays().map { $0.isDisjoint(with: ownDisplays) } ?? false },
+    "\(toolDisplays().map { String($0.intersection(ownDisplays).count) } ?? "an unknown number") of this gate's "
+      + "\(ownDisplays.count) displays are still there after the restore")
   return ["kill -9 of the agent at 125%: window back at its exact frame after \(took) ms; restore-only ended by itself; no virtual display left"]
 }
 

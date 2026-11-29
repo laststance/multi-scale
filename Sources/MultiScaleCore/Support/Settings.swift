@@ -174,13 +174,26 @@ public final class FileSettingsStore: SettingsStore {
       understood = false
     }
     if !understood {
-      // An older kept file makes room. If it cannot, the move below fails.
+      // An older kept file makes room. If it cannot, the copy below fails.
       try? FileManager.default.removeItem(at: unreadableURL)
-      try FileManager.default.moveItem(at: url, to: unreadableURL)
+      // A copy, so that the file stays in its place until the new one
+      // replaces it: with the file moved away and the write failing, a
+      // restart would find no settings at all. A file that cannot be read
+      // cannot be copied either, and is moved as before.
+      do {
+        try FileManager.default.copyItem(at: url, to: unreadableURL)
+      } catch {
+        try FileManager.default.moveItem(at: url, to: unreadableURL)
+      }
     }
+    // Written as this version's own: with the schema of a newer file kept,
+    // the next save would take this file for the newer version's again,
+    // and put it in the place of the copy that holds what that version wrote.
+    var written = settings
+    written.schema = Settings.currentSchema
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try AtomicFile.write(try encoder.encode(settings), to: url)
+    try AtomicFile.write(try encoder.encode(written), to: url)
     // The file is this process's own from here on.
     answeredWithDefaults = false
   }
