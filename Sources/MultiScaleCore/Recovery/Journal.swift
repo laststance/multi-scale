@@ -22,6 +22,11 @@ public struct EntryState: RawRepresentable, Hashable, Codable, Sendable {
   /// The app quit while zoomed. The entry corrects the window's size when the
   /// app is launched again.
   public static let record = EntryState(rawValue: "record")
+
+  /// Whether this build knows the state. A journal that a later version
+  /// wrote can hold others. An entry in one of them is treated like one
+  /// whose window is away: its recovery fields mean what they always meant.
+  public var isKnown: Bool { self == .active || self == .unresolved || self == .closing || self == .record }
 }
 
 /// Where a window was at one moment: at which percentage, and its frame there.
@@ -196,9 +201,18 @@ public struct Journal: Equatable, Codable, Sendable {
   /// Whether nothing is recorded: no window is away from its real frame.
   public var isEmpty: Bool { entries.isEmpty }
 
-  /// Entries whose windows are, or should be, away from their real frames.
+  /// Entries whose windows are, or may be, away from their real frames:
+  /// every entry that is not the record of an app that ended.
+  ///
+  /// An entry whose window was not listed a moment ago
+  /// (``EntryState/closing``) is among them: the window can be there again,
+  /// on another desktop, and counts as closed only when its three seconds
+  /// are over. So is an entry in a state that a later version of the tool
+  /// wrote (``EntryState/isKnown``). Left out, either would let a reader say
+  /// "nothing is away", and the displays would go with a window on one.
+  /// Read by `status`, by `restore`, by a quit and by restore-only mode.
   public var outstanding: [JournalEntry] {
-    entries.filter { $0.state == .active || $0.state == .unresolved }
+    entries.filter { $0.state != .record }
   }
 }
 

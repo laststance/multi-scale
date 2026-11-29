@@ -1551,6 +1551,71 @@ struct EngineRestoreTests {
     #expect(world.windows.frame(of: 11) == fixtureFrame)
   }
 
+  @Test("A zoomed window that was not listed for a moment still counts as away until it is known to be closed")
+  func aWindowThatSeemsClosedStillCountsAsAway() {
+    // Arrange: Homebrew's window is zoomed to 125% and is then not listed any more.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+
+    // Act: the check that notes it, and the check after its three seconds.
+    _ = engine.handle(.tick)
+    let awayWhileItWaits = engine.currentJournal.outstanding.map(\.windowNumber)
+    let watchedWhileItWaits = engine.snapshot.hasWindowsAway
+    world.clock.advance(3.5)
+    _ = engine.handle(.tick)
+
+    // Assert
+    #expect(awayWhileItWaits == [11])
+    #expect(watchedWhileItWaits == true)
+    #expect(engine.currentJournal.outstanding.isEmpty)
+    #expect(engine.snapshot.hasWindowsAway == false)
+  }
+
+  @Test("A window whose record is in a state of a later version counts as away, and a restore puts it back")
+  func anEntryInAnUnknownStateIsRestored() throws {
+    // Arrange: the journal of an earlier run says "parked" for Homebrew's zoomed window. This build has no such state.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    let index = try #require(world.journal.journal.entries.firstIndex { $0.windowNumber == 11 })
+    world.journal.journal.entries[index].state = EntryState(rawValue: "parked")
+    let engine = world.makeEngine()
+
+    // Act
+    let awayBefore = engine.currentJournal.outstanding.map(\.windowNumber)
+    let report = engine.restoreAll(reason: .afterCrash)
+
+    // Assert
+    #expect(awayBefore == [11])
+    #expect(report == RestoreReport(restored: 1, missing: []))
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+    #expect(engine.currentJournal.outstanding.isEmpty)
+  }
+
+  @Test("A zoom keeps the real frame of a window whose record is in a state of a later version")
+  func aZoomPutsAnUnknownEntryBackFirst() throws {
+    // Arrange: as above, and the record of the level is gone, so nobody can map the frame the window has now.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    let index = try #require(world.journal.journal.entries.firstIndex { $0.windowNumber == 11 })
+    world.journal.journal.entries[index].state = EntryState(rawValue: "parked")
+    world.journal.journal.levels = []
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert: what the window resets to is its frame from before the first zoom, not a frame on a display that is gone.
+    #expect(World.outcome(reply)?.appliedPercent == 150)
+    #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
+  }
+
   @Test("A record without a title does not take a window whose title names another record")
   func titlesAreMatchedBeforeRecordsWithoutOne() {
     // Arrange: two windows that were 720 by 505 on their levels, one at 125% and one at 150%. The first

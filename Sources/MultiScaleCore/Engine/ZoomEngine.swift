@@ -308,9 +308,9 @@ public final class ZoomEngine {
   ///   nothing is left.
   @discardableResult
   public func retryUnresolved(includingActive: Bool = false) -> RestoreReport {
-    let report = restore(bringForward: true) { entry in
-      entry.state == .unresolved || (includingActive && (entry.state == .active || entry.state == .closing))
-    }
+    // Every entry the restore takes is one whose window may be away (see
+    // ``restore(bringForward:where:)``): with `includingActive`, all of them.
+    let report = restore(bringForward: true) { entry in includingActive || entry.state == .unresolved }
     publish()
     return report
   }
@@ -523,8 +523,11 @@ public final class ZoomEngine {
     // still owed its real frame. Zoomed now, the frame it has would go on
     // record as the real one. It is put back first, and while it cannot be,
     // the app is not zoomed.
-    if journal.entries.contains(where: { $0.pid == app.pid && $0.state == .unresolved }) {
-      let owed = restore(bringForward: false) { $0.pid == app.pid && $0.state == .unresolved }
+    // The same holds for an entry in a state a later version wrote: nobody
+    // here knows what it stands for, only where its window belongs.
+    let isOwed: (JournalEntry) -> Bool = { $0.pid == app.pid && ($0.state == .unresolved || !$0.state.isKnown) }
+    if journal.entries.contains(where: isOwed) {
+      let owed = restore(bringForward: false, where: isOwed)
       publish()
       guard owed.isComplete else {
         return .failure(MSFailure(.partialRestore, what: Strings.Failures.partialRestore(owed), restore: owed))
@@ -1076,7 +1079,10 @@ public final class ZoomEngine {
     var report = RestoreReport()
     let displays = ports.displays.realDisplays()
     let running = ports.apps.runningApps()
-    let chosen = journal.entries.filter { ($0.state == .active || $0.state == .unresolved || $0.state == .closing) && selected($0) }
+    // Everything but the records of apps that ended (``Journal/outstanding``):
+    // also an entry in a state this build does not know. Passed over, its
+    // window would stay away while the restore says that every window is back.
+    let chosen = journal.entries.filter { $0.state != .record && selected($0) }
     let now = ports.clock.now
 
     for pid in Set(chosen.map(\.pid)).sorted() {
