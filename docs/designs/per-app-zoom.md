@@ -3537,7 +3537,14 @@ The third and last pass of the CLI, at `36ae043`, had 77 findings: 37 are repair
 
 The others are older: a window whose first move says "gone" although it is there was dropped from the record and its app shown as zoomed without a window; a closing window that is back on another desktop lost its entry and its display; a window that opens between the two looks of one check was taken in with the size its app saved; an app that runs without a window when the tool starts lost its records; a picture that fails while a step is held back left the place where clicks are swallowed; a window that stays in full screen was told as "zoom is off for this window"; a menu item on Command-Shift-0 made Command-0 the app's; a socket folder of this user's that others may write to was used as it was.
 
-Checked after these changes: the unit tests (326), `make lint`, the six gates, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it and the new flows for displays that carry no level.
+The second reviewer read each of these commits too, and went on finding things after the last pass of the CLI. Four are worth keeping in mind:
+
+- Two were regressions of the commit just before them. "Try again" of a notice had been given a narrower meaning (only what is owed) through a flag that "Restore all windows" and its key pass as well, so for one commit those put back nothing that was zoomed. No unit test and no gate saw it, because none pressed the key; the `keys` gate does now. And an app that the tool finds running without a window lost its remembered zoom when its wait ended.
+- That new key press in the gate brought out a defect of the gates themselves: they left modifier keys held down, so the `bridge` gate had always clicked with Command held (`docs/gates.md` has the table).
+- One finding was closed by the reviewer's own bot minutes after it was written, and was read only because the threads were counted at the end: windows that come back after the wait got their sizes back one at a time, and two of them could trade their real sizes. They are planned together now.
+- A restore that brings a window without a record back from one of the tool's displays counts it in its answer.
+
+Checked after these changes: the unit tests (329), `make lint`, the six gates twice in a row, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it and the new flows for displays that carry no level.
 
 ### Switches for development
 

@@ -1256,6 +1256,14 @@ public final class ZoomEngine {
       window.isZoomable && !journal.entries.contains { $0.pid == pid && $0.windowNumber == window.id && $0.state != .record }
     }
     let awaited = records.isEmpty ? [] : Set(RestorePlanner.relaunchCorrections(records: records, windows: untracked).map(\.window.id))
+    // While the launch is still waited for, the next check gives the sizes
+    // back (``correctRelaunchedApps()``). Afterwards nobody else would, so
+    // it is done here, and the check after this one takes the windows in.
+    // All of them in one plan, as at a launch: planned one window at a
+    // time, a window that came back under another name could take, by its
+    // size alone, the record that the next window's title names, and the
+    // two would trade their real sizes.
+    if !awaited.isEmpty, pendingRezoom[pid] == nil { _ = correct(windows, of: state.app, placing: false) }
     for window in windows where window.isZoomable {
       let entry = journal.entries.first { $0.pid == pid && $0.windowNumber == window.id && $0.state != .record }
       if let entry, entry.percent == state.appliedPercent, entry.state == .active {
@@ -1264,14 +1272,8 @@ public final class ZoomEngine {
         continue
       }
       if entry?.state == .unresolved { continue }
-      if entry == nil, awaited.contains(window.id) {
-        // While the launch is still waited for, the next check gives the
-        // size back (``correctRelaunchedApps()``). Afterwards nobody else
-        // would, so it is tried here, and the check after that takes the
-        // window in.
-        if pendingRezoom[pid] == nil { _ = correct([window], of: state.app, placing: false) }
-        continue
-      }
+      // Its size comes first (above, or at the next check): not taken in yet.
+      if entry == nil, awaited.contains(window.id) { continue }
       // It could not follow a moment ago, and nothing about it has changed.
       if let held = leftBehind[window.id], held.percent == state.appliedPercent, held.size == nil || held.size == window.frame.size,
         now < held.until

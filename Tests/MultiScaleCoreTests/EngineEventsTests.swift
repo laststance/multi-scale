@@ -737,6 +737,46 @@ struct EngineReconcileTests {
     #expect(second?.realFrame.size == CGSize(width: 800, height: 600))
   }
 
+  @Test("Two windows that come back after the wait, one of them under another name, do not trade their real sizes")
+  func lateWindowsKeepTheirOwnSizes() {
+    // Arrange: Homebrew quit at 125% with four windows. "Second" does not get smaller than 720 by 505, so its
+    // size on the level is that of "Main" (720 by 505.6), and their real sizes differ: 800 by 600 and 900 by 632.
+    let world = World()
+    world.launch(homebrew, window: 10, title: "Zero", frame: CGRect(x: 60, y: 60, width: 700, height: 480))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    world.launch(homebrew, window: 11, title: "Main", frame: fixtureFrame)
+    world.launch(homebrew, window: 13, title: "Stuck", frame: CGRect(x: 100, y: 100, width: 750, height: 500))
+    world.windows.minimumSizes[12] = CGSize(width: 720, height: 505)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    // It is back with "Zero", which is zoomed again. Then "Stuck" comes back and cannot be made larger, for longer
+    // than the tool waits for a launch: the records of the windows that are not back yet stay with it.
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 30, title: "Zero", frame: CGRect(x: 60, y: 60, width: 560, height: 384))
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    world.launch(relaunched, window: 33, title: "Stuck", frame: CGRect(x: 100, y: 100, width: 600, height: 400))
+    world.windows.maximumSizes[33] = CGSize(width: 600, height: 400)
+    _ = engine.handle(.tick)
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+
+    // Act: "Main" comes back under another name, a point wider than it was left, and "Second" under its own.
+    world.launch(relaunched, window: 34, title: "Renamed", frame: CGRect(x: 220, y: 225, width: 721, height: 505))
+    world.launch(relaunched, window: 35, title: "Second", frame: CGRect(x: 300, y: 300, width: 720, height: 505))
+    _ = engine.handle(.tick)
+    _ = engine.handle(.tick)
+
+    // Assert: each has the real size of its own record. "Second" is found by its title, and what is left is "Main".
+    let renamed = world.journal.journal.entries.first { $0.windowNumber == 34 && $0.state != .record }
+    let second = world.journal.journal.entries.first { $0.windowNumber == 35 && $0.state != .record }
+    #expect(renamed?.realFrame.size == CGSize(width: 900, height: 632))
+    #expect(second?.realFrame.size == CGSize(width: 800, height: 600))
+  }
+
   @Test("An app that runs without a window when the tool starts keeps its records until its windows are there")
   func recordsWaitForAnAppThatIsStillOpening() {
     // Arrange: Homebrew quit at 125%. The tool starts again while Homebrew is running and has not opened its
