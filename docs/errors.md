@@ -47,7 +47,7 @@ A zoom is also refused with this code when Accessibility is enabled and macOS st
 
 - Fix: reset the one service that was refused, then enable it again:
   `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`.
-  With the event tap off: quit multi-scale and open it again first; reset Accessibility when `multi-scale doctor` still shows it as off.
+  With the event tap off: run `multi-scale quit`, then `open -a multi-scale`, first; reset Accessibility when `multi-scale doctor` still shows it as off. The popover offers the same restart with one button.
 - Left changed: nothing.
 - Exit code: 3.
 
@@ -161,7 +161,7 @@ A zoom is also refused with this code when Accessibility is enabled and macOS st
 
 **Unexpected failure.** Something failed that has no code of its own.
 
-`multi-scale quit` answers with it when every window on record is back and the record of that could not be written: the disk is full, or the state folder cannot be written to. The record on disk then still lists the windows as moved, so they are put back once more, by multi-scale's helper right away or by multi-scale at its next start. The message's fix is the one for that case: make room, or make the folder writable (`multi-scale doctor` shows where it is), then run `multi-scale restore`. A record that names no window any more needs no room: its file is removed instead, and the quit ends as usual.
+`multi-scale quit` and `multi-scale restore` answer with it when every window on record is back and the record of that could not be written: the disk is full, or the state folder cannot be written to. The message names the file, what macOS said about the write, and the log. The record on disk then still lists the windows as moved, so they are put back once more, by multi-scale's helper right away or by multi-scale at its next start. The message's fix is the one for that case: make room, or make the folder writable (`multi-scale doctor` shows where it is), then run `multi-scale restore`. A record that names no window any more needs no room: its file is removed instead, and the quit ends as usual.
 
 - Fix: run `multi-scale restore`, which is always safe, and attach the log named in the message to an issue.
 - Left changed: windows were restored where possible.

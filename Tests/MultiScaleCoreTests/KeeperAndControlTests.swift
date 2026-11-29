@@ -399,12 +399,27 @@ struct KeeperProtocolTests {
     #expect(granted.detail == "off, although Accessibility is granted")
     #expect(
       granted.fix
-        == "quit multi-scale and open it again; if `multi-scale doctor` still shows the event tap as off, run "
+        == "run `multi-scale quit`, then `open -a multi-scale`, and zoom again; if `multi-scale doctor` still shows the event tap as off, run "
         + "`tccutil reset Accessibility io.laststance.multi-scale` and enable multi-scale again")
     #expect(notGranted.code == "MS1001")
     #expect(notGranted.fix == "grant Accessibility, then restart multi-scale")
     #expect(running.ok == true)
     #expect(running.detail == "on")
+  }
+
+  @Test("The answer of a quit whose record could not be written names the file and what the system said")
+  func theQuitsAnswerNamesTheFileAndTheCause() {
+    // Arrange / Act
+    let file = "/Users/someone/Library/Application Support/multi-scale/journal.json"
+    let named = Strings.Failures.journalNotWrittenAtQuit(path: file, cause: "No space left on device")
+    let withoutACause = Strings.Failures.journalNotWrittenAtQuit(path: "/tmp/state/journal.json", cause: nil)
+
+    // Assert
+    #expect(
+      named
+        == "the record of moved windows (/Users/someone/Library/Application Support/multi-scale/journal.json) could not be written "
+        + "before multi-scale quit: No space left on device")
+    #expect(withoutACause == "the record of moved windows (/tmp/state/journal.json) could not be written before multi-scale quit")
   }
 
   @Test("With a hot-corner action at every corner, the corner that is used is not reported as a free one")

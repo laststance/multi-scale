@@ -1628,13 +1628,14 @@ struct EngineRestoreTests {
     #expect(world.journal.journal.entries.isEmpty)
   }
 
-  @Test("A quit knows when its record could not be written at all")
+  @Test("A quit knows when its record could not be written at all, and why")
   func aQuitKnowsThatItsRecordIsNotWritten() {
     // Arrange: as above, with a disk that takes no write at all.
     let world = World()
     world.launch(homebrew, window: 11, frame: fixtureFrame)
     let engine = world.makeEngine()
     _ = engine.apply(.frontmost, .percent(125))
+    let causeWhileWritesWork = engine.journalWriteFailure
     world.journal.failSaves = true
     _ = engine.restoreAll(reason: .quit)
     var pauses = 0
@@ -1642,10 +1643,13 @@ struct EngineRestoreTests {
     // Act
     let written = engine.writeJournalNow(tries: 5) { pauses += 1 }
 
-    // Assert: five tries with a pause between two of them, and the file still names the window.
+    // Assert: five tries with a pause between two of them, the file still names the window, and the
+    // system's own words for the failure are kept for the answer.
     #expect(written == false)
     #expect(pauses == 4)
     #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+    #expect(causeWhileWritesWork == nil)
+    #expect(engine.journalWriteFailure?.isEmpty == false)
   }
 
   @Test("After a quit that put every window back and could not write its record, a restore finds every window in place")

@@ -160,9 +160,12 @@ enum RestoreOnly {
     // Tried for a second: this process ends right after, as the agent does at its quit.
     guard !engine.writeJournalNow(tries: 5, pause: { usleep(250_000) }) else { return nil }
     Log.error("restore-only: the journal could not be written after the restore")
+    // In this mode's own words: nothing writes the record "again every two
+    // seconds" here, and there is no Quit command to use until then.
     return MSFailure(
-      .unexpected, what: Strings.Failures.journalNotWritten, leftChanged: Strings.Failures.journalNotWrittenLeft,
-      fix: Strings.Failures.journalNotWrittenFix)
+      .unexpected, what: Strings.Failures.journalNotWrittenAfterRestore(path: PathLayout.current.journalURL.path, cause: engine.journalWriteFailure),
+      leftChanged: Strings.Failures.journalNotWrittenAfterRestoreLeft, fix: Strings.Failures.journalNotWrittenAtQuitFix,
+      logPath: Log.fileURL.path)
   }
 
   /// Looks at the keeper's displays once every window on record is back,

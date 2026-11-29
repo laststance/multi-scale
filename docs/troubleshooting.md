@@ -62,6 +62,12 @@ The message ends with what was missing. "the capture delivered no frame" says th
 
 Count before you do anything else: `lsof -p $(pgrep -x replayd) | grep -c PIPE`. On a Mac that captures nothing the answer is 0, and each running capture adds nine. An answer in the hundreds while nothing is captured is the service out of files: log out and log in again, which starts it anew. With a small number the service is not the cause; then run `multi-scale doctor`, and open an issue with its output and the last lines of the log if the zoom keeps failing. Why multi-scale itself leaves no pipe behind is in [how-it-works.md](how-it-works.md#the-capture-service).
 
+## The record of moved windows could not be written (MS9001)
+
+`multi-scale quit` and `multi-scale restore` answer with this when every window on record is back and the file that says so could not be written. The message names the file and what macOS said about the write ("No space left on device", "Permission denied"), and the log. Your windows are where they belong. What is left is a record that still lists them as moved: whatever reads it next puts them back once more, which moves a window you have moved since.
+
+Make room on the disk, or make the state folder writable (`multi-scale doctor` shows where it is), then run `multi-scale restore`: it brings the record in order. After a quit from the menu bar, a notice says the same ("multi-scale could not save its record of moved windows."); close it before you run the command, because the notice holds the record for as long as it is up. On a full disk a quit usually needs none of this: a record that names no window any more is removed, which needs no room.
+
 ## The capture indicator is on
 
 While a window is zoomed, macOS shows its screen capture indicator in the menu bar. multi-scale shows the zoomed window by capturing its invisible display. Frames stay in memory on this Mac and are never saved. The indicator cannot be hidden, and it goes away when nothing is zoomed.

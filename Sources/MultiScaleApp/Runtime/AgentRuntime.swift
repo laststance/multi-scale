@@ -194,6 +194,8 @@ final class AgentRuntime {
     let displays: DisplayAdapter.Release?
     /// Whether the journal file says what the restore did.
     let journalWritten: Bool
+    /// What the system said about the write that failed, when it did.
+    var journalCause: String?
 
     /// Whether the keeper is told goodbye: every window is back, the record
     /// says so, and the displays are gone.
@@ -224,7 +226,7 @@ final class AgentRuntime {
     // (a window of another app, or one an earlier run could not bring back),
     // and a display that goes takes its windows along.
     guard report.isComplete, engine.currentJournal.outstanding.isEmpty, written else {
-      return QuitOutcome(report: report, displays: nil, journalWritten: written)
+      return QuitOutcome(report: report, displays: nil, journalWritten: written, journalCause: written ? nil : engine.journalWriteFailure)
     }
     return QuitOutcome(report: report, displays: displays.removeAllSlots(), journalWritten: true)
   }
@@ -598,8 +600,9 @@ final class AgentRuntime {
       } else if outcome.report.isComplete, !outcome.journalWritten {
         // Every window is back, and the file does not say so.
         failure = MSFailure(
-          .unexpected, what: Strings.Failures.journalNotWrittenAtQuit, leftChanged: Strings.Failures.journalNotWrittenAtQuitLeft,
-          fix: Strings.Failures.journalNotWrittenAtQuitFix)
+          .unexpected, what: Strings.Failures.journalNotWrittenAtQuit(path: layout.journalURL.path, cause: outcome.journalCause),
+          leftChanged: Strings.Failures.journalNotWrittenAtQuitLeft, fix: Strings.Failures.journalNotWrittenAtQuitFix,
+          logPath: Log.fileURL.path)
       } else {
         failure = MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome.report))
       }

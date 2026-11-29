@@ -105,6 +105,11 @@ public final class ZoomEngine {
   private var settingsUnsaved = false
   /// Whether the user was told that the journal could not be written.
   private var journalFailureTold = false
+  /// Why the last write of the journal failed, in the system's words ("No
+  /// space left on device"); `nil` when the last write went through. For the
+  /// answer of a quit and of a restore whose record stayed unwritten: a
+  /// failure that swallows its cause leaves the reader to guess the fix.
+  public private(set) var journalWriteFailure: String?
 
   /// An app that was launched a moment ago.
   ///
@@ -2248,9 +2253,19 @@ public final class ZoomEngine {
       try ports.journal.save(journal)
       journalUnsaved = false
       journalFailureTold = false
+      journalWriteFailure = nil
     } catch {
       journalUnsaved = true
+      journalWriteFailure = Self.words(of: error)
     }
+  }
+
+  /// An error of the file system in the words the system has for it.
+  private static func words(of error: Error) -> String {
+    // The plain text of the number ("Permission denied"), without the
+    // sentence Foundation wraps around it.
+    if let posix = error as? POSIXError { return String(cString: strerror(posix.code.rawValue)) }
+    return (error as NSError).localizedDescription
   }
 
   /// Writes the journal again after a write that failed, and tells the user

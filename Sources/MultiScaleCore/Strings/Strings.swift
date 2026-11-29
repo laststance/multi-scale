@@ -307,7 +307,7 @@ public enum Strings {
     public static let inputNotFollowed =
       "zoom needs the event tap, which is off although Accessibility is granted: macOS does not hand the zoom keys and the pointer to multi-scale"
     public static let inputNotFollowedFix =
-      "quit multi-scale and open it again; if `multi-scale doctor` still shows the event tap as off, run "
+      "run `multi-scale quit`, then `open -a multi-scale`, and zoom again; if `multi-scale doctor` still shows the event tap as off, run "
       + "`tccutil reset Accessibility \(MultiScaleVersion.bundleIdentifier)` and enable multi-scale again"
 
     public static func willNotShrink(_ app: AppIdentity, percent: Int, minimum: CGSize, needed: CGSize) -> String {
@@ -519,7 +519,18 @@ public enum Strings {
       "your windows are where they should be; the record on disk is older, and is written again every two seconds"
     public static let journalNotWrittenFix =
       "free some disk space, or run `multi-scale doctor` to check the state folder; until then, quit multi-scale with its own Quit command"
-    public static let journalNotWrittenAtQuit = "the record of moved windows could not be written before multi-scale quit"
+    /// - Parameters:
+    ///   - path: The journal file.
+    ///   - cause: What the system said about the write, when it said anything.
+    public static func journalNotWrittenAtQuit(path: String, cause: String?) -> String {
+      "the record of moved windows (\(path)) could not be written before multi-scale quit" + (cause.map { ": \($0)" } ?? "")
+    }
+    /// The same for restore-only mode, which ends right after its restore.
+    public static func journalNotWrittenAfterRestore(path: String, cause: String?) -> String {
+      "the record of moved windows (\(path)) could not be written after the restore" + (cause.map { ": \($0)" } ?? "")
+    }
+    public static let journalNotWrittenAfterRestoreLeft =
+      "the windows on record are back; the record on disk still lists them as moved, so multi-scale puts them back once more when it starts"
     public static let journalNotWrittenAtQuitLeft =
       "the windows on record are back; the record on disk still lists them as moved, so they are put back once more "
       + "by multi-scale's helper now, or by multi-scale when it starts"
