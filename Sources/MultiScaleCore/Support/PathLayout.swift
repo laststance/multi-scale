@@ -13,7 +13,7 @@ public struct PathLayout: Equatable, Sendable {
   /// The layout for this process, from the environment.
   public static var current: PathLayout {
     if let override = ProcessInfo.processInfo.environment["MULTI_SCALE_HOME"], !override.isEmpty {
-      return PathLayout(stateDirectory: URL(fileURLWithPath: override, isDirectory: true))
+      return forOverride(override)
     }
     let support =
       FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -23,6 +23,31 @@ public struct PathLayout: Equatable, Sendable {
 
   public init(stateDirectory: URL) {
     self.stateDirectory = stateDirectory
+  }
+
+  /// The layout for a folder named by `MULTI_SCALE_HOME`, under the one
+  /// name every process arrives at.
+  ///
+  /// The variable can name the same folder in several ways: relative to
+  /// where a command was typed, through `..`, or through a symbolic link.
+  /// Taken as written, the agent and the command line could work out two
+  /// socket paths for one folder (a long path gets a socket under `/tmp`
+  /// that is named after the path), an app started through Launch Services
+  /// would read a relative name from another working directory, and a
+  /// report would show the folders a `..` passes through. So the name is
+  /// made absolute, `.` and `..` are taken out, and links are followed.
+  ///
+  /// - Parameters:
+  ///   - path: The value of `MULTI_SCALE_HOME`.
+  ///   - workingDirectory: The folder a relative value counts from.
+  ///
+  /// ```swift
+  /// PathLayout.forOverride("state/../other", workingDirectory: "/Users/me/work").stateDirectory.path  // "/Users/me/work/other"
+  /// ```
+  public static func forOverride(_ path: String, workingDirectory: String = FileManager.default.currentDirectoryPath) -> PathLayout {
+    let absolute = path.hasPrefix("/") ? path : workingDirectory + "/" + path
+    let folder = URL(fileURLWithPath: absolute, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
+    return PathLayout(stateDirectory: folder)
   }
 
   /// The record of every window's real frame. See ``Journal``.

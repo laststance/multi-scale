@@ -257,16 +257,27 @@ public struct HeldShortcut: Equatable, Sendable {
   /// - Parameters:
   ///   - key: The key press, or a repeat of one.
   ///   - decision: What ``ShortcutPolicy/decide(_:context:)`` says now.
-  /// - Returns: `swallow` for a repeat of a press the tool took; otherwise
-  ///   the rule's decision.
+  /// - Returns: `swallow` for a repeat of a press the tool took, and `pass`
+  ///   for a repeat the rule would keep from the app although its press
+  ///   went there; otherwise the rule's decision.
   public mutating func resolve(_ key: KeyStroke, ruled decision: ShortcutDecision) -> ShortcutDecision {
     if key.isRepeat {
-      guard let taken else { return decision }
-      // The key itself decides when it is known: with Shift let go, the key
-      // that typed "+" goes on repeating as "=", and it is still the press
-      // the tool took.
-      let same = taken.physicalKey != nil && key.physicalKey != nil ? taken.physicalKey == key.physicalKey : taken.character == key.character
-      return same ? .swallow : decision
+      if let taken {
+        // The key itself decides when it is known: with Shift let go, the key
+        // that typed "+" goes on repeating as "=", and it is still the press
+        // the tool took.
+        let same = taken.physicalKey != nil && key.physicalKey != nil ? taken.physicalKey == key.physicalKey : taken.character == key.character
+        if same { return .swallow }
+      }
+      // The press of this hold was not the tool's: it went to the app, and
+      // the hold stays there, also when the rule would keep the key from
+      // the app by now. That happens when the app's menus are read while
+      // the key is down and it turns out to be free: the app would get the
+      // press and lose its repeats.
+      switch decision {
+      case .take, .swallow: return .pass
+      case .pass, .passWithHint: return decision
+      }
     }
     // A new press: the key was released in between, so it is judged anew.
     if case .take = decision { taken = (key.character, key.physicalKey) } else { taken = nil }

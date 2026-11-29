@@ -60,14 +60,21 @@ public struct PendingLooks<Source: Hashable> {
   /// - Returns: Whether the caller starts the wait for one more look,
   ///   because something changed while the engine was at this one.
   public mutating func finished(_ source: Source) -> Bool {
-    guard let stage = stages[source] else { return false }
-    // One more look, however many changes came in the meantime.
-    if stage == .runningAndChanged {
+    switch stages[source] {
+    case .runningAndChanged?:
+      // One more look, however many changes came in the meantime.
       stages[source] = .waiting
       return true
+    case .running?:
+      stages[source] = nil
+      return false
+    case .waiting?, nil:
+      // No look of this source is with the engine: the one that ended was
+      // started before the source was forgotten. The wait that runs now, for
+      // a source that is watched again, is left alone. Cleared here, the
+      // next change would start a second look beside it.
+      return false
     }
-    stages[source] = nil
-    return false
   }
 
   /// Forgets a source that is no longer watched. A look of it that is still

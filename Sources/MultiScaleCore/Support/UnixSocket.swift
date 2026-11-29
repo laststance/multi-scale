@@ -193,10 +193,11 @@ public enum UnixSocket {
   ///   when a limit passes, ``SocketError/messageTooLong`` past the length limit.
   public static func readLine(from descriptor: Int32, within limit: TimeInterval? = nil) throws -> Data {
     let deadline = limit.map { ProcessInfo.processInfo.systemUptime + $0 }
-    // With a limit, a read waits for what is left of it at most. The
-    // connection's own timeout bounds each single read, and can be longer
-    // than the rest of the limit, or absent: a sender that goes silent after
-    // one byte would hold its reader for that long. It is put back afterwards.
+    // With a limit, a read waits for what is left of it at most, and never
+    // longer than the connection's own timeout. That timeout bounds each
+    // single read, and can be longer than the rest of the limit, or absent:
+    // a sender that goes silent after one byte would hold its reader for
+    // that long. It is put back afterwards.
     let own = deadline == nil ? nil : receiveTimeout(of: descriptor)
     defer { if var own { setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &own, socklen_t(MemoryLayout<timeval>.size)) } }
     var line = Data()
@@ -205,8 +206,13 @@ public enum UnixSocket {
       if let deadline {
         let left = deadline - ProcessInfo.processInfo.systemUptime
         guard left > 0 else { throw SocketError.timedOut }
+        // The connection's own limit for a read still holds when it is the
+        // shorter one: a line that may take a minute does not let a silent
+        // sender wait longer than the connection allows.
+        var wait = left
+        if let own, own.tv_sec > 0 || own.tv_usec > 0 { wait = min(left, Double(own.tv_sec) + Double(own.tv_usec) / 1_000_000) }
         // A timeout of zero would mean "no timeout": at least a microsecond.
-        var time = timeval(tv_sec: Int(left), tv_usec: max(1, Int32((left - floor(left)) * 1_000_000)))
+        var time = timeval(tv_sec: Int(wait), tv_usec: max(1, Int32((wait - floor(wait)) * 1_000_000)))
         setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &time, socklen_t(MemoryLayout<timeval>.size))
       }
       let count = read(descriptor, &byte, 1)

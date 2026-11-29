@@ -331,10 +331,15 @@ func startRestore(attempt: Int = 1) {
     // A development build is the keeper's own child, so its result is known:
     // exit code 0 means every window is back. If the restore could not reach
     // the keeper to say so, the displays would otherwise be held for ever.
+    // Its "every window is back" is about the displays of the moment it was
+    // started. An agent that said hello since has displays and windows of
+    // its own, whether it is still connected or not: its end starts a
+    // restore of its own.
+    let agentsAtStart = state.agents.newest
     process.terminationHandler = { finished in
       guard finished.terminationStatus == 0 else { return }
       DispatchQueue.main.async {
-        guard !state.agentConnected, !state.displays.isEmpty else { return }
+        guard !state.agentConnected, !state.displays.isEmpty, state.agents.newest == agentsAtStart else { return }
         autoreleasepool { state.displays.removeAll() }
         log("restore-only ended with every window back; removed every display")
       }
@@ -388,12 +393,15 @@ func serve(_ connection: Int32) {
   // silent must not keep it for ever.
   UnixSocket.setTimeout(KeeperPolicy.firstMessageLimit, on: connection)
   var limitLifted = false
+  let opened = ProcessInfo.processInfo.systemUptime
   while true {
-    // Until the connection has said hello, each message has five seconds as
-    // a whole, not five for each read: a client that sends a byte now and
-    // then, or a request that is refused and then nothing, must not keep
-    // the thread.
-    let received = try? UnixSocket.receive(KeeperRequest.self, from: connection, within: KeeperPolicy.messageLimit(for: standing))
+    // Until the connection has said hello, it has five seconds in all,
+    // counted from its opening: not five for each read, and not five for
+    // each message. A client that sends a byte now and then, or a request
+    // that is refused every few seconds, must not keep the thread.
+    let limit = KeeperPolicy.messageLimit(for: standing, openFor: ProcessInfo.processInfo.systemUptime - opened)
+    if let limit, limit <= 0 { break }
+    let received = try? UnixSocket.receive(KeeperRequest.self, from: connection, within: limit)
     guard let request = received else { break }
     var mine = standing
     let reply = DispatchQueue.main.sync { () -> KeeperReply in

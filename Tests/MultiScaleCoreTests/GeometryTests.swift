@@ -198,6 +198,25 @@ struct FitPlannerTests {
     #expect(verdict == .fits(shifted: [:]))
   }
 
+  @Test("The largest zoom for a window is the same whether it is asked for directly or found after a larger one was refused")
+  func theFallbackUsesTheSameMeasureAsThePlacement() {
+    // Arrange: a window that will not get narrower than 909.25 points, on 1000 usable points. At 110% the level is
+    // 909 points wide, and the placement lets a window reach half a point over it.
+    let minimum = CGSize(width: 909.25, height: 400)
+    let level = LevelGeometry(
+      percent: 110, realBounds: CGRect(x: 0, y: 0, width: 1000, height: 830), realUsable: CGRect(x: 0, y: 30, width: 1000, height: 800),
+      virtualBounds: CGRect(x: 5000, y: 0, width: 909, height: 757), virtualUsable: CGRect(x: 5000, y: 30, width: 909, height: 727))
+
+    // Act: asked for directly, and as the fallback after 125% was refused.
+    let direct = FitPlanner.verdict(actual: [11: CGRect(x: 5000, y: 30, width: 909.25, height: 400)], geometry: level)
+    let fallback = FitPlanner.largestPercent(
+      minimumSize: minimum, bindsWidth: true, bindsHeight: false, realUsable: CGSize(width: 1000, height: 800), atMost: 125)
+
+    // Assert
+    #expect(direct == .fits(shifted: [:]))
+    #expect(fallback == 110)
+  }
+
   @Test("A window that is already larger than the screen cannot be zoomed at all")
   func oversizedWindowHasNoZoom() {
     // Arrange

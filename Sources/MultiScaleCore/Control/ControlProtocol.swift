@@ -148,7 +148,13 @@ public struct DoctorReport: Codable, Equatable, Sendable {
   public var isHealthy: Bool { checks.allSatisfy(\.ok) }
 }
 
-/// The agent's answer to a request. Exactly one of the payloads is set.
+/// The agent's answer to a request.
+///
+/// One payload is set, with one exception: a restore or a quit that put
+/// windows back and still has something to report (a window left on one of
+/// the tool's displays) carries both `restore` and `failure`. A reader that
+/// drops `restore` when it sees a failure loses the count of windows that
+/// are back.
 public struct ControlReply: Codable, Equatable, Sendable {
   public var exitCode: Int32
   public var status: StatusReport?

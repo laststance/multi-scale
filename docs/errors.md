@@ -6,7 +6,7 @@ Every failure of multi-scale has a stable code. The same failure is shown in the
 multi-scale: zoom Homebrew (sh.brew.app) to 150% refused: the app will not shrink below 1152x732, and 150% needs 1152x723 (MS2001)
   left changed: nothing; the window is back at 1728x1084
   context: multi-scale 0.1.0, macOS 27.2.1, display 1728x1117
-  fix: make the window larger, or run `multi-scale zoom sh.brew.app 125`
+  fix: run `multi-scale zoom sh.brew.app 125`, the largest step at which the window fits
   docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2001
 ```
 
@@ -60,7 +60,7 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 
 **The app will not shrink enough for this step.** Zoom works by giving the app less room. An app with a minimum window size stops shrinking at some point. multi-scale then applies the largest zoom at which every window of the app still fits the screen, and shows that true percentage, for example 148%. This error is raised only when the app is already at that largest zoom, or when no zoom of at least 110% fits.
 
-- Fix: make the window larger, or use the largest step that fits; the message names it.
+- Fix: nothing when the app is already at its largest zoom. An app that is not zoomed is told the largest step that fits; when none does, its window is too large to be zoomed on this display. A larger window does not help: the app's smallest window has to fit, whatever size it has on screen.
 - Left changed: nothing; the window is back at its size.
 - Exit code: 5.
 

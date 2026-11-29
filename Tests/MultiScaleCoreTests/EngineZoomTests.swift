@@ -87,6 +87,52 @@ struct EngineZoomTests {
     #expect(engine.snapshot.levels.map(\.key.percent) == [148])
   }
 
+  @Test("A fitted zoom that is asked for again while the app's windows are on another desktop keeps its percentage")
+  func aFittedZoomSurvivesARepeatFromAnotherDesktop() {
+    // Arrange: Homebrew is fitted to 148% for the step 150%.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 0, y: 33, width: 1728, height: 1084))
+    world.windows.minimumSizes[11] = CGSize(width: 500, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    let onItsLevel = world.windows.windowsByPID[100]
+    // The user is on another desktop, where the app lists no window.
+    world.windows.windowsByPID[100] = []
+    world.windows.elsewhere = [11]
+
+    // Act: the same step again, then the user comes back and the next check runs.
+    let repeated = engine.apply(.frontmost, .percent(150))
+    world.windows.windowsByPID[100] = onItsLevel
+    world.windows.elsewhere = []
+    let movesBefore = world.windows.moves.count
+    _ = engine.handle(.tick)
+
+    // Assert: still 148%, and the window is not moved once more.
+    #expect(World.outcome(repeated)?.appliedPercent == 148)
+    #expect(engine.snapshot.zoom(ofPID: 100)?.appliedPercent == 148)
+    #expect(world.windows.moves.count == movesBefore)
+  }
+
+  @Test("A window whose way back ends with \"gone\" although it is still there stays on record, and its display stays")
+  func aWindowThatOnlySeemsGoneIsStillOwed() {
+    // Arrange: a window that will not shrink at all, so the step is refused after the window was moved to its level.
+    // On the way back its Accessibility element is stale: the move says "gone", and the window is still listed.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 0, y: 33, width: 1728, height: 1084))
+    world.windows.minimumSizes[11] = CGSize(width: 1728, height: 1084)
+    let engine = world.makeEngine()
+    let movesBefore = world.windows.moves.count
+    world.windows.beforeMove = { if world.windows.moves.count == movesBefore { world.windows.staleWindows = [11] } }
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert: the window is owed its frame, and the display it may sit on is kept.
+    #expect(world.journal.journal.entries.map(\.state) == [.unresolved])
+    #expect(world.displays.removed == [])
+    #expect(World.failure(reply)?.restore?.missing.count == 1)
+  }
+
   @Test("After a window refused to shrink once, the next zoom goes straight to the percentage that fits")
   func aRememberedMinimumSkipsTheFailedAttempt() {
     // Arrange: the first try at 150% learns that the window stops at 732 points.
@@ -274,6 +320,8 @@ struct EngineZoomTests {
     let failure = World.failure(reply)
     #expect(failure?.code == .appWillNotShrink)
     #expect(failure?.what == "zoom Homebrew (sh.brew.app) to 150% refused: 148% is already the largest zoom its windows allow")
+    // Not "use 125": that would be a step back, and a larger window would not help either.
+    #expect(failure?.fix == "nothing to do: 148% is the largest zoom at which the app's windows fit this display")
     #expect(world.windows.frame(of: 11) == frameAt148)
     #expect(engine.snapshot.apps.first?.appliedPercent == 148)
   }
@@ -1277,6 +1325,30 @@ struct EngineRestoreTests {
     #expect(onlyMarked == RestoreReport(restored: 0, missing: []))
     #expect(every == RestoreReport(restored: 1, missing: []))
     #expect(world.windows.frame(of: 11) == fixtureFrame)
+  }
+
+  @Test("A restore does not pass for complete while a damaged record of the windows is still in the way")
+  func aRestoreBesideADamagedRecordSaysSo() {
+    // Arrange: the journal cannot be read, and moving it aside fails too.
+    let world = World()
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+
+    // Act: a restore, and then somebody repairs the file.
+    let report = engine.restoreAll(reason: .userRequest)
+    let whileInTheWay = engine.unreadableRecordFailure()
+    world.journal.loadError = nil
+    let afterTheRepair = engine.unreadableRecordFailure()
+
+    // Assert: "0 of 0" is not the last word while nobody could read which windows are away.
+    #expect(report.total == 0)
+    #expect(whileInTheWay?.code == .partialRestore)
+    #expect(whileInTheWay?.what == "the record of moved windows at /state/journal.json could not be read")
+    #expect(
+      whileInTheWay?.fix
+        == "move /state/journal.json to another folder and run `multi-scale restore` again; resize a window that kept its zoomed size by hand")
+    #expect(afterTheRepair == nil)
   }
 
   @Test("A damaged journal that could not be moved aside is not written over: no zoom starts until it is out of the way")

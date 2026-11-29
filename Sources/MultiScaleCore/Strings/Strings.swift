@@ -232,20 +232,33 @@ public enum Strings {
 
   public enum Notices {
     public static let unexpectedQuit = "multi-scale quit unexpectedly. Your windows are back."
+    /// The longest window title a notice shows, in characters. A browser's
+    /// window is called after its page, and a title of a thousand characters
+    /// would make the notice higher than the screen, with its buttons out
+    /// of reach.
+    public static let longestTitle = 60
+
     public static func partialRestore(restored: Int, total: Int, app: String, title: String) -> String {
-      let named = title.isEmpty ? "a window" : "'\(title)'"
+      let shown = title.count > longestTitle ? title.prefix(longestTitle - 1) + "…" : title
+      let named = shown.isEmpty ? "a window" : "'\(shown)'"
       return "\(restored) of \(total) windows restored. \(app): \(named) was not found."
     }
     public static let restoreFailed = "multi-scale ended unexpectedly and could not put your windows back."
     public static func restoreFailedDetail(_ code: MSCode) -> String {
-      "\(code.title) (\(code.rawValue)). Run `multi-scale restore` in a terminal to see the fix."
+      // This process holds the journal for as long as the notice is up: a
+      // restore that is started before the notice is closed finds it taken.
+      "\(code.title) (\(code.rawValue)). Close this notice, then run `multi-scale restore` in a terminal to see the fix."
     }
     public static let restartByHand = "multi-scale could not restart itself. Quit it from its menu bar item and open it again."
     public static let tryAgain = "Try again"
     public static let lookOnFirstDesktop = "A window that is still missing may be on your first desktop."
     public static let recordUnreadable = "multi-scale could not read its record of moved windows."
+    /// Without the record nobody knows which windows were away: the tool
+    /// brings back what it finds on its displays and cannot say that this
+    /// is all of them.
     public static let recordUnreadableDetail =
-      "Your windows are back on the screen. Resize one that is too small by hand; one that is missing may be on your first desktop."
+      "It brought back the windows it found on its displays, and cannot tell whether that is all of them. "
+      + "Resize one that is too small by hand; one that is missing may be on your first desktop."
     public static let dismiss = "Dismiss"
   }
 
@@ -270,8 +283,15 @@ public enum Strings {
     public static func backAtSize(_ size: CGSize) -> String {
       "nothing; the window is back at \(Failures.size(size))"
     }
+    /// The fix for an app that is not zoomed and cannot take the step that
+    /// was asked for. A larger window would not help: the app's smallest
+    /// window has to fit the level's display, whatever size it has on screen.
     public static func useSmallerStep(_ bundleID: String, step: Int) -> String {
-      "make the window larger, or run `multi-scale zoom \(bundleID) \(step)`"
+      "run `multi-scale zoom \(bundleID) \(step)`, the largest step at which the window fits"
+    }
+    /// The fix for an app that is at the largest zoom its windows allow.
+    public static func stayAtLargest(_ current: Int) -> String {
+      "nothing to do: \(current)% is the largest zoom at which the app's windows fit this display"
     }
     public static func fullScreen(_ app: AppIdentity) -> String {
       "zoom \(named(app)) refused: its window is in native full screen"
@@ -430,6 +450,10 @@ public enum Strings {
     }
     public static func journalInTheWayFix(_ path: String) -> String {
       "move \(path) to another folder (it holds where windows belong that are away), then zoom again"
+    }
+    /// The fix when a restore finds that file still in the way.
+    public static func journalInTheWayRestoreFix(_ path: String) -> String {
+      "move \(path) to another folder and run `multi-scale restore` again; resize a window that kept its zoomed size by hand"
     }
     /// A window that fits its level by size but did not move inside the usable area.
     public static func windowDidNotMoveIn(_ app: AppIdentity, percent: Int) -> String {

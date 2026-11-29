@@ -129,9 +129,17 @@ public final class FileSettingsStore: SettingsStore {
     self.url = url
   }
 
+  /// Whether ``load()`` answered with the defaults although a file is there.
+  /// What that file holds is then not in the settings a save would write.
+  private var answeredWithDefaults = false
+
   public func load() -> Settings {
     guard let data = try? Data(contentsOf: url), let settings = try? JSONDecoder().decode(Settings.self, from: data)
-    else { return Settings() }
+    else {
+      answeredWithDefaults = FileManager.default.fileExists(atPath: url.path)
+      return Settings()
+    }
+    answeredWithDefaults = false
     return settings
   }
 
@@ -147,10 +155,19 @@ public final class FileSettingsStore: SettingsStore {
     // Only a file that is not there is free to be made. One that is there
     // and cannot be read at all (no right to read it) is kept like one that
     // cannot be understood: writing over it would lose it just the same.
-    let understood: Bool
+    //
+    // Two more files are kept the same way although they can be read. One
+    // comes from a newer version (a higher schema): it decodes, because
+    // only known keys are read, and written back it would have lost what
+    // the newer version added. The other is a file that could not be read
+    // when the settings were loaded and can be read now: the settings in
+    // memory are the defaults then, not what the file holds.
+    var understood: Bool
     do {
       let data = try Data(contentsOf: url)
-      understood = (try? JSONDecoder().decode(Settings.self, from: data)) != nil
+      let onDisk = try? JSONDecoder().decode(Settings.self, from: data)
+      understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
+      if answeredWithDefaults { understood = false }
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
       understood = true
     } catch {
@@ -164,5 +181,7 @@ public final class FileSettingsStore: SettingsStore {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try AtomicFile.write(try encoder.encode(settings), to: url)
+    // The file is this process's own from here on.
+    answeredWithDefaults = false
   }
 }

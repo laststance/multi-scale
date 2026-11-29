@@ -6,8 +6,11 @@ public enum AtomicFile {
   /// Writes `data` to `url` through a temporary file in the same folder.
   ///
   /// The temporary file is flushed before it replaces the target, so the
-  /// journal survives a crash of the tool, or of the system, right after a
-  /// write. The file gets mode 0600.
+  /// journal survives a crash of the tool right after a write: a reader
+  /// finds the old content or the new one. Against a crash of the system
+  /// this is as good as it gets without slowing every step down, and no
+  /// promise: the folder's new entry is flushed too, and a failure of that
+  /// flush is not reported. The file gets mode 0600.
   ///
   /// The flush is `fsync`, which hands the data to the drive but does not
   /// make the drive write its own cache. Only `F_FULLFSYNC` does that, and

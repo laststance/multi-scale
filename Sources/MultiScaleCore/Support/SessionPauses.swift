@@ -31,6 +31,14 @@ public struct SessionPauses: Equatable, Sendable {
   /// Whether any reason holds.
   public var isPaused: Bool { !reasons.isEmpty }
 
+  /// Whether the session waits for a locked screen to open.
+  ///
+  /// The word of an unlock travels between processes and can be lost. When
+  /// no other reason ends afterwards, nothing would ask the screen again and
+  /// zoom would stay off for the rest of the session. While this holds, the
+  /// observer asks the screen itself every few seconds.
+  public var waitsForUnlock: Bool { reasons.contains(.lockedScreen) }
+
   /// A reason began.
   public mutating func began(_ reason: Reason) {
     reasons.insert(reason)

@@ -40,6 +40,9 @@ public enum Redaction {
   static func pathForReport(_ path: String, home: String) -> String {
     // Not a path from the root: text, which is shortened like any other.
     guard path.hasPrefix("/") else { return shorten(path, home: home) }
+    // Where the path really leads decides, not how it was written: one that
+    // starts in the home folder and leaves it through ".." is outside.
+    let path = URL(fileURLWithPath: path).standardizedFileURL.path
     // Inside the home folder means: the folder itself, or what follows it
     // after a "/". "/Users/bob+Client" is another folder than "/Users/bob",
     // and what it is called is nobody's business.

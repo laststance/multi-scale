@@ -40,7 +40,7 @@ The app has its own ⌘ + (Terminal, Safari and Xcode do, for example). multi-sc
 
 An app decides how small its windows may get. When a window cannot shrink to a step, multi-scale gives the app the largest zoom at which every one of its windows still fits, for example 148%. MS2001 is raised only when the app is already at that largest zoom; nothing is left changed.
 
-Make the window larger and zoom again, or use the largest step named in the message ([MS2001](errors.md#ms2001)).
+Nothing needs to be done: the app is at the largest zoom its windows allow on this display. A larger window does not change that, because the app's smallest window has to fit; a display with more room does ([MS2001](errors.md#ms2001)).
 
 ## Too many different zoom percentages (MS2006)
 

@@ -644,6 +644,92 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
   }
 
+  @Test("A window that comes back shrunken while its app is zoomed again is not taken in before it has its real size")
+  func aLateWindowGetsItsRealSizeBeforeItFollows() {
+    // Arrange: Homebrew quit at 125% with two windows. It is back with the first one, which is zoomed again.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    // The second window comes back later with its shrunken size, and cannot be made larger for now.
+    world.launch(relaunched, window: 32, title: "Second", frame: CGRect(x: 300, y: 300, width: 640, height: 480))
+    world.windows.maximumSizes[32] = CGSize(width: 640, height: 480)
+
+    // Act: a check while the size is owed, then the window can be resized and two more checks follow.
+    _ = engine.handle(.tick)
+    let takenInWhileOwed = world.journal.journal.entries.contains { $0.windowNumber == 32 && $0.state != .record }
+    world.windows.maximumSizes[32] = nil
+    _ = engine.handle(.tick)
+    _ = engine.handle(.tick)
+
+    // Assert: it follows the zoom from its real size, not from the size the app saved.
+    #expect(takenInWhileOwed == false)
+    let second = world.journal.journal.entries.first { $0.windowNumber == 32 && $0.state != .record }
+    #expect(second?.state == .active)
+    #expect(second?.realFrame.size == CGSize(width: 800, height: 600))
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.isEmpty)
+  }
+
+  @Test("The records of an app that never answered while it was waited for are kept, and its window gets its real size before the next zoom")
+  func recordsNobodyLookedForAreKept() {
+    // Arrange: Homebrew quit at 125% and is back with the shrunken size, and does not answer for longer than the
+    // tool waits for a launch.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.silentPIDs = [101]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Act: the wait of 30 seconds ends, and later the app answers again and the user zooms it.
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+    let recordsAfterTheWait = world.journal.journal.entries.filter { $0.state == .record }.count
+    world.windows.silentPIDs = []
+    let zoomed = engine.apply(.pid(101), .percent(125))
+
+    // Assert: zoomed from its real size, not from the shrunken one.
+    #expect(recordsAfterTheWait == 1)
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
+  }
+
+  @Test("The first window of an app that was zoomed without one is on record as away before it moves")
+  func aFollowedWindowIsWatchedBeforeItMoves() {
+    // Arrange: Homebrew runs without a window and is zoomed to 125%. Nothing is away, so the keeper watches nothing.
+    let world = World()
+    world.apps.running = [homebrew]
+    world.apps.front = homebrew
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let beforeTheWindow = engine.snapshot.hasWindowsAway
+    var awayAtTheFirstMove: Bool?
+    world.windows.beforeMove = { if awayAtTheFirstMove == nil { awayAtTheFirstMove = engine.snapshot.hasWindowsAway } }
+
+    // Act: its first window opens and follows the zoom.
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = engine.handle(.windowsChanged(pid: 100))
+
+    // Assert: the snapshot that makes the keeper watch is out before the window leaves.
+    #expect(beforeTheWindow == false)
+    #expect(awayAtTheFirstMove == true)
+    #expect(world.journal.journal.entries.map(\.percent) == [125])
+  }
+
   @Test("A relaunched window that refuses its real size is not zoomed from the smaller one: the zoom stops and the record stays")
   func aZoomDoesNotStartFromASizeThatIsStillOwed() {
     // Arrange: Homebrew quit at 125% and is back with the shrunken size. The wait for its launch has ended, and its
@@ -1255,6 +1341,46 @@ struct EngineHeldRevealTests {
     #expect(world.presentation.presented.map(\.key) == [LevelKey(realDisplayID: 1, percent: 110)])
     #expect(engine.hasHeldReveal(pid: 100) == false)
     #expect(engine.snapshot.zoom(ofPID: 100)?.appliedPercent == 110)
+  }
+
+  @Test("An app that quits while its picture is held back leaves no place on screen where clicks are swallowed")
+  func aQuitEndsTheHoldOnClicks() {
+    // Arrange: Homebrew's step is done, and its picture waits for further key presses.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    engine.shouldHoldReveal = { _ in true }
+    _ = engine.apply(.frontmost, .percent(125))
+    let heldBack = engine.snapshot.covered
+
+    // Act: the app quits.
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+
+    // Assert: its stills are gone, and nothing is held back where they were.
+    #expect(heldBack == [fixtureFrame])
+    #expect(engine.snapshot.covered == [])
+    #expect(engine.hasHeldReveal(pid: 100) == false)
+    #expect(world.presentation.uncovers == 1)
+  }
+
+  @Test("A step of one app does not end the hold on clicks over another app's stills")
+  func anotherAppsStepLeavesTheHoldInPlace() {
+    // Arrange: Homebrew's step is done and its picture is held back for more key presses.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(notes, window: 21, frame: CGRect(x: 300, y: 300, width: 700, height: 500))
+    let engine = world.makeEngine()
+    engine.shouldHoldReveal = { pid in pid == 100 }
+    _ = engine.apply(.pid(100), .percent(125))
+
+    // Act: a step of Notes runs from its stills to its picture.
+    _ = engine.apply(.pid(200), .percent(125))
+
+    // Assert: clicks on Homebrew's still are held back as before.
+    #expect(engine.snapshot.covered == [fixtureFrame])
+    #expect(engine.hasHeldReveal(pid: 100) == true)
   }
 
   @Test("While more presses are waiting, the in-between picture is not shown and clicks stay held")

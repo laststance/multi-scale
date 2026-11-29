@@ -76,7 +76,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
     case .usage:
       return "run `multi-scale --help`"
     case .appWillNotShrink:
-      return "make the window larger, or use the largest step that fits"
+      return "use a smaller step; when none fits, the app's window is too large to be zoomed on this display"
     case .windowInFullScreen:
       return "leave full screen, then zoom"
     case .noSuchApp:
@@ -231,7 +231,7 @@ public struct MSFailure: Error, Equatable, Codable, Sendable {
   /// multi-scale: zoom Homebrew (sh.brew.app) to 150% refused: ... (MS2001)
   ///   left changed: nothing; the window is back at 1728x1084
   ///   context: multi-scale 0.1.0, macOS 27.2.1, display 1728x1117
-  ///   fix: make the window larger, or run `multi-scale zoom sh.brew.app 125`
+  ///   fix: run `multi-scale zoom sh.brew.app 125`, the largest step at which the window fits
   ///   docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2001
   /// ```
   public func terminalLines() -> [String] {

@@ -255,11 +255,18 @@ public enum KeeperPolicy {
   /// `nil` for no limit.
   ///
   /// A connection that said hello may stay open for hours: only the
-  /// heartbeat has a rhythm. Until then every message has the limit of the
-  /// first one, also after a request that was refused: a client that never
-  /// says who it is must not keep a thread for ever.
-  public static func messageLimit(for peer: KeeperPeer) -> TimeInterval? {
-    peer.greeted ? nil : firstMessageLimit
+  /// heartbeat has a rhythm. Until then the connection as a whole has the
+  /// limit of the first message, counted from the moment it opened: a client
+  /// that never says who it is must not keep a thread for ever, also not by
+  /// sending a request that is refused every few seconds.
+  ///
+  /// - Parameters:
+  ///   - peer: What the keeper knows about the connection.
+  ///   - elapsed: How long the connection has been open, in seconds.
+  /// - Returns: The seconds the next message may take; 0 when the time is
+  ///   up and the connection is closed; `nil` for no limit.
+  public static func messageLimit(for peer: KeeperPeer, openFor elapsed: TimeInterval) -> TimeInterval? {
+    peer.greeted ? nil : max(0, firstMessageLimit - elapsed)
   }
 
   /// How long the agent waits for the keeper's answer to a request that
@@ -315,7 +322,10 @@ public enum KeeperPolicy {
     func place(_ x: Double, _ y: Double) -> Bool { x.isFinite && y.isFinite && abs(x) <= farthestOrigin && abs(y) <= farthestOrigin }
     func rate(_ value: Double) -> Bool { value.isFinite && value >= 1 && value <= 1000 }
     func check(_ spec: DisplaySpec) -> String? {
-      guard size(spec.width, spec.height), size(spec.maxWidth, spec.maxHeight) else {
+      // A spec that was decoded did not pass through the initializer, which
+      // raises the largest size to the size: one that is smaller is refused.
+      guard size(spec.width, spec.height), size(spec.maxWidth, spec.maxHeight), spec.maxWidth >= spec.width, spec.maxHeight >= spec.height
+      else {
         return "a display of \(spec.width)x\(spec.height) points (at most \(spec.maxWidth)x\(spec.maxHeight)) cannot be made"
       }
       guard rate(spec.refreshRate) else { return "a refresh rate of \(spec.refreshRate) cannot be used" }
@@ -372,7 +382,8 @@ public enum KeeperPolicy {
   /// over the agent (arm, heartbeat, disarm, goodbye) count only on the
   /// agent's own newest connection: on any other one they would switch off
   /// the recovery of an agent that knows nothing about it, or keep a hung
-  /// agent looking alive. Everything else, the displays, needs a hello first.
+  /// agent looking alive. Everything else, the displays, needs a hello first,
+  /// and from the agent it also counts on its newest connection only.
   ///
   /// The other end is always a process of the same user (the socket checks
   /// that), so for the displays and the watch this is no defence against
@@ -392,7 +403,12 @@ public enum KeeperPolicy {
     case .arm, .heartbeat, .disarm, .goodbye:
       return agents.isCurrent(peer.agentConnection) ? nil : "only the agent's own connection can change the watch over the agent"
     default:
-      return peer.greeted ? nil : "this connection has not said hello"
+      guard peer.greeted else { return "this connection has not said hello" }
+      // A connection of the agent's that a newer one replaced speaks for
+      // nobody any more: what still arrives on it must not make or remove a
+      // display under the agent that is connected now.
+      if let own = peer.agentConnection, !agents.isCurrent(own) { return "a newer connection of the agent's has replaced this one" }
+      return nil
     }
   }
 }

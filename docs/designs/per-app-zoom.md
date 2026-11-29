@@ -568,7 +568,7 @@ Every failure, in the HUD, on stderr and in `--json`, carries: what failed with 
 | MS1001 | Accessibility not granted | Open the Accessibility pane (the command is printed), enable multi-scale, rerun | nothing |
 | MS1002 | Screen Recording not granted | Open the Screen Recording pane, enable multi-scale, restart it | nothing |
 | MS1003 | Enabled in System Settings but refused for this build | Reset the one service that was refused, `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`, then enable it again | nothing |
-| MS2001 | The app will not shrink enough for this step | Make the window larger, or use the largest step that fits (named in the message) | nothing; the window is back at its size |
+| MS2001 | The app will not shrink enough for this step | Nothing at the largest zoom; otherwise the largest step that fits (named in the message) | nothing; the window is back at its size |
 | MS2002 | The window is in native full screen | Leave full screen, then zoom | nothing |
 | MS2003 | No running app matches the name | The closest running app is named; or use `frontmost` | nothing |
 | MS2004 | Not a zoom step | The allowed steps are listed | nothing |
@@ -585,7 +585,7 @@ An example on stderr, exit 5:
 multi-scale: zoom Homebrew (sh.brew.app) to 150% refused: the app will not shrink below 1100x700, and 150% needs 1152x723 (MS2001)
   left changed: nothing; the window is back at 1728x1084
   context: multi-scale 0.1.0, macOS 27.2.1, display 1728x1117
-  fix: make the window larger, or run `multi-scale zoom sh.brew.app 125`
+  fix: run `multi-scale zoom sh.brew.app 125`, the largest step at which the window fits
   docs: https://github.com/laststance/multi-scale/blob/main/docs/errors.md#ms2001
 ```
 

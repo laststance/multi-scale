@@ -210,6 +210,23 @@ struct ShortcutPolicyTests {
     #expect([again, itsRepeat] == [.pass, .pass])
   }
 
+  @Test("A key that is held down while the tool learns that it is free keeps repeating in the app that got its press")
+  func aHeldKeyDoesNotChangeHands() {
+    // Arrange: Command-minus is pressed before the app's menus are read, so the app gets it.
+    var held = HeldShortcut()
+    let press = KeyStroke(character: "-", command: true)
+    let repeated = KeyStroke(character: "-", command: true, isRepeat: true)
+    let notReadYet = context(menus: MenuReading(zoomKeys: .unknown, resetKey: .unknown), zoomed: true, anythingZoomed: true)
+    let readAsFree = context(menus: MenuReading(zoomKeys: .free, resetKey: .free), zoomed: true, anythingZoomed: true)
+    let first = held.resolve(press, ruled: ShortcutPolicy.decide(press, context: notReadYet))
+
+    // Act: the menus are read while the key is still down.
+    let second = held.resolve(repeated, ruled: ShortcutPolicy.decide(repeated, context: readAsFree))
+
+    // Assert: the app that got the press keeps its repeats.
+    #expect([first, second] == [.pass, .pass])
+  }
+
   @Test("A held key the app owns keeps repeating in the app after the tool took another key before")
   func aRepeatOfAnotherKeyIsNotSwallowed() {
     // Arrange: the tool took Command-0. Then Command-minus is held in an app that owns the zoom keys.

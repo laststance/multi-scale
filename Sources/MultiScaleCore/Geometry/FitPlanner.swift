@@ -40,6 +40,11 @@ public enum FitPlanner {
   ///   - actual: The frame each window reports on the virtual display.
   ///   - geometry: The level the windows were placed on.
   /// - Returns: ``Verdict/fits(shifted:)`` or ``Verdict/tooLarge(fittedPercent:)``.
+  /// How far a frame may reach over the usable area and still fit, in
+  /// points: sizes come back from apps with fractions, and the usable area
+  /// of a level is a whole number.
+  static let slack: CGFloat = 0.5
+
   public static func verdict(actual: [WindowID: CGRect], geometry: LevelGeometry) -> Verdict {
     let usable = geometry.virtualUsable
     var fitted = geometry.percent
@@ -48,8 +53,8 @@ public enum FitPlanner {
 
     // Sorted so that the result does not depend on dictionary order.
     for (window, frame) in actual.sorted(by: { $0.key < $1.key }) {
-      let wide = frame.width > usable.width + 0.5
-      let tall = frame.height > usable.height + 0.5
+      let wide = frame.width > usable.width + slack
+      let tall = frame.height > usable.height + slack
       if wide || tall {
         // The window refused to get small enough for this display.
         tooLarge = true
@@ -96,8 +101,10 @@ public enum FitPlanner {
     // a closed formula off by one in some cases.
     while percent > ZoomSteps.base {
       let virtual = LevelGeometry.virtualUsableSize(forRealUsable: realUsable, percent: percent)
-      let widthFits = !bindsWidth || minimumSize.width <= virtual.width
-      let heightFits = !bindsHeight || minimumSize.height <= virtual.height
+      // The same half point as in ``verdict(actual:geometry:)``: a percentage
+      // that passes there when it is asked for must not be ruled out here.
+      let widthFits = !bindsWidth || minimumSize.width <= virtual.width + slack
+      let heightFits = !bindsHeight || minimumSize.height <= virtual.height + slack
       if widthFits && heightFits { return percent }
       percent -= 1
     }

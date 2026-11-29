@@ -84,7 +84,7 @@ public enum CLI {
       summary: "permissions, private API, displays, versions, and the fix for each failure",
       details: ["The output contains no window titles and shows your home folder as ~."]),
     CommandInfo(
-      name: "quit", usage: "multi-scale quit", summary: "restore windows and stop the agent", details: []),
+      name: "quit", usage: "multi-scale quit [--json]", summary: "restore windows and stop the agent", details: []),
   ]
 
   /// Parses the arguments after the program name.
