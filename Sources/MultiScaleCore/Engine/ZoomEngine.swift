@@ -111,7 +111,7 @@ public final class ZoomEngine {
   /// A record waits for the app to be launched again. A second copy of the
   /// app that ran beside the one that ended is not that launch: its windows
   /// never had the shrunken sizes on record (``isRecord(_:for:)``), and it
-  /// must not drop the records as spent (``maySpend(_:for:showing:)``). A process
+  /// must not drop the records as spent (``maySpend(_:for:)``). A process
   /// that was launched a moment before the end may be the app coming back:
   /// its windows are given their sizes, and it takes no record away either,
   /// because it may as well be a copy (``lent``). Kept in memory only: after
@@ -2117,8 +2117,7 @@ public final class ZoomEngine {
         // at: its windows may be there with the sizes it saved, so its
         // records stay as well, for the look before its next zoom.
         if owesSizes, relaunch.looked, !relaunch.sizeOwed {
-          let listed = try? ports.windows.windows(of: pid)
-          journal.entries.removeAll { maySpend($0, for: relaunch.app, showing: listed) }
+          journal.entries.removeAll { maySpend($0, for: relaunch.app) }
           saveJournal()
         }
         pendingRezoom[pid] = nil
@@ -2206,7 +2205,7 @@ public final class ZoomEngine {
   /// restore found gone) is every copy's, as it was before.
   ///
   /// Every place that gives sizes back asks here; a place that drops
-  /// records nobody claimed asks ``maySpend(_:for:showing:)``.
+  /// records nobody claimed asks ``maySpend(_:for:)``.
   private func isRecord(_ entry: JournalEntry, for app: AppIdentity) -> Bool {
     guard entry.state == .record, entry.bundleID == app.bundleID else { return false }
     // Bound to a window of this very process, or left by a process whose number this one got.
@@ -2224,7 +2223,7 @@ public final class ZoomEngine {
   /// coming back or a second copy.
   ///
   /// Such a process never takes a record away. It does not drop one that
-  /// none of its windows claimed (``maySpend(_:for:showing:)``), and one that a
+  /// none of its windows claimed (``maySpend(_:for:)``), and one that a
   /// window of it did claim is neither spent nor bound to that window
   /// (``correct(_:of:placing:)``): the app that really comes back would find
   /// nothing, and keep its shrunken window for good.
@@ -2243,24 +2242,10 @@ public final class ZoomEngine {
   /// is started again: the next process of the app is then the one that
   /// spends it.
   ///
-  /// Nor a record that is bound to a window which is still there. That
-  /// window refused its size, and none of this look's windows is it: it is
-  /// minimized, or in full screen, or on another desktop, and cannot be
-  /// asked again now. Dropped, its shrunken size would pass for the real one
-  /// at its next zoom.
-  ///
   /// Called when the wait for a launch ends and before a zoom
   /// (``servePendingRezooms()``, ``correctAfterRelaunch(_:)``).
-  ///
-  /// - Parameter windows: The process's windows, all of them; `nil` when the
-  ///   app did not say.
-  private func maySpend(_ entry: JournalEntry, for app: AppIdentity, showing windows: [WindowInfo]?) -> Bool {
-    guard isRecord(entry, for: app), !isOnlyLent(entry, to: app) else { return false }
-    guard bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) else { return true }
-    guard let windows else { return false }
-    if let listed = windows.first(where: { $0.id == entry.windowNumber }) { return listed.isZoomable }
-    // Not in the list: closed, or on a desktop that Accessibility does not list.
-    return !ports.windows.exists(window: entry.windowNumber)
+  private func maySpend(_ entry: JournalEntry, for app: AppIdentity) -> Bool {
+    isRecord(entry, for: app) && !isOnlyLent(entry, to: app)
   }
 
   /// Gives the windows of apps that were launched a moment ago their real
@@ -2312,7 +2297,7 @@ public final class ZoomEngine {
     // A window that is there and refused its real size keeps its record.
     guard everySizeTaken else { return .sizeOwed }
     guard pendingRezoom[app.pid] == nil else { return .done }
-    journal.entries.removeAll { maySpend($0, for: app, showing: windows) }
+    journal.entries.removeAll { maySpend($0, for: app) }
     saveJournal()
     return .done
   }
