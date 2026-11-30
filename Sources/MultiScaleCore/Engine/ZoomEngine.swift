@@ -260,6 +260,10 @@ public final class ZoomEngine {
   /// The windows moved so far in the step in progress. A failed step moves
   /// only these back, so "no window was moved" stays literally true.
   private var touched: Set<WindowID> = []
+  /// What each window of the step in progress took, as read back. A retry's
+  /// failed step keeps a window that took its move and then closed on record
+  /// with it (``finishFailedStep(_:app:failure:percent:retrying:)``).
+  private var framesTaken: [WindowID: CGRect] = [:]
 
   /// The state as readers see it. Replaced after every change.
   public private(set) var snapshot = ZoomSnapshot()
@@ -979,6 +983,7 @@ public final class ZoomEngine {
     var actual: [WindowID: CGRect] = [:]
     var attempt = 0
     touched = []
+    framesTaken = [:]
     // A window that refused to shrink before will probably refuse again: the
     // first pass can start at the percentage that fits it, and save the
     // display of a pass that fails. This is a hint only; the frames read
@@ -999,7 +1004,7 @@ public final class ZoomEngine {
           // display of this pass can go before the next one is made.
           if moveBack(members, app: app) > 0 {
             let failure = MSFailure(.unexpected, what: Strings.Failures.unexpected("windows could not be moved back after a size hint that no longer held"))
-            return .failure(finishFailedStep(members, app: app, failure: failure, retrying: retrying))
+            return .failure(finishFailedStep(members, app: app, failure: failure, percent: percent, retrying: retrying))
           }
           removeEmptyLevels()
           percent = requested
@@ -1009,7 +1014,7 @@ public final class ZoomEngine {
         actual = frames
         break placing
       case .failed(let failure):
-        return .failure(finishFailedStep(members, app: app, failure: failure, retrying: retrying))
+        return .failure(finishFailedStep(members, app: app, failure: failure, percent: percent, retrying: retrying))
       case .tooLarge(let fitted, let minimum, let needed, let onScreen):
         // The fitted percentage is worth a second pass only when it is a gain,
         // and never below the first step: a 103% zoom is blur without benefit.
@@ -1019,7 +1024,7 @@ public final class ZoomEngine {
           // more than two displays.
           if moveBack(members, app: app) > 0 {
             let failure = MSFailure(.unexpected, what: Strings.Failures.unexpected("windows could not be moved back after a refused size"))
-            return .failure(finishFailedStep(members, app: app, failure: failure, retrying: retrying))
+            return .failure(finishFailedStep(members, app: app, failure: failure, percent: percent, retrying: retrying))
           }
           removeEmptyLevels()
           percent = fitted
@@ -1038,7 +1043,7 @@ public final class ZoomEngine {
           ? Strings.Failures.stayAtLargest(previous) : smaller.map { Strings.Failures.useSmallerStep(app.bundleID, step: $0) }
         let failure = MSFailure(
           .appWillNotShrink, what: what, leftChanged: Strings.Failures.backAtSize(onScreen), fix: fix, context: context(for: displays))
-        return .failure(finishFailedStep(members, app: app, failure: failure, retrying: retrying))
+        return .failure(finishFailedStep(members, app: app, failure: failure, percent: percent, retrying: retrying))
       }
     }
 
@@ -1257,6 +1262,7 @@ public final class ZoomEngine {
           if limit.height > 0 { less.size.height = max(1, min(target.height, limit.height - Self.hintProbe)) }
           let answer = try setFrame(less, window: member.info.id, pid: app.pid)
           probed[member.info.id] = answer
+          framesTaken[member.info.id] = answer
           learn(about: member.info.id, asked: less, took: answer)
           // Asked for the level's size already: that was the placement.
           if less == target {
@@ -1266,6 +1272,7 @@ public final class ZoomEngine {
         }
         let taken = try setFrame(target, window: member.info.id, pid: app.pid)
         actual[member.info.id] = taken
+        framesTaken[member.info.id] = taken
         learn(about: member.info.id, asked: target, took: taken)
       } catch WindowPortError.windowGone where !ports.windows.exists(window: member.info.id) {
         gone.insert(member.info.id)
@@ -1379,16 +1386,30 @@ public final class ZoomEngine {
 
   /// Ends a step that failed after the journal was written: returns every
   /// window to where it was, and says honestly what could not be undone.
-  private func finishFailedStep(_ members: [Member], app: AppIdentity, failure: MSFailure, retrying: Bool = false) -> MSFailure {
+  ///
+  /// - Parameter percent: The percentage of the pass that failed. A retry's
+  ///   window that took its move in it and closed keeps it on record.
+  private func finishFailedStep(_ members: [Member], app: AppIdentity, failure: MSFailure, percent: Int, retrying: Bool = false) -> MSFailure {
     var members = members
     if retrying {
       // A retry's window that the window server says is gone is not asked
       // back: there is nothing to put back, and an app that does not answer
       // would leave it on record as away, with a notice and the checks for
-      // it. It was never zoomed, so nothing about it is kept, as the way
-      // back does for such a window that it brings back.
+      // it. One that took a move is on record as a zoomed window that
+      // disappeared, as at a commit of a retry: an app that ends within the
+      // grace leaves its real size for its next launch, where it would
+      // otherwise open with the size it took. One that never moved keeps
+      // nothing, as the way back does for a window that it brings back.
       let gone = Set(members.map(\.info.id).filter { !ports.windows.exists(window: $0) })
-      journal.entries.removeAll { $0.pid == app.pid && gone.contains($0.windowNumber) }
+      let now = ports.clock.now
+      for member in members where gone.contains(member.info.id) {
+        guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
+        if let frame = framesTaken[member.info.id] {
+          commit(member, at: index, frame: frame, percent: percent, state: .closing, now: now)
+        } else {
+          journal.entries.remove(at: index)
+        }
+      }
       members.removeAll { gone.contains($0.info.id) }
     }
     let undone = rollback(members, app: app)

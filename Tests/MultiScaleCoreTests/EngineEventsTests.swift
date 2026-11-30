@@ -3332,6 +3332,53 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
   }
 
+  @Test("A window that took the move of an owed zoom keeps its real size on record when its app quits while the zoom fails")
+  func anAppThatQuitsWhileAnOwedZoomFailsKeepsItsRealSizeOnRecord() {
+    // Arrange: 125% is remembered for Homebrew, which has two windows. The tool starts while the event tap is off. With
+    // the tap on, at the next check, the first window takes its move and the size of the zoom; the second takes its move
+    // and the answer never comes, as Homebrew quits, and when the step looks, the window server shows neither window.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.movesThenFails = [12]
+    var movesSeen = 0
+    var savedSize: CGSize?
+    world.windows.afterMove = {
+      movesSeen += 1
+      if movesSeen == 2 {
+        savedSize = world.windows.frame(of: 11)?.size
+        world.windows.windowsByPID[100] = []
+        world.windows.silentPIDs = [100]
+      }
+    }
+    world.clock.advance(2)
+    let atTheTry = engine.handle(.tick)
+    world.windows.afterMove = nil
+    world.windows.silentPIDs = []
+    world.apps.running = []
+
+    // Act: its end is told within the grace, and it is launched again with its first window at the size it saved. Its
+    // remembered zoom comes back, and the user resets it.
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(origin: CGPoint(x: 220, y: 225), size: savedSize ?? .zero))
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the failed try named no window as away; the window quit with the shrunken size, and its real size came
+    // back from the record.
+    #expect(atTheTry.isEmpty)
+    #expect(savedSize == CGSize(width: 720, height: 505))
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
+  }
+
   @Test("The only window of an owed zoom that closes while its app stops answering is not left on record as away")
   func anOwedZoomLeavesNoWindowAwayWhenItsWindowClosesWhileTheAppIsSilent() {
     // Arrange: 125% is remembered for Homebrew, which has one window. The tool starts while the event tap is off. With
@@ -3366,7 +3413,7 @@ struct EngineSystemEventsTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
-  // Value: protects=an owed zoom refused for a lasting reason, with its window closed and its app silent after the move, leaves no window on record as away;
+  // Value: protects=an owed zoom refused for a lasting reason, its window closed after the move, keeps that window as closed, never away, until the grace ends;
   // fails_when=the way back of a refused size is not told it is a retry, asks the closed window to move, and a notice names a window that is gone;
   // why_new=the closing tests end the step at its first move; none lets the window take its move and close before the way back of a refused size; seam=none;
   // no_claim=what a real app does as it quits (FakeWindows.afterMove stands in; unit only)
@@ -3389,20 +3436,29 @@ struct EngineSystemEventsTests {
       world.windows.silentPIDs = [100]
     }
 
-    // Act: the check at which the zoom is tried.
+    // Act: the check at which the zoom is tried; then Homebrew answers again, and the grace of a closed window passes.
     world.clock.advance(2)
     let atTheTry = engine.handle(.tick)
+    let statesAfterTheTry = engine.currentJournal.entries.map(\.state)
+    let awayAfterTheTry = engine.snapshot.hasUnresolvedWindows
+    world.windows.silentPIDs = []
+    for _ in 0..<3 {
+      world.clock.advance(2)
+      _ = engine.handle(.tick)
+    }
 
-    // Assert: the refusal ends what is owed and names no window that is gone; nothing is on record as away, no display
+    // Assert: the refusal ends what is owed, names no window that is gone and leaves none on record as away: the window
+    // that took its move is on record as one that closed, and once the grace has passed nothing is on record, no display
     // is kept for it, and nothing is checked any more.
     #expect(atTheTry.isEmpty)
-    #expect(engine.snapshot.hasUnresolvedWindows == false)
+    #expect(awayAfterTheTry == false)
+    #expect(statesAfterTheTry == [.closing])
     #expect(engine.currentJournal.entries.isEmpty)
     #expect(engine.snapshot.levels.isEmpty)
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
-  // Value: protects=an owed zoom whose refused first pass cannot be moved back, its window closed and its app silent, leaves no window on record as away;
+  // Value: protects=an owed zoom whose refused first pass cannot go back, its window closed, keeps that window as closed, never away, until the grace ends;
   // fails_when=the move back after a refused size is not told it is a retry, asks the closed window again, and a notice names a window that is gone;
   // why_new=the test of a zoom by hand whose first pass cannot go back keeps its window open; no retry meets a window that closed before the move back; seam=none;
   // no_claim=what a real app does as it quits (FakeWindows.afterMove stands in; unit only)
@@ -3425,20 +3481,29 @@ struct EngineSystemEventsTests {
       world.windows.silentPIDs = [100]
     }
 
-    // Act: the check at which the zoom is tried.
+    // Act: the check at which the zoom is tried; then Homebrew answers again, and the grace of a closed window passes.
     world.clock.advance(2)
     let atTheTry = engine.handle(.tick)
+    let statesAfterTheTry = engine.currentJournal.entries.map(\.state)
+    let awayAfterTheTry = engine.snapshot.hasUnresolvedWindows
+    world.windows.silentPIDs = []
+    for _ in 0..<3 {
+      world.clock.advance(2)
+      _ = engine.handle(.tick)
+    }
 
-    // Assert: the failure ends what is owed and names no window that is gone; nothing is on record as away, no display
+    // Assert: the failure ends what is owed, names no window that is gone and leaves none on record as away: the window
+    // that took its move is on record as one that closed, and once the grace has passed nothing is on record, no display
     // is kept for it, and nothing is checked any more.
     #expect(atTheTry.isEmpty)
-    #expect(engine.snapshot.hasUnresolvedWindows == false)
+    #expect(awayAfterTheTry == false)
+    #expect(statesAfterTheTry == [.closing])
     #expect(engine.currentJournal.entries.isEmpty)
     #expect(engine.snapshot.levels.isEmpty)
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
-  // Value: protects=an owed zoom from an out-of-date size hint whose pass cannot be moved back, its window closed and its app silent, leaves no window away;
+  // Value: protects=an owed zoom from an out-of-date hint whose pass cannot go back, its window closed, keeps it as closed, never away, until the grace ends;
   // fails_when=the move back after a hint that no longer held is not told it is a retry, asks the closed window again, and a notice names a window that is gone;
   // why_new=the hint test of a zoom by hand keeps its window open and answering; no retry meets a window that closed before the move back; seam=none;
   // no_claim=what a real app does as it quits (FakeWindows.afterMove stands in; unit only)
@@ -3468,14 +3533,23 @@ struct EngineSystemEventsTests {
       world.windows.silentPIDs = [100]
     }
 
-    // Act: the check at which the zoom is tried.
+    // Act: the check at which the zoom is tried; then Homebrew answers again, and the grace of a closed window passes.
     world.clock.advance(2)
     let atTheTry = engine.handle(.tick)
+    let statesAfterTheTry = engine.currentJournal.entries.map(\.state)
+    let awayAfterTheTry = engine.snapshot.hasUnresolvedWindows
+    world.windows.silentPIDs = []
+    for _ in 0..<3 {
+      world.clock.advance(2)
+      _ = engine.handle(.tick)
+    }
 
-    // Assert: the failure ends what is owed and names no window that is gone; nothing is on record as away, no display
+    // Assert: the failure ends what is owed, names no window that is gone and leaves none on record as away: the window
+    // that took its move is on record as one that closed, and once the grace has passed nothing is on record, no display
     // is kept for it, and nothing is checked any more.
     #expect(atTheTry.isEmpty)
-    #expect(engine.snapshot.hasUnresolvedWindows == false)
+    #expect(awayAfterTheTry == false)
+    #expect(statesAfterTheTry == [.closing])
     #expect(engine.currentJournal.entries.isEmpty)
     #expect(engine.snapshot.levels.isEmpty)
     #expect(engine.snapshot.needsPeriodicCheck == false)
