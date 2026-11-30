@@ -53,17 +53,26 @@ public final class ZoomEngine {
   /// Apps that were launched a moment ago and have a remembered zoom, or
   /// windows whose real size is owed to them.
   private var pendingRezoom: [Int32: Relaunch] = [:]
-  /// Remembered zooms that running apps are owed, by process number: each
+  /// What running apps are owed, by process number: a remembered zoom that
   /// was refused for a passing reason when the tool started, or when the
-  /// displays or the session settled. With the moment of the refusal. Every
-  /// check tries again (``serveOwedRezooms()``). An app that did not answer
-  /// then, or whose window refused its real size, is here too when no zoom is
-  /// remembered for it: its windows still have the sizes that it saved, or
-  /// may have them.
+  /// displays or the session settled. Every check tries again
+  /// (``serveOwedRezooms()``). An app that did not answer then, or whose
+  /// window refused its real size, is here too when no zoom is remembered for
+  /// it: its windows still have the sizes that it saved, or may have them.
   ///
   /// Apart from ``pendingRezoom``: a launch's wait is for the windows an app
-  /// brings back, and ends with them. This is for the zoom alone.
-  private var owedRezooms: [Int32: (app: AppIdentity, since: Date)] = [:]
+  /// brings back, and spends the records of the others when it ends. A retry
+  /// starts no such wait.
+  private var owedRezooms: [Int32: Owed] = [:]
+  /// What one running app is owed (``owedRezooms``).
+  private struct Owed {
+    let app: AppIdentity
+    /// The moment of the refusal.
+    let since: Date
+    /// The percentage that was refused; 100 when only the real sizes of the
+    /// app's windows are owed.
+    var step: Int
+  }
   /// One window of one running process.
   private struct WindowKey: Hashable {
     let pid: Int32
@@ -395,7 +404,7 @@ public final class ZoomEngine {
         if hasRecords(of: relaunch.app) { pendingRezoom[pid]?.served = true } else { pendingRezoom[pid] = nil }
       }
       // Nor is a zoom applied that was refused a moment ago.
-      owedRezooms = [:]
+      owedRezooms.keys.forEach(endOwedZoom)
     }
     let report = restore(bringForward: false) { _ in true }
     // Everything was asked back, so no app is zoomed any more: also not one
@@ -438,12 +447,12 @@ public final class ZoomEngine {
     guard !paused, !closed else { return [] }
     var notices: [EngineNotice] = []
     for app in ports.apps.runningApps() where apps[app.pid] == nil {
-      var owed: (app: AppIdentity, since: Date)?
+      var owed: Owed?
       switch rezoom(app) {
       case .success(let outcome):
         notices.append(.rezoomed(outcome))
       case .failure(let failure) where Self.isPassing(failure):
-        owed = (app, ports.clock.now)
+        owed = Owed(app: app, since: ports.clock.now, step: settings.step(for: app.bundleID))
         // An app that was launched a moment ago and not zoomed yet is tried
         // by its launch's wait, which ends when it would have ended.
         if let launch = pendingRezoom[app.pid], !launch.served, ports.clock.now.timeIntervalSince(launch.since) <= Self.rezoomPatience {
@@ -466,11 +475,18 @@ public final class ZoomEngine {
   /// Called for every running app by ``reapplyRemembered()``, and at every
   /// check for an app that is owed its zoom (``serveOwedRezooms()``).
   ///
+  /// - Parameter owed: What was refused before, when a check tries it again.
+  ///   Then the app is asked once, and is owed another try as long as it
+  ///   shows no window.
   /// - Returns: What the zoom came to, or the failure of an app that did not
   ///   answer or whose window did not take its real size; `nil` when there is
   ///   nothing to apply, or when the app is waited for until it has a window.
-  private func rezoom(_ app: AppIdentity) -> Result<ZoomOutcome, MSFailure>? {
-    let step = settings.step(for: app.bundleID)
+  private func rezoom(_ app: AppIdentity, owed: Owed? = nil) -> Result<ZoomOutcome, MSFailure>? {
+    var step = settings.step(for: app.bundleID)
+    // A retry is for the percentage that was refused. With another one the
+    // user has decided since, for this copy of the app or for another: only
+    // the sizes of its windows are still owed.
+    if let owed, owed.step != step { step = ZoomSteps.base }
     let hasRecords = hasRecords(of: app)
     guard step > ZoomSteps.base || hasRecords else { return nil }
     // An app with records that shows no window yet may still be opening
@@ -481,16 +497,21 @@ public final class ZoomEngine {
     if hasRecords, pendingRezoom[app.pid] == nil {
       do {
         if try !ports.windows.windows(of: app.pid).contains(where: \.isZoomable) {
+          // Not by a retry: the end of such a wait spends the records, half
+          // a minute after the app answered at last, and the next check
+          // looks for a window as well.
+          guard owed == nil else { return .failure(MSFailure(.sizeStillOwed, what: Strings.Failures.sizeStillOwed(app, percent: step))) }
           pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now, zoomsWhenTheWaitEnds: true)
           publish()
           return nil
         }
       } catch {
-        // An app that does not answer is asked nothing more now: every
-        // question costs a second. It is asked again at every check, also
-        // when no zoom is remembered for it: its windows may still have the
-        // sizes that it saved, and their real ones are owed.
-        return .failure(windowFailure(error, app: app, percent: step, leftChanged: nil))
+        // An app that does not answer a retry is asked nothing more now:
+        // every question costs a second. It is asked again at every check,
+        // also when no zoom is remembered for it: its windows may still have
+        // the sizes that it saved, and their real ones are owed. The first
+        // time it is asked once more, below.
+        guard owed == nil else { return .failure(windowFailure(error, app: app, percent: step, leftChanged: nil)) }
       }
     }
     switch correctAfterRelaunch(app) {
@@ -516,7 +537,7 @@ public final class ZoomEngine {
       // Not an app that is zoomed by now (by hand, or at the end of a wait
       // for its windows), and none for longer than a launch is waited for.
       if apps[pid] == nil, ports.clock.now.timeIntervalSince(owed.since) <= Self.rezoomPatience {
-        switch rezoom(owed.app) {
+        switch rezoom(owed.app, owed: owed) {
         case .success(let outcome):
           notices.append(.rezoomed(outcome))
         case .failure(let failure) where Self.isPassing(failure):
@@ -530,6 +551,17 @@ public final class ZoomEngine {
       publish()
     }
     return notices
+  }
+
+  /// Ends the zoom that an app is owed. The real sizes that its windows are
+  /// owed are still given back.
+  ///
+  /// Called when the user has the app at 100%: at a reset
+  /// (``reset(_:previous:)``) and when every window is asked back
+  /// (``restoreAll(reason:)``).
+  private func endOwedZoom(of pid: Int32) {
+    guard let owed = owedRezooms[pid] else { return }
+    if hasRecords(of: owed.app) { owedRezooms[pid]?.step = ZoomSteps.base } else { owedRezooms[pid] = nil }
   }
 
   /// Whether a remembered zoom that failed may succeed at a later check: the
@@ -1423,10 +1455,10 @@ public final class ZoomEngine {
   /// Resets one app to 100%.
   private func reset(_ app: AppIdentity, previous: Int) -> Result<ZoomOutcome, MSFailure> {
     heldReveals[app.pid] = nil
-    // The user wants this copy at 100%: a zoom that it is owed goes with the
-    // reset. The percentage is remembered for the app, so another copy's
-    // zoom would otherwise be applied to this one at the next check.
-    owedRezooms[app.pid] = nil
+    // The user wants this copy at 100%: the zoom that it is owed goes with
+    // the reset, also when another copy is given the same percentage before
+    // the next check.
+    endOwedZoom(of: app.pid)
     // A still of each zoomed window covers its way back, so the window is
     // never seen in two places. Best effort: a reset never waits for a picture.
     let stills = journal.entries.compactMap { entry -> CoverRequest? in
@@ -2158,6 +2190,10 @@ public final class ZoomEngine {
   /// asked again now. Dropped, its shrunken size would pass for the real one
   /// at its next zoom.
   ///
+  /// Nor one that another running copy of the app can be waited for by, as
+  /// long as that copy is owed a look (``owedRezooms``): it did not answer
+  /// yet, and its windows may be the ones the record is for.
+  ///
   /// Called when the wait for a launch ends and before a zoom
   /// (``servePendingRezooms()``, ``correctAfterRelaunch(_:)``).
   ///
@@ -2165,6 +2201,7 @@ public final class ZoomEngine {
   ///   app did not say.
   private func maySpend(_ entry: JournalEntry, for app: AppIdentity, showing windows: [WindowInfo]?) -> Bool {
     guard isRecord(entry, for: app), !isOnlyLent(entry, to: app) else { return false }
+    guard !owedRezooms.values.contains(where: { $0.app.pid != app.pid && isRecord(entry, for: $0.app) }) else { return false }
     guard bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) else { return true }
     guard let windows else { return false }
     if let listed = windows.first(where: { $0.id == entry.windowNumber }) { return listed.isZoomable }
