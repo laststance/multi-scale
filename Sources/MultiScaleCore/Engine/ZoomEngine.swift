@@ -639,6 +639,34 @@ public final class ZoomEngine {
     return false
   }
 
+  /// Whether a quit lets go of the displays, once its restore and the last
+  /// write of its record are done.
+  ///
+  /// They go when every window on record is back and the file says so. With
+  /// a window still away they stay: a display that goes takes the windows on
+  /// it along. With a record that could not be written they stay too, and
+  /// the keeper starts restore-only mode, which tries the write once more.
+  ///
+  /// A record whose folder is gone, with its volume, is the exception. The
+  /// lock that restore-only mode takes lies in that folder, so the run could
+  /// not even start. The keeper's socket lies there as well, unless its path
+  /// is too long for one: a keeper that kept its displays could not be
+  /// reached any more, also once the volume is back, and no zoom could start
+  /// beside them until the user logs out. The windows are back, so nothing
+  /// is lost with the displays. The record stays owed, and the next start
+  /// puts the windows it names back once more.
+  ///
+  /// Asked by the agent's quit, which says in its answer what became of both.
+  ///
+  /// - Parameters:
+  ///   - report: What the quit's restore did.
+  ///   - recordWritten: Whether the file holds what the engine knows
+  ///     (``writeJournalNow(tries:pause:)``).
+  public func displaysGoAtQuit(after report: RestoreReport, recordWritten: Bool) -> Bool {
+    guard report.isComplete, journal.outstanding.isEmpty else { return false }
+    return recordWritten || !ports.journal.folderIsReachable
+  }
+
   /// Whether the journal file says what the engine knows although the last
   /// write failed, because nothing had changed since the write before.
   ///

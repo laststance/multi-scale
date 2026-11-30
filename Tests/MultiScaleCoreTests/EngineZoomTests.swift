@@ -1787,6 +1787,107 @@ struct EngineRestoreTests {
     #expect(world.journal.journal.entries.isEmpty)
   }
 
+  @Test("A quit lets go of its displays while the state folder is gone with its volume, where no helper could finish the record")
+  func aQuitLetsGoOfItsDisplaysWhileItsFolderIsGone() {
+    // Arrange: Homebrew at 125%, its window on record. Then the volume that holds the state folder goes away, and
+    // multi-scale quits: the window is put back, and the record cannot be written.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    let report = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 2) {}
+
+    // Act
+    let displaysGo = engine.displaysGoAtQuit(after: report, recordWritten: written)
+
+    // Assert: the helper that tries a record again has its lock and its socket in the folder that is gone. Displays
+    // that it kept for a try it cannot make would stay, out of reach, until the user logs out, and no zoom could start.
+    #expect(written == false)
+    #expect(displaysGo == true)
+  }
+
+  @Test("A quit whose record cannot be written keeps its displays while the state folder is there, for the helper that tries again")
+  func aQuitKeepsItsDisplaysForTheHelperThatTriesItsRecordAgain() {
+    // Arrange: Homebrew at 125%, its window on record. Then the disk takes no write, and multi-scale quits: the
+    // window is put back, and the record still names it.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.failSaves = true
+    let report = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 2) {}
+
+    // Act
+    let displaysGo = engine.displaysGoAtQuit(after: report, recordWritten: written)
+
+    // Assert: a quit with displays left is the one whose helper runs and tries the record once more.
+    #expect(written == false)
+    #expect(displaysGo == false)
+  }
+
+  @Test("A quit that leaves a window away keeps its displays, also while the state folder is gone with its volume")
+  func aQuitThatLeavesAWindowAwayKeepsItsDisplays() {
+    // Arrange: Homebrew at 125%. Its app stops answering, the volume that holds the state folder goes away, and
+    // multi-scale quits: the window is still on its level's display.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.silentPIDs = [100]
+    world.journal.folderGone = true
+    let report = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 2) {}
+
+    // Act
+    let displaysGo = engine.displaysGoAtQuit(after: report, recordWritten: written)
+
+    // Assert: a display that goes takes the window on it along.
+    #expect(report.restored == 0)
+    #expect(report.missing.count == 1)
+    #expect(displaysGo == false)
+  }
+
+  @Test("A quit keeps its displays when its restore or its record says that a window is still away")
+  func aQuitGoesByItsRestoreAndByItsRecord() {
+    // Arrange: Homebrew at 125%, its window on record as away. In the other world nothing was ever zoomed.
+    let zoomed = World()
+    zoomed.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engineWithAWindowAway = zoomed.makeEngine()
+    _ = engineWithAWindowAway.apply(.frontmost, .percent(125))
+    let engineWithNothingAway = World().makeEngine()
+    let everyWindowBack = RestoreReport(restored: 1)
+    let oneMissing = RestoreReport(missing: [RestoreReport.Missing(appName: "Homebrew", bundleID: "sh.brew.app", title: "")])
+
+    // Act
+    let goWhileTheRecordNamesOne = engineWithAWindowAway.displaysGoAtQuit(after: everyWindowBack, recordWritten: true)
+    let goWhileTheRestoreNamesOne = engineWithNothingAway.displaysGoAtQuit(after: oneMissing, recordWritten: true)
+
+    // Assert
+    #expect(goWhileTheRecordNamesOne == false)
+    #expect(goWhileTheRestoreNamesOne == false)
+  }
+
+  @Test("A quit with every window back and its record written lets go of its displays")
+  func aQuitWithItsRecordWrittenLetsGoOfItsDisplays() {
+    // Arrange: Homebrew at 125%, and multi-scale quits.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let report = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 2) {}
+
+    // Act
+    let displaysGo = engine.displaysGoAtQuit(after: report, recordWritten: written)
+
+    // Assert
+    #expect(written == true)
+    #expect(displaysGo == true)
+  }
+
   @Test("A quit is not held up by a disk that takes no write when the record on file already says what is known")
   func aQuitWithACurrentRecordNeedsNoWrite() {
     // Arrange: Homebrew quit while it was zoomed to 125%, a quarter of a second past the full second, and its

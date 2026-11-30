@@ -190,7 +190,8 @@ final class AgentRuntime {
     let report: RestoreReport
     /// What became of the displays. `nil` when they were not let go at all,
     /// because a window on record is still away, or because the record
-    /// could not be written.
+    /// could not be written and the keeper's restore can try it again
+    /// (``ZoomEngine/displaysGoAtQuit(after:recordWritten:)``).
     let displays: DisplayAdapter.Release?
     /// Whether the journal file says what the restore did.
     let journalWritten: Bool
@@ -200,8 +201,9 @@ final class AgentRuntime {
     /// place, when there is one: then nobody knows which windows it named.
     var unreadableRecord: MSFailure?
 
-    /// Whether the keeper is told goodbye: every window is back, the record
-    /// says so, and the displays are gone.
+    /// Whether the keeper is told goodbye: every window is back, the
+    /// displays are gone, and nothing is left that it could try. The record
+    /// says so, or it is owed in a folder that is gone.
     var isClean: Bool { displays == .gone }
     /// Whether the record is all that is owed: every window on record is
     /// back, the record could be read, and it could not be written. The
@@ -224,7 +226,7 @@ final class AgentRuntime {
     // process that ends has none: left as it is, the file would still name
     // the windows, and the next start would move them once more.
     let written = engine.writeJournalNow(tries: Self.journalTriesAtQuit) { usleep(Self.journalPauseAtQuit) }
-    if !written { Log.error("the record of moved windows could not be written at the quit; the keeper's restore tries it again") }
+    let cause = written ? nil : engine.journalWriteFailure
     // Only a complete restore is a clean end. Otherwise the keeper keeps the
     // displays and starts restore-only mode, which tries again: the windows
     // that are still away, and a record that could not be written. The
@@ -232,12 +234,18 @@ final class AgentRuntime {
     // the displays themselves: a window that is on no record can sit on one
     // (a window of another app, or one an earlier run could not bring back),
     // and a display that goes takes its windows along.
-    guard report.isComplete, engine.currentJournal.outstanding.isEmpty, written else {
-      return QuitOutcome(
-        report: report, displays: nil, journalWritten: written, journalCause: written ? nil : engine.journalWriteFailure,
-        unreadableRecord: engine.unreadableRecordFailure())
+    let displaysGo = engine.displaysGoAtQuit(after: report, recordWritten: written)
+    if !written {
+      let next = displaysGo ? "its folder is gone, and the next start puts the windows back once more" : "the keeper's restore tries it again"
+      Log.error("the record of moved windows could not be written at the quit; \(next)")
     }
-    return QuitOutcome(report: report, displays: displays.removeAllSlots(), journalWritten: true)
+    guard displaysGo else {
+      return QuitOutcome(
+        report: report, displays: nil, journalWritten: written, journalCause: cause, unreadableRecord: engine.unreadableRecordFailure())
+    }
+    return QuitOutcome(
+      report: report, displays: displays.removeAllSlots(), journalWritten: written, journalCause: cause,
+      unreadableRecord: written ? nil : engine.unreadableRecordFailure())
   }
 
   /// Marks the agent as quitting.
@@ -614,20 +622,24 @@ final class AgentRuntime {
       // a window that is on no record can still sit on one, and then the
       // displays stay for the keeper's restore.
       let failure: MSFailure?
-      if let displays = outcome.displays {
-        failure = Self.failure(for: displays)
+      if let displays = outcome.displays, let kept = Self.failure(for: displays) {
+        failure = kept
       } else if let unreadable = outcome.unreadableRecord {
         // "0 of 0" beside a record that cannot be read is not "the windows
         // on record are back": nobody knows which windows it named.
         failure = unreadable
       } else if outcome.report.isComplete, !outcome.journalWritten {
-        // Every window is back, and the file does not say so.
+        // Every window is back, and the file does not say so. With the
+        // displays gone no helper is left to put them back once more: only
+        // the next start does.
         failure = MSFailure(
           .unexpected, what: Strings.Failures.journalNotWrittenAtQuit(path: layout.journalURL.path, cause: outcome.journalCause),
-          leftChanged: Strings.Failures.journalNotWrittenAtQuitLeft, fix: Strings.Failures.journalNotWrittenAtQuitFix,
-          logPath: Log.fileURL.path)
-      } else {
+          leftChanged: outcome.displays == nil ? Strings.Failures.journalNotWrittenAtQuitLeft : Strings.Failures.journalNotWrittenAfterRestoreLeft,
+          fix: Strings.Failures.journalNotWrittenAtQuitFix, logPath: Log.fileURL.path)
+      } else if outcome.displays == nil {
         failure = MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome.report))
+      } else {
+        failure = nil
       }
       guard let failure else { return ControlReply(restore: outcome.report) }
       var reply = ControlReply.failed(failure)
