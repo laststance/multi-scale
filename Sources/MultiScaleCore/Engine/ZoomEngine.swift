@@ -510,7 +510,8 @@ public final class ZoomEngine {
   /// when the tool started, or when the displays or the session settled.
   /// Called at every periodic check.
   private func serveOwedRezooms() -> [EngineNotice] {
-    guard !paused else { return [] }
+    // Nothing owed: no list of the running apps at every check of a zoom.
+    guard !paused, !owedRezooms.isEmpty else { return [] }
     var notices: [EngineNotice] = []
     // A process that ended before its end was told, or whose number another
     // app got since, is not the app that was refused.
@@ -531,6 +532,9 @@ public final class ZoomEngine {
       if apps[pid] == nil, inTime, settings.step(for: owed.app.bundleID) == owed.step, running[pid] == owed.app.bundleID,
         !owesWindows(owed.app)
       {
+        // This check looked at it, also when it leaves the try to a launch's
+        // wait below: a clock set back before this moment ends the half minute.
+        owedRezooms[pid]?.lookedAt = now
         // A launch's wait for this process (the tool can see a process at its
         // start before its launch is told) tries the same zoom at the same
         // checks. It goes first, so that the two do not both move the windows
@@ -539,7 +543,6 @@ public final class ZoomEngine {
         // Nor at a check where such a wait ended with a try of its own: the
         // windows went out and back once at this check.
         if triedByALaunch.contains(pid) { continue }
-        owedRezooms[pid]?.lookedAt = now
         // An app that does not answer, or shows no window to zoom, is looked
         // at again at the next check (``zoom(_:to:repeatIsNoOp:retrying:)``).
         switch zoom(owed.app, to: owed.step, retrying: true) {
@@ -779,7 +782,9 @@ public final class ZoomEngine {
   /// reached any more, also once the volume is back, and no zoom could start
   /// beside them until the user logs out. The windows are back, so nothing
   /// is lost with the displays. The record stays owed, and the next start
-  /// puts the windows it names back once more.
+  /// puts the windows it names back once more. Not beside a record that
+  /// cannot be read: nobody knows which windows it names, and the displays
+  /// stay for them, as they do while its folder is there.
   ///
   /// Asked by the agent's quit, which says in its answer what became of both.
   ///
@@ -789,7 +794,7 @@ public final class ZoomEngine {
   ///     (``writeJournalNow(tries:pause:)``).
   public func displaysGoAtQuit(after report: RestoreReport, recordWritten: Bool) -> Bool {
     guard report.isComplete, journal.outstanding.isEmpty else { return false }
-    return recordWritten || !ports.journal.folderIsReachable
+    return recordWritten || (damagedJournalPath == nil && !ports.journal.folderIsReachable)
   }
 
   /// Whether the journal file says what the engine knows although the last
@@ -994,7 +999,7 @@ public final class ZoomEngine {
           // display of this pass can go before the next one is made.
           if moveBack(members, app: app) > 0 {
             let failure = MSFailure(.unexpected, what: Strings.Failures.unexpected("windows could not be moved back after a size hint that no longer held"))
-            return .failure(finishFailedStep(members, app: app, failure: failure))
+            return .failure(finishFailedStep(members, app: app, failure: failure, retrying: retrying))
           }
           removeEmptyLevels()
           percent = requested
@@ -1004,7 +1009,7 @@ public final class ZoomEngine {
         actual = frames
         break placing
       case .failed(let failure):
-        return .failure(finishFailedStep(members, app: app, failure: failure))
+        return .failure(finishFailedStep(members, app: app, failure: failure, retrying: retrying))
       case .tooLarge(let fitted, let minimum, let needed, let onScreen):
         // The fitted percentage is worth a second pass only when it is a gain,
         // and never below the first step: a 103% zoom is blur without benefit.
@@ -1014,7 +1019,7 @@ public final class ZoomEngine {
           // more than two displays.
           if moveBack(members, app: app) > 0 {
             let failure = MSFailure(.unexpected, what: Strings.Failures.unexpected("windows could not be moved back after a refused size"))
-            return .failure(finishFailedStep(members, app: app, failure: failure))
+            return .failure(finishFailedStep(members, app: app, failure: failure, retrying: retrying))
           }
           removeEmptyLevels()
           percent = fitted
@@ -1033,7 +1038,7 @@ public final class ZoomEngine {
           ? Strings.Failures.stayAtLargest(previous) : smaller.map { Strings.Failures.useSmallerStep(app.bundleID, step: $0) }
         let failure = MSFailure(
           .appWillNotShrink, what: what, leftChanged: Strings.Failures.backAtSize(onScreen), fix: fix, context: context(for: displays))
-        return .failure(finishFailedStep(members, app: app, failure: failure))
+        return .failure(finishFailedStep(members, app: app, failure: failure, retrying: retrying))
       }
     }
 
@@ -1044,9 +1049,17 @@ public final class ZoomEngine {
       if retrying {
         // Gone, as the window server says: nothing to put back, and no app
         // to ask. Asked anyway, a moment without an answer would leave each
-        // on record as away, and keep a display and the checks for it.
+        // on record as away, and keep a display and the checks for it. Each
+        // took its move, so it is on record as a zoomed window that
+        // disappeared, as ``reconcile(pid:)`` marks one: an app that ends
+        // within the grace leaves its real size for its next launch
+        // (``appDidTerminate(pid:seen:)``), and for an app that lives on the
+        // check after the grace drops it (``expireClosingEntries()``). Such
+        // an entry holds no display.
+        let now = ports.clock.now
         for member in members {
-          if let index = entryIndex(pid: app.pid, window: member.info.id) { journal.entries.remove(at: index) }
+          guard let index = entryIndex(pid: app.pid, window: member.info.id), let frame = actual[member.info.id] else { continue }
+          commit(member, at: index, frame: frame, percent: percent, state: .closing, now: now)
         }
         members = []
       }
@@ -1063,17 +1076,7 @@ public final class ZoomEngine {
     let now = ports.clock.now
     for member in members {
       guard let index = entryIndex(pid: app.pid, window: member.info.id), let frame = actual[member.info.id] else { continue }
-      journal.entries[index].percent = percent
-      journal.entries[index].zoomedFrame = frame
-      journal.entries[index].preStep = nil
-      journal.entries[index].state = .active
-      journal.entries[index].stateSince = now
-      // The on-screen frame at this step is what an unmoved window resets to.
-      journal.entries[index].realFrame = member.onScreen
-      journal.entries[index].realDisplayID = member.display.id
-      journal.entries[index].realDisplayUUID = member.display.uuid
-      journal.entries[index].realDisplayBounds = member.display.bounds
-      journal.entries[index].relativeFrame = relative(member.onScreen, to: member.display)
+      commit(member, at: index, frame: frame, percent: percent, state: .active, now: now)
     }
     apps[app.pid] = AppState(app: app, requestedStep: requested, appliedPercent: percent)
     remember(app, step: requested)
@@ -1092,6 +1095,35 @@ public final class ZoomEngine {
     }
     if let failure = reveal(pending) { return .failure(failure) }
     return .success(outcome(app, requested: requested, applied: percent, previous: previous))
+  }
+
+  /// Writes into a window's journal entry what a finished step gave it: the
+  /// percentage, the frame it took on its level, and its frame on the real
+  /// display, which is what it resets to.
+  ///
+  /// Called by ``zoom(_:to:repeatIsNoOp:retrying:)`` for every window of a
+  /// step that is committed (`.active`), and for the windows of a retry that
+  /// took their move and were gone by the commit (`.closing`).
+  ///
+  /// - Parameters:
+  ///   - member: The window as the step found it.
+  ///   - index: Its entry in the journal.
+  ///   - frame: The frame it took on its level.
+  ///   - percent: The percentage of that level.
+  ///   - state: What the entry says from now on.
+  ///   - now: The moment of the commit.
+  private func commit(_ member: Member, at index: Int, frame: CGRect, percent: Int, state: EntryState, now: Date) {
+    journal.entries[index].percent = percent
+    journal.entries[index].zoomedFrame = frame
+    journal.entries[index].preStep = nil
+    journal.entries[index].state = state
+    journal.entries[index].stateSince = now
+    // The on-screen frame at this step is what an unmoved window resets to.
+    journal.entries[index].realFrame = member.onScreen
+    journal.entries[index].realDisplayID = member.display.id
+    journal.entries[index].realDisplayUUID = member.display.uuid
+    journal.entries[index].realDisplayBounds = member.display.bounds
+    journal.entries[index].relativeFrame = relative(member.onScreen, to: member.display)
   }
 
   /// Replaces the stills of a finished step with the live picture.
@@ -1347,7 +1379,18 @@ public final class ZoomEngine {
 
   /// Ends a step that failed after the journal was written: returns every
   /// window to where it was, and says honestly what could not be undone.
-  private func finishFailedStep(_ members: [Member], app: AppIdentity, failure: MSFailure) -> MSFailure {
+  private func finishFailedStep(_ members: [Member], app: AppIdentity, failure: MSFailure, retrying: Bool = false) -> MSFailure {
+    var members = members
+    if retrying {
+      // A retry's window that the window server says is gone is not asked
+      // back: there is nothing to put back, and an app that does not answer
+      // would leave it on record as away, with a notice and the checks for
+      // it. It was never zoomed, so nothing about it is kept, as the way
+      // back does for such a window that it brings back.
+      let gone = Set(members.map(\.info.id).filter { !ports.windows.exists(window: $0) })
+      journal.entries.removeAll { $0.pid == app.pid && gone.contains($0.windowNumber) }
+      members.removeAll { gone.contains($0.info.id) }
+    }
     let undone = rollback(members, app: app)
     // The picture of the step before could not be shown either, and the app
     // was put back: that failure says more than this step's.

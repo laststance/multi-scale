@@ -2080,10 +2080,10 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 11) == fixtureFrame)
   }
 
-  // Value: protects=a remembered zoom at the tool's start waits for a window that has not taken its real size back yet, as a launch does;
-  // fails_when=a window that still owes its real size (MS2007) stops counting as a reason to wait, and the start drops the zoom;
-  // why_new=the start tests wait for the tap and for an app that does not answer; none for a size that is still owed; seam=none;
-  // no_claim=why a real window refuses a size (FakeWindows.stuckWindows stands in; unit only)
+  // Value: protects=a remembered zoom refused at a wake for the event tap is tried again, also when a launch's wait for the app ran out in the sleep;
+  // fails_when=a launch's wait that ran out in the sleep still counts as the app's own wait, and the zoom refused at the wake is never owed;
+  // why_new=the other retry tests refuse the zoom at the tool's start; none at a wake after a launch's wait ran out; seam=none;
+  // no_claim=a real sleep and wake (the session events stand in; unit only)
   @Test("A remembered zoom that is refused after a wake is tried again, also for an app that was launched a moment before the Mac went to sleep")
   func aRefusalAtAWakeIsTriedAgainAfterALaunchsWaitRanOutInTheSleep() {
     // Arrange: an earlier run remembered 125% for Homebrew. Homebrew is launched while the event tap is off, and
@@ -3202,11 +3202,92 @@ struct EngineSystemEventsTests {
     world.launch(homebrew, window: 13, frame: later)
     let whenItOpens = engine.handle(.windowsChanged(pid: 100))
 
-    // Assert: nothing was zoomed or told, the new window keeps its size, and nothing is checked any more.
+    // Assert: nothing was zoomed or told, the new window keeps its size, the closed windows left nothing on record and
+    // no display, and nothing is checked any more.
     #expect(atTheTry.isEmpty)
     #expect(whenItOpens.isEmpty)
     #expect(engine.snapshot.apps.isEmpty)
     #expect(world.windows.frame(of: 13) == later)
+    #expect(engine.currentJournal.entries.isEmpty)
+    #expect(engine.snapshot.levels.isEmpty)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
+  @Test("A window that took the move of an owed zoom keeps its real size on record when its app quits before the zoom is done")
+  func anAppThatQuitsDuringAnOwedZoomKeepsItsRealSizeOnRecord() {
+    // Arrange: 125% is remembered for Homebrew, which has two windows. The tool starts while the event tap is off. With
+    // the tap on, at the next check, Homebrew quits as its second window is being moved, after the first one took its
+    // move and the size of the zoom.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    var movesSeen = 0
+    var savedSize: CGSize?
+    world.windows.beforeMove = {
+      movesSeen += 1
+      if movesSeen == 2 {
+        savedSize = world.windows.frame(of: 11)?.size
+        world.windows.windowsByPID[100] = []
+      }
+    }
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.windows.beforeMove = nil
+    world.apps.running = []
+
+    // Act: its end is told, and it is launched again with its first window at the size it saved. Its remembered zoom
+    // comes back, and the user resets it.
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(origin: CGPoint(x: 220, y: 225), size: savedSize ?? .zero))
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    let percentAfterTheLaunch = engine.snapshot.zoom(ofPID: 101)?.appliedPercent
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: it quit with the shrunken size; the launch zoomed it from its real size, which the reset gives back.
+    #expect(savedSize == CGSize(width: 720, height: 505))
+    #expect(percentAfterTheLaunch == 125)
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
+  }
+
+  @Test("The only window of an owed zoom that closes while its app stops answering is not left on record as away")
+  func anOwedZoomLeavesNoWindowAwayWhenItsWindowClosesWhileTheAppIsSilent() {
+    // Arrange: 125% is remembered for Homebrew, which has one window. The tool starts while the event tap is off. With
+    // the tap on, at the next check, the window closes and Homebrew stops answering after the window was listed.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.presentation.beforeCover = {
+      world.presentation.beforeCover = nil
+      world.windows.windowsByPID[100] = []
+      world.windows.silentPIDs = [100]
+    }
+
+    // Act: the try, then Homebrew answers again, and the checks of the half minute pass.
+    world.clock.advance(2)
+    let atTheTry = engine.handle(.tick)
+    let awayAfterTheTry = engine.snapshot.hasUnresolvedWindows
+    world.windows.silentPIDs = []
+    for _ in 0..<16 {
+      world.clock.advance(2)
+      _ = engine.handle(.tick)
+    }
+
+    // Assert: nothing names the closed window as away, and nothing is checked any more once the half minute is over.
+    #expect(atTheTry.isEmpty)
+    #expect(awayAfterTheTry == false)
+    #expect(engine.currentJournal.entries.isEmpty)
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
@@ -3361,6 +3442,48 @@ struct EngineSystemEventsTests {
     #expect(movesAtTheCheck == 2)
     #expect(atTheNextCheck.filter { if case .rezoomed = $0 { return true } else { return false } }.count == 1)
     #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
+  }
+
+  @Test("A remembered zoom that is owed ends when the clock is set back after a check at which a launch's last try went first")
+  func anOwedZoomEndsWhenTheClockGoesBackAfterALaunchsLastTry() {
+    // Arrange: Homebrew quit at 125%, which is remembered. The tool starts again while Homebrew runs without a window and
+    // the event tap is off. Its window opens with the shrunken size and gets its real size back. The Mac sleeps for longer
+    // than the wait for the launch and wakes with the tap still off, which leaves the zoom owed. The tap is on again. At
+    // the check that ends the wait for the launch, the launch's last try goes first and its live picture does not come.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.apps.running = [relaunched]
+    world.apps.front = relaunched
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.clock.advance(2)
+    _ = engine.handle(.windowsChanged(pid: 101))
+    _ = engine.handle(.sessionWillPause)
+    world.clock.advance(40)
+    _ = engine.handle(.sessionResumed)
+    world.pointer.running = true
+    world.presentation.presentError = PresentationError.captureFailed("no live frame")
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.presentation.presentError = nil
+
+    // Act: the clock is set back by one second, to a moment after the wake and before that check, and the next check comes.
+    world.clock.advance(-1)
+    let notices = engine.handle(.tick)
+
+    // Assert: a clock that was set back ends the half minute, as at any check that looked: nothing is zoomed, and the
+    // periodic check has nothing left to do for it.
+    #expect(notices.isEmpty)
+    #expect(engine.snapshot.zoom(ofPID: 101) == nil)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
   // Value: protects=a remembered zoom that is owed is not tried again once the zoom at the end of a launch's wait left a window that owes the frame a restore could not give back;
@@ -3633,9 +3756,10 @@ struct EngineSystemEventsTests {
   }
 
   @Test("A remembered zoom that a launch's wait applies after a refusal is not applied once more when its picture fails a moment later")
-  func aZoomByTheWaitEndsWhatIsOwed() {
-    // Arrange: Homebrew quit at 125%. The tool starts again while Homebrew runs without a window. Half a minute later the
-    // Mac wakes while the event tap is off, which refuses the zoom. The tap is on again.
+  func aZoomByALaunchsWaitIsNotAppliedAgainWhenItsPictureFails() {
+    // Arrange: Homebrew quit at 125%. The tool starts again while Homebrew runs without a window, and waits for it. Half a
+    // minute later the Mac wakes while the event tap is off, which refuses the zoom; Homebrew still owes the size on record,
+    // so that refusal is not tried again (issue #43). The tap is on again, and the window comes back.
     let world = World()
     world.launch(homebrew, window: 11, frame: fixtureFrame)
     let first = world.makeEngine()

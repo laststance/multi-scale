@@ -1833,6 +1833,27 @@ struct EngineRestoreTests {
     #expect(displaysGo == true)
   }
 
+  @Test("A quit keeps its displays while a damaged record that could not be moved aside is in its place, also when its folder is gone")
+  func aQuitKeepsItsDisplaysBesideADamagedRecordWhoseFolderIsGone() {
+    // Arrange: the record of moved windows cannot be read and could not be moved aside, so nobody knows which windows
+    // it names. Then the volume that holds the state folder goes away, and multi-scale quits.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    let engine = world.makeEngine()
+    world.journal.folderGone = true
+    let report = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 2) {}
+
+    // Act
+    let displaysGo = engine.displaysGoAtQuit(after: report, recordWritten: written)
+
+    // Assert: "every window on record is back" says nothing beside a record that cannot be read, so the displays stay,
+    // as they do while its folder is there.
+    #expect(written == false)
+    #expect(displaysGo == false)
+  }
+
   @Test("A quit whose record cannot be written keeps its displays while the state folder is there, for the helper that tries again")
   func aQuitKeepsItsDisplaysForTheHelperThatTriesItsRecordAgain() {
     // Arrange: Homebrew at 125%, its window on record. Then the disk takes no write, and multi-scale quits: the
