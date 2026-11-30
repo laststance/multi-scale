@@ -136,18 +136,23 @@ public struct PathLayout: Equatable, Sendable {
   /// The folder at a path when it is this user's alone: a folder, not a
   /// link to one, that the user owns and that nobody else can write to or
   /// look into, by its mode or by its access list. `nil` for anything else.
+  /// A slash at the end of the path changes none of that.
   ///
   /// What is read from such a folder was written by this user. Called for
   /// the folder a restore's result is read from (``userTemporaryDirectory``).
   static func privateFolder(at path: String) -> URL? {
+    // With a slash at its end, a path names what a link at it points to, and
+    // the system's name for this user's temporary folder always has one.
+    var name = path
+    while name.count > 1, name.hasSuffix("/") { name.removeLast() }
     var entry = stat()
     // `lstat`: a link at the path is judged as a link, whatever it points to.
-    guard lstat(path, &entry) == 0, (entry.st_mode & S_IFMT) == S_IFDIR, entry.st_uid == getuid(), entry.st_mode & 0o077 == 0 else {
+    guard lstat(name, &entry) == 0, (entry.st_mode & S_IFMT) == S_IFDIR, entry.st_uid == getuid(), entry.st_mode & 0o077 == 0 else {
       return nil
     }
     // The mode is not all: an entry of the access list can let others in as well.
-    guard !accessListMayLetOthersIn(at: path) else { return nil }
-    return URL(fileURLWithPath: path, isDirectory: true)
+    guard !accessListMayLetOthersIn(at: name) else { return nil }
+    return URL(fileURLWithPath: name, isDirectory: true)
   }
 
   /// Whether the access list of the item at a path may let somebody besides
@@ -158,7 +163,8 @@ public struct PathLayout: Equatable, Sendable {
   /// An entry that allows counts even when it names the owner, and a list that
   /// cannot be read counts as one that lets others in.
   ///
-  /// - Parameter path: The path of the item; a link at it is not followed.
+  /// - Parameter path: The path of the item, without a slash at its end; a
+  ///   link at it is not followed.
   /// - Returns: `false` when the item has no access list, or only entries that deny.
   private static func accessListMayLetOthersIn(at path: String) -> Bool {
     // `acl_get_link_np`: like `lstat`, the item at the path itself.
