@@ -3254,6 +3254,45 @@ struct EngineSystemEventsTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
+  @Test("A remembered zoom that is owed after a wake is still tried when the zoom at the end of a launch's wait loses its picture")
+  func aPassingRefusalAtTheEndOfALaunchWaitLeavesTheOwedZoom() {
+    // Arrange: Homebrew quit at 125%, which is remembered. The tool starts again while Homebrew runs without a window and
+    // the event tap is off. Its window opens with the shrunken size and gets its real size back. The Mac sleeps for longer
+    // than the wait for the launch and wakes with the tap still off. The tap is on again; then Homebrew comes to the front,
+    // which ends the wait for its launch, and the live picture of that zoom does not come.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.apps.running = [relaunched]
+    world.apps.front = relaunched
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.clock.advance(2)
+    _ = engine.handle(.windowsChanged(pid: 101))
+    _ = engine.handle(.sessionWillPause)
+    world.clock.advance(40)
+    _ = engine.handle(.sessionResumed)
+    world.pointer.running = true
+    world.presentation.presentError = PresentationError.captureFailed("no live frame")
+    _ = engine.handle(.appActivated(pid: 101))
+    world.presentation.presentError = nil
+
+    // Act: the next check.
+    world.clock.advance(2)
+    let atTheCheck = engine.handle(.tick)
+
+    // Assert: the zoom the app is owed since the wake is applied, and told of once.
+    #expect(atTheCheck.filter { if case .rezoomed = $0 { return true } else { return false } }.count == 1)
+    #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
+  }
+
   @Test("A remembered zoom that is owed is not applied after its half minute, also when the try of another app at the same check takes seconds")
   func anOwedZoomEndsOnTimeWhenAnotherAppsTryIsSlow() {
     // Arrange: 125% is remembered for Homebrew and for Notes. The tool starts while the event tap is off. The tap is on
