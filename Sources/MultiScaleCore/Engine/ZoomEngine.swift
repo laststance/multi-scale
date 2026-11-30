@@ -434,8 +434,15 @@ public final class ZoomEngine {
         // The app is waited for like one launched just now, and every check
         // tries again (``servePendingRezooms()``). Dropped, the remembered
         // zoom would be lost until the user zooms the app by hand. A wait
-        // that is already running keeps its start.
-        if pendingRezoom[app.pid] == nil {
+        // that is still running keeps its start.
+        if let waiting = pendingRezoom[app.pid] {
+          // A launch's wait that ran out while no check ran (the Mac slept,
+          // or the displays changed, right after the launch) starts again:
+          // the next check would end it without a zoom.
+          if !waiting.served, ports.clock.now.timeIntervalSince(waiting.since) > Self.rezoomPatience {
+            pendingRezoom[app.pid]?.since = ports.clock.now
+          }
+        } else {
           pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now)
           // The periodic check has to run while the app is waited for.
           publish()
@@ -449,15 +456,17 @@ public final class ZoomEngine {
   }
 
   /// Whether a remembered zoom that failed may succeed at a later check: the
-  /// app was slow to answer, the picture did not come in time, or the keys
-  /// and the pointer do not reach the tool at this moment (the event tap is
-  /// created again after a pause, ``PointerPort/isRunning``).
+  /// app was slow to answer, the picture did not come in time, the keys and
+  /// the pointer do not reach the tool at this moment (the event tap is
+  /// created again after a pause, ``PointerPort/isRunning``), or a window of
+  /// an app that quit while zoomed has not taken its real size back yet
+  /// (each check tries again, ``correctRelaunchedApps()``).
   ///
   /// Asked by the two places that apply a remembered zoom and can try again:
   /// ``servePendingRezooms()`` for a launch, and ``reapplyRemembered()`` at
   /// the tool's start and after the displays or the session settled.
   private static func isPassing(_ failure: MSFailure) -> Bool {
-    failure.code == .appDidNotAnswer || failure.code == .captureFailed || failure.code == .grantRefusedForThisBuild
+    [.appDidNotAnswer, .captureFailed, .grantRefusedForThisBuild, .sizeStillOwed].contains(failure.code)
   }
 
   // MARK: Events
