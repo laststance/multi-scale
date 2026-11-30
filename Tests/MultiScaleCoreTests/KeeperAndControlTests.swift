@@ -29,6 +29,26 @@ private func temporaryFolder() -> URL {
   return url
 }
 
+/// Adds one entry to the access list of a file or folder with `chmod +a`, as a
+/// user would.
+///
+/// The tests of ``PathLayout/privateFolder(at:)`` use it for folders whose mode
+/// keeps them to the user alone while their access list says more.
+///
+/// - Parameters:
+///   - entry: The entry in `chmod`'s words, such as `everyone deny delete`.
+///   - url: The file or folder that gets it.
+/// - Throws: When `chmod` cannot be started, or refuses the entry.
+private func addAccessEntry(_ entry: String, to url: URL) throws {
+  let chmod = Process()
+  chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+  chmod.arguments = ["+a", entry, url.path]
+  try chmod.run()
+  chmod.waitUntilExit()
+  // A refused entry leaves the folder as it was, and the test would prove nothing.
+  try #require(chmod.terminationStatus == 0, "chmod +a \(entry) was refused")
+}
+
 @Suite("Keeper and watchdog")
 struct KeeperProtocolTests {
   @Test("Ten seconds without a heartbeat while armed means the agent hangs")
@@ -489,6 +509,29 @@ struct KeeperProtocolTests {
 
     // Assert: the user's own folder alone.
     #expect(taken == [nil, nil, "own", nil, nil, nil])
+  }
+
+  @Test("A folder that its access list opens to other users is not taken for the user's own")
+  func aFolderThatItsAccessListOpensIsNotPrivate() throws {
+    // Arrange: two folders that their mode keeps to the user alone. One gets an entry that lets everybody
+    // list it and add files to it, the other one an entry that only keeps everybody from adding folders.
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("ms-access-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: base) }
+    for name in ["opened", "guarded"] {
+      let folder = base.appendingPathComponent(name)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    }
+    try addAccessEntry("everyone allow list,search,add_file", to: base.appendingPathComponent("opened"))
+    try addAccessEntry("everyone deny add_subdirectory", to: base.appendingPathComponent("guarded"))
+
+    // Act
+    let taken = ["opened", "guarded"].map {
+      PathLayout.privateFolder(at: base.appendingPathComponent($0).path)?.lastPathComponent
+    }
+
+    // Assert: an entry that allows opens the folder; one that only denies leaves it the user's own.
+    #expect(taken == [nil, "guarded"])
   }
 
   @Test("The answer of a quit whose record could not be written names the file and what the system said")

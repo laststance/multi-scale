@@ -135,7 +135,7 @@ public struct PathLayout: Equatable, Sendable {
 
   /// The folder at a path when it is this user's alone: a folder, not a
   /// link to one, that the user owns and that nobody else can write to or
-  /// look into. `nil` for anything else.
+  /// look into, by its mode or by its access list. `nil` for anything else.
   ///
   /// What is read from such a folder was written by this user. Called for
   /// the folder a restore's result is read from (``userTemporaryDirectory``).
@@ -145,7 +145,38 @@ public struct PathLayout: Equatable, Sendable {
     guard lstat(path, &entry) == 0, (entry.st_mode & S_IFMT) == S_IFDIR, entry.st_uid == getuid(), entry.st_mode & 0o077 == 0 else {
       return nil
     }
+    // The mode is not all: an entry of the access list can let others in as well.
+    guard !accessListMayLetOthersIn(at: path) else { return nil }
     return URL(fileURLWithPath: path, isDirectory: true)
+  }
+
+  /// Whether the access list of the item at a path may let somebody besides
+  /// its owner in, whatever its mode says.
+  ///
+  /// Called by ``privateFolder(at:)`` once the owner and the mode were found
+  /// right. Only entries that deny are taken as harmless: they keep others out.
+  /// An entry that allows counts even when it names the owner, and a list that
+  /// cannot be read counts as one that lets others in.
+  ///
+  /// - Parameter path: The path of the item; a link at it is not followed.
+  /// - Returns: `false` when the item has no access list, or only entries that deny.
+  private static func accessListMayLetOthersIn(at path: String) -> Bool {
+    // `acl_get_link_np`: like `lstat`, the item at the path itself.
+    guard let list = acl_get_link_np(path, ACL_TYPE_EXTENDED) else {
+      // No list at all is the usual case; any other failure is not taken for it.
+      return errno != ENOENT
+    }
+    defer { acl_free(UnsafeMutableRawPointer(list)) }
+    var entry: acl_entry_t?
+    var position = ACL_FIRST_ENTRY.rawValue
+    // Every entry, until the list has no next one.
+    while acl_get_entry(list, position, &entry) == 0 {
+      position = ACL_NEXT_ENTRY.rawValue
+      var kind = ACL_UNDEFINED_TAG
+      // An entry that allows, or one whose kind cannot be read, may open the item.
+      guard acl_get_tag_type(entry, &kind) == 0, kind == ACL_EXTENDED_DENY else { return true }
+    }
+    return false
   }
 
   /// The lock that keeps a single keeper.
