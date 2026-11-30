@@ -475,11 +475,11 @@ public final class ZoomEngine {
       case .success(let outcome):
         notices.append(.rezoomed(outcome))
       case .failure(let failure) where Self.isPassing(failure):
-        // Not for an app whose windows still owe their real sizes: its next
-        // zoom gives them back first. Not for an app that was launched a
-        // moment ago and not zoomed yet: its launch's wait tries it, and
-        // ends when it would have ended.
-        if hasRecords(of: app) { break }
+        // Not for an app whose windows still owe something: its next zoom
+        // gives it back first. Not for an app that was launched a moment ago
+        // and not zoomed yet: its launch's wait tries it, and ends when it
+        // would have ended.
+        if owesWindows(app) { break }
         if let launch = pendingRezoom[app.pid], !launch.served, ports.clock.now.timeIntervalSince(launch.since) <= Self.rezoomPatience { break }
         // Nothing is owed after a change of displays or of the session
         // (``restoreAll(reason:)``), so a refusal now starts the half minute.
@@ -501,16 +501,27 @@ public final class ZoomEngine {
   private func serveOwedRezooms() -> [EngineNotice] {
     guard !paused else { return [] }
     var notices: [EngineNotice] = []
+    let running = Set(ports.apps.runningApps().map(\.pid))
     for (pid, owed) in owedRezooms {
-      let inTime = ports.clock.now.timeIntervalSince(owed.since) <= Self.rezoomPatience
+      // Half a minute since the refusal. A clock that was set back ends it
+      // too: the interval would otherwise grow by the time it went back.
+      let elapsed = ports.clock.now.timeIntervalSince(owed.since)
+      let inTime = elapsed >= 0 && elapsed <= Self.rezoomPatience
       // Not an app that is zoomed by now (by hand, or by a launch's wait),
       // none for longer than a launch is waited for, and none whose
       // remembered percentage another one replaced: the user has decided
-      // since, for this copy of the app or for another.
-      if apps[pid] == nil, inTime, settings.step(for: owed.app.bundleID) == owed.step {
+      // since, for this copy of the app or for another. Not a process that
+      // ended before its end was told, and not an app whose windows owe
+      // something since a try that failed (``owesWindows(_:)``).
+      if apps[pid] == nil, inTime, settings.step(for: owed.app.bundleID) == owed.step, running.contains(pid), !owesWindows(owed.app) {
         switch zoom(owed.app, to: owed.step) {
         case .success(let outcome):
           notices.append(.rezoomed(outcome))
+          // One zoom satisfies a launch's wait for the same process too: the
+          // tool can see a process at its start before its launch is told.
+          // The app owes no size (``owesWindows(_:)``), so nothing is left
+          // for that wait to do.
+          pendingRezoom[pid] = nil
         case .failure(let failure) where Self.isPassing(failure):
           // The next check tries again.
           continue
@@ -524,19 +535,30 @@ public final class ZoomEngine {
     return notices
   }
 
+  /// Whether an app's windows still owe something that its next zoom gives
+  /// back first: the real sizes of an app that quit while zoomed (records),
+  /// or the frame of a window that a reset or a restore could not put back.
+  /// A retry of its zoom would do that by itself, against what the user did
+  /// with the window meanwhile.
+  ///
+  /// Asked when a remembered zoom is refused at the tool's start or after
+  /// the displays or the session settled (``reapplyRemembered()``), and before
+  /// each try of an owed zoom (``serveOwedRezooms()``).
+  private func owesWindows(_ app: AppIdentity) -> Bool {
+    hasRecords(of: app) || journal.entries.contains { $0.pid == app.pid && ($0.state == .unresolved || !$0.state.isKnown) }
+  }
+
   /// Whether a remembered zoom that failed may succeed at a later check: the
-  /// app was slow to answer, the picture did not come in time, the keys and
-  /// the pointer do not reach the tool at this moment (the event tap is
-  /// created again after a pause, ``PointerPort/isRunning``), or a window of
-  /// an app that quit while zoomed has not taken its real size back yet
-  /// (it is asked again at each check).
+  /// app was slow to answer, the picture did not come in time, or the keys
+  /// and the pointer do not reach the tool at this moment (the event tap is
+  /// created again after a pause, ``PointerPort/isRunning``).
   ///
   /// Asked wherever a remembered zoom is applied and can be tried again:
   /// at a launch (``servePendingRezooms()``), at the tool's start and after
   /// the displays or the session settled (``reapplyRemembered()``), and at
   /// the checks after these (``serveOwedRezooms()``).
   private static func isPassing(_ failure: MSFailure) -> Bool {
-    [.appDidNotAnswer, .captureFailed, .grantRefusedForThisBuild, .sizeStillOwed].contains(failure.code)
+    [.appDidNotAnswer, .captureFailed, .grantRefusedForThisBuild].contains(failure.code)
   }
 
   // MARK: Events
