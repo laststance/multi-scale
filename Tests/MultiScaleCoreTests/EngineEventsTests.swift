@@ -3366,6 +3366,121 @@ struct EngineSystemEventsTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
+  // Value: protects=an owed zoom refused for a lasting reason, with its window closed and its app silent after the move, leaves no window on record as away;
+  // fails_when=the way back of a refused size is not told it is a retry, asks the closed window to move, and a notice names a window that is gone;
+  // why_new=the closing tests end the step at its first move; none lets the window take its move and close before the way back of a refused size; seam=none;
+  // no_claim=what a real app does as it quits (FakeWindows.afterMove stands in; unit only)
+  @Test("An owed zoom that is refused for a lasting reason while its window closes and its app stops answering leaves no window on record as away")
+  func anOwedZoomRefusedForALastingReasonLeavesNoClosedWindowAway() {
+    // Arrange: 125% is remembered for Homebrew, whose only window nearly fills the display and will not be smaller. The
+    // tool starts while the event tap is off. With the tap on, at the next check, the window takes its move onto the level
+    // and then closes as Homebrew stops answering.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 0, y: 33, width: 1700, height: 1000))
+    world.windows.minimumSizes[11] = CGSize(width: 1700, height: 1000)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.afterMove = {
+      world.windows.afterMove = nil
+      world.windows.windowsByPID[100] = []
+      world.windows.silentPIDs = [100]
+    }
+
+    // Act: the check at which the zoom is tried.
+    world.clock.advance(2)
+    let atTheTry = engine.handle(.tick)
+
+    // Assert: the refusal ends what is owed and names no window that is gone; nothing is on record as away, no display
+    // is kept for it, and nothing is checked any more.
+    #expect(atTheTry.isEmpty)
+    #expect(engine.snapshot.hasUnresolvedWindows == false)
+    #expect(engine.currentJournal.entries.isEmpty)
+    #expect(engine.snapshot.levels.isEmpty)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
+  // Value: protects=an owed zoom whose refused first pass cannot be moved back, its window closed and its app silent, leaves no window on record as away;
+  // fails_when=the move back after a refused size is not told it is a retry, asks the closed window again, and a notice names a window that is gone;
+  // why_new=the test of a zoom by hand whose first pass cannot go back keeps its window open; no retry meets a window that closed before the move back; seam=none;
+  // no_claim=what a real app does as it quits (FakeWindows.afterMove stands in; unit only)
+  @Test("An owed zoom whose first pass is refused and whose window closes before it is moved back, its app silent, leaves no window on record as away")
+  func anOwedZoomWhoseRefusedFirstPassCannotBeMovedBackLeavesNoClosedWindowAway() {
+    // Arrange: 150% is remembered for Homebrew, whose only window will not be smaller than 1152 by 732, so that 148% would
+    // fit and the first pass at 150% is moved back. The tool starts while the event tap is off. With the tap on, at the
+    // next check, the window takes its move onto the level and then closes as Homebrew stops answering.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 150 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.afterMove = {
+      world.windows.afterMove = nil
+      world.windows.windowsByPID[100] = []
+      world.windows.silentPIDs = [100]
+    }
+
+    // Act: the check at which the zoom is tried.
+    world.clock.advance(2)
+    let atTheTry = engine.handle(.tick)
+
+    // Assert: the failure ends what is owed and names no window that is gone; nothing is on record as away, no display
+    // is kept for it, and nothing is checked any more.
+    #expect(atTheTry.isEmpty)
+    #expect(engine.snapshot.hasUnresolvedWindows == false)
+    #expect(engine.currentJournal.entries.isEmpty)
+    #expect(engine.snapshot.levels.isEmpty)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
+  // Value: protects=an owed zoom from an out-of-date size hint whose pass cannot be moved back, its window closed and its app silent, leaves no window away;
+  // fails_when=the move back after a hint that no longer held is not told it is a retry, asks the closed window again, and a notice names a window that is gone;
+  // why_new=the hint test of a zoom by hand keeps its window open and answering; no retry meets a window that closed before the move back; seam=none;
+  // no_claim=what a real app does as it quits (FakeWindows.afterMove stands in; unit only)
+  @Test("An owed zoom from a size hint that no longer holds, whose window closes before its pass is moved back and whose app is silent, leaves no window away")
+  func anOwedZoomFromAnOutOfDateHintLeavesNoClosedWindowAway() {
+    // Arrange: a window of 1200 by 800 that would not be smaller than 1152 by 732: 148% for 150%, then a reset. Since then
+    // it can be as small as 400 by 300, so the hint no longer holds. 150% is remembered again, and the tool starts while
+    // the event tap is off. With the tap on, at the next check, the window takes its move onto the level at 148% and
+    // then closes as Homebrew stops answering.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    world.windows.minimumSizes[11] = CGSize(width: 400, height: 300)
+    engine.updateSettings { $0.update("sh.brew.app", name: "Homebrew") { $0.step = 150 } }
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    // The pass at 148% asks the window for less than its remembered size, which is the size of the level: it closes after that move.
+    let movesBefore = world.windows.moves.count
+    world.windows.afterMove = {
+      guard world.windows.moves.count == movesBefore + 1 else { return }
+      world.windows.afterMove = nil
+      world.windows.windowsByPID[100] = []
+      world.windows.silentPIDs = [100]
+    }
+
+    // Act: the check at which the zoom is tried.
+    world.clock.advance(2)
+    let atTheTry = engine.handle(.tick)
+
+    // Assert: the failure ends what is owed and names no window that is gone; nothing is on record as away, no display
+    // is kept for it, and nothing is checked any more.
+    #expect(atTheTry.isEmpty)
+    #expect(engine.snapshot.hasUnresolvedWindows == false)
+    #expect(engine.currentJournal.entries.isEmpty)
+    #expect(engine.snapshot.levels.isEmpty)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
   // Value: protects=a zoom by hand whose only window closes during the step is remembered, and holds for the window that the app opens next;
   // fails_when=the rule of a retry (a zoom holds nothing for a window that comes later) is applied to every zoom, and the zoom that the user asked for fails;
   // why_new=the retry tests close the windows of a zoom that is owed; none closes the window of a zoom that the user asked for, and that branch is never run; seam=none;

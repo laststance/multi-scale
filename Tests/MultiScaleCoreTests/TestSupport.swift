@@ -51,6 +51,10 @@ final class FakeWindows: WindowPort {
   var leftFullScreen: [WindowID] = []
   /// Runs before each move. Lets a test look at the journal at that moment.
   var beforeMove: (() -> Void)?
+  /// Runs after each move that the window took, before the caller gets its
+  /// answer. Lets a test close the window, or silence its app, once it has
+  /// moved and before the step looks at what it did.
+  var afterMove: (() -> Void)?
   /// Runs before each listing of an app's windows. Lets a test open a
   /// window between two looks of one check.
   var beforeListing: (() -> Void)?
@@ -101,6 +105,7 @@ final class FakeWindows: WindowPort {
     windowsByPID[pid]![index] = WindowInfo(
       id: old.id, pid: old.pid, title: old.title, frame: taken, isStandard: old.isStandard, isMinimized: old.isMinimized,
       isFullScreen: old.isFullScreen)
+    afterMove?()
     if movesThenFails.remove(window) != nil { throw WindowPortError.noAnswer }
     return taken
   }
