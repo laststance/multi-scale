@@ -543,6 +543,8 @@ public enum Strings {
     /// Why nothing is written while a record that cannot be read is still
     /// where the new one would go.
     public static let journalInTheWayOfAWrite = "a record that cannot be read is in its place, and is not written over"
+    /// Why nothing is written while the state folder is gone with its volume.
+    public static let journalFolderGone = "its folder is not there"
     /// The same for restore-only mode, which ends right after its restore.
     public static func journalNotWrittenAfterRestore(path: String, cause: String?) -> String {
       "the record of moved windows (\(path)) could not be written after the restore" + (cause.map { ": \($0)" } ?? "")
@@ -555,6 +557,9 @@ public enum Strings {
     public static let journalNotWrittenAtQuitFix =
       "make sure the disk has free space and the state folder can be written to (`multi-scale doctor` shows where it is), "
       + "then run `multi-scale restore`"
+    /// The same when the state folder is gone, with its volume.
+    public static let journalNotWrittenFolderGoneFix =
+      "connect the disk that holds the state folder again (`multi-scale doctor` shows where the folder is), then run `multi-scale restore`"
     public static let zoomDidNotFinish = "the zoom did not finish within 30 seconds"
     public static let agentDidNotAnswer = "the multi-scale agent took the request and did not answer within 60 seconds"
     public static let agentDidNotAnswerFix =

@@ -53,6 +53,14 @@ public final class ZoomEngine {
   /// Apps that were launched a moment ago and have a remembered zoom, or
   /// windows whose real size is owed to them.
   private var pendingRezoom: [Int32: Relaunch] = [:]
+  /// Remembered zooms that running apps are owed, by process number: each
+  /// was refused for a passing reason when the tool started, or when the
+  /// displays or the session settled. With the moment of the refusal. Every
+  /// check tries again (``serveOwedRezooms()``).
+  ///
+  /// Apart from ``pendingRezoom``: a launch's wait is for the windows an app
+  /// brings back, and ends with them. This is for the zoom alone.
+  private var owedRezooms: [Int32: (app: AppIdentity, since: Date)] = [:]
   /// One window of one running process.
   private struct WindowKey: Hashable {
     let pid: Int32
@@ -124,6 +132,11 @@ public final class ZoomEngine {
   /// Whether the journal on disk is older than the one in memory, because a
   /// write failed. It is written again at every periodic check.
   private var journalUnsaved = false
+  /// What the journal file says: what was read at the start, or written
+  /// last. Nobody else writes it while this engine owns it, so this is the
+  /// word on the file while its folder is out of reach
+  /// (``journalFileIsCurrent()``). `nil` while the file could not be read.
+  private var journalOnFile: Journal?
   /// Set when the settings could not be written. They are written again at
   /// the next change and at every periodic check until that works: what the
   /// user chose must not be gone at the next start.
@@ -254,13 +267,14 @@ public final class ZoomEngine {
     self.ports = ports
     do {
       journal = try ports.journal.load()
+      journalOnFile = journal
     } catch JournalError.unreadable(let path) {
       journal = Journal()
       // This engine owns the journal: it moves the damaged file aside, so
       // that the next record can be written, and says where it is.
       let moved = ports.journal.quarantine()
       // Not moved: the file stays where it is, and nothing is written over it.
-      if moved == nil { damagedJournalPath = path }
+      if moved == nil { damagedJournalPath = path } else { journalOnFile = Journal() }
       let kept = moved ?? path
       startupFailure = MSFailure(
         .partialRestore, what: Strings.Failures.journalUnreadable(kept), leftChanged: Strings.Failures.journalUnreadableLeft,
@@ -362,6 +376,7 @@ public final class ZoomEngine {
     if reason == .quit {
       closed = true
       pendingRezoom = [:]
+      owedRezooms = [:]
     }
     if reason == .userRequest {
       // The user asked for every window back. A launched app whose first
@@ -371,6 +386,8 @@ public final class ZoomEngine {
       for (pid, relaunch) in pendingRezoom {
         if hasRecords(of: relaunch.app) { pendingRezoom[pid]?.served = true } else { pendingRezoom[pid] = nil }
       }
+      // Nor is a zoom applied that was refused a moment ago.
+      owedRezooms = [:]
     }
     let report = restore(bringForward: false) { _ in true }
     // Everything was asked back, so no app is zoomed any more: also not one
@@ -407,50 +424,91 @@ public final class ZoomEngine {
   ///
   /// Called when the agent starts, and after displays or the session settled.
   /// A zoom that fails for a passing reason (``isPassing(_:)``) is tried
-  /// again at every check, for as long as a launch is waited for.
+  /// again at every check for half a minute (``serveOwedRezooms()``).
+  /// Dropped, it would be lost until the user zooms the app by hand.
   public func reapplyRemembered() -> [EngineNotice] {
     guard !paused, !closed else { return [] }
     var notices: [EngineNotice] = []
     for app in ports.apps.runningApps() where apps[app.pid] == nil {
-      let step = settings.step(for: app.bundleID)
-      let hasRecords = hasRecords(of: app)
-      guard step > ZoomSteps.base || hasRecords else { continue }
-      // An app with records that shows no window yet may still be opening
-      // its windows: the tool and the app can start at the same moment.
-      // "Every window it has is there, so a record that matches none is
-      // spent" does not hold for it. It is waited for like an app that was
-      // launched just now, and its windows get their sizes back as they come.
-      if hasRecords, pendingRezoom[app.pid] == nil, let listed = try? ports.windows.windows(of: app.pid), !listed.contains(where: \.isZoomable) {
-        pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now, zoomsWhenTheWaitEnds: true)
-        publish()
-        continue
-      }
-      _ = correctAfterRelaunch(app)
-      guard step > ZoomSteps.base else { continue }
-      switch zoom(app, to: step) {
+      var owed: (app: AppIdentity, since: Date)?
+      switch rezoom(app) {
       case .success(let outcome):
         notices.append(.rezoomed(outcome))
       case .failure(let failure) where Self.isPassing(failure):
-        // The app is waited for like one launched just now, and every check
-        // tries again (``servePendingRezooms()``). Dropped, the remembered
-        // zoom would be lost until the user zooms the app by hand. A wait
-        // that is still running keeps its start.
-        if let waiting = pendingRezoom[app.pid] {
-          // A launch's wait that ran out while no check ran (the Mac slept,
-          // or the displays changed, right after the launch) starts again:
-          // the next check would end it without a zoom.
-          if !waiting.served, ports.clock.now.timeIntervalSince(waiting.since) > Self.rezoomPatience {
-            pendingRezoom[app.pid]?.since = ports.clock.now
-          }
-        } else {
-          pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now)
-          // The periodic check has to run while the app is waited for.
-          publish()
+        owed = (app, ports.clock.now)
+        // An app that was launched a moment ago and not zoomed yet is tried
+        // by its launch's wait, which ends when it would have ended.
+        if let launch = pendingRezoom[app.pid], !launch.served, ports.clock.now.timeIntervalSince(launch.since) <= Self.rezoomPatience {
+          owed = nil
         }
-      case .failure:
-        // A reason that a later check would meet again.
+      case .failure, nil:
+        // Nothing to apply, or a reason that a later check would meet again.
         break
       }
+      guard owed != nil || owedRezooms[app.pid] != nil else { continue }
+      owedRezooms[app.pid] = owed
+      // The periodic check has to run while a zoom is owed.
+      publish()
+    }
+    return notices
+  }
+
+  /// Applies the remembered zoom to one running app that is not zoomed.
+  ///
+  /// Called for every running app by ``reapplyRemembered()``, and at every
+  /// check for an app that is owed its zoom (``serveOwedRezooms()``).
+  ///
+  /// - Returns: What the zoom came to; `nil` when there is none to apply, or
+  ///   when the app is waited for until it has a window.
+  private func rezoom(_ app: AppIdentity) -> Result<ZoomOutcome, MSFailure>? {
+    let step = settings.step(for: app.bundleID)
+    let hasRecords = hasRecords(of: app)
+    guard step > ZoomSteps.base || hasRecords else { return nil }
+    // An app with records that shows no window yet may still be opening
+    // its windows: the tool and the app can start at the same moment.
+    // "Every window it has is there, so a record that matches none is
+    // spent" does not hold for it. It is waited for like an app that was
+    // launched just now, and its windows get their sizes back as they come.
+    if hasRecords, pendingRezoom[app.pid] == nil {
+      do {
+        if try !ports.windows.windows(of: app.pid).contains(where: \.isZoomable) {
+          pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now, zoomsWhenTheWaitEnds: true)
+          publish()
+          return nil
+        }
+      } catch {
+        // An app that does not answer is asked nothing more: every question
+        // costs a second, and a zoom that is owed is tried at every check.
+        return step > ZoomSteps.base ? .failure(windowFailure(error, app: app, percent: step, leftChanged: nil)) : nil
+      }
+    }
+    _ = correctAfterRelaunch(app)
+    guard step > ZoomSteps.base else { return nil }
+    return zoom(app, to: step)
+  }
+
+  /// Tries again the remembered zooms that were refused for a passing reason
+  /// when the tool started, or when the displays or the session settled.
+  /// Called at every periodic check.
+  private func serveOwedRezooms() -> [EngineNotice] {
+    guard !paused else { return [] }
+    var notices: [EngineNotice] = []
+    for (pid, owed) in owedRezooms {
+      // Not an app that is zoomed by now (by hand, or at the end of a wait
+      // for its windows), and none for longer than a launch is waited for.
+      if apps[pid] == nil, ports.clock.now.timeIntervalSince(owed.since) <= Self.rezoomPatience {
+        switch rezoom(owed.app) {
+        case .success(let outcome):
+          notices.append(.rezoomed(outcome))
+        case .failure(let failure) where Self.isPassing(failure):
+          // The next check tries again.
+          continue
+        case .failure, nil:
+          break
+        }
+      }
+      owedRezooms[pid] = nil
+      publish()
     }
     return notices
   }
@@ -460,11 +518,12 @@ public final class ZoomEngine {
   /// the pointer do not reach the tool at this moment (the event tap is
   /// created again after a pause, ``PointerPort/isRunning``), or a window of
   /// an app that quit while zoomed has not taken its real size back yet
-  /// (each check tries again, ``correctRelaunchedApps()``).
+  /// (it is asked again at each check).
   ///
-  /// Asked by the two places that apply a remembered zoom and can try again:
-  /// ``servePendingRezooms()`` for a launch, and ``reapplyRemembered()`` at
-  /// the tool's start and after the displays or the session settled.
+  /// Asked wherever a remembered zoom is applied and can be tried again:
+  /// at a launch (``servePendingRezooms()``), at the tool's start and after
+  /// the displays or the session settled (``reapplyRemembered()``), and at
+  /// the checks after these (``serveOwedRezooms()``).
   private static func isPassing(_ failure: MSFailure) -> Bool {
     [.appDidNotAnswer, .captureFailed, .grantRefusedForThisBuild, .sizeStillOwed].contains(failure.code)
   }
@@ -491,6 +550,7 @@ public final class ZoomEngine {
       correctRelaunchedApps()
       for pid in Array(apps.keys) { notices += reconcile(pid: pid) }
       notices += servePendingRezooms()
+      notices += serveOwedRezooms()
       return notices
 
     case .windowsChanged(let pid), .appActivated(let pid):
@@ -681,10 +741,16 @@ public final class ZoomEngine {
   ///
   /// A file that is not there reads as an empty journal. That is no answer
   /// when the state folder went away with its volume: the record there may
-  /// still name windows that are back, and comes back with the volume. The
-  /// write stays owed until the folder is there again.
+  /// still name windows that are back, and comes back with the volume. Then
+  /// the word on the file is what this engine read or wrote there last. The
+  /// write stays owed until the folder is there again, unless it would
+  /// change nothing.
   private func journalFileIsCurrent() -> Bool {
-    guard damagedJournalPath == nil, ports.journal.folderIsReachable, var onDisk = try? ports.journal.load() else { return false }
+    guard damagedJournalPath == nil else { return false }
+    let read = try? ports.journal.load()
+    // Asked after the read: a volume that goes away in between must not pass
+    // for a record that names nothing.
+    guard var onDisk = ports.journal.folderIsReachable ? read : journalOnFile else { return false }
     var known = journal
     guard onDisk.entries.count == known.entries.count else { return false }
     for index in known.entries.indices {
@@ -1924,6 +1990,7 @@ public final class ZoomEngine {
     if heldReveals.removeValue(forKey: pid) != nil { ports.presentation.uncover() }
     covered[pid] = nil
     pendingRezoom[pid] = nil
+    owedRezooms[pid] = nil
     placeOwed = placeOwed.filter { $0.pid != pid }
     leftBehind = leftBehind.filter { $0.value.pid != pid }
     removeEmptyLevels()
@@ -1952,7 +2019,8 @@ public final class ZoomEngine {
         // at: its windows may be there with the sizes it saved, so its
         // records stay as well, for the look before its next zoom.
         if owesSizes, relaunch.looked, !relaunch.sizeOwed {
-          journal.entries.removeAll { maySpend($0, for: relaunch.app) }
+          let listed = try? ports.windows.windows(of: pid)
+          journal.entries.removeAll { maySpend($0, for: relaunch.app, showing: listed) }
           saveJournal()
         }
         pendingRezoom[pid] = nil
@@ -2060,10 +2128,20 @@ public final class ZoomEngine {
   /// is started again: the next process of the app is then the one that
   /// spends it.
   ///
+  /// Nor a record that is bound to a window which is still there. That
+  /// window refused its size, and none of this look's windows is it: it is
+  /// minimized, or in full screen, and cannot be asked again now. Dropped,
+  /// its shrunken size would pass for the real one at its next zoom.
+  ///
   /// Called when the wait for a launch ends and before a zoom
   /// (``servePendingRezooms()``, ``correctAfterRelaunch(_:)``).
-  private func maySpend(_ entry: JournalEntry, for app: AppIdentity) -> Bool {
-    isRecord(entry, for: app) && !isOnlyLent(entry, to: app)
+  ///
+  /// - Parameter windows: The process's windows, all of them; `nil` when the
+  ///   app did not say.
+  private func maySpend(_ entry: JournalEntry, for app: AppIdentity, showing windows: [WindowInfo]?) -> Bool {
+    guard isRecord(entry, for: app), !isOnlyLent(entry, to: app) else { return false }
+    guard bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) else { return true }
+    return windows.map { listed in !listed.contains { $0.id == entry.windowNumber && !$0.isZoomable } } ?? false
   }
 
   /// Gives the windows of apps that were launched a moment ago their real
@@ -2115,7 +2193,7 @@ public final class ZoomEngine {
     // A window that is there and refused its real size keeps its record.
     guard everySizeTaken else { return .sizeOwed }
     guard pendingRezoom[app.pid] == nil else { return .done }
-    journal.entries.removeAll { maySpend($0, for: app) }
+    journal.entries.removeAll { maySpend($0, for: app, showing: windows) }
     saveJournal()
     return .done
   }
@@ -2372,13 +2450,19 @@ public final class ZoomEngine {
     // what it holds is taken over. Nothing was recorded in the meantime.
     // This comes first: moving the file aside would take a repaired record
     // out of reach again.
-    if let readable = try? ports.journal.load() {
+    let readable = try? ports.journal.load()
+    // "No file" says nothing of a folder that is gone: the damaged file is on
+    // the volume, and comes back with it. Asked after the read, as above.
+    guard ports.journal.folderIsReachable else { return false }
+    if let readable {
       journal = readable
+      journalOnFile = readable
       for record in journal.levels { levels[record.key] = record }
       damagedJournalPath = nil
       return true
     }
     guard ports.journal.quarantine() != nil else { return false }
+    journalOnFile = Journal()
     damagedJournalPath = nil
     return true
   }
@@ -2402,11 +2486,14 @@ public final class ZoomEngine {
       // not be written when the record is as it should be.
       guard journalFileIsCurrent() else {
         journalUnsaved = true
-        journalWriteFailure = Self.words(of: error)
+        // What the system says of a folder that is gone is about the folder
+        // above it, which is not the user's to write to.
+        journalWriteFailure = ports.journal.folderIsReachable ? Self.words(of: error) : Strings.Failures.journalFolderGone
         return
       }
     }
     // The file holds what the engine knows.
+    journalOnFile = journal
     journalUnsaved = false
     journalFailureTold = false
     journalWriteFailure = nil
@@ -2546,7 +2633,7 @@ public final class ZoomEngine {
       // An entry that waits to be known as closed is ended by the check
       // alone (``expireClosingEntries()``), also when its app is no longer
       // zoomed: without it the window would count as away for good.
-      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || journalUnsaved || settingsUnsaved
+      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || !owedRezooms.isEmpty || journalUnsaved || settingsUnsaved
         || journal.entries.contains { $0.state == .closing })
     onSnapshot?(snapshot)
   }

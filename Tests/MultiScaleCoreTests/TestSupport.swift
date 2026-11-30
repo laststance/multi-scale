@@ -225,9 +225,14 @@ final class MemoryJournal: JournalStore {
 
   var folderIsReachable: Bool { !folderGone }
 
+  /// Runs at the beginning of each read. Lets a test take the folder away in the middle of a comparison.
+  var beforeLoad: (() -> Void)?
+
   func load() throws -> Journal {
-    if let loadError { throw loadError }
+    beforeLoad?()
+    // Before the damaged file: in a folder that is gone nobody can reach it.
     if folderGone { return Journal() }
+    if let loadError { throw loadError }
     // As the file does: a title is kept in memory only, so a journal that is
     // read again has none; and a moment is kept to the second, so it reads
     // back without its fraction.

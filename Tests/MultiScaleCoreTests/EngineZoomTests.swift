@@ -1773,6 +1773,7 @@ struct EngineRestoreTests {
 
     // Act: the quit tries its last write three times. Then the volume comes back, and the write is tried again.
     let writtenWhileItIsGone = engine.writeJournalNow(tries: 3) { pauses += 1 }
+    let causeWhileItIsGone = engine.journalWriteFailure
     world.journal.folderGone = false
     let writtenOnceItIsBack = engine.writeJournalNow(tries: 3) { pauses += 1 }
 
@@ -1782,6 +1783,7 @@ struct EngineRestoreTests {
     #expect(report.restored == 1)
     #expect(namedOnTheVolume == [11])
     #expect(writtenWhileItIsGone == false)
+    #expect(causeWhileItIsGone == "its folder is not there")
     #expect(pauses == 2)
     #expect(writtenOnceItIsBack == true)
     #expect(world.journal.journal.entries.isEmpty)
@@ -1886,6 +1888,172 @@ struct EngineRestoreTests {
     // Assert
     #expect(written == true)
     #expect(displaysGo == true)
+  }
+
+  // Value: protects=a quit lets go of its displays while the record of an app that quit while zoomed waits for its next launch;
+  // fails_when=the quit counts that record as a window still away, keeps the displays, and the keeper starts a restore for nothing;
+  // why_new=the quit tests leave an empty journal or a window away; none leaves a record that waits for an app; seam=none;
+  // no_claim=what the agent and the keeper do with the answer (MultiScaleApp); MemoryJournal stands in for the file
+  @Test("A quit lets go of its displays while the record of an app that quit while zoomed still waits for the app's next launch")
+  func aQuitLetsGoOfItsDisplaysWhileARecordWaitsForAnApp() {
+    // Arrange: Homebrew quits while it is zoomed to 125% and leaves its record. Then multi-scale quits.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let report = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 2) {}
+
+    // Act
+    let displaysGo = engine.displaysGoAtQuit(after: report, recordWritten: written)
+
+    // Assert: a record waits for the next launch of its app, and no window is away: nothing holds the displays.
+    #expect(engine.currentJournal.entries.map(\.state) == [.record])
+    #expect(written == true)
+    #expect(displaysGo == true)
+  }
+
+  @Test("A damaged record is not written over after its volume went away and came back: a folder that is gone does not pass for a repaired file")
+  func aDamagedRecordSurvivesItsVolumesAbsence() {
+    // Arrange: the record cannot be read at the start, and cannot be moved aside, so it stays in its place. Then the
+    // volume that holds it goes away, and the user asks for every window back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    world.journal.folderGone = true
+    _ = engine.restoreAll(reason: .userRequest)
+    let answerWhileItIsGone = engine.unreadableRecordFailure()?.code
+
+    // Act: the volume is back with the damaged record on it, and three checks come.
+    world.journal.folderGone = false
+    for _ in 1...3 {
+      world.clock.advance(2)
+      _ = engine.handle(.tick)
+    }
+
+    // Assert: the record is the only word on which windows are away. Nothing was written over it, and the restore
+    // answered that it could not be read.
+    #expect(answerWhileItIsGone == .partialRestore)
+    #expect(world.journal.saves == 0)
+    #expect(engine.unreadableRecordFailure()?.code == .partialRestore)
+  }
+
+  @Test("A damaged record is not written over when its volume goes away while the tool is reading it again")
+  func aDamagedRecordSurvivesAReadDuringWhichItsVolumeGoes() {
+    // Arrange: the record cannot be read at the start, and cannot be moved aside. The volume goes away in the moment
+    // in which a restore reads it once more.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    world.journal.beforeLoad = { world.journal.folderGone = true }
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Act: the volume is back, and a check comes.
+    world.journal.beforeLoad = nil
+    world.journal.folderGone = false
+    _ = engine.handle(.tick)
+
+    // Assert
+    #expect(world.journal.saves == 0)
+    #expect(engine.unreadableRecordFailure()?.code == .partialRestore)
+  }
+
+  @Test("A quit after a damaged record was moved aside or repaired owes nothing while the state folder is gone with its volume")
+  func aQuitAfterADamagedRecordIsDealtWithOwesNothingWhileItsFolderIsGone() {
+    // Arrange: one record was moved aside at the start, one later, at a restore, and one was repaired in its place
+    // and read again. Nothing was zoomed. Then the volume goes away.
+    let movedAtTheStart = World()
+    movedAtTheStart.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    movedAtTheStart.journal.quarantinedTo = "/state/journal.unreadable-1.json"
+    let first = movedAtTheStart.makeEngine()
+    let movedLater = World()
+    movedLater.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    movedLater.journal.quarantinedTo = nil
+    let second = movedLater.makeEngine()
+    movedLater.journal.quarantinedTo = "/state/journal.unreadable-2.json"
+    movedLater.journal.failSaves = true
+    _ = second.restoreAll(reason: .userRequest)
+    let repaired = World()
+    repaired.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    repaired.journal.quarantinedTo = nil
+    let third = repaired.makeEngine()
+    repaired.journal.loadError = nil
+    let repairedIsStillInTheWay = third.unreadableRecordFailure() != nil
+    for world in [movedAtTheStart, movedLater, repaired] { world.journal.folderGone = true }
+
+    // Act
+    let written = [first, second, third].map { engine in
+      _ = engine.restoreAll(reason: .quit)
+      return engine.writeJournalNow(tries: 1) {}
+    }
+
+    // Assert: in each case no file there names a window.
+    #expect(repairedIsStillInTheWay == false)
+    #expect(written == [true, true, true])
+  }
+
+  @Test("A quit with nothing moved ends as clean while the state folder is gone with its volume: the record there names no window")
+  func aQuitWithNothingMovedOwesNothingWhileItsFolderIsGone() {
+    // Arrange: nothing was zoomed since the start, and the record was read then. Then the volume goes away.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    world.journal.folderGone = true
+
+    // Act
+    let report = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 2) {}
+
+    // Assert: what the tool read there last is what it would write, so nothing is owed, and the quit has nothing to
+    // say about windows that the record does not name.
+    #expect(report.total == 0)
+    #expect(written == true)
+    #expect(engine.unwrittenRecordFailure() == nil)
+  }
+
+  @Test("A restore that changes nothing owes no record while the state folder is gone with its volume")
+  func aRestoreThatChangedNothingOwesNothingWhileItsFolderIsGone() {
+    // Arrange: Homebrew was zoomed to 125% and reset, which the record on the volume says. Then the volume goes away.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    _ = engine.apply(.frontmost, .reset)
+    world.journal.folderGone = true
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: nothing to write, nothing to tell, and no check that tries again every two seconds.
+    #expect(report.total == 0)
+    #expect(engine.unwrittenRecordFailure() == nil)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
+  @Test("A record stays owed when the volume goes away while the tool is reading it back")
+  func aRecordStaysOwedWhenItsFolderGoesAwayDuringTheRead() {
+    // Arrange: Homebrew at 125%, its window on record. The disk takes no write, and the volume goes away in the
+    // moment in which the tool reads the record back after the write that failed.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.failSaves = true
+    world.journal.beforeLoad = { world.journal.folderGone = true }
+
+    // Act
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the empty read is not taken for what the volume holds, which names the window that is back.
+    #expect(engine.unwrittenRecordFailure() != nil)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
   }
 
   @Test("A quit is not held up by a disk that takes no write when the record on file already says what is known")

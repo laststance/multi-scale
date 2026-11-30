@@ -629,13 +629,15 @@ final class AgentRuntime {
         // on record are back": nobody knows which windows it named.
         failure = unreadable
       } else if outcome.report.isComplete, !outcome.journalWritten {
-        // Every window is back, and the file does not say so. With the
-        // displays gone no helper is left to put them back once more: only
-        // the next start does.
+        // Every window is back, and the file does not say so. The displays
+        // went all the same when its folder is gone: no helper is left to
+        // put the windows back once more, only the next start.
+        let folderGone = outcome.displays != nil
         failure = MSFailure(
           .unexpected, what: Strings.Failures.journalNotWrittenAtQuit(path: layout.journalURL.path, cause: outcome.journalCause),
-          leftChanged: outcome.displays == nil ? Strings.Failures.journalNotWrittenAtQuitLeft : Strings.Failures.journalNotWrittenAfterRestoreLeft,
-          fix: Strings.Failures.journalNotWrittenAtQuitFix, logPath: Log.fileURL.path)
+          leftChanged: folderGone ? Strings.Failures.journalNotWrittenAfterRestoreLeft : Strings.Failures.journalNotWrittenAtQuitLeft,
+          fix: folderGone ? Strings.Failures.journalNotWrittenFolderGoneFix : Strings.Failures.journalNotWrittenAtQuitFix,
+          logPath: Log.fileURL.path)
       } else if outcome.displays == nil {
         failure = MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome.report))
       } else {
