@@ -109,7 +109,7 @@ A zoom is also refused with this code when Accessibility is enabled and macOS st
 
 ## MS2007
 
-**A window did not take its real size back.** An app that quits while it is zoomed saves its windows at their zoomed, smaller sizes. When it runs again, multi-scale gives each such window its real size back before it zooms the app. This window refused that size, or took only a part of it. Zoomed from the smaller size, the window would keep it for good, so the zoom stops instead. A remembered zoom that meets this when multi-scale starts, or after a wake or a change of displays, is tried again at every check for half a minute, as it is at the app's launch.
+**A window did not take its real size back.** An app that quits while it is zoomed saves its windows at their zoomed, smaller sizes. When it runs again, multi-scale gives each such window its real size back before it zooms the app. This window refused that size, or took only a part of it. Zoomed from the smaller size, the window would keep it for good, so the zoom stops instead.
 
 - Fix: zoom again in a moment; if the window keeps its small size, resize it by hand, then zoom. A window you resized yourself is taken as it is.
 - Left changed: nothing was zoomed; windows that took their real size back keep it.
