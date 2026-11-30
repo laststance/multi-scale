@@ -261,10 +261,10 @@ public final class ZoomEngine {
   /// only these back, so "no window was moved" stays literally true.
   private var touched: Set<WindowID> = []
   /// Where each window of the step in progress is after its last move, as
-  /// read back. Every move of the step keeps it (the probe, the placement, the
-  /// shift onto the usable area, the move back), and a window that is back
-  /// where it was has none. A retry's failed step keeps a window that took its
-  /// move and then closed on record with it
+  /// read back, while that is not where it was before the step. Every move of
+  /// the step keeps it (``noteFrame(_:of:)``), so a window that refused its
+  /// move, or is back where it was, has none. A retry's failed step keeps a
+  /// window that took its move and then closed on record with it
   /// (``finishFailedStep(_:app:failure:percent:retrying:)``).
   private var framesTaken: [WindowID: CGRect] = [:]
 
@@ -1265,7 +1265,7 @@ public final class ZoomEngine {
           if limit.height > 0 { less.size.height = max(1, min(target.height, limit.height - Self.hintProbe)) }
           let answer = try setFrame(less, window: member.info.id, pid: app.pid)
           probed[member.info.id] = answer
-          framesTaken[member.info.id] = answer
+          noteFrame(answer, of: member)
           learn(about: member.info.id, asked: less, took: answer)
           // Asked for the level's size already: that was the placement.
           if less == target {
@@ -1275,7 +1275,7 @@ public final class ZoomEngine {
         }
         let taken = try setFrame(target, window: member.info.id, pid: app.pid)
         actual[member.info.id] = taken
-        framesTaken[member.info.id] = taken
+        noteFrame(taken, of: member)
         learn(about: member.info.id, asked: target, took: taken)
       } catch WindowPortError.windowGone where !ports.windows.exists(window: member.info.id) {
         gone.insert(member.info.id)
@@ -1305,7 +1305,7 @@ public final class ZoomEngine {
         for (window, frame) in shifted.sorted(by: { $0.key < $1.key }) {
           do {
             let moved = try setFrame(frame, window: window, pid: app.pid)
-            framesTaken[window] = moved
+            if let member = members.first(where: { $0.info.id == window }) { noteFrame(moved, of: member) }
             // A window that does not take the shift still sticks out of the
             // usable area, and that part of it would be in no picture.
             guard Self.liesInside(moved, window: window, geometry: record.geometry) else {
@@ -1469,6 +1469,19 @@ public final class ZoomEngine {
     return (stuck, revealFailure)
   }
 
+  /// Keeps where a window is after a move of the step in progress
+  /// (``framesTaken``), or nothing while that is where it was before the step.
+  /// A window that refused its move, or was put back, moved nowhere: kept as
+  /// one that closed, it would leave a record of its own frame, which the
+  /// app's next launch would offer to another window of that size.
+  ///
+  /// Called after every move of a step: the probe and the placement in
+  /// ``place(_:app:percent:asking:)``, its shift onto the usable area, and
+  /// ``moveBack(_:app:)``.
+  private func noteFrame(_ frame: CGRect, of member: Member) {
+    framesTaken[member.info.id] = RestorePlanner.framesMatch(frame, member.pre.frame) ? nil : frame
+  }
+
   /// Moves every window that was touched in this step back to its placement
   /// before the step, and reads each back.
   ///
@@ -1480,10 +1493,8 @@ public final class ZoomEngine {
       guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
       do {
         let actual = try setFrame(member.pre.frame, window: member.info.id, pid: app.pid)
-        let isBack = RestorePlanner.framesMatch(actual, member.pre.frame)
-        // Back where it was, it keeps nothing of this step; elsewhere, where it is.
-        framesTaken[member.info.id] = isBack ? nil : actual
-        if !isBack {
+        noteFrame(actual, of: member)
+        if !RestorePlanner.framesMatch(actual, member.pre.frame) {
           stuck += 1
           journal.entries[index].state = .unresolved
           journal.entries[index].stateSince = ports.clock.now

@@ -3379,6 +3379,56 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
   }
 
+  // Value: protects=a window that refused its move in an owed zoom and then closed leaves no record, so a relaunched window of the same size keeps the place its user gave it;
+  // fails_when=a read-back that shows the window where it was is kept as a move, and the window is kept as closed, becomes a record and moves another window on relaunch;
+  // why_new=the closing tests move the window before it closes; none lets it refuse the move, stay where it was, and close while the step fails; seam=none;
+  // no_claim=what a real app does as it refuses a frame and quits (FakeWindows.stuckWindows, beforeMove and movesThenFails stand in; unit only)
+  @Test("A window that refused the move of an owed zoom and closed leaves no record that would move another window of its size on relaunch")
+  func aWindowThatRefusedAnOwedZoomAndClosedLeavesNoRecord() {
+    // Arrange: 125% is remembered for Homebrew, which has two windows. The tool starts while the event tap is off. With
+    // the tap on, at the next check, the first window stays where it is when it is asked to move; then it closes, and the
+    // second takes its move and the answer never comes. Homebrew quits within the grace and is launched again with one
+    // window of the first window's size, which its user has put at (350, 200).
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.stuckWindows = [11]
+    world.windows.beforeMove = {
+      // The first window was asked and stayed: this is the move of the second.
+      guard world.windows.moves.count == 1 else { return }
+      world.windows.beforeMove = nil
+      world.windows.windowsByPID[100]?.removeAll { $0.id == 11 }
+      world.windows.movesThenFails = [12]
+    }
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.windows.stuckWindows = []
+    let entriesOfTheFirstWindow = engine.currentJournal.entries.filter { $0.windowNumber == 11 }.count
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let recordsAtTheEnd = engine.currentJournal.entries.filter { $0.state == .record }.count
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 350, y: 200, width: 900, height: 632))
+
+    // Act: the relaunch, the check after it, at which the remembered zoom comes back, and a reset.
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the window that never moved is not kept, its app leaves no record, and the relaunched window is back
+    // where its user put it, not at the first window's old place.
+    #expect(entriesOfTheFirstWindow == 0)
+    #expect(recordsAtTheEnd == 0)
+    #expect(world.windows.frame(of: 31) == CGRect(x: 350, y: 200, width: 900, height: 632))
+  }
+
   @Test("The only window of an owed zoom that closes while its app stops answering is not left on record as away")
   func anOwedZoomLeavesNoWindowAwayWhenItsWindowClosesWhileTheAppIsSilent() {
     // Arrange: 125% is remembered for Homebrew, which has one window. The tool starts while the event tap is off. With
