@@ -406,6 +406,8 @@ public final class ZoomEngine {
   /// Applies the remembered zoom to every running app that has one.
   ///
   /// Called when the agent starts, and after displays or the session settled.
+  /// A zoom that fails for a passing reason (``isPassing(_:)``) is tried
+  /// again at every check, for as long as a launch is waited for.
   public func reapplyRemembered() -> [EngineNotice] {
     guard !paused, !closed else { return [] }
     var notices: [EngineNotice] = []
@@ -425,9 +427,37 @@ public final class ZoomEngine {
       }
       _ = correctAfterRelaunch(app)
       guard step > ZoomSteps.base else { continue }
-      if case .success(let outcome) = zoom(app, to: step) { notices.append(.rezoomed(outcome)) }
+      switch zoom(app, to: step) {
+      case .success(let outcome):
+        notices.append(.rezoomed(outcome))
+      case .failure(let failure) where Self.isPassing(failure):
+        // The app is waited for like one launched just now, and every check
+        // tries again (``servePendingRezooms()``). Dropped, the remembered
+        // zoom would be lost until the user zooms the app by hand. A wait
+        // that is already running keeps its start.
+        if pendingRezoom[app.pid] == nil {
+          pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now)
+          // The periodic check has to run while the app is waited for.
+          publish()
+        }
+      case .failure:
+        // A reason that a later check would meet again.
+        break
+      }
     }
     return notices
+  }
+
+  /// Whether a remembered zoom that failed may succeed at a later check: the
+  /// app was slow to answer, the picture did not come in time, or the keys
+  /// and the pointer do not reach the tool at this moment (the event tap is
+  /// created again after a pause, ``PointerPort/isRunning``).
+  ///
+  /// Asked by the two places that apply a remembered zoom and can try again:
+  /// ``servePendingRezooms()`` for a launch, and ``reapplyRemembered()`` at
+  /// the tool's start and after the displays or the session settled.
+  private static func isPassing(_ failure: MSFailure) -> Bool {
+    failure.code == .appDidNotAnswer || failure.code == .captureFailed || failure.code == .grantRefusedForThisBuild
   }
 
   // MARK: Events
@@ -1918,15 +1948,10 @@ public final class ZoomEngine {
         switch zoom(relaunch.app, to: step) {
         case .success(let outcome):
           notices.append(.rezoomed(outcome))
-        case .failure(let failure)
-        where failure.code == .appDidNotAnswer || failure.code == .captureFailed || failure.code == .grantRefusedForThisBuild:
-          // A passing reason: the app was slow to answer, the picture did
-          // not come in time, or the keys and the pointer do not reach the
-          // tool at this moment (the event tap is created again after a
-          // pause, ``PointerPort/isRunning``). The launch stays unserved,
-          // and the next check tries again, until the wait for the launch
-          // ends. Counted as served, the remembered zoom would be lost for
-          // this run of the app.
+        case .failure(let failure) where Self.isPassing(failure):
+          // The launch stays unserved, and the next check tries again, until
+          // the wait for the launch ends. Counted as served, the remembered
+          // zoom would be lost for this run of the app.
           continue
         case .failure:
           // A reason that the next check would meet again.

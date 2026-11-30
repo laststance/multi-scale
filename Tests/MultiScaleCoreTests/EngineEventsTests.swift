@@ -1845,6 +1845,82 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 11) == CGRect(x: 10176, y: 2184, width: 720, height: 505))
   }
 
+  @Test("A remembered zoom that is refused when the tool starts, because the keys and the pointer do not reach it yet, is applied once they do")
+  func aRememberedZoomAtTheStartWaitsForTheKeysAndThePointer() {
+    // Arrange: an earlier run remembered 125% for Homebrew. The tool starts while its event tap is off: the tap
+    // could not be created a moment ago, and is created again after a pause.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    let afterTheStart = engine.snapshot.apps.map(\.appliedPercent)
+    let frameAfterTheStart = world.windows.frame(of: 11)
+
+    // Act: the event tap is on, and the next check comes.
+    world.pointer.running = true
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: nothing was zoomed while no click could have reached the window. With the tap on, Homebrew has its
+    // remembered zoom, as it has after a launch.
+    #expect(afterTheStart == [])
+    #expect(frameAfterTheStart == fixtureFrame)
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [125])
+    #expect(world.windows.frame(of: 11) == CGRect(x: 10176, y: 2184, width: 720, height: 505))
+  }
+
+  @Test("A remembered zoom that is refused when the tool starts is given up when the keys and the pointer still do not reach the tool half a minute later")
+  func aRememberedZoomAtTheStartIsNotWaitedForWithoutEnd() {
+    // Arrange: as above, and the event tap stays off.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    let checkedWhileItWaits = engine.snapshot.needsPeriodicCheck
+
+    // Act: the wait ends, and only then is the event tap on.
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+    world.pointer.running = true
+    _ = engine.handle(.tick)
+
+    // Assert: Homebrew is left at its real size, and nothing keeps the periodic check running for it.
+    #expect(checkedWhileItWaits == true)
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [])
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+  }
+
+  @Test("A remembered zoom that is refused again when the displays settle does not make a launch wait longer than half a minute")
+  func aRefusalAfterTheDisplaysSettleKeepsTheLaunchsWait() {
+    // Arrange: an earlier run remembered 125% for Homebrew. Homebrew is launched while the event tap is off, and
+    // its window is there at once.
+    let world = World()
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = engine.handle(.appLaunched(homebrew))
+    _ = engine.handle(.tick)
+
+    // Act: twenty seconds later the displays settle, and the tool applies remembered zooms again, still without
+    // the tap. The half minute of the launch ends, and only then is the tap on.
+    world.clock.advance(20)
+    _ = engine.reapplyRemembered()
+    world.clock.advance(11)
+    _ = engine.handle(.tick)
+    world.pointer.running = true
+    _ = engine.handle(.tick)
+
+    // Assert: the wait ended half a minute after the launch, as it does when the displays do not settle.
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [])
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+  }
+
   @Test("When a level's capture stops, its apps are put back and the failure is reported as MS3002")
   func aStoppedCaptureRestoresTheLevel() {
     // Arrange
