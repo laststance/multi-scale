@@ -1,0 +1,115 @@
+# Nightly properties: the random-sequence tests of the engine, a million sequences for each property.
+#
+# ci.yml plays a few thousand sequences of each property on every pull request (`swift test`, with the defaults of
+# FUZZ_RUNS and FUZZ_SEED). This workflow plays the same tests much longer, once a day, on seeds that no earlier night
+# played: the first seed of a day is the day's number times the sequences per property, and the shards take consecutive
+# ranges from there. The properties are in docs/invariants.md.
+#
+# A failure names its seed and its events in the log of its shard. It replays on any Mac with
+#   SWIFT_DETERMINISTIC_HASHING=1 FUZZ_SEED=<seed> FUZZ_RUNS=1 make test
+# The tests need no window server permission, like the unit tests of ci.yml.
+name: Nightly properties
+
+on:
+  schedule:
+    # Every day at 03:17 UTC, off the hour: a great many scheduled jobs start at :00.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      runs_per_property:
+        description: "Sequences for each property, over all shards (a whole number)"
+        required: false
+        default: "1000000"
+      first_seed:
+        description: "First seed (a whole number); empty for the range of the day"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-properties
+  cancel-in-progress: false
+
+jobs:
+  properties:
+    name: Properties, shard ${{ matrix.shard }}
+    # Not on forks: a scheduled run there would spend someone else's minutes.
+    if: github.event_name != 'schedule' || github.repository == 'laststance/multi-scale'
+    # The newest generally available macOS image for Apple silicon.
+    runs-on: macos-26
+    # Measured on a Mac and allowed three times as long: about 20 minutes with the tests one after another (see
+    # docs/invariants.md). A shard that takes an hour is stuck.
+    timeout-minutes: 60
+    strategy:
+      # A shard that finds a failure must not hide what the others find.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Check out
+        # Pinned to a commit: a tag can be moved to other code, a commit cannot.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the newest Xcode on the image
+        run: |
+          # Real installs only (Xcode_26.6.app), not the symlinks beside them,
+          # and no beta or release candidate.
+          newest="$(find /Applications -maxdepth 1 -name 'Xcode_*.app' -type d | grep -Eiv 'beta|_rc' | sort -t_ -k2 -V | tail -n 1)"
+          if [ -z "$newest" ]; then
+            echo "CI: no Xcode_*.app found in /Applications on this runner image"
+            echo "  fix: pick a runner image that has Xcode 16 or later"
+            exit 1
+          fi
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+          swift --version
+
+      - name: Plan the seeds of this shard
+        # The inputs reach the script as environment variables, never as text of the script itself.
+        env:
+          RUNS_INPUT: ${{ inputs.runs_per_property }}
+          SEED_INPUT: ${{ inputs.first_seed }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          total="${RUNS_INPUT:-1000000}"
+          for value in "$total" "${SEED_INPUT:-0}"; do
+            case "$value" in
+              *[!0-9]*)
+                echo "CI: '$value' is not a whole number"
+                echo "  fix: run the workflow again with whole numbers, or with the defaults"
+                exit 1
+                ;;
+            esac
+          done
+          per_shard=$((total / SHARDS))
+          if [ "$per_shard" -lt 1 ]; then
+            echo "CI: $total sequences cannot be shared by $SHARDS shards"
+            echo "  fix: ask for at least $SHARDS sequences for each property"
+            exit 1
+          fi
+          if [ -n "$SEED_INPUT" ]; then
+            first="$SEED_INPUT"
+          else
+            # The day's own range: no night plays the sequences of another.
+            day=$(($(date -u +%s) / 86400))
+            first=$((day * total))
+          fi
+          seed=$((first + SHARD * per_shard))
+          echo "FUZZ_SEED=$seed" >> "$GITHUB_ENV"
+          echo "FUZZ_RUNS=$per_shard" >> "$GITHUB_ENV"
+          echo "Shard $SHARD of $SHARDS plays $per_shard sequences of each property, seeds $seed to $((seed + per_shard - 1))" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build
+        run: swift build --build-tests
+
+      - name: Properties
+        env:
+          # The engine walks tables of apps and windows, and Swift hashes at random in every run. With this set, one
+          # seed is one path, and a failure replays.
+          SWIFT_DETERMINISTIC_HASHING: "1"
+        run: swift test --skip-build --filter 'Properties/'
