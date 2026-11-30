@@ -1672,6 +1672,8 @@ struct EngineRestoreTests {
     #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
     #expect(causeWhileWritesWork == nil)
     #expect(engine.journalWriteFailure?.isEmpty == false)
+    // The folder is there: a full disk is not told as a folder that is gone.
+    #expect(engine.journalWriteFailure != "its folder is not there")
   }
 
   @Test("A restore that the running agent is asked for says so when the record of it could not be written")
@@ -2014,6 +2016,30 @@ struct EngineRestoreTests {
     // Assert: what the tool read there last is what it would write, so nothing is owed, and the quit has nothing to
     // say about windows that the record does not name.
     #expect(report.total == 0)
+    #expect(written == true)
+    #expect(engine.unwrittenRecordFailure() == nil)
+  }
+
+  @Test("A quit while the state folder is gone with its volume owes nothing when the record that waits there is as the tool read it at its start")
+  func aQuitOwesNothingWhileItsFolderIsGoneAndTheRecordIsAsItWasRead() {
+    // Arrange: Homebrew quit while it was zoomed to 125%, and its record is on the volume. The tool starts again and
+    // reads it. Then the volume goes away.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let engine = world.makeEngine()
+    world.journal.folderGone = true
+
+    // Act
+    _ = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 2) {}
+
+    // Assert: what the tool read there is what it would write, so the quit has nothing to say about the record.
+    #expect(engine.currentJournal.entries.map(\.state) == [.record])
     #expect(written == true)
     #expect(engine.unwrittenRecordFailure() == nil)
   }

@@ -2159,6 +2159,29 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 41)?.size == CGSize(width: 720, height: 505))
   }
 
+  @Test("A remembered zoom that is refused again when the displays settle is tried for half a minute from that second refusal")
+  func aSecondRefusalStartsTheHalfMinuteAgain() {
+    // Arrange: an earlier run remembered 125% for Homebrew. The tool starts while the event tap is off. Twenty-five
+    // seconds later the displays change and settle, and the tap is still off.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.clock.advance(25)
+    _ = engine.handle(.displaysChanging)
+    _ = engine.handle(.displaysSettled)
+
+    // Act: ten seconds later the tap is on, and the next check comes.
+    world.pointer.running = true
+    world.clock.advance(10)
+    _ = engine.handle(.tick)
+
+    // Assert: 35 seconds after the start, and 10 after the second refusal: the zoom is applied.
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [125])
+  }
+
   @Test("A remembered zoom that is refused when the tool starts holds for a window that its app opens later, once the reason has passed")
   func aRememberedZoomAtTheStartHoldsForAWindowThatOpensLater() {
     // Arrange: an earlier run remembered 125% for Homebrew. The tool starts while Homebrew runs without a window
