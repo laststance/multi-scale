@@ -56,7 +56,9 @@ public final class ZoomEngine {
   /// Remembered zooms that running apps are owed, by process number: each
   /// was refused for a passing reason when the tool started, or when the
   /// displays or the session settled. With the moment of the refusal. Every
-  /// check tries again (``serveOwedRezooms()``).
+  /// check tries again (``serveOwedRezooms()``). An app that did not answer
+  /// then is here too when no zoom is remembered for it: its windows may
+  /// still have the sizes that it saved.
   ///
   /// Apart from ``pendingRezoom``: a launch's wait is for the windows an app
   /// brings back, and ends with them. This is for the zoom alone.
@@ -89,7 +91,7 @@ public final class ZoomEngine {
   /// A record waits for the app to be launched again. A second copy of the
   /// app that ran beside the one that ended is not that launch: its windows
   /// never had the shrunken sizes on record (``isRecord(_:for:)``), and it
-  /// must not drop the records as spent (``maySpend(_:for:)``). A process
+  /// must not drop the records as spent (``maySpend(_:for:showing:)``). A process
   /// that was launched a moment before the end may be the app coming back:
   /// its windows are given their sizes, and it takes no record away either,
   /// because it may as well be a copy (``lent``). Kept in memory only: after
@@ -458,8 +460,9 @@ public final class ZoomEngine {
   /// Called for every running app by ``reapplyRemembered()``, and at every
   /// check for an app that is owed its zoom (``serveOwedRezooms()``).
   ///
-  /// - Returns: What the zoom came to; `nil` when there is none to apply, or
-  ///   when the app is waited for until it has a window.
+  /// - Returns: What the zoom came to, or the failure of an app that did not
+  ///   answer; `nil` when there is nothing to apply, or when the app is
+  ///   waited for until it has a window.
   private func rezoom(_ app: AppIdentity) -> Result<ZoomOutcome, MSFailure>? {
     let step = settings.step(for: app.bundleID)
     let hasRecords = hasRecords(of: app)
@@ -477,9 +480,11 @@ public final class ZoomEngine {
           return nil
         }
       } catch {
-        // An app that does not answer is asked nothing more: every question
-        // costs a second, and a zoom that is owed is tried at every check.
-        return step > ZoomSteps.base ? .failure(windowFailure(error, app: app, percent: step, leftChanged: nil)) : nil
+        // An app that does not answer is asked nothing more now: every
+        // question costs a second. It is asked again at every check, also
+        // when no zoom is remembered for it: its windows may still have the
+        // sizes that it saved, and their real ones are owed.
+        return .failure(windowFailure(error, app: app, percent: step, leftChanged: nil))
       }
     }
     _ = correctAfterRelaunch(app)
@@ -747,10 +752,11 @@ public final class ZoomEngine {
   /// change nothing.
   private func journalFileIsCurrent() -> Bool {
     guard damagedJournalPath == nil else { return false }
+    // Asked before and after the read: a volume that goes away, or comes
+    // back, in between must not pass for a record that names nothing.
+    let reachable = ports.journal.folderIsReachable
     let read = try? ports.journal.load()
-    // Asked after the read: a volume that goes away in between must not pass
-    // for a record that names nothing.
-    guard var onDisk = ports.journal.folderIsReachable ? read : journalOnFile else { return false }
+    guard var onDisk = reachable && ports.journal.folderIsReachable ? read : journalOnFile else { return false }
     var known = journal
     guard onDisk.entries.count == known.entries.count else { return false }
     for index in known.entries.indices {
@@ -1102,7 +1108,7 @@ public final class ZoomEngine {
     // would sit on a display the restore after a crash knows nothing about.
     if madeLevel {
       do {
-        try ports.journal.save(journal)
+        try write(journal)
       } catch {
         return .failed(
           MSFailure(
@@ -1389,7 +1395,7 @@ public final class ZoomEngine {
       }
     }
     do {
-      try ports.journal.save(journal)
+      try write(journal)
     } catch {
       // Nothing may move without a record: undo the edit and report.
       journal = backup
@@ -1774,7 +1780,7 @@ public final class ZoomEngine {
     upsertEntry(
       window, app: state.app, place: place, percent: place.pre.percent, zoomedFrame: place.pre.percent > ZoomSteps.base ? place.pre.frame : nil, at: now,
       preStep: place.pre)
-    guard (try? ports.journal.save(journal)) != nil else {
+    guard (try? write(journal)) != nil else {
       journal.entries.removeAll { $0.pid == window.pid && $0.windowNumber == window.id && $0.percent == ZoomSteps.base }
       return giveUp(until: later)
     }
@@ -2091,7 +2097,7 @@ public final class ZoomEngine {
   /// restore found gone) is every copy's, as it was before.
   ///
   /// Every place that gives sizes back asks here; a place that drops
-  /// records nobody claimed asks ``maySpend(_:for:)``.
+  /// records nobody claimed asks ``maySpend(_:for:showing:)``.
   private func isRecord(_ entry: JournalEntry, for app: AppIdentity) -> Bool {
     guard entry.state == .record, entry.bundleID == app.bundleID else { return false }
     // Bound to a window of this very process, or left by a process whose number this one got.
@@ -2109,7 +2115,7 @@ public final class ZoomEngine {
   /// coming back or a second copy.
   ///
   /// Such a process never takes a record away. It does not drop one that
-  /// none of its windows claimed (``maySpend(_:for:)``), and one that a
+  /// none of its windows claimed (``maySpend(_:for:showing:)``), and one that a
   /// window of it did claim is neither spent nor bound to that window
   /// (``correct(_:of:placing:)``): the app that really comes back would find
   /// nothing, and keep its shrunken window for good.
@@ -2130,8 +2136,9 @@ public final class ZoomEngine {
   ///
   /// Nor a record that is bound to a window which is still there. That
   /// window refused its size, and none of this look's windows is it: it is
-  /// minimized, or in full screen, and cannot be asked again now. Dropped,
-  /// its shrunken size would pass for the real one at its next zoom.
+  /// minimized, or in full screen, or on another desktop, and cannot be
+  /// asked again now. Dropped, its shrunken size would pass for the real one
+  /// at its next zoom.
   ///
   /// Called when the wait for a launch ends and before a zoom
   /// (``servePendingRezooms()``, ``correctAfterRelaunch(_:)``).
@@ -2141,7 +2148,10 @@ public final class ZoomEngine {
   private func maySpend(_ entry: JournalEntry, for app: AppIdentity, showing windows: [WindowInfo]?) -> Bool {
     guard isRecord(entry, for: app), !isOnlyLent(entry, to: app) else { return false }
     guard bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) else { return true }
-    return windows.map { listed in !listed.contains { $0.id == entry.windowNumber && !$0.isZoomable } } ?? false
+    guard let windows else { return false }
+    if let listed = windows.first(where: { $0.id == entry.windowNumber }) { return listed.isZoomable }
+    // Not in the list: closed, or on a desktop that Accessibility does not list.
+    return !ports.windows.exists(window: entry.windowNumber)
   }
 
   /// Gives the windows of apps that were launched a moment ago their real
@@ -2429,7 +2439,15 @@ public final class ZoomEngine {
     journal.entries.firstIndex { $0.pid == pid && $0.windowNumber == window && $0.state != .record }
   }
 
+  /// Remembers the percentage an app was given: a zoom that went through, by
+  /// hand or by a retry, or a reset.
+  ///
+  /// What the app is owed ends here. The percentage is remembered for the
+  /// app and all of its copies: a zoom that is still owed to one copy would
+  /// be applied at the next check with the percentage another copy was given
+  /// meanwhile, and undo the reset of the first.
   private func remember(_ app: AppIdentity, step: Int) {
+    owedRezooms[app.pid] = nil
     settings.update(app.bundleID, name: app.name) { $0.step = step }
     saveSettings()
   }
@@ -2450,10 +2468,13 @@ public final class ZoomEngine {
     // what it holds is taken over. Nothing was recorded in the meantime.
     // This comes first: moving the file aside would take a repaired record
     // out of reach again.
+    let reachable = ports.journal.folderIsReachable
     let readable = try? ports.journal.load()
     // "No file" says nothing of a folder that is gone: the damaged file is on
-    // the volume, and comes back with it. Asked after the read, as above.
-    guard ports.journal.folderIsReachable else { return false }
+    // the volume, and comes back with it. Asked before and after the read, as
+    // in ``journalFileIsCurrent()``: a read during which the volume came back
+    // found no file on the folder above it.
+    guard reachable, ports.journal.folderIsReachable else { return false }
     if let readable {
       journal = readable
       journalOnFile = readable
@@ -2467,6 +2488,20 @@ public final class ZoomEngine {
     return true
   }
 
+  /// Writes the journal to its file, and keeps what the file says from then
+  /// on (``journalOnFile``).
+  ///
+  /// Every write goes through here, also the ones that a step makes ahead of
+  /// a move: without its word, the engine would hold an older one for what
+  /// the file says once the folder is out of reach, and take a record that
+  /// names a window for one that names none.
+  ///
+  /// - Throws: What the file system said; what the engine kept is unchanged.
+  private func write(_ journal: Journal) throws {
+    try ports.journal.save(journal)
+    journalOnFile = journal
+  }
+
   /// Writes the journal. A write that fails is noted and tried again at the
   /// next periodic check.
   private func saveJournal() {
@@ -2478,7 +2513,7 @@ public final class ZoomEngine {
       return
     }
     do {
-      try ports.journal.save(journal)
+      try write(journal)
     } catch {
       // A write that failed over a file that says the same already is not
       // owed: nothing had changed since the write before. A restore writes

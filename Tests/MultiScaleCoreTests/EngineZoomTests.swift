@@ -1945,6 +1945,27 @@ struct EngineRestoreTests {
     #expect(engine.unreadableRecordFailure()?.code == .partialRestore)
   }
 
+  @Test("A damaged record is not written over when its volume comes back while the tool is looking for it")
+  func aDamagedRecordSurvivesALookDuringWhichItsVolumeComesBack() {
+    // Arrange: the record cannot be read at the start, and cannot be moved aside. The volume is gone, and comes back
+    // when the tool has just found no file there, before it asks whether the folder is there.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    world.journal.folderGone = true
+    world.journal.afterLoad = { world.journal.folderGone = false }
+
+    // Act: every window is asked back.
+    _ = engine.restoreAll(reason: .userRequest)
+    world.journal.afterLoad = nil
+
+    // Assert: no file was found on the folder above the volume, and that is not a repaired record.
+    #expect(world.journal.saves == 0)
+    #expect(engine.unreadableRecordFailure()?.code == .partialRestore)
+  }
+
   @Test("A damaged record is not written over when its volume goes away while the tool is reading it again")
   func aDamagedRecordSurvivesAReadDuringWhichItsVolumeGoes() {
     // Arrange: the record cannot be read at the start, and cannot be moved aside. The volume goes away in the moment
@@ -2063,6 +2084,130 @@ struct EngineRestoreTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
+  @Test("A restore owes the record of a window that was zoomed while the state folder's volume went away")
+  func aZoomDuringWhichItsFolderWentAwayLeavesARecordThatARestoreOwes() {
+    // Arrange: Homebrew is zoomed to 125%. The volume goes away at the first move, when the record of the window
+    // has just been written ahead of it.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    world.windows.beforeMove = { world.journal.folderGone = true }
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.beforeMove = nil
+
+    // Act: the user asks for every window back. Then the volume is back, and the next check comes.
+    let report = engine.restoreAll(reason: .userRequest)
+    let owed = engine.unwrittenRecordFailure()?.code
+    let namedOnTheVolumeBefore = world.journal.journal.entries.map(\.windowNumber)
+    world.journal.folderGone = false
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the volume's record names the window that the restore brought back, so the write is owed. It comes with
+    // the volume, and then names no window.
+    #expect(report.restored == 1)
+    #expect(namedOnTheVolumeBefore == [11])
+    #expect(owed == .unexpected)
+    #expect(world.journal.journal.entries.isEmpty)
+    #expect(engine.unwrittenRecordFailure() == nil)
+  }
+
+  @Test("A quit after a zoom while the state folder's volume went away does not end as clean: the record there still names the window")
+  func aQuitAfterAZoomDuringWhichItsFolderWentAwayIsNotClean() {
+    // Arrange: as above, and Homebrew's window is back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    world.windows.beforeMove = { world.journal.folderGone = true }
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.beforeMove = nil
+
+    // Act
+    let report = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 2) {}
+
+    // Assert: what is on the volume is what was written ahead of the move, and not what the tool knew before it.
+    #expect(report.restored == 1)
+    #expect(written == false)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+    #expect(engine.journalWriteFailure == "its folder is not there")
+    #expect(engine.displaysGoAtQuit(after: report, recordWritten: written) == true)
+  }
+
+  @Test("The record of a window whose zoom fails while the state folder's volume goes away is owed: the record there names the window")
+  func aWindowWhoseZoomFailsWhileItsFolderWentAwayLeavesARecordThatIsOwed() {
+    // Arrange: Homebrew is at 125%. Notes is to be zoomed to 125% on that level, so the step only writes the window's
+    // record ahead. The volume goes away then, and the stills cannot be made.
+    struct Refused: Error {}
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.launch(notes, window: 21, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.presentation.coverError = Refused()
+    world.presentation.beforeCover = { world.journal.folderGone = true }
+
+    // Act
+    _ = engine.apply(.pid(200), .percent(125))
+    world.presentation.beforeCover = nil
+    let namedOnTheVolume = world.journal.journal.entries.map(\.windowNumber).sorted()
+    let namedByTheTool = engine.currentJournal.entries.map(\.windowNumber)
+
+    // Assert: the record on the volume names the window of Notes too. What the tool knows does not, so a write is owed.
+    #expect(namedOnTheVolume == [11, 21])
+    #expect(namedByTheTool == [11])
+    #expect(engine.unwrittenRecordFailure()?.code == .unexpected)
+  }
+
+  @Test("The record of a window that does not follow its app onto the level while the state folder's volume goes away is owed")
+  func aWindowThatDoesNotFollowWhileItsFolderWentAwayLeavesARecordThatIsOwed() {
+    // Arrange: Homebrew is at 125%, and opens a second window. The volume goes away when the window is about to be
+    // moved to the level, when its record has just been written ahead. The window stays where it is.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    world.windows.beforeMove = {
+      world.journal.folderGone = true
+      world.windows.stuckWindows = [12]
+    }
+
+    // Act
+    _ = engine.handle(.windowsChanged(pid: 100))
+    world.windows.beforeMove = nil
+    let namedOnTheVolume = world.journal.journal.entries.map(\.windowNumber).sorted()
+    let namedByTheTool = engine.currentJournal.entries.map(\.windowNumber)
+
+    // Assert: the record on the volume names the window too. What the tool knows does not, so a write is owed.
+    #expect(namedOnTheVolume == [11, 12])
+    #expect(namedByTheTool == [11])
+    #expect(engine.unwrittenRecordFailure()?.code == .unexpected)
+  }
+
+  @Test("A write that the disk took and told as failed is not owed, also once the state folder is gone with its volume")
+  func aWriteThatWentThroughIsNotOwedOnceItsFolderIsGone() {
+    // Arrange: Homebrew is reset from 125%. The disk takes the record of the reset, and reports a failure. The file
+    // says the same as the tool. Then the volume goes away.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.tellsTheNextSaveAsFailed = true
+    _ = engine.apply(.frontmost, .reset)
+    let owedAfterTheReset = engine.unwrittenRecordFailure()?.code
+    world.journal.folderGone = true
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the file says what the tool knows, so nothing is owed and nothing is tried again.
+    #expect(owedAfterTheReset == nil)
+    #expect(report.total == 0)
+    #expect(engine.unwrittenRecordFailure() == nil)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
   @Test("A record stays owed when the volume goes away while the tool is reading it back")
   func aRecordStaysOwedWhenItsFolderGoesAwayDuringTheRead() {
     // Arrange: Homebrew at 125%, its window on record. The disk takes no write, and the volume goes away in the
@@ -2080,6 +2225,27 @@ struct EngineRestoreTests {
     // Assert: the empty read is not taken for what the volume holds, which names the window that is back.
     #expect(engine.unwrittenRecordFailure() != nil)
     #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("A record stays owed when the volume comes back while the tool is reading it back")
+  func aRecordStaysOwedWhenItsFolderComesBackDuringTheRead() {
+    // Arrange: Homebrew at 125%, its window on record. The volume is gone, and comes back in the moment in which the
+    // tool has read that there is no file, before it asks whether the folder is there.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    world.journal.afterLoad = { world.journal.folderGone = false }
+
+    // Act: every window is put back.
+    let report = engine.restoreAll(reason: .userRequest)
+    world.journal.afterLoad = nil
+
+    // Assert: the record on the volume still names the window that is back.
+    #expect(report.restored == 1)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+    #expect(engine.unwrittenRecordFailure()?.code == .unexpected)
   }
 
   @Test("A quit is not held up by a disk that takes no write when the record on file already says what is known")

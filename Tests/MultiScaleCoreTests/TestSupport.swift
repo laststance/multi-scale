@@ -171,6 +171,8 @@ final class FakeDisplays: DisplayPort {
 
 final class FakePresentation: PresentationPort {
   var coverError: Error?
+  /// Runs before each cover. Lets a test change the world between a step's write ahead and its stills.
+  var beforeCover: (() -> Void)?
   var presentError: Error?
   var covers: [[CoverRequest]] = []
   var uncovers = 0
@@ -179,6 +181,7 @@ final class FakePresentation: PresentationPort {
   var dismissed: [LevelKey] = []
 
   func cover(_ windows: [CoverRequest]) throws {
+    beforeCover?()
     if let coverError { throw coverError }
     covers.append(windows)
   }
@@ -214,6 +217,8 @@ final class MemoryJournal: JournalStore {
   var failNextSaves = 0
   /// This many more saves succeed, and the one after them fails, once.
   var savesBeforeOneFailure: Int?
+  /// The next save goes through and is told as failed, once. For a disk that took the file and did not confirm it.
+  var tellsTheNextSaveAsFailed = false
   var loadError: Error?
   /// Where a damaged journal was moved to, and how often that was asked for.
   var quarantinedTo: String?
@@ -227,9 +232,12 @@ final class MemoryJournal: JournalStore {
 
   /// Runs at the beginning of each read. Lets a test take the folder away in the middle of a comparison.
   var beforeLoad: (() -> Void)?
+  /// Runs at the end of each read, when what it found is known. Lets a test bring the folder back in the middle of one.
+  var afterLoad: (() -> Void)?
 
   func load() throws -> Journal {
     beforeLoad?()
+    defer { afterLoad?() }
     // Before the damaged file: in a folder that is gone nobody can reach it.
     if folderGone { return Journal() }
     if let loadError { throw loadError }
@@ -260,6 +268,10 @@ final class MemoryJournal: JournalStore {
     }
     self.journal = journal
     saves += 1
+    if tellsTheNextSaveAsFailed {
+      tellsTheNextSaveAsFailed = false
+      throw CocoaError(.fileWriteUnknown)
+    }
   }
 }
 
