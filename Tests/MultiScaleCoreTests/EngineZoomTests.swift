@@ -1729,6 +1729,27 @@ struct EngineRestoreTests {
     #expect(world.journal.journal.entries.map(\.state) == [.record])
   }
 
+  @Test("A restore that changed nothing still owes its record when the file on the disk cannot be read")
+  func aRestoreOwesItsRecordWhileTheFileCannotBeRead() {
+    // Arrange: Homebrew was zoomed to 125% and reset, and the record of that was written. Then the file cannot be
+    // read, and the disk takes no write.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    _ = engine.apply(.frontmost, .reset)
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.failSaves = true
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: nothing is away, and nobody can say what the file holds, so the write stays owed.
+    #expect(report.total == 0)
+    #expect(engine.unwrittenRecordFailure()?.code == .unexpected)
+    #expect(engine.snapshot.needsPeriodicCheck == true)
+  }
+
   @Test("A record that could not be written while its state folder was gone with its volume is written once the folder is back")
   func aRecordStaysOwedWhileItsFolderIsGone() {
     // Arrange: Homebrew at 125%, its window on record. Then the volume that holds the state folder goes away:

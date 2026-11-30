@@ -57,8 +57,9 @@ public final class ZoomEngine {
   /// was refused for a passing reason when the tool started, or when the
   /// displays or the session settled. With the moment of the refusal. Every
   /// check tries again (``serveOwedRezooms()``). An app that did not answer
-  /// then is here too when no zoom is remembered for it: its windows may
-  /// still have the sizes that it saved.
+  /// then, or whose window refused its real size, is here too when no zoom is
+  /// remembered for it: its windows still have the sizes that it saved, or
+  /// may have them.
   ///
   /// Apart from ``pendingRezoom``: a launch's wait is for the windows an app
   /// brings back, and ends with them. This is for the zoom alone.
@@ -343,7 +344,12 @@ public final class ZoomEngine {
     // the step again, because the window may have been made larger since.
     var repeatIsNoOp = true
     if case .zoomIn = action { repeatIsNoOp = false }
-    return zoom(app, to: requested, repeatIsNoOp: repeatIsNoOp)
+    let reply = zoom(app, to: requested, repeatIsNoOp: repeatIsNoOp)
+    // The app has the percentage the user asked for: what it was owed is
+    // over. A picture that fails a moment later must not be followed by the
+    // zoom that was refused when the tool started.
+    if case .success = reply { owedRezooms[app.pid] = nil }
+    return reply
   }
 
   /// Finds the app a target names.
@@ -461,8 +467,8 @@ public final class ZoomEngine {
   /// check for an app that is owed its zoom (``serveOwedRezooms()``).
   ///
   /// - Returns: What the zoom came to, or the failure of an app that did not
-  ///   answer; `nil` when there is nothing to apply, or when the app is
-  ///   waited for until it has a window.
+  ///   answer or whose window did not take its real size; `nil` when there is
+  ///   nothing to apply, or when the app is waited for until it has a window.
   private func rezoom(_ app: AppIdentity) -> Result<ZoomOutcome, MSFailure>? {
     let step = settings.step(for: app.bundleID)
     let hasRecords = hasRecords(of: app)
@@ -487,9 +493,17 @@ public final class ZoomEngine {
         return .failure(windowFailure(error, app: app, percent: step, leftChanged: nil))
       }
     }
-    _ = correctAfterRelaunch(app)
-    guard step > ZoomSteps.base else { return nil }
-    return zoom(app, to: step)
+    switch correctAfterRelaunch(app) {
+    case .done:
+      return step > ZoomSteps.base ? zoom(app, to: step) : nil
+    case .sizeOwed:
+      // The window is asked again at the next check, also when no zoom
+      // follows that would refuse for it.
+      return .failure(MSFailure(.sizeStillOwed, what: Strings.Failures.sizeStillOwed(app, percent: step)))
+    case .noAnswer(let error):
+      // As above: the windows are looked at again at the next check.
+      return .failure(windowFailure(error, app: app, percent: step, leftChanged: nil))
+    }
   }
 
   /// Tries again the remembered zooms that were refused for a passing reason
@@ -1409,6 +1423,10 @@ public final class ZoomEngine {
   /// Resets one app to 100%.
   private func reset(_ app: AppIdentity, previous: Int) -> Result<ZoomOutcome, MSFailure> {
     heldReveals[app.pid] = nil
+    // The user wants this copy at 100%: a zoom that it is owed goes with the
+    // reset. The percentage is remembered for the app, so another copy's
+    // zoom would otherwise be applied to this one at the next check.
+    owedRezooms[app.pid] = nil
     // A still of each zoomed window covers its way back, so the window is
     // never seen in two places. Best effort: a reset never waits for a picture.
     let stills = journal.entries.compactMap { entry -> CoverRequest? in
@@ -2439,15 +2457,7 @@ public final class ZoomEngine {
     journal.entries.firstIndex { $0.pid == pid && $0.windowNumber == window && $0.state != .record }
   }
 
-  /// Remembers the percentage an app was given: a zoom that went through, by
-  /// hand or by a retry, or a reset.
-  ///
-  /// What the app is owed ends here. The percentage is remembered for the
-  /// app and all of its copies: a zoom that is still owed to one copy would
-  /// be applied at the next check with the percentage another copy was given
-  /// meanwhile, and undo the reset of the first.
   private func remember(_ app: AppIdentity, step: Int) {
-    owedRezooms[app.pid] = nil
     settings.update(app.bundleID, name: app.name) { $0.step = step }
     saveSettings()
   }
