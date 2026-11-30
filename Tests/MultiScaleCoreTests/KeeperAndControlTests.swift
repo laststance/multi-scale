@@ -1388,6 +1388,26 @@ struct FilesAndSocketsTests {
     #expect(FileManager.default.fileExists(atPath: url.path) == false)
   }
 
+  @Test("The journal's store tells a state folder that went away from one that only has no journal file in it")
+  func theStoreTellsAFolderThatWentAwayFromAMissingFile() throws {
+    // Arrange: a state folder without a journal file, a journal in a folder that is gone, as one on a volume
+    // that went away, and a journal whose folder's place holds a file.
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let present = FileJournalStore(url: folder.appendingPathComponent("journal.json"))
+    let away = FileJournalStore(url: folder.appendingPathComponent("volume-that-went-away/journal.json"))
+    try Data("x".utf8).write(to: folder.appendingPathComponent("a-file"))
+    let behindAFile = FileJournalStore(url: folder.appendingPathComponent("a-file/journal.json"))
+
+    // Act
+    let reachable = [present.folderIsReachable, away.folderIsReachable, behindAFile.folderIsReachable]
+    let readAsEmpty = [try present.load().entries.isEmpty, try away.load().entries.isEmpty]
+
+    // Assert: the first two read as "no file", and only the first one is in a folder that is there.
+    #expect(reachable == [true, false, false])
+    #expect(readAsEmpty == [true, true])
+  }
+
   @Test("One frame that is not a number does not stop the journal from being written and read")
   func aNumberThatIsNoneDoesNotStopTheJournal() throws {
     // Arrange: two entries. The frame the first window took on its level is not a number.

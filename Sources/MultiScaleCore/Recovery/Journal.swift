@@ -245,6 +245,15 @@ public protocol JournalStore: AnyObject {
 
   /// Replaces the journal on disk and flushes it.
   func save(_ journal: Journal) throws
+
+  /// Whether the folder that holds the journal is there.
+  ///
+  /// ``load()`` reads a missing file as an empty journal. That is true of a
+  /// file that is not in its folder, and says nothing when the folder itself
+  /// went away with its volume: the file may still stand there, and come
+  /// back with it. Asked before a journal that was read is taken for what the
+  /// disk holds (the engine, after a write that failed).
+  var folderIsReachable: Bool { get }
 }
 
 /// The journal as a JSON file with mode 0600.
@@ -333,6 +342,12 @@ public final class FileJournalStore: JournalStore {
       var folder = stat()
       guard reason == ENOENT, stat(url.deletingLastPathComponent().path, &folder) == 0 else { throw error }
     }
+  }
+
+  public var folderIsReachable: Bool {
+    var folder = stat()
+    // `stat`, which follows a link: a state folder may be reached through one.
+    return stat(url.deletingLastPathComponent().path, &folder) == 0 && (folder.st_mode & S_IFMT) == S_IFDIR
   }
 
   /// How a number that JSON has no way to write (infinite, or "not a

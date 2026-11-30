@@ -218,9 +218,16 @@ final class MemoryJournal: JournalStore {
   /// Where a damaged journal was moved to, and how often that was asked for.
   var quarantinedTo: String?
   var quarantines = 0
+  /// The state folder went away with its volume. A read finds no file there,
+  /// as ``FileJournalStore/load()`` does then, and a write fails; what was on
+  /// file stays for when the folder is back.
+  var folderGone = false
+
+  var folderIsReachable: Bool { !folderGone }
 
   func load() throws -> Journal {
     if let loadError { throw loadError }
+    if folderGone { return Journal() }
     // As the file does: a title is kept in memory only, so a journal that is
     // read again has none; and a moment is kept to the second, so it reads
     // back without its fraction.
@@ -236,6 +243,7 @@ final class MemoryJournal: JournalStore {
     return quarantinedTo
   }
   func save(_ journal: Journal) throws {
+    if folderGone { throw CocoaError(.fileNoSuchFile) }
     if failSaves { throw CocoaError(.fileWriteNoPermission) }
     if failNextSaves > 0 {
       failNextSaves -= 1

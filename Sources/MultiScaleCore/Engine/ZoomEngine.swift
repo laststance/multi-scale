@@ -611,8 +611,13 @@ public final class ZoomEngine {
   /// Asked by ``saveJournal()`` after a write that failed: then no write is
   /// owed, and neither the quit, nor a restore's answer, nor the periodic
   /// check has anything to say about the record.
+  ///
+  /// A file that is not there reads as an empty journal. That is no answer
+  /// when the state folder went away with its volume: the record there may
+  /// still name windows that are back, and comes back with the volume. The
+  /// write stays owed until the folder is there again.
   private func journalFileIsCurrent() -> Bool {
-    guard damagedJournalPath == nil, var onDisk = try? ports.journal.load() else { return false }
+    guard damagedJournalPath == nil, ports.journal.folderIsReachable, var onDisk = try? ports.journal.load() else { return false }
     var known = journal
     guard onDisk.entries.count == known.entries.count else { return false }
     for index in known.entries.indices {

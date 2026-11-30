@@ -1727,6 +1727,33 @@ struct EngineRestoreTests {
     #expect(world.journal.journal.entries.map(\.state) == [.record])
   }
 
+  @Test("A record that could not be written while its state folder was gone with its volume is written once the folder is back")
+  func aRecordStaysOwedWhileItsFolderIsGone() {
+    // Arrange: Homebrew at 125%, its window on record. Then the volume that holds the state folder goes away:
+    // a read finds no file there, and a write fails. The record on the volume still names the window.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+
+    // Act: the user restores every window. Then the volume comes back, and the periodic check comes.
+    let report = engine.restoreAll(reason: .userRequest)
+    let owedWhileItIsGone = engine.unwrittenRecordFailure() != nil
+    let checkedWhileItIsGone = engine.snapshot.needsPeriodicCheck
+    world.journal.folderGone = false
+    _ = engine.handle(.tick)
+
+    // Assert: "no file" in a folder that is not there says nothing of the record on the volume. The write stays
+    // owed, and once the folder is back the file no longer names the window that is back: a later start does not
+    // move it again.
+    #expect(report.restored == 1)
+    #expect(owedWhileItIsGone == true)
+    #expect(checkedWhileItIsGone == true)
+    #expect(world.journal.journal.entries.isEmpty)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
   @Test("A quit is not held up by a disk that takes no write when the record on file already says what is known")
   func aQuitWithACurrentRecordNeedsNoWrite() {
     // Arrange: Homebrew quit while it was zoomed to 125%, a quarter of a second past the full second, and its
