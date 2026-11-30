@@ -260,9 +260,12 @@ public final class ZoomEngine {
   /// The windows moved so far in the step in progress. A failed step moves
   /// only these back, so "no window was moved" stays literally true.
   private var touched: Set<WindowID> = []
-  /// What each window of the step in progress took, as read back. A retry's
-  /// failed step keeps a window that took its move and then closed on record
-  /// with it (``finishFailedStep(_:app:failure:percent:retrying:)``).
+  /// Where each window of the step in progress is after its last move, as
+  /// read back. Every move of the step keeps it (the probe, the placement, the
+  /// shift onto the usable area, the move back), and a window that is back
+  /// where it was has none. A retry's failed step keeps a window that took its
+  /// move and then closed on record with it
+  /// (``finishFailedStep(_:app:failure:percent:retrying:)``).
   private var framesTaken: [WindowID: CGRect] = [:]
 
   /// The state as readers see it. Replaced after every change.
@@ -1302,6 +1305,7 @@ public final class ZoomEngine {
         for (window, frame) in shifted.sorted(by: { $0.key < $1.key }) {
           do {
             let moved = try setFrame(frame, window: window, pid: app.pid)
+            framesTaken[window] = moved
             // A window that does not take the shift still sticks out of the
             // usable area, and that part of it would be in no picture.
             guard Self.liesInside(moved, window: window, geometry: record.geometry) else {
@@ -1476,7 +1480,10 @@ public final class ZoomEngine {
       guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
       do {
         let actual = try setFrame(member.pre.frame, window: member.info.id, pid: app.pid)
-        if !RestorePlanner.framesMatch(actual, member.pre.frame) {
+        let isBack = RestorePlanner.framesMatch(actual, member.pre.frame)
+        // Back where it was, it keeps nothing of this step; elsewhere, where it is.
+        framesTaken[member.info.id] = isBack ? nil : actual
+        if !isBack {
           stuck += 1
           journal.entries[index].state = .unresolved
           journal.entries[index].stateSince = ports.clock.now
