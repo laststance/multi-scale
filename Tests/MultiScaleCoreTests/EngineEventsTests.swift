@@ -4371,9 +4371,10 @@ struct EngineSystemEventsTests {
     _ = engine.apply(.pid(101), .percent(125))
 
     // Assert
+    // The zoom by hand goes through either way: only the size it starts from is the known issue.
+    #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
     withKnownIssue("Spent when the wait ends, as on main: issue #43") {
       #expect(realSizesOnRecord == [CGSize(width: 900, height: 632)])
-      #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
       #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
     }
   }
@@ -4410,9 +4411,10 @@ struct EngineSystemEventsTests {
     _ = engine.apply(.pid(101), .percent(125))
 
     // Assert: the window server still had the window, so its record stayed. Zoomed, it has its real size on record.
+    // The zoom by hand goes through either way: only the size it starts from is the known issue.
+    #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
     withKnownIssue("Spent when the wait ends, as on main: issue #43") {
       #expect(realSizesOnRecord == [CGSize(width: 900, height: 632)])
-      #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
       #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
     }
   }
