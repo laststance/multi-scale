@@ -29,6 +29,26 @@ private func temporaryFolder() -> URL {
   return url
 }
 
+/// Adds one entry to the access list of a file or folder with `chmod +a`, as a
+/// user would.
+///
+/// The tests of ``PathLayout/privateFolder(at:)`` use it for folders whose mode
+/// keeps them to the user alone while their access list says more.
+///
+/// - Parameters:
+///   - entry: The entry in `chmod`'s words, such as `everyone deny delete`.
+///   - url: The file or folder that gets it.
+/// - Throws: When `chmod` cannot be started, or refuses the entry.
+private func addAccessEntry(_ entry: String, to url: URL) throws {
+  let chmod = Process()
+  chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+  chmod.arguments = ["+a", entry, url.path]
+  try chmod.run()
+  chmod.waitUntilExit()
+  // A refused entry leaves the folder as it was, and the test would prove nothing.
+  try #require(chmod.terminationStatus == 0, "chmod +a \(entry) was refused")
+}
+
 @Suite("Keeper and watchdog")
 struct KeeperProtocolTests {
   @Test("Ten seconds without a heartbeat while armed means the agent hangs")
@@ -469,11 +489,16 @@ struct KeeperProtocolTests {
 
   @Test("A folder that other users can write to or look into is not taken for the user's own")
   func onlyAFolderOfTheUsersOwnIsPrivate() throws {
-    // Arrange: a folder open to everybody, one that others can only look into, one for the user alone,
-    // a link to that one, a file, and a path with nothing at it.
+    // Arrange: a folder open to everybody, one that others can only look into, one that only its group can look
+    // into, one that only others can look into, one where others can add files without listing them, one for the
+    // user alone, a link to that one, a file that only the user can read and write, and a path with nothing at it.
+    // The link and the user's own folder are asked for once more with a slash at the end, as the system names
+    // the user's temporary folder.
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("ms-private-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: base) }
-    let modes: [(name: String, mode: Int)] = [("open", 0o777), ("readable", 0o755), ("own", 0o700)]
+    let modes: [(name: String, mode: Int)] = [
+      ("open", 0o777), ("readable", 0o755), ("group", 0o750), ("others", 0o705), ("drop-box", 0o733), ("own", 0o700),
+    ]
     for (name, mode) in modes {
       let folder = base.appendingPathComponent(name)
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -481,14 +506,66 @@ struct KeeperProtocolTests {
     }
     try FileManager.default.createSymbolicLink(at: base.appendingPathComponent("link"), withDestinationURL: base.appendingPathComponent("own"))
     try Data("x".utf8).write(to: base.appendingPathComponent("file"))
+    // The file's mode is the user's alone, as a folder's would have to be: only its kind keeps it out.
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: base.appendingPathComponent("file").path)
 
     // Act
-    let taken = ["open", "readable", "own", "link", "file", "missing"].map {
+    let paths =
+      ["open", "readable", "group", "others", "drop-box", "own", "link", "file", "missing"].map { base.appendingPathComponent($0).path }
+      + [base.appendingPathComponent("link").path + "/", base.appendingPathComponent("own").path + "/"]
+    let taken = paths.map { PathLayout.privateFolder(at: $0)?.lastPathComponent }
+
+    // Assert: the user's own folder alone, with or without a slash at the end; never the link.
+    #expect(taken == [nil, nil, nil, nil, nil, "own", nil, nil, nil, nil, "own"])
+  }
+
+  // Value (row guarded-then-opened): protects=a folder whose list denies one thing, then lets everybody add files, is not taken
+  // for the user's own; fails_when=the check judges the first entry alone, or stops at an entry that denies, and never reads the
+  // entry after it that allows; why_new=every folder of this test had one entry, and a check of the first entry alone passed both
+  // rows; seam=none; no_claim=inherited entries, an entry that names the owner, a list or an entry that cannot be read
+  @Test("A folder that its access list opens to other users is not taken for the user's own")
+  func aFolderThatItsAccessListOpensIsNotPrivate() throws {
+    // Arrange: three folders that their mode keeps to the user alone. One gets an entry that lets everybody
+    // list it and add files to it, one an entry that only keeps everybody from adding folders, and one both, the
+    // entry that allows added first: `chmod +a` puts an entry that denies before every entry that allows, so in
+    // that folder's list the entry that opens it comes second.
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("ms-access-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: base) }
+    for name in ["opened", "guarded", "guarded-then-opened"] {
+      let folder = base.appendingPathComponent(name)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    }
+    try addAccessEntry("everyone allow list,search,add_file", to: base.appendingPathComponent("opened"))
+    try addAccessEntry("everyone deny add_subdirectory", to: base.appendingPathComponent("guarded"))
+    try addAccessEntry("everyone allow list,search,add_file", to: base.appendingPathComponent("guarded-then-opened"))
+    try addAccessEntry("everyone deny add_subdirectory", to: base.appendingPathComponent("guarded-then-opened"))
+
+    // Act
+    let taken = ["opened", "guarded", "guarded-then-opened"].map {
       PathLayout.privateFolder(at: base.appendingPathComponent($0).path)?.lastPathComponent
     }
 
-    // Assert: the user's own folder alone.
-    #expect(taken == [nil, nil, "own", nil, nil, nil])
+    // Assert: an entry that allows opens the folder, also behind one that denies; entries that only deny leave it the user's own.
+    #expect(taken == [nil, "guarded", nil])
+  }
+
+  // Value: protects=on a Mac as it comes, a restore's result keeps its second place, the user's temporary folder that macOS names;
+  // fails_when=a check of privateFolder, the access list's above all, turns down that folder as confstr names it, slash at its end;
+  // why_new=no test asked userTemporaryDirectory, and each privateFolder row is a folder a test made, named without a slash at its end;
+  // seam=none; no_claim=a Mac whose administrator gave that folder an entry that allows, a process in a sandbox, that run and command ask one folder
+  @Test("The folder macOS keeps for the user's temporary files is taken for the user's own, so a restore's result keeps its second place")
+  func theSystemsTemporaryFolderIsTheUsersOwn() {
+    // Arrange: the folder as the system names it, through the link /var and with a slash at its end. On a Mac as it
+    // comes, its mode keeps it to the user alone and it has no access list.
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/multi-scale-state"))
+
+    // Act
+    let secondPlace = layout.restoreResultFallbackURL(askedBy: 4711)
+
+    // Assert: the asker's file in that folder, which macOS names T, and not the state folder's own file once more.
+    #expect(secondPlace.lastPathComponent == "multi-scale-restore-result-4711.json")
+    #expect(secondPlace.deletingLastPathComponent().lastPathComponent == "T")
   }
 
   @Test("The answer of a quit whose record could not be written names the file and what the system said")
