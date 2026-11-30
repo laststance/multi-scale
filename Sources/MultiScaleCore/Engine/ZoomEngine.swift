@@ -1054,8 +1054,8 @@ public final class ZoomEngine {
         // disappeared, as ``reconcile(pid:)`` marks one: an app that ends
         // within the grace leaves its real size for its next launch
         // (``appDidTerminate(pid:seen:)``), and for an app that lives on the
-        // check after the grace drops it (``expireClosingEntries()``). Such
-        // an entry holds no display.
+        // check after the grace drops it (``expireClosingEntries()``). Its
+        // display goes with it, as for any closed window.
         let now = ports.clock.now
         for member in members {
           guard let index = entryIndex(pid: app.pid, window: member.info.id), let frame = actual[member.info.id] else { continue }

@@ -3213,6 +3213,81 @@ struct EngineSystemEventsTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
+  @Test("An owed zoom whose window closes after its move while another window stays zooms the app, and the closed window's entry ends")
+  func anOwedZoomGoesThroughWhenOnlyOneOfItsWindowsCloses() {
+    // Arrange: 125% is remembered for Homebrew, which has two windows. The tool starts while the event tap is off. With
+    // the tap on, at the next check, the first window closes as the second one is being moved, after it took its move.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    var movesSeen = 0
+    world.windows.beforeMove = {
+      movesSeen += 1
+      if movesSeen == 2 { world.windows.windowsByPID[100]?.removeAll { $0.id == 11 } }
+    }
+
+    // Act: the try, and the checks of the next few seconds.
+    world.clock.advance(2)
+    let atTheTry = engine.handle(.tick)
+    world.windows.beforeMove = nil
+    for _ in 0..<3 {
+      world.clock.advance(2)
+      _ = engine.handle(.tick)
+    }
+
+    // Assert: the zoom is told of once, Homebrew is at 125%, and only the window that stayed is on record.
+    #expect(atTheTry.count == 1)
+    #expect(engine.snapshot.zoom(ofPID: 100)?.appliedPercent == 125)
+    #expect(engine.currentJournal.entries.map(\.windowNumber) == [12])
+  }
+
+  @Test("The windows of an owed zoom that close while their app stops answering after a move leave nothing on record as away")
+  func anOwedZoomLeavesNoWindowAwayWhenItsWindowsCloseWhileTheAppIsSilentAfterAMove() {
+    // Arrange: 125% is remembered for Homebrew, which has two windows. The tool starts while the event tap is off. With
+    // the tap on, at the next check, both windows close and Homebrew stops answering as the second one is being moved,
+    // after the first one took its move.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    var movesSeen = 0
+    world.windows.beforeMove = {
+      movesSeen += 1
+      if movesSeen == 2 {
+        world.windows.windowsByPID[100] = []
+        world.windows.silentPIDs = [100]
+      }
+    }
+
+    // Act: the try; then Homebrew answers again, and the checks of the half minute pass.
+    world.clock.advance(2)
+    let atTheTry = engine.handle(.tick)
+    world.windows.beforeMove = nil
+    let awayAfterTheTry = engine.snapshot.hasUnresolvedWindows
+    world.windows.silentPIDs = []
+    for _ in 0..<16 {
+      world.clock.advance(2)
+      _ = engine.handle(.tick)
+    }
+
+    // Assert: nothing was told or named as away; once the app answers, the closed windows' entries and their display are
+    // gone, and nothing is left to check.
+    #expect(atTheTry.isEmpty)
+    #expect(awayAfterTheTry == false)
+    #expect(engine.currentJournal.entries.isEmpty)
+    #expect(engine.snapshot.levels.isEmpty)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
   @Test("A window that took the move of an owed zoom keeps its real size on record when its app quits before the zoom is done")
   func anAppThatQuitsDuringAnOwedZoomKeepsItsRealSizeOnRecord() {
     // Arrange: 125% is remembered for Homebrew, which has two windows. The tool starts while the event tap is off. With
