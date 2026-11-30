@@ -280,6 +280,18 @@ Five of the six gates passed with `f244b1d`: the window was back 124 ms after th
 
 On 2026-11-30 the virtual machine was started again from its stopped state, and all six gates passed in one run (`multi-scale-gates steps keys bridge crash hang demo`, development build) with the code of `main` after the pull request was merged (`d190f60`; its 79 product files are the same, byte for byte, as those of the build of `f244b1d`). The dialog of macOS did not come back. `bridge` passed as it had before the dialog: 30 clicks, each fixture counting every one aimed at it, across 5 crossings between the levels; typed text arrived, moving off the picture returned the pointer to the real display, and both windows went back to their exact frames. Run on its own ten times in a row after that (`multi-scale-gates bridge`, ten runs), it passed every time: each fixture counted every click aimed at it, 300 in all, across 50 crossings, and no process of the tool was left afterwards. The window was back 125 ms after the kill, `status` answered 4.5 s into the hang, the first zoom took 1.8 s and the steps after it 0.7 to 1.1 s, and the capture service held no pipe of the tool's before or after.
 
+### What was left after the pull request, seen live
+
+Two notes of the last review of that pull request are repaired by the one after it (issues #36 and #37). The one that can be staged was, with the code of `main` (`d190f60`) and with the build of the repair (`cc7c354`), by `vm-gone-volume.sh` (development builds, 2026-11-30, kept with the other scripts of the day). The state folder sits on a disk image of its own, under a name long enough that the sockets go under `/tmp`, so the command line still reaches the agent while the volume is away.
+
+| Flow | The code of `d190f60` | The build of `cc7c354` |
+|---|---|---|
+| The fixture is zoomed to 125%, the volume with the state folder is detached, `multi-scale restore` is asked of the running agent, and the volume is attached again | "restored 1 of 1 windows", exit code 0. The window was back at 900 by 600, and six seconds after the volume was back the file on it still named the window as away: a later start would have moved it once more | "restored 1 of 1 windows", then "the record of moved windows could not be written (MS9001)", with "the record on disk is older, and is written again every two seconds", exit code 1. The window was back at 900 by 600, and six seconds after the volume was back the file named no window |
+
+The other repair has no flow of its own: a remembered zoom that is refused at the tool's start, or after the displays or the session settled, while the event tap is off. Three unit tests hold it, and the tap cannot be switched off from a script.
+
+The six gates passed with the build of `cc7c354` as well (`multi-scale-gates steps keys bridge crash hang demo`, development build): the first zoom took 1.9 s and the steps after it 0.7 to 1.2 s, each fixture counted every click aimed at it, the window was back 146 ms after the kill, and `status` answered 4.4 s into the hang.
+
 ## The zoom transition on a recording
 
 2026-11-29, in the virtual machine: `screencapture -v` of the fixture's area at 60 frames a second while the fixture went 110% to 125%, 125% to 175%, a refused step at 175%, 175% to 150%, and 150% to 100%. The frames were cut out with `ffmpeg` and looked at one by one around each step.
