@@ -1028,9 +1028,11 @@ public final class ZoomEngine {
     }
 
     // A window can close in the middle of a step. With none left there is nothing to commit.
-    if members.isEmpty {
+    // A retry asks the window server as well: a window that took its move
+    // can close before the commit, and the zoom would be held for it.
+    if members.isEmpty || (retrying && !members.contains(where: { ports.windows.exists(window: $0.info.id) })) {
       rollback(members, app: app)
-      // Nor for a retry (see above): the window it saw closed meanwhile.
+      // Nor for a retry (see above): the windows it saw closed meanwhile.
       if retrying { return .failure(MSFailure(.appDidNotAnswer, what: Strings.Failures.didNotAnswer(app, percent: requested))) }
       apps[app.pid] = AppState(app: app, requestedStep: requested, appliedPercent: requested)
       remember(app, step: requested)
@@ -2106,15 +2108,22 @@ public final class ZoomEngine {
         // That is what the start did for it before its records were given
         // this wait. Not while a size is still owed.
         let step = settings.step(for: relaunch.app.bundleID)
-        if relaunch.zoomsWhenTheWaitEnds, !relaunch.served, !relaunch.sizeOwed, step > ZoomSteps.base, apps[pid] == nil,
-          case .success(let outcome) = zoom(relaunch.app, to: step)
-        {
-          notices.append(.rezoomed(outcome))
-          // What the app was owed is over: a picture that fails later must
-          // not be followed by a zoom that was refused before. The tool can
-          // see a process at its start before the process's launch is told,
-          // so the two can be there for one process.
-          owedRezooms[pid] = nil
+        if relaunch.zoomsWhenTheWaitEnds, !relaunch.served, !relaunch.sizeOwed, step > ZoomSteps.base, apps[pid] == nil {
+          switch zoom(relaunch.app, to: step) {
+          case .success(let outcome):
+            notices.append(.rezoomed(outcome))
+            // What the app was owed is over: a picture that fails later must
+            // not be followed by a zoom that was refused before. The tool can
+            // see a process at its start before the process's launch is told,
+            // so the two can be there for one process.
+            owedRezooms[pid] = nil
+          case .failure(let failure) where !Self.isPassing(failure):
+            // So is a refusal that a retry would meet again: a wake while the
+            // event tap was off can have made the app owed meanwhile.
+            owedRezooms[pid] = nil
+          case .failure:
+            break
+          }
         }
         continue
       }
