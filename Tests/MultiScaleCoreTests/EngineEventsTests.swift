@@ -3049,6 +3049,35 @@ struct EngineSystemEventsTests {
     #expect(engine.snapshot.needsPeriodicCheck == true)
   }
 
+  @Test("A remembered zoom that is refused again when the displays settle is for the percentage that is remembered by then")
+  func aSecondRefusalIsForThePercentageRememberedThen() {
+    // Arrange: 125% is remembered for Homebrew, of which two copies run. The tool starts while the event tap is off. With
+    // the tap on, the user zooms the second copy to 150%. The tap is off again when the displays settle after a change.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(secondCopy, window: 42, title: "Casks", frame: CGRect(x: 300, y: 225, width: 800, height: 600))
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    _ = engine.apply(.pid(102), .percent(150))
+    world.pointer.running = false
+    _ = engine.handle(.displaysChanging)
+    _ = engine.handle(.displaysSettled)
+    let appliedAfterTheChange = engine.snapshot.apps.map(\.appliedPercent)
+
+    // Act: the tap is on, and the next check comes.
+    world.pointer.running = true
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: both copies get what is remembered for Homebrew, as they do when the displays settle with the tap on.
+    #expect(appliedAfterTheChange == [])
+    #expect(engine.snapshot.zoom(ofPID: 100)?.appliedPercent == 150)
+    #expect(engine.snapshot.zoom(ofPID: 102)?.appliedPercent == 150)
+  }
+
   @Test("A zoom by hand that loses its picture is not applied later to an app that was owed only its windows' real sizes")
   func aFailedZoomByHandIsNotAppliedLaterToAnAppThatIsOwedItsSizes() {
     // Arrange: Homebrew's zoom was reset. Its window cannot be resized when the tool starts.
