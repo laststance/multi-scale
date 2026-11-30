@@ -2668,8 +2668,8 @@ struct EngineSystemEventsTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
-  @Test("A copy that answers once and then not when the tool starts is zoomed from its real size at the next check, also when another copy answers meanwhile")
-  func aCopyThatStopsAnsweringKeepsItsRecordWhenAnotherCopyAnswers() {
+  @Test("A copy whose second look at its windows gets no answer when the tool starts is zoomed from its real size at the start, also when another copy answers")
+  func aCopyWhoseSecondLookFailsIsZoomedFromItsRealSizeAtTheStart() {
     // Arrange: the first copy answers the first question about its windows and not the second; the other copy answers.
     let world = worldAfterAQuitAt125(remembering: 125)
     world.launch(secondCopy, window: 42, title: "Casks", frame: CGRect(x: 300, y: 225, width: 800, height: 600))
@@ -2679,16 +2679,15 @@ struct EngineSystemEventsTests {
       looks += 1
       if looks == 2 { world.windows.failNextListings = 1 }
     }
-    _ = engine.reapplyRemembered()
-    world.windows.beforeListing = nil
 
     // Act
-    world.clock.advance(2)
-    _ = engine.handle(.tick)
+    _ = engine.reapplyRemembered()
 
-    // Assert
+    // Assert: the zoom's own look at the windows got its answer, so the start zoomed the first copy from the real size
+    // on record, and the other copy kept its own size on record, not that one.
     #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
     #expect(engine.currentJournal.entries.first { $0.windowNumber == 41 }?.realFrame.size == CGSize(width: 900, height: 632))
+    #expect(engine.currentJournal.entries.first { $0.windowNumber == 42 }?.realFrame.size == CGSize(width: 800, height: 600))
   }
 
   @Test("An app that does not answer when the tool starts keeps no record of another app")
