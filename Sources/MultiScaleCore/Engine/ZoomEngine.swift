@@ -72,6 +72,9 @@ public final class ZoomEngine {
     /// The percentage that was refused. With another one remembered by then,
     /// the user has decided since, for this copy of the app or for another.
     let step: Int
+    /// When a check looked at it last. A clock that shows an earlier time
+    /// was set back, and the half minute cannot be counted any more.
+    var lookedAt: Date
   }
   /// One window of one running process.
   private struct WindowKey: Hashable {
@@ -353,12 +356,11 @@ public final class ZoomEngine {
     // the step again, because the window may have been made larger since.
     var repeatIsNoOp = true
     if case .zoomIn = action { repeatIsNoOp = false }
-    let reply = zoom(app, to: requested, repeatIsNoOp: repeatIsNoOp)
-    // The app has the percentage the user asked for: what it was owed is
-    // over. A picture that fails a moment later must not be followed by the
-    // zoom that was refused when the tool started.
-    if case .success = reply { owedRezooms[app.pid] = nil }
-    return reply
+    // The user has asked for a percentage: what the app was owed is over,
+    // also when this zoom fails. A window that it leaves away is the user's
+    // to bring back, with the notice that names it.
+    if owedRezooms.removeValue(forKey: app.pid) != nil { publish() }
+    return zoom(app, to: requested, repeatIsNoOp: repeatIsNoOp)
   }
 
   /// Finds the app a target names.
@@ -456,6 +458,10 @@ public final class ZoomEngine {
     var notices: [EngineNotice] = []
     var owedChanged = false
     for app in ports.apps.runningApps() where apps[app.pid] == nil {
+      // A refusal now starts the half minute again, and a success or nothing
+      // to apply ends it. The displays can settle twice without a change
+      // between, so this is not left to the change.
+      if owedRezooms.removeValue(forKey: app.pid) != nil { owedChanged = true }
       let step = settings.step(for: app.bundleID)
       let recordsAtTheStart = hasRecords(of: app)
       guard step > ZoomSteps.base || recordsAtTheStart else { continue }
@@ -481,9 +487,7 @@ public final class ZoomEngine {
         // would have ended.
         if owesWindows(app) { break }
         if let launch = pendingRezoom[app.pid], !launch.served, ports.clock.now.timeIntervalSince(launch.since) <= Self.rezoomPatience { break }
-        // Nothing is owed after a change of displays or of the session
-        // (``restoreAll(reason:)``), so a refusal now starts the half minute.
-        owedRezooms[app.pid] = Owed(app: app, since: ports.clock.now, step: step)
+        owedRezooms[app.pid] = Owed(app: app, since: ports.clock.now, step: step, lookedAt: ports.clock.now)
         owedChanged = true
       case .failure:
         // A reason that a later check would meet again.
@@ -501,19 +505,30 @@ public final class ZoomEngine {
   private func serveOwedRezooms() -> [EngineNotice] {
     guard !paused else { return [] }
     var notices: [EngineNotice] = []
-    let running = Set(ports.apps.runningApps().map(\.pid))
+    let now = ports.clock.now
+    // A process that ended before its end was told, or whose number another
+    // app got since, is not the app that was refused.
+    var running: [Int32: String] = [:]
+    for app in ports.apps.runningApps() { running[app.pid] = app.bundleID }
     for (pid, owed) in owedRezooms {
-      // Half a minute since the refusal. A clock that was set back ends it
-      // too: the interval would otherwise grow by the time it went back.
-      let elapsed = ports.clock.now.timeIntervalSince(owed.since)
-      let inTime = elapsed >= 0 && elapsed <= Self.rezoomPatience
+      // Half a minute since the refusal. A clock that was set back ends it:
+      // the interval would otherwise grow by the time it went back.
+      let elapsed = now.timeIntervalSince(owed.since)
+      let inTime = elapsed >= 0 && elapsed <= Self.rezoomPatience && now >= owed.lookedAt
       // Not an app that is zoomed by now (by hand, or by a launch's wait),
       // none for longer than a launch is waited for, and none whose
       // remembered percentage another one replaced: the user has decided
-      // since, for this copy of the app or for another. Not a process that
-      // ended before its end was told, and not an app whose windows owe
-      // something since a try that failed (``owesWindows(_:)``).
-      if apps[pid] == nil, inTime, settings.step(for: owed.app.bundleID) == owed.step, running.contains(pid), !owesWindows(owed.app) {
+      // since, for this copy of the app or for another. Not an app whose
+      // windows owe something since a try that failed (``owesWindows(_:)``).
+      if apps[pid] == nil, inTime, settings.step(for: owed.app.bundleID) == owed.step, running[pid] == owed.app.bundleID,
+        !owesWindows(owed.app)
+      {
+        owedRezooms[pid]?.lookedAt = now
+        // An app that does not answer, or shows no window to zoom, is looked
+        // at again at the next check. Its zoom is not held for a window it
+        // opens later: such a hold would outlive the half minute, and a
+        // process that ends while it is listed shows no window either.
+        guard let listed = try? ports.windows.windows(of: pid), listed.contains(where: \.isZoomable) else { continue }
         switch zoom(owed.app, to: owed.step) {
         case .success(let outcome):
           notices.append(.rezoomed(outcome))
@@ -522,11 +537,15 @@ public final class ZoomEngine {
           // The app owes no size (``owesWindows(_:)``), so nothing is left
           // for that wait to do.
           pendingRezoom[pid] = nil
-        case .failure(let failure) where Self.isPassing(failure):
-          // The next check tries again.
-          continue
-        case .failure:
-          break
+        case .failure(let failure):
+          // A try that left a window away says so, with the way to try again,
+          // as a picture that fails does, and ends what is owed.
+          if let report = failure.restore, !report.isComplete {
+            notices.append(.restored(report, .captureFailed))
+          } else if Self.isPassing(failure) {
+            // The next check tries again.
+            continue
+          }
         }
       }
       owedRezooms[pid] = nil
