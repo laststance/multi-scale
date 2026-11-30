@@ -64,6 +64,13 @@ public final class ZoomEngine {
   /// first, as before. Nor an app that a launch's wait tries
   /// (``pendingRezoom``).
   private var owedRezooms: [Int32: Owed] = [:]
+  /// The processes whose launch's wait ended with a try of their zoom at the
+  /// last look of ``servePendingRezooms()``. The retry of a zoom that is owed
+  /// leaves them to the next check (``serveOwedRezooms()``): one check moves
+  /// a window out and back once at most. A wait that has not ended goes first
+  /// anyway, and ends what is owed when its try succeeds or meets a refusal
+  /// that lasts.
+  private var triedByALaunch: Set<Int32> = []
   /// A remembered zoom that one running app is owed (``owedRezooms``).
   private struct Owed {
     let app: AppIdentity
@@ -529,6 +536,9 @@ public final class ZoomEngine {
         // checks. It goes first, so that the two do not both move the windows
         // at one check; what is owed stays for when that wait ends.
         if let launch = pendingRezoom[pid], !launch.served, now.timeIntervalSince(launch.since) <= Self.rezoomPatience { continue }
+        // Nor at a check where such a wait ended with a try of its own: the
+        // windows went out and back once at this check.
+        if triedByALaunch.contains(pid) { continue }
         owedRezooms[pid]?.lookedAt = now
         // An app that does not answer, or shows no window to zoom, is looked
         // at again at the next check (``zoom(_:to:repeatIsNoOp:retrying:)``).
@@ -1031,6 +1041,15 @@ public final class ZoomEngine {
     // A retry asks the window server as well: a window that took its move
     // can close before the commit, and the zoom would be held for it.
     if members.isEmpty || (retrying && !members.contains(where: { ports.windows.exists(window: $0.info.id) })) {
+      if retrying {
+        // Gone, as the window server says: nothing to put back, and no app
+        // to ask. Asked anyway, a moment without an answer would leave each
+        // on record as away, and keep a display and the checks for it.
+        for member in members {
+          if let index = entryIndex(pid: app.pid, window: member.info.id) { journal.entries.remove(at: index) }
+        }
+        members = []
+      }
       rollback(members, app: app)
       // Nor for a retry (see above): the windows it saw closed meanwhile.
       if retrying { return .failure(MSFailure(.appDidNotAnswer, what: Strings.Failures.didNotAnswer(app, percent: requested))) }
@@ -2082,6 +2101,7 @@ public final class ZoomEngine {
   /// The corrections of ``correctRelaunchedApps()`` come first, in the same
   /// reaction to an event: a window has its real size before it is zoomed.
   private func servePendingRezooms() -> [EngineNotice] {
+    triedByALaunch = []
     guard !paused else { return [] }
     var notices: [EngineNotice] = []
     let now = ports.clock.now
@@ -2109,6 +2129,7 @@ public final class ZoomEngine {
         // this wait. Not while a size is still owed.
         let step = settings.step(for: relaunch.app.bundleID)
         if relaunch.zoomsWhenTheWaitEnds, !relaunch.served, !relaunch.sizeOwed, step > ZoomSteps.base, apps[pid] == nil {
+          triedByALaunch.insert(pid)
           switch zoom(relaunch.app, to: step) {
           case .success(let outcome):
             notices.append(.rezoomed(outcome))
