@@ -92,6 +92,7 @@ MULTI_SCALE_HOME=/tmp/ms-dev MULTI_SCALE_NO_WATCHDOG=1 make run
 - **Hard-code the expected value.** Write `1382 by 867`, not a value computed with the same formula as the code under test.
 - Prefer a test that reads on its own over shared helpers. Repetition in tests is fine when it makes each test clear.
 - Tests run against fakes of the ports (`TestSupport.swift`) and need no permissions.
+- The promises the engine keeps whatever happens, the random-sequence tests that bind them, and the `FUZZ_RUNS` and `FUZZ_SEED` variables that change how many sequences they play are in [docs/invariants.md](docs/invariants.md).
 
 ## Pull requests
 
