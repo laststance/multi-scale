@@ -1921,6 +1921,69 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 11) == fixtureFrame)
   }
 
+  // Value: protects=a remembered zoom whose app does not answer when the tool starts is applied at a later check, not lost;
+  // fails_when=an app that does not answer (MS2005) stops counting as a passing reason, or the start drops its refusal;
+  // why_new=the start tests refuse through the event tap only; no test gets MS2005 out of a zoom that waits; seam=none;
+  // no_claim=how slow a real app is at login (FakeWindows.silentPIDs stands in; unit only)
+  @Test("A remembered zoom that is refused when the tool starts, because the app does not answer yet, is applied once it does")
+  func aRememberedZoomAtTheStartWaitsForAnAppThatDoesNotAnswerYet() {
+    // Arrange: an earlier run remembered 125% for Homebrew. The tool starts while Homebrew, which is starting at the
+    // same moment, does not answer Accessibility yet.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.windows.silentPIDs = [100]
+    _ = engine.reapplyRemembered()
+    let afterTheStart = engine.snapshot.apps.map(\.appliedPercent)
+    let checkedWhileItWaits = engine.snapshot.needsPeriodicCheck
+
+    // Act: Homebrew answers, and the next check comes.
+    world.windows.silentPIDs = []
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: nothing was zoomed while Homebrew was silent, and a check was kept running for it. Once it answers,
+    // it has its remembered zoom, as it has after a launch.
+    #expect(afterTheStart == [])
+    #expect(checkedWhileItWaits == true)
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [125])
+    #expect(world.windows.frame(of: 11) == CGRect(x: 10176, y: 2184, width: 720, height: 505))
+  }
+
+  // Value: protects=a remembered zoom that is refused for a lasting reason when the tool starts is not tried again at every check;
+  // fails_when=every refusal, not only a passing one, starts the half-minute wait, and the window moves out and back each time;
+  // why_new=no test makes the start's zoom fail for a reason that a wait cannot cure; seam=none;
+  // no_claim=other lasting reasons than MS2001 (a window that will not shrink stands in; unit only)
+  @Test("A remembered zoom that is refused for a lasting reason when the tool starts is not tried again at every check")
+  func aRememberedZoomAtTheStartIsNotRepeatedForALastingReason() {
+    // Arrange: an earlier run remembered 125% for Homebrew. Its window nearly fills the display and will not be
+    // smaller than it is, so no zoom of 110% or more can fit it.
+    let filling = CGRect(x: 0, y: 33, width: 1700, height: 1000)
+    let world = World()
+    world.launch(homebrew, window: 11, frame: filling)
+    world.windows.minimumSizes[11] = CGSize(width: 1700, height: 1000)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+
+    // Act: the start of the tool, then two checks.
+    let notices = engine.reapplyRemembered()
+    let checkedAfterTheStart = engine.snapshot.needsPeriodicCheck
+    let movesAfterTheStart = world.windows.moves.count
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the refusal is final, as it is for a zoom the user asks for. Nothing keeps the check running, and no
+    // later check moves the window out to a level and back.
+    #expect(notices == [])
+    #expect(engine.snapshot.apps.isEmpty)
+    #expect(checkedAfterTheStart == false)
+    #expect(world.windows.moves.count == movesAfterTheStart)
+    #expect(world.windows.frame(of: 11) == filling)
+  }
+
   @Test("When a level's capture stops, its apps are put back and the failure is reported as MS3002")
   func aStoppedCaptureRestoresTheLevel() {
     // Arrange

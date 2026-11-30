@@ -1485,6 +1485,31 @@ struct FilesAndSocketsTests {
     #expect(readAsEmpty == [true, true])
   }
 
+  // Value: protects=a state folder that is a link to a folder counts as there, and a link to nothing does not;
+  // fails_when=the folder is looked at without following a link (lstat in place of stat);
+  // why_new=the store test covers a folder that is absent and a file in its place, not a link; seam=none;
+  // no_claim=a link to a folder on another volume (a link inside the temporary folder stands in)
+  @Test("A state folder that is a link to a folder is there, and a link that leads nowhere is not")
+  func aLinkedStateFolderIsReachable() throws {
+    // Arrange: a journal's place behind a link to a folder, and one behind a link to a place where nothing is.
+    let folder = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let target = folder.appendingPathComponent("state-folder")
+    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+    let link = folder.appendingPathComponent("link-to-the-state-folder")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+    let brokenLink = folder.appendingPathComponent("link-to-nothing")
+    try FileManager.default.createSymbolicLink(at: brokenLink, withDestinationURL: folder.appendingPathComponent("nothing-is-here"))
+    let throughTheLink = FileJournalStore(url: link.appendingPathComponent("journal.json"))
+    let throughTheBrokenLink = FileJournalStore(url: brokenLink.appendingPathComponent("journal.json"))
+
+    // Act
+    let reachable = [throughTheLink.folderIsReachable, throughTheBrokenLink.folderIsReachable]
+
+    // Assert: the system follows the link, as it does for every program that opens the file.
+    #expect(reachable == [true, false])
+  }
+
   @Test("One frame that is not a number does not stop the journal from being written and read")
   func aNumberThatIsNoneDoesNotStopTheJournal() throws {
     // Arrange: two entries. The frame the first window took on its level is not a number.

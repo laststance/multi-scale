@@ -1754,6 +1754,39 @@ struct EngineRestoreTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
+  // Value: protects=a quit with its state folder gone says the record is unwritten, and writes it once the folder is back;
+  // fails_when=the quit's write counts as done because a file that is not there reads as the empty record it just wrote;
+  // why_new=the folder test restores and waits for a check, and a quit gets no check after its restore; seam=none;
+  // no_claim=what the agent and the keeper do with that answer (MultiScaleApp); MemoryJournal stands in for the volume
+  @Test("A quit while the state folder is gone with its volume says that the record is not written, and writes it once the folder is back")
+  func aQuitKnowsThatItsRecordIsOwedWhileItsFolderIsGone() {
+    // Arrange: Homebrew at 125%, its window on record. Then the volume that holds the state folder goes away, and
+    // multi-scale quits: the window is put back, and a read finds no file in the folder that is not there.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    let report = engine.restoreAll(reason: .quit)
+    let namedOnTheVolume = world.journal.journal.entries.map(\.windowNumber)
+    var pauses = 0
+
+    // Act: the quit tries its last write three times. Then the volume comes back, and the write is tried again.
+    let writtenWhileItIsGone = engine.writeJournalNow(tries: 3) { pauses += 1 }
+    world.journal.folderGone = false
+    let writtenOnceItIsBack = engine.writeJournalNow(tries: 3) { pauses += 1 }
+
+    // Assert: "no file" in a folder that is not there says nothing of the record on the volume, which still names
+    // the window that is back. The quit says so, after a pause between its tries. Once the folder is back, the
+    // file no longer names the window: a later start does not move it again.
+    #expect(report.restored == 1)
+    #expect(namedOnTheVolume == [11])
+    #expect(writtenWhileItIsGone == false)
+    #expect(pauses == 2)
+    #expect(writtenOnceItIsBack == true)
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
   @Test("A quit is not held up by a disk that takes no write when the record on file already says what is known")
   func aQuitWithACurrentRecordNeedsNoWrite() {
     // Arrange: Homebrew quit while it was zoomed to 125%, a quarter of a second past the full second, and its
