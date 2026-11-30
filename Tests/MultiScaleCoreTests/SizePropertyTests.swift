@@ -137,7 +137,7 @@ struct SizeProperties {
   @Test("A relaunched window has its real size within the half minute even when its app does not answer at the tool's start")
   func sizesComeBackWithinTheHalfMinute() {
     withKnownIssue(
-      "The case of apps with sizes on record whose remembered zoom is refused at the tool's start (the app does not answer, or its window does not take the size): it is left as on main, and tracked in an issue of its own.",
+      "The case of apps with sizes on record whose remembered zoom is refused at the tool's start (the app does not answer, or its window does not take the size): it is left as on main, and tracked in issue #43.",
       isIntermittent: true
     ) {
       // Arrange: the same sequences, with the app silent, stuck or failing to answer at the tool's start as well
