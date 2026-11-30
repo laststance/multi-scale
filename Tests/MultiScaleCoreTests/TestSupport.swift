@@ -61,9 +61,12 @@ final class FakeWindows: WindowPort {
   var refuseOnce: [CGRect] = []
   /// Windows that answer a move with a frame that is not a number, and stay where they are.
   var answersNonsense: Set<WindowID> = []
+  /// Accessibility was taken away: as on a real Mac, a listing is refused.
+  var notPermitted = false
 
   func windows(of pid: Int32) throws -> [WindowInfo] {
     beforeListing?()
+    if notPermitted { throw WindowPortError.notPermitted }
     if silentPIDs.contains(pid) { throw WindowPortError.noAnswer }
     if failNextListings > 0 {
       failNextListings -= 1
