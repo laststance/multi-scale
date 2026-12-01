@@ -1,29 +1,110 @@
 import Foundation
 
-/// A state directory pinned to the one whose agent lock was taken.
+/// The state directory whose public path restore-only mode will use.
 ///
-/// Path resolution can be made to name a replacement directory later. This
-/// object owns a descriptor of the original directory, so files opened
-/// through it stay with the lock that owns them.
+/// The first descriptor is pinned to the directory whose agent lock was taken,
+/// so a path replacement cannot steal a write in the middle of it. Before every
+/// use the public path is compared with that descriptor. When the path was
+/// renamed away, or its volume came back after a forced unmount, the public
+/// directory is the only one a crash helper will open. It is adopted only after
+/// its lock is taken; without that lock nothing may be written there.
 public final class PinnedStateDirectory {
   public let url: URL
-  /// Owned here; closed with this object.
-  private let descriptor: Int32
+  private let lockFileName: String
+  private var descriptor: Int32
+  /// The lock taken when a later public directory was adopted. The original
+  /// ``FileLock`` owns its own descriptor; this one is only the rebind's.
+  private var reboundLockDescriptor: Int32?
+  private let accessLock = NSLock()
 
   /// - Parameters:
-  ///   - lock: The lock whose directory is pinned. The descriptor is duplicated, so both owners close their own copy.
-  ///   - url: The state directory as it was named, for diagnostics only.
+  ///   - lock: The lock whose directory is pinned first. The descriptor is duplicated, so both owners close their own copy.
+  ///   - url: The state directory's public path.
   public init?(lock: FileLock, url: URL) {
     let copy = lock.duplicateStateDirectory()
     guard copy >= 0 else { return nil }
     descriptor = copy
+    lockFileName = lock.fileName
     self.url = url
   }
 
-  /// The pinned directory, for `openat`, `renameat` and `unlinkat` only.
-  public var fileDescriptor: Int32 { descriptor }
+  /// A close-on-exec copy of the descriptor that currently belongs to the
+  /// public state path, or `nil` when that path cannot be owned right now.
+  ///
+  /// The caller owns the copy and must close it. Rebinding takes the public
+  /// directory's lock first: a replacement owned by another agent is never
+  /// written behind its back, and after a forced unmount the old dead lock is
+  /// not mistaken for ownership.
+  public func duplicateUsableFileDescriptor() -> Int32? {
+    accessLock.lock()
+    guard let usable = usableDescriptorLocked() else {
+      accessLock.unlock()
+      return nil
+    }
+    let copy = dup(usable)
+    accessLock.unlock()
+    guard copy >= 0 else { return nil }
+    _ = fcntl(copy, F_SETFD, FD_CLOEXEC)
+    return copy
+  }
 
-  deinit { close(descriptor) }
+  /// The current descriptor when the public path still names it; otherwise
+  /// the rebound public directory after its lock was taken. Caller holds `accessLock`.
+  private func usableDescriptorLocked() -> Int32? {
+    var pinned = stat()
+    var named = stat()
+    if fstat(descriptor, &pinned) == 0, stat(url.path, &named) == 0,
+      pinned.st_dev == named.st_dev, pinned.st_ino == named.st_ino,
+      (named.st_mode & S_IFMT) == S_IFDIR
+    {
+      return descriptor
+    }
+    return rebindLocked()
+  }
+
+  /// Opens the public state directory and takes its lock. Caller holds `accessLock`.
+  private func rebindLocked() -> Int32? {
+    let newDirectory = open(url.path, O_RDONLY | O_CLOEXEC)
+    guard newDirectory >= 0 else { return nil }
+    var folder = stat()
+    guard fstat(newDirectory, &folder) == 0, (folder.st_mode & S_IFMT) == S_IFDIR else {
+      close(newDirectory)
+      return nil
+    }
+    let newLock = openat(newDirectory, lockFileName, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    guard newLock >= 0 else {
+      close(newDirectory)
+      return nil
+    }
+    var locked = flock(newLock, LOCK_EX | LOCK_NB)
+    while locked != 0 && errno == EINTR { locked = flock(newLock, LOCK_EX | LOCK_NB) }
+    guard locked == 0 else {
+      close(newLock)
+      close(newDirectory)
+      return nil
+    }
+    close(descriptor)
+    if let oldLock = reboundLockDescriptor { close(oldLock) }
+    descriptor = newDirectory
+    reboundLockDescriptor = newLock
+    return descriptor
+  }
+
+  /// Runs one file operation with an owned copy of the currently usable descriptor.
+  ///
+  /// The copy keeps the operation in one directory even when a later use rebinds.
+  ///
+  /// - Throws: `POSIXError(.ENOTDIR)` when the public state directory cannot be owned.
+  public func withUsableFileDescriptor<T>(_ body: (Int32) throws -> T) throws -> T {
+    guard let copy = duplicateUsableFileDescriptor() else { throw POSIXError(.ENOTDIR) }
+    defer { close(copy) }
+    return try body(copy)
+  }
+
+  deinit {
+    close(descriptor)
+    if let reboundLockDescriptor { close(reboundLockDescriptor) }
+  }
 }
 
 /// Writes a file so that a reader sees either the old content or the new one,
@@ -172,13 +253,16 @@ extension AtomicFile {
 /// journal or the socket file (decision R25). The kernel releases the lock
 /// when the process dies, so a crash never leaves a stale lock behind.
 public final class FileLock {
+  /// The lock file's name inside its state directory.
+  public let fileName: String
   private let descriptor: Int32
   /// The directory this lock file was opened in. Keeping it open keeps the
   /// lock, the journal and the settings tied to the same directory even when
   /// its name is later given to a replacement.
   private let directoryDescriptor: Int32
 
-  private init(descriptor: Int32, directoryDescriptor: Int32) {
+  private init(fileName: String, descriptor: Int32, directoryDescriptor: Int32) {
+    self.fileName = fileName
     self.descriptor = descriptor
     self.directoryDescriptor = directoryDescriptor
   }
@@ -230,7 +314,7 @@ public final class FileLock {
       if code == EWOULDBLOCK { return nil }
       throw FileLockError.unavailable(path: url.path, reason: String(cString: strerror(code)))
     }
-    return FileLock(descriptor: descriptor, directoryDescriptor: directoryDescriptor)
+    return FileLock(fileName: url.lastPathComponent, descriptor: descriptor, directoryDescriptor: directoryDescriptor)
   }
 
   /// A close-on-exec copy of the pinned state directory's descriptor.

@@ -144,7 +144,9 @@ public final class FileSettingsStore: SettingsStore {
       var fileIsThere = false
       var decoded: Settings?
       do {
-        if let data = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor) {
+        if let data = try pinnedDirectory.withUsableFileDescriptor({ directory in
+          try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+        }) {
           fileIsThere = true
           decoded = try? JSONDecoder().decode(Settings.self, from: data)
         }
@@ -194,7 +196,9 @@ public final class FileSettingsStore: SettingsStore {
     var onDiskBytes: Data?
     if let pinnedDirectory {
       do {
-        if let data = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor) {
+        if let data = try pinnedDirectory.withUsableFileDescriptor({ directory in
+          try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+        }) {
           onDiskBytes = data
           let onDisk = try? JSONDecoder().decode(Settings.self, from: data)
           understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
@@ -223,7 +227,9 @@ public final class FileSettingsStore: SettingsStore {
     if !understood {
       // An older kept file makes room. If it cannot, the copy below fails.
       if let pinnedDirectory {
-        unlinkat(pinnedDirectory.fileDescriptor, unreadableURL.lastPathComponent, 0)
+        _ = try? pinnedDirectory.withUsableFileDescriptor { directory in
+          unlinkat(directory, unreadableURL.lastPathComponent, 0)
+        }
       } else {
         try? FileManager.default.removeItem(at: unreadableURL)
       }
@@ -233,10 +239,12 @@ public final class FileSettingsStore: SettingsStore {
       // is written. Only a file that cannot be read is moved: it cannot be
       // copied, and a restart would read nothing from it either way.
       if let pinnedDirectory {
-        if readable, let onDiskBytes {
-          try AtomicFile.write(onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor)
-        } else if renameat(pinnedDirectory.fileDescriptor, url.lastPathComponent, pinnedDirectory.fileDescriptor, unreadableURL.lastPathComponent) != 0 {
-          throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        try pinnedDirectory.withUsableFileDescriptor { directory in
+          if readable, let onDiskBytes {
+            try AtomicFile.write(onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: directory)
+          } else if renameat(directory, url.lastPathComponent, directory, unreadableURL.lastPathComponent) != 0 {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+          }
         }
       } else if readable {
         try FileManager.default.copyItem(at: url, to: unreadableURL)
@@ -252,7 +260,9 @@ public final class FileSettingsStore: SettingsStore {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     if let pinnedDirectory {
-      try AtomicFile.write(try encoder.encode(written), named: url.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor)
+      try pinnedDirectory.withUsableFileDescriptor { directory in
+        try AtomicFile.write(try encoder.encode(written), named: url.lastPathComponent, inDirectory: directory)
+      }
     } else {
       try AtomicFile.write(try encoder.encode(written), to: url)
     }

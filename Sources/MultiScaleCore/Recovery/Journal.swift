@@ -293,7 +293,11 @@ public final class FileJournalStore: JournalStore {
       let data: Data
       do {
         if let pinnedDirectory {
-          guard let pinned = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor) else {
+          guard
+            let pinned = try pinnedDirectory.withUsableFileDescriptor({ directory in
+              try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+            })
+          else {
             // No file in the pinned directory: nothing was ever moved. A
             // vanished volume or replacement path cannot make this answer.
             return Journal()
@@ -325,7 +329,11 @@ public final class FileJournalStore: JournalStore {
     if let pinnedDirectory {
       let stamp = Int(Date().timeIntervalSince1970)
       let name = "journal.unreadable-\(stamp)-\(UUID().uuidString.prefix(8)).json"
-      guard renameat(pinnedDirectory.fileDescriptor, url.lastPathComponent, pinnedDirectory.fileDescriptor, name) == 0 else { return nil }
+      let moved =
+        (try? pinnedDirectory.withUsableFileDescriptor { directory in
+          renameat(directory, url.lastPathComponent, directory, name) == 0
+        }) ?? false
+      guard moved else { return nil }
       return url.deletingLastPathComponent().appendingPathComponent(name).path
     }
     guard FileManager.default.fileExists(atPath: url.path) else { return nil }
@@ -350,7 +358,9 @@ public final class FileJournalStore: JournalStore {
     let data = try encoder.encode(journal)
     do {
       if let pinnedDirectory {
-        try AtomicFile.write(data, named: url.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor)
+        try pinnedDirectory.withUsableFileDescriptor { directory in
+          try AtomicFile.write(data, named: url.lastPathComponent, inDirectory: directory)
+        }
       } else {
         try write(data, url)
       }
@@ -364,17 +374,23 @@ public final class FileJournalStore: JournalStore {
       guard journal.entries.isEmpty, journal.levels.isEmpty else { throw error }
       // `unlink`: it takes one file away and refuses a folder that sits at
       // the path, where a removal that goes into folders would empty it.
+      var removal: (result: Int32, code: Int32)
       if let pinnedDirectory {
-        guard unlinkat(pinnedDirectory.fileDescriptor, url.lastPathComponent, 0) != 0 else { return }
+        removal =
+          (try? pinnedDirectory.withUsableFileDescriptor { directory in
+            let result = unlinkat(directory, url.lastPathComponent, 0)
+            return (result, errno)
+          }) ?? (-1, 0)
       } else {
-        guard unlink(url.path) != 0 else { return }
+        removal = (unlink(url.path), errno)
       }
+      guard removal.result != 0 else { return }
       // It did not take the file away. Only "there is no such file", in a
       // folder that is there to be looked into, says the same as a removal.
       // Every other answer (no way into the folder, a volume that is gone, a
       // folder where the file belongs) says nothing about the old record,
       // which may still stand: the write's failure is the answer.
-      let reason = errno
+      let reason = removal.code
       var folder = stat()
       if pinnedDirectory != nil {
         guard reason == ENOENT else { throw error }
@@ -387,8 +403,9 @@ public final class FileJournalStore: JournalStore {
   public var folderIsReachable: Bool {
     var folder = stat()
     if let pinnedDirectory {
-      // The descriptor is the directory itself; a replacement at its old path is not.
-      return fstat(pinnedDirectory.fileDescriptor, &folder) == 0 && (folder.st_mode & S_IFMT) == S_IFDIR
+      guard let directory = pinnedDirectory.duplicateUsableFileDescriptor() else { return false }
+      defer { close(directory) }
+      return fstat(directory, &folder) == 0 && (folder.st_mode & S_IFMT) == S_IFDIR
     }
     // `stat`, which follows a link: a state folder may be reached through one.
     return stat(url.deletingLastPathComponent().path, &folder) == 0 && (folder.st_mode & S_IFMT) == S_IFDIR
