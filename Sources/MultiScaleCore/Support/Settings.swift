@@ -148,6 +148,9 @@ public final class FileSettingsStore: SettingsStore {
   /// or may be: its folder was gone, with the volume that holds it. What that
   /// file holds is then not in the settings a save would write.
   private var answeredWithDefaults = false
+  /// The understandable settings this store last read or wrote. A save can
+  /// then tell an edit made from them apart from choices restored meanwhile.
+  private var lastReadableSettings: Settings?
 
   public func load() -> Settings {
     if let pinnedDirectory {
@@ -173,9 +176,12 @@ public final class FileSettingsStore: SettingsStore {
       }
       guard let decoded else {
         answeredWithDefaults = fileIsThere
+        // A file known to be absent is an understandable empty baseline.
+        if !fileIsThere { lastReadableSettings = Settings() }
         return Settings()
       }
       answeredWithDefaults = false
+      if decoded.schema <= Settings.currentSchema { lastReadableSettings = decoded }
       return decoded
     }
     // "No file" says nothing in a folder that is gone. Asked before and after
@@ -190,6 +196,7 @@ public final class FileSettingsStore: SettingsStore {
       return Settings()
     }
     answeredWithDefaults = false
+    if settings.schema <= Settings.currentSchema { lastReadableSettings = settings }
     return settings
   }
 
@@ -263,19 +270,60 @@ public final class FileSettingsStore: SettingsStore {
     answeredWithDefaults = false
   }
 
+  private static func mergedValue<Value: Equatable>(base: Value, edit: Value, disk: Value) -> Value {
+    edit != base ? edit : disk
+  }
+
+  private static func mergingApp(base: AppSettings, edit: AppSettings, disk: AppSettings) -> AppSettings {
+    var merged = disk
+    merged.name = mergedValue(base: base.name, edit: edit.name, disk: disk.name)
+    merged.step = mergedValue(base: base.step, edit: edit.step, disk: disk.step)
+    merged.keyOwner = mergedValue(base: base.keyOwner, edit: edit.keyOwner, disk: disk.keyOwner)
+    merged.takeoverNoticeShown = mergedValue(base: base.takeoverNoticeShown, edit: edit.takeoverNoticeShown, disk: disk.takeoverNoticeShown)
+    merged.selfZoomHintShown = mergedValue(base: base.selfZoomHintShown, edit: edit.selfZoomHintShown, disk: disk.selfZoomHintShown)
+    return merged
+  }
+
+  /// Merges an edit made from one settings version with choices that appeared meanwhile.
+  private static func merging(base: Settings, edit: Settings, disk: Settings) -> Settings {
+    var merged = disk
+    merged.schema = Settings.currentSchema
+    merged.showHUD = mergedValue(base: base.showHUD, edit: edit.showHUD, disk: disk.showHUD)
+    merged.showSelfZoomHint = mergedValue(base: base.showSelfZoomHint, edit: edit.showSelfZoomHint, disk: disk.showSelfZoomHint)
+    merged.pointerSpeedCompensation = mergedValue(
+      base: base.pointerSpeedCompensation, edit: edit.pointerSpeedCompensation, disk: disk.pointerSpeedCompensation)
+    merged.setupCompleted = mergedValue(base: base.setupCompleted, edit: edit.setupCompleted, disk: disk.setupCompleted)
+    var apps: [String: AppSettings] = [:]
+    for bundleID in Set(base.apps.keys).union(edit.apps.keys).union(disk.apps.keys) {
+      let baseApp = base.apps[bundleID]
+      let editApp = edit.apps[bundleID]
+      let diskApp = disk.apps[bundleID]
+      // An untouched app follows the intervening file, including its deletion.
+      if editApp == baseApp {
+        apps[bundleID] = diskApp
+        continue
+      }
+      // A reset to defaults is explicit user intent for that app.
+      guard let editApp else { continue }
+      if let baseApp, let diskApp {
+        apps[bundleID] = mergingApp(base: baseApp, edit: editApp, disk: diskApp)
+      } else {
+        apps[bundleID] = editApp
+      }
+    }
+    merged.apps = apps
+    return merged
+  }
+
   /// Saves through the one directory descriptor whose lock this process owns.
   ///
   /// Inspection, preservation and replacement have to stay in that one
   /// directory: a replacement that takes the public path between them would
   /// otherwise be written on the strength of another directory's contents.
   private func savePinned(_ settings: Settings, pinnedDirectory: PinnedStateDirectory) throws {
-    var written = settings
-    written.schema = Settings.currentSchema
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    let bytes = try encoder.encode(written)
-    // Settings too large for this reader must never replace readable ones.
-    guard bytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
+    var requested = settings
+    requested.schema = Settings.currentSchema
+    var writtenSettings: Settings?
     try pinnedDirectory.withUsableFileDescriptor { directory in
       let onDiskBytes: Data?
       var readable = true
@@ -289,10 +337,11 @@ public final class FileSettingsStore: SettingsStore {
 
       var understood = false
       var sourceExists = true
+      var onDiskSettings: Settings?
       if readable {
         if let onDiskBytes {
-          let onDisk = try? JSONDecoder().decode(Settings.self, from: onDiskBytes)
-          understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
+          onDiskSettings = try? JSONDecoder().decode(Settings.self, from: onDiskBytes)
+          understood = onDiskSettings.map { $0.schema <= Settings.currentSchema } ?? false
         } else {
           understood = true
           sourceExists = false
@@ -313,6 +362,17 @@ public final class FileSettingsStore: SettingsStore {
           throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
       }
+
+      var settingsToWrite = requested
+      if let onDiskSettings, onDiskSettings.schema <= Settings.currentSchema {
+        // The file itself is the safest base when this store never read one.
+        settingsToWrite = Self.merging(base: lastReadableSettings ?? onDiskSettings, edit: requested, disk: onDiskSettings)
+      }
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+      let bytes = try encoder.encode(settingsToWrite)
+      // Settings too large for this reader must never replace readable ones.
+      guard bytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
       try AtomicFile.writeCapturingDisplaced(
         bytes, named: url.lastPathComponent, inDirectory: directory,
         ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory
@@ -333,7 +393,9 @@ public final class FileSettingsStore: SettingsStore {
         // Better a hidden leftover than destruction of evidence that cannot be moved.
         return true
       }
+      writtenSettings = settingsToWrite
     }
+    if let writtenSettings { lastReadableSettings = writtenSettings }
   }
 
 }

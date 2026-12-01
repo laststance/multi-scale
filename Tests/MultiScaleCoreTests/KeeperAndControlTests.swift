@@ -2286,6 +2286,33 @@ struct FilesAndSocketsTests {
     #expect(FileManager.default.fileExists(atPath: movedAside.appendingPathComponent("settings.json").path) == false)
   }
 
+  @Test("A preference edit keeps valid settings restored from a backup")
+  func aPreferenceEditKeepsValidSettingsRestoredFromABackup() throws {
+    // Arrange: the agent loaded the original settings before a backup restored app choices.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+    let original = store.load()
+    var restored = original
+    restored.apps["sh.brew.app"] = AppSettings(name: "Homebrew", step: 150, keyOwner: .tool)
+    try FileSettingsStore(url: settingsURL).save(restored)
+    var edited = original
+    edited.showHUD = false
+
+    // Act: the edit descends from the original settings, not from the restored backup.
+    try store.save(edited)
+    let loaded = store.load()
+
+    // Assert: the preference changes and the restored per-app choices both survive.
+    #expect(loaded.showHUD == false)
+    #expect(loaded.apps["sh.brew.app"]?.step == 150)
+    #expect(loaded.apps["sh.brew.app"]?.keyOwner == .tool)
+  }
+
   @Test("Settings too large to read back are not written")
   func settingsTooLargeToReadBackAreNotWritten() throws {
     // Arrange: enough per-app settings cross the state-file ceiling.
