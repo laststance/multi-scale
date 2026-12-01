@@ -187,28 +187,21 @@ enum CommandLineClient {
     let forDisplaysAlone = !unreadable && before.outstanding.isEmpty
 
     // The run leaves its result in a file of this command's own: a second
-    // `multi-scale restore` at nearly the same time has another, and neither
-    // reads or removes the other's. An older one of the same number must not
-    // be read for this run's.
-    let result = layout.restoreResultURL(askedBy: getpid())
-    // Where the run leaves it when the state folder takes no file.
-    let fallback = layout.restoreResultFallbackURL(askedBy: getpid())
-    for file in [result, fallback] { try? FileManager.default.removeItem(at: file) }
-    // A file that is still there was left by an earlier command with this
-    // process number and could not be removed, because its folder takes no
-    // change. It is not this run's answer, and it is not read for it.
-    let answers = [result, fallback].filter { !FileManager.default.fileExists(atPath: $0.path) }
-    defer { for file in [result, fallback] { try? FileManager.default.removeItem(at: file) } }
-    let asker = String(getpid())
+    // `multi-scale restore` has another, whenever it is started, and neither
+    // reads or removes the other's. What is found there is this run's answer.
+    let asker = RestoreAsker()
+    // The second one is where the run leaves it when the state folder takes no file.
+    let answers = [layout.restoreResultURL(askedBy: asker), layout.restoreResultFallbackURL(askedBy: asker)]
+    defer { for file in answers { try? FileManager.default.removeItem(at: file) } }
     let process = Process()
     if let bundlePath = AppLocation.bundlePath {
       // Through Launch Services, so that the app's own grant applies, also
       // when the command was started through the link on the PATH.
       process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-      process.arguments = ["-W", "-n"] + AppLocation.stateFolderForOpen + ["-a", bundlePath, "--args", "restore-only", asker]
+      process.arguments = ["-W", "-n"] + AppLocation.stateFolderForOpen + ["-a", bundlePath, "--args", "restore-only", asker.name]
     } else {
       process.executableURL = AppLocation.executableURL
-      process.arguments = ["restore-only", asker]
+      process.arguments = ["restore-only", asker.name]
     }
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice

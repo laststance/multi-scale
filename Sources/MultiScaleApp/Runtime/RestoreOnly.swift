@@ -54,9 +54,9 @@ enum RestoreOnly {
   ///     the record, and has something to say only when it cannot. That a
   ///     quit happened is never concluded from where the windows are: a
   ///     crash in the middle of a step leaves them in place as well.
-  ///   - askedBy: The process number of the `multi-scale restore` that
-  ///     started this run, when one did: the result is left for that caller.
-  static func run(afterCrash: Bool, afterQuit: Bool = false, askedBy: Int32? = nil) -> Never {
+  ///   - askedBy: The `multi-scale restore` that started this run, when one
+  ///     did: the result is left for that caller.
+  static func run(afterCrash: Bool, afterQuit: Bool = false, askedBy: RestoreAsker? = nil) -> Never {
     // Either way the keeper started this run, and nobody reads its output.
     let byKeeper = afterCrash || afterQuit
     resultURL = PathLayout.current.restoreResultURL(askedBy: askedBy)

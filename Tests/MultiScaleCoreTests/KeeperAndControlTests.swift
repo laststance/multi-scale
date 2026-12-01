@@ -468,8 +468,8 @@ struct KeeperProtocolTests {
     let usersOwn = URL(fileURLWithPath: "/private/var/folders/xy/someone/T", isDirectory: true)
 
     // Act
-    let one = layout.restoreResultFallbackURL(askedBy: 4711, in: usersOwn)
-    let other = layout.restoreResultFallbackURL(askedBy: 4712, in: usersOwn)
+    let one = layout.restoreResultFallbackURL(askedBy: RestoreAsker("4711")!, in: usersOwn)
+    let other = layout.restoreResultFallbackURL(askedBy: RestoreAsker("4712")!, in: usersOwn)
 
     // Assert: one file for each asker, in the user's own temporary folder.
     #expect(one.path == "/private/var/folders/xy/someone/T/multi-scale-restore-result-4711.json")
@@ -482,7 +482,7 @@ struct KeeperProtocolTests {
     let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/multi-scale-state"))
 
     // Act
-    let secondPlace = layout.restoreResultFallbackURL(askedBy: 4711, in: nil)
+    let secondPlace = layout.restoreResultFallbackURL(askedBy: RestoreAsker("4711")!, in: nil)
 
     // Assert: the second place is the first one, the caller's own file in the state folder.
     #expect(secondPlace.path == "/tmp/multi-scale-state/restore-result-4711.json")
@@ -594,7 +594,7 @@ struct KeeperProtocolTests {
     let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/multi-scale-state"))
 
     // Act
-    let secondPlace = layout.restoreResultFallbackURL(askedBy: 4711)
+    let secondPlace = layout.restoreResultFallbackURL(askedBy: RestoreAsker("4711")!)
 
     // Assert: the asker's file in that folder, which macOS names T, and not the state folder's own file once more.
     #expect(secondPlace.lastPathComponent == "multi-scale-restore-result-4711.json")
@@ -1164,25 +1164,40 @@ struct CommandLineTests {
     #expect(partialText.out == [])
   }
 
-  @Test("restore-only takes the number of the process that asked for it, and nothing else")
-  func restoreOnlyTakesTheAskersNumber() {
+  @Test("restore-only takes the name of the restore that started it, and no word that is part of a path")
+  func restoreOnlyTakesTheAskersName() {
     // Arrange
     let byTheKeeper = ["restore-only", "--after-crash"]
     let byTheKeeperAfterAQuit = ["restore-only", "--after-quit"]
-    let byTheCommandLine = ["restore-only", "4711"]
-    let notANumber = ["restore-only", "../../somewhere"]
+    let byTheCommandLine = ["restore-only", "6B29FC40-CA47-1067-B31D-00DD010662DA"]
+    let notNames = ["../../somewhere", "a/b", "a.b", "a b", "", String(repeating: "a", count: 65)]
 
     // Act
     let parsed = [byTheKeeper, byTheKeeperAfterAQuit, byTheCommandLine].map { try? CLI.parse($0).get() }
-    let refused = CLI.parse(notANumber)
+    let refused = notNames.map { try? CLI.parse(["restore-only", $0]).get() }
 
     // Assert
     #expect(
       parsed == [
         .restoreOnly(afterCrash: true, afterQuit: false, askedBy: nil), .restoreOnly(afterCrash: false, afterQuit: true, askedBy: nil),
-        .restoreOnly(afterCrash: false, afterQuit: false, askedBy: 4711),
+        .restoreOnly(afterCrash: false, afterQuit: false, askedBy: RestoreAsker("6B29FC40-CA47-1067-B31D-00DD010662DA")!),
       ])
-    #expect((try? refused.get()) == nil)
+    #expect(refused == [nil, nil, nil, nil, nil, nil])
+  }
+
+  @Test("Two invocations of `multi-scale restore` never share a result file, also when the second gets the first one's process number")
+  func everyRestoreHasANameOfItsOwn() {
+    // Arrange: one process asks twice, which is what a reused process number comes to.
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/state", isDirectory: true))
+
+    // Act
+    let askers = [RestoreAsker(), RestoreAsker()]
+    let files = Set(askers.map { layout.restoreResultURL(askedBy: $0).lastPathComponent })
+    let understood = askers.map { RestoreAsker($0.name) }
+
+    // Assert: the files differ, and the run understands the name that it is given.
+    #expect(files.count == 2)
+    #expect(understood == askers)
   }
 }
 
@@ -3488,8 +3503,8 @@ struct FilesAndSocketsTests {
     let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/state", isDirectory: true))
 
     // Act
-    let names = [layout.restoreResultURL(askedBy: 4711), layout.restoreResultURL(askedBy: 4712), layout.restoreResultURL(askedBy: nil)]
-      .map(\.lastPathComponent)
+    let askers = [RestoreAsker("4711"), RestoreAsker("4712"), nil]
+    let names = askers.map { layout.restoreResultURL(askedBy: $0).lastPathComponent }
 
     // Assert
     #expect(names == ["restore-result-4711.json", "restore-result-4712.json", "restore-result.json"])

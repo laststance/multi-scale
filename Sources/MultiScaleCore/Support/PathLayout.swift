@@ -78,16 +78,16 @@ public struct PathLayout: Equatable, Sendable {
   public var restoreResultURL: URL { stateDirectory.appendingPathComponent("restore-result.json") }
 
   /// Where a restore-only run leaves its result for the `multi-scale restore`
-  /// that started it: a file with that caller's process number in its name.
+  /// that started it: a file with that caller's own name in it.
   /// A run nobody asked for (the keeper's, after a crash) uses
   /// ``restoreResultURL``.
-  public func restoreResultURL(askedBy asker: Int32?) -> URL {
+  public func restoreResultURL(askedBy asker: RestoreAsker?) -> URL {
     guard let asker else { return restoreResultURL }
-    return stateDirectory.appendingPathComponent("restore-result-\(asker).json")
+    return stateDirectory.appendingPathComponent("restore-result-\(asker.name).json")
   }
 
   /// Where a restore-only run leaves its result when the state folder takes
-  /// no file: in the user's own temporary folder, under the asker's number.
+  /// no file: in the user's own temporary folder, under the asker's name.
   ///
   /// The result file is how `multi-scale restore` learns what the run did.
   /// With a state folder that cannot be written to, the run can write
@@ -96,8 +96,8 @@ public struct PathLayout: Equatable, Sendable {
   /// record is what failed. Read by the command only when the file in the
   /// state folder is missing.
   ///
-  /// - Parameter asker: The process number of the `multi-scale restore`.
-  public func restoreResultFallbackURL(askedBy asker: Int32) -> URL {
+  /// - Parameter asker: The `multi-scale restore` that started the run.
+  public func restoreResultFallbackURL(askedBy asker: RestoreAsker) -> URL {
     restoreResultFallbackURL(askedBy: asker, in: Self.userTemporaryDirectory)
   }
 
@@ -112,13 +112,13 @@ public struct PathLayout: Equatable, Sendable {
   /// leave it there leaves none, which the command says.
   ///
   /// - Parameters:
-  ///   - asker: The process number of the `multi-scale restore`.
+  ///   - asker: The `multi-scale restore` that started the run.
   ///   - folder: The user's own temporary folder, or `nil` when the system
   ///     has none (``userTemporaryDirectory``).
-  func restoreResultFallbackURL(askedBy asker: Int32, in folder: URL?) -> URL {
+  func restoreResultFallbackURL(askedBy asker: RestoreAsker, in folder: URL?) -> URL {
     // No folder of the user's own: the state folder's file is the only place.
     guard let folder else { return restoreResultURL(askedBy: asker) }
-    return folder.appendingPathComponent("multi-scale-restore-result-\(asker).json")
+    return folder.appendingPathComponent("multi-scale-restore-result-\(asker.name).json")
   }
 
   /// The folder macOS keeps for this user's temporary files, asked of the
