@@ -270,12 +270,14 @@ final class AgentRuntime {
     Log.info("quitting; restored \(outcome.report.restored) of \(outcome.report.total) windows")
     // Without a goodbye the keeper takes the end of the connection for a
     // crash, keeps the displays and starts restore-only mode. A quit that
-    // only owes its record says so: the keeper does the same, and tells
-    // restore-only mode that no crash happened.
+    // only owes its record, or that left a window or a display, says so: the
+    // keeper does the same, and tells restore-only mode that no crash happened.
     if outcome.isClean {
       _ = try? keeper.request(.goodbye)
     } else if outcome.onlyTheRecordIsOwed {
       _ = try? keeper.request(.quitWithRecordOwed)
+    } else {
+      _ = try? keeper.request(.quitWithSomethingLeft)
     }
     keeper.disconnect()
     server?.stop()

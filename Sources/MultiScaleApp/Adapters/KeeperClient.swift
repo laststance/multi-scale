@@ -159,7 +159,7 @@ final class KeeperClient {
     defer { lock.unlock() }
     switch request {
     case .arm: wantsWatch = true
-    case .disarm, .goodbye, .quitWithRecordOwed: wantsWatch = false
+    case .disarm, .goodbye, .quitWithRecordOwed, .quitWithSomethingLeft: wantsWatch = false
     default: break
     }
     // A connection that was lost (a reply that came too late closes it) is

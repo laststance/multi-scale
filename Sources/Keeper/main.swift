@@ -30,11 +30,9 @@ final class KeeperState {
   var watchdog = Watchdog()
   var agentPID: Int32?
   var agentConnected = false
-  var agentSaidGoodbye = false
-  /// Whether the agent said that it is quitting with every window back and
-  /// its record unwritten (``KeeperRequest/quitWithRecordOwed``). Read when
-  /// its connection ends: restore-only mode is then told of a quit.
-  var agentQuitWithRecordOwed = false
+  /// How the agent said that it ends. Read when its connection ends: it
+  /// decides whether restore-only mode is started, and what that is told.
+  var agentEnd = AgentEnd.unsaid
   /// Which connection speaks for the agent. An agent that lost its
   /// connection opens a new one, and the end of the old one must then change
   /// nothing: only the newest connection is the agent.
@@ -163,8 +161,7 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
       connection.agentConnection = state.agents.register()
       state.agentPID = pid
       state.agentConnected = true
-      state.agentSaidGoodbye = false
-      state.agentQuitWithRecordOwed = false
+      state.agentEnd = .unsaid
       state.watchdog.disarm()
       log("agent \(pid) connected")
     }
@@ -269,14 +266,20 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
     return .ok
 
   case .goodbye:
-    state.agentSaidGoodbye = true
+    state.agentEnd = .goodbye
     state.watchdog.disarm()
     return .ok
 
   case .quitWithRecordOwed:
     // No goodbye: the displays stay and restore-only mode is started, as
     // after any end without one. It is only told that no crash happened.
-    state.agentQuitWithRecordOwed = true
+    state.agentEnd = .recordOwed
+    state.watchdog.disarm()
+    return .ok
+
+  case .quitWithSomethingLeft:
+    // As after an end without a word, and no crash is told of.
+    state.agentEnd = .somethingLeft
     state.watchdog.disarm()
     return .ok
   }
@@ -299,16 +302,14 @@ func agentDidDisconnect(connection: Int) {
   // The number belongs to a process that is gone. It may be given to another
   // process soon, and nothing may ever send a signal to that one.
   state.agentPID = nil
-  let decision = KeeperPolicy.shouldStartRestore(
-    saidGoodbye: state.agentSaidGoodbye, heldDisplays: state.displays.count, quitWithRecordOwed: state.agentQuitWithRecordOwed)
-  guard decision else {
+  guard KeeperPolicy.shouldStartRestore(after: state.agentEnd, heldDisplays: state.displays.count) else {
     log("agent \(pid) ended cleanly")
     return
   }
-  if state.agentQuitWithRecordOwed {
-    log("agent \(pid) quit with its record of moved windows unwritten; starting restore-only")
-  } else {
-    log("agent \(pid) ended without restoring; starting restore-only")
+  switch state.agentEnd {
+  case .recordOwed: log("agent \(pid) quit with its record of moved windows unwritten; starting restore-only")
+  case .somethingLeft: log("agent \(pid) quit and left a window or a display; starting restore-only")
+  case .unsaid, .goodbye: log("agent \(pid) ended without restoring; starting restore-only")
   }
   startRestore()
 }
@@ -339,7 +340,7 @@ func startRestore(attempt: Int = 1, agents: Int? = nil) {
   let target = RestoreTarget.beside(keeperAt: ownExecutablePath)
   // One of two fixed words, chosen by what the agent said before it ended:
   // nothing a connection sends is passed on to the program that is started.
-  let reason = KeeperPolicy.restoreReason(quitWithRecordOwed: state.agentQuitWithRecordOwed)
+  let reason = KeeperPolicy.restoreReason(after: state.agentEnd)
   switch target {
   case .bundle(let bundle):
     process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -410,7 +411,7 @@ func retryRestoreStart(after attempt: Int, agents: Int, because reason: String) 
     // An agent that connected meanwhile restores by itself, and a keeper
     // without displays has no window to bring back, at most a record to write.
     let again = KeeperPolicy.restoreStartIsTriedAgain(
-      after: attempt, agentConnected: state.agentConnected, heldDisplays: state.displays.count, quitWithRecordOwed: state.agentQuitWithRecordOwed)
+      after: attempt, agentConnected: state.agentConnected, heldDisplays: state.displays.count, end: state.agentEnd)
     guard again else { return }
     // An agent that said hello since, whether it is still connected or
     // not, has a restore of its own: its end started one. A second one

@@ -100,37 +100,32 @@ struct KeeperProtocolTests {
     #expect(tapDisabled == false)
   }
 
-  @Test("Restore-only mode is told of a crash unless the agent said that it quit with only its record owed")
+  @Test("Restore-only mode is told of a crash unless the agent said that it quit, with its record owed or with something left")
   func aQuitThatSaidSoIsNotACrash() {
-    // Arrange: the agent's connection ended without a goodbye, with and without that word before it.
-    let saidThatItQuit = true
-    let saidNothing = false
+    // Arrange: the agent's connection ended without a goodbye, with and without a word before it.
+    let quits: [AgentEnd] = [.recordOwed, .somethingLeft]
 
     // Act
-    let afterTheQuit = KeeperPolicy.restoreReason(quitWithRecordOwed: saidThatItQuit)
-    let afterACrash = KeeperPolicy.restoreReason(quitWithRecordOwed: saidNothing)
+    let afterTheQuits = quits.map { KeeperPolicy.restoreReason(after: $0) }
+    let afterACrash = KeeperPolicy.restoreReason(after: .unsaid)
 
     // Assert: the user who chose Quit is not told that the tool quit unexpectedly, and a crash is never passed over.
-    #expect(afterTheQuit == "--after-quit")
+    #expect(afterTheQuits == ["--after-quit", "--after-quit"])
     #expect(afterACrash == "--after-crash")
   }
 
   @Test("Restore-only mode is started when the agent ends without goodbye while displays are held, or quits with its record owed, whatever is held")
   func anUncleanEndStartsARestore() {
-    // Arrange
-    let heldDisplays = 1
+    // Arrange: every way in which the agent can end.
+    let ends: [AgentEnd] = [.unsaid, .goodbye, .recordOwed, .somethingLeft]
 
     // Act
-    let afterCrash = KeeperPolicy.shouldStartRestore(saidGoodbye: false, heldDisplays: heldDisplays)
-    let afterCleanExit = KeeperPolicy.shouldStartRestore(saidGoodbye: true, heldDisplays: heldDisplays)
-    let nothingHeld = KeeperPolicy.shouldStartRestore(saidGoodbye: false, heldDisplays: 0)
-    let nothingHeldAndTheRecordOwed = KeeperPolicy.shouldStartRestore(saidGoodbye: false, heldDisplays: 0, quitWithRecordOwed: true)
+    let whileADisplayIsHeld = ends.map { KeeperPolicy.shouldStartRestore(after: $0, heldDisplays: 1) }
+    let withNothingHeld = ends.map { KeeperPolicy.shouldStartRestore(after: $0, heldDisplays: 0) }
 
     // Assert
-    #expect(afterCrash == true)
-    #expect(afterCleanExit == false)
-    #expect(nothingHeld == false)
-    #expect(nothingHeldAndTheRecordOwed == true)
+    #expect(whileADisplayIsHeld == [true, false, true, true])
+    #expect(withNothingHeld == [false, false, true, false])
   }
 
   @Test("A virtual display hangs from the first corner that has no hot-corner action")
@@ -323,7 +318,7 @@ struct KeeperProtocolTests {
     let agent = KeeperPeer(greeted: true, agentConnection: 2)
     let olderConnection = KeeperPeer(greeted: true, agentConnection: 1)
     let restoreOnly = KeeperPeer(greeted: true, agentConnection: nil)
-    let watchRequests: [KeeperRequest] = [.arm, .heartbeat, .disarm, .goodbye, .quitWithRecordOwed]
+    let watchRequests: [KeeperRequest] = [.arm, .heartbeat, .disarm, .goodbye, .quitWithRecordOwed, .quitWithSomethingLeft]
 
     // Act
     let fromTheAgent = watchRequests.map { KeeperPolicy.refusal(of: $0, from: agent, agents: agents) }
@@ -332,9 +327,9 @@ struct KeeperProtocolTests {
 
     // Assert: a goodbye from anybody else would make the agent's crash look like a clean end.
     let refusal = "only the agent's own connection can change the watch over the agent"
-    #expect(fromTheAgent == [nil, nil, nil, nil, nil])
-    #expect(fromItsOlderConnection == [refusal, refusal, refusal, refusal, refusal])
-    #expect(fromRestoreOnly == [refusal, refusal, refusal, refusal, refusal])
+    #expect(fromTheAgent == [nil, nil, nil, nil, nil, nil])
+    #expect(fromItsOlderConnection == [refusal, refusal, refusal, refusal, refusal, refusal])
+    #expect(fromRestoreOnly == [refusal, refusal, refusal, refusal, refusal, refusal])
   }
 
   @Test("A second hello on a connection is refused, so an outdated connection cannot make itself the agent's own again")
@@ -767,11 +762,10 @@ struct KeeperProtocolTests {
   func aFailedStartOfTheRestoreIsTriedAgain() {
     // Act: the first, second and third try failed while the keeper holds four displays and no agent is connected;
     // then the first try failed and an agent connected, and the first try failed and the displays are gone.
-    let afterEachTry = [1, 2, 3].map { KeeperPolicy.restoreStartIsTriedAgain(after: $0, agentConnected: false, heldDisplays: 4) }
-    let withAnAgent = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: true, heldDisplays: 4)
-    let withoutDisplays = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: false, heldDisplays: 0)
-    let withoutDisplaysForTheRecord = KeeperPolicy.restoreStartIsTriedAgain(
-      after: 1, agentConnected: false, heldDisplays: 0, quitWithRecordOwed: true)
+    let afterEachTry = [1, 2, 3].map { KeeperPolicy.restoreStartIsTriedAgain(after: $0, agentConnected: false, heldDisplays: 4, end: .unsaid) }
+    let withAnAgent = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: true, heldDisplays: 4, end: .unsaid)
+    let withoutDisplays = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: false, heldDisplays: 0, end: .unsaid)
+    let withoutDisplaysForTheRecord = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: false, heldDisplays: 0, end: .recordOwed)
 
     // Assert
     #expect(afterEachTry == [true, true, false])

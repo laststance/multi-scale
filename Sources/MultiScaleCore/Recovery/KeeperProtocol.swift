@@ -154,8 +154,25 @@ public enum KeeperRequest: Codable, Equatable, Sendable {
   /// back, and could not write the record of it. Its connection ends
   /// without a goodbye, so the keeper keeps the displays and starts
   /// restore-only mode, which tries the record again. This says that no
-  /// crash happened (``KeeperPolicy/restoreReason(quitWithRecordOwed:)``).
+  /// crash happened (``KeeperPolicy/restoreReason(after:)``).
   case quitWithRecordOwed
+  /// The agent is quitting because the user chose so, and something is left
+  /// for restore-only mode beside the record: a window that would not go
+  /// back, or a display that could not be let go. The keeper does as for an
+  /// end without a word, and no crash is told of.
+  case quitWithSomethingLeft
+}
+
+/// How the agent said that it ends, before its connection did.
+public enum AgentEnd: Equatable, Sendable, CaseIterable {
+  /// Not at all: it crashed, or was ended.
+  case unsaid
+  /// ``KeeperRequest/goodbye``.
+  case goodbye
+  /// ``KeeperRequest/quitWithRecordOwed``.
+  case recordOwed
+  /// ``KeeperRequest/quitWithSomethingLeft``.
+  case somethingLeft
 }
 
 /// The keeper's answer.
@@ -222,33 +239,32 @@ public enum HeartbeatRule {
 /// What the keeper does when the agent's connection ends.
 public enum KeeperPolicy {
   /// - Parameters:
-  ///   - saidGoodbye: Whether the agent announced a clean end.
+  ///   - end: How the agent said that it ends.
   ///   - heldDisplays: How many displays the keeper holds.
-  ///   - quitWithRecordOwed: Whether the agent said that it quit with its
-  ///     record owed (``KeeperRequest/quitWithRecordOwed``).
   /// - Returns: Whether to start restore-only mode. Displays that are still
   ///   held mean windows may still be on them. A record that is owed needs no
   ///   display: two minutes after the last reset the idle ones are gone, and
   ///   without the run the next start would put the windows back once more,
   ///   from wherever the user has put them since.
-  public static func shouldStartRestore(saidGoodbye: Bool, heldDisplays: Int, quitWithRecordOwed: Bool = false) -> Bool {
-    !saidGoodbye && (heldDisplays > 0 || quitWithRecordOwed)
+  public static func shouldStartRestore(after end: AgentEnd, heldDisplays: Int) -> Bool {
+    end != .goodbye && (heldDisplays > 0 || end == .recordOwed)
   }
 
   /// The argument that tells restore-only mode why the keeper started it.
   ///
   /// After a crash the user is told that the tool ended unexpectedly. A quit
-  /// whose record could not be written is no crash: the agent says so before
-  /// its connection ends (``KeeperRequest/quitWithRecordOwed``), and
-  /// restore-only mode then finishes the record without a word about a
-  /// crash. Whether a quit happened is never read off where the windows
-  /// are: an agent that crashes in the middle of a step, before a window
-  /// has moved, leaves every window in its place as well.
+  /// whose record could not be written, or that left a window away or a
+  /// display behind, is no crash: the agent says so before its connection
+  /// ends (``KeeperRequest/quitWithRecordOwed``,
+  /// ``KeeperRequest/quitWithSomethingLeft``), and restore-only mode then
+  /// finishes what is left without a word about a crash. Whether a quit
+  /// happened is never read off where the windows are: an agent that crashes
+  /// in the middle of a step, before a window has moved, leaves every window
+  /// in its place as well.
   ///
-  /// - Parameter quitWithRecordOwed: Whether the agent said that it quit
-  ///   with its record owed, on the connection that ended.
-  public static func restoreReason(quitWithRecordOwed: Bool) -> String {
-    quitWithRecordOwed ? "--after-quit" : "--after-crash"
+  /// - Parameter end: How the agent said that it ends, on the connection that ended.
+  public static func restoreReason(after end: AgentEnd) -> String {
+    end == .unsaid ? "--after-crash" : "--after-quit"
   }
 
   /// How often the keeper tries to start restore-only mode after the agent
@@ -270,11 +286,9 @@ public enum KeeperPolicy {
   ///   - attempt: The try that failed, counted from 1.
   ///   - agentConnected: Whether an agent is connected now.
   ///   - heldDisplays: How many displays the keeper holds now.
-  ///   - quitWithRecordOwed: Whether the agent said that it quit with its record owed.
-  public static func restoreStartIsTriedAgain(
-    after attempt: Int, agentConnected: Bool, heldDisplays: Int, quitWithRecordOwed: Bool = false
-  ) -> Bool {
-    attempt < restoreStartTries && !agentConnected && (heldDisplays > 0 || quitWithRecordOwed)
+  ///   - end: How the agent said that it ends.
+  public static func restoreStartIsTriedAgain(after attempt: Int, agentConnected: Bool, heldDisplays: Int, end: AgentEnd) -> Bool {
+    attempt < restoreStartTries && !agentConnected && shouldStartRestore(after: end, heldDisplays: heldDisplays)
   }
 
   /// How long a new connection may stay silent before the keeper closes it,
@@ -444,7 +458,7 @@ public enum KeeperPolicy {
       // agent's own again: the keeper would stop watching, and the
       // heartbeats on the newer connection would no longer count.
       return peer.greeted ? "this connection has said hello already" : nil
-    case .arm, .heartbeat, .disarm, .goodbye, .quitWithRecordOwed:
+    case .arm, .heartbeat, .disarm, .goodbye, .quitWithRecordOwed, .quitWithSomethingLeft:
       return agents.isCurrent(peer.agentConnection) ? nil : "only the agent's own connection can change the watch over the agent"
     default:
       guard peer.greeted else { return "this connection has not said hello" }
