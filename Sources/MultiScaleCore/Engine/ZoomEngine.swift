@@ -2325,7 +2325,8 @@ public final class ZoomEngine {
           // window that is minimized or otherwise out of reach keeps only its
           // own record; it must not preserve windows that never came back.
           let listed = try? ports.windows.windows(of: relaunch.app.pid)
-          let keepsUnclaimed = journal.entries.contains { entry in
+          // A look that did not answer says nothing about which windows are there: nobody may spend their records.
+          let keepsUnclaimed = listed == nil || journal.entries.contains { entry in
             guard entry.pid == relaunch.app.pid, bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) else { return false }
             return listed?.first(where: { $0.id == entry.windowNumber })?.isZoomable == true
           }

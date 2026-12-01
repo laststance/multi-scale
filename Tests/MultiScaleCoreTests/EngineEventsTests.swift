@@ -5448,6 +5448,37 @@ struct EngineSystemEventsTests {
     #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
+  @Test("A launch wait that cannot list the app when it ends keeps the records it cannot judge")
+  func aLaunchWaitThatCannotListAtItsEndKeepsRecords() {
+    // Arrange: Homebrew quit at 125% with two windows. The first comes back, refuses its real size, and is bound
+    // to its record. The second comes back just before the wait ends, before any check can correct it.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, title: "Casks", frame: CGRect(x: 300, y: 225, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.stuckWindows = [31]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    world.launch(relaunched, window: 32, title: "Casks", frame: CGRect(x: 300, y: 225, width: 640, height: 480))
+    world.windows.failNextListings = 2
+
+    // Act: the half minute ends, and the app answers neither the correction look nor the expiry look.
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+
+    // Assert: nobody could tell which windows were there, so neither record is spent.
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [
+      CGSize(width: 900, height: 632),
+      CGSize(width: 800, height: 600),
+    ])
+  }
+
   @Test("A relaunched window that refused its real size and is on another desktop when the wait ends keeps its record, and gets the size back")
   func aWindowOnAnotherDesktopThatRefusedItsSizeKeepsItsRecord() {
     // Arrange: Homebrew quit at 125% and is launched again with the shrunken size. Its window cannot be resized, and
