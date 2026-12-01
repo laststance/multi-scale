@@ -6444,6 +6444,29 @@ struct EngineHeldRevealTests {
     #expect(world.displays.removed.isEmpty)
   }
 
+  @Test("A level kept for a foreign window stops its live picture")
+  func aLevelKeptForAForeignWindowStopsItsLivePicture() {
+    // Arrange: a foreign window keeps the level's display, although no zoomed window is left on record.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    let engine = world.makeEngine()
+    let key = LevelKey(realDisplayID: 1, percent: 125)
+    world.displays.evacuationLeft[key] = 1
+
+    // Act: the journal is repaired and every window on record becomes a record.
+    world.journal.loadError = nil
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the display stays for the foreign window, but capturing its level stops with the last zoomed member.
+    #expect(world.displays.removed.isEmpty)
+    #expect(engine.currentJournal.levels.isEmpty == false)
+    #expect(world.presentation.dismissed.contains(key))
+  }
+
   @Test("A level kept for a foreign window is removed once that window can leave")
   func aLevelKeptForAForeignWindowIsTriedAgain() {
     // Arrange: a repaired record leaves no window outstanding, but a foreign window keeps its level's display.

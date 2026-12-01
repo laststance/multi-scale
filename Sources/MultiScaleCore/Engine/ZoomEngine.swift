@@ -1928,7 +1928,11 @@ public final class ZoomEngine {
       if levelIsInUse(key) { continue }
       // Unknown or occupied is not empty: the display is the only thing that
       // still lets somebody reach the window, and the level keeps its record.
-      guard ports.displays.evacuateForeignWindows(from: record) == 0 else { continue }
+      // Its live picture is not needed for that: the last zoomed member is gone.
+      guard ports.displays.evacuateForeignWindows(from: record) == 0 else {
+        ports.presentation.dismiss(level: key)
+        continue
+      }
       ports.pointer.leave(level: key)
       ports.presentation.dismiss(level: key)
       ports.displays.removeLevel(virtualDisplayID: record.virtualDisplayID)
