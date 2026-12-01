@@ -5797,6 +5797,7 @@ struct EngineHeldRevealTests {
     world.apps.running.removeAll { $0.pid == 100 }
     let runningCopy = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
     world.launch(runningCopy, window: 31, frame: CGRect(x: 220, y: 225, width: 560, height: 400))
+    world.launch(AppIdentity(pid: 102, bundleID: "sh.brew.app", name: "Homebrew"), window: 32, frame: CGRect(x: 300, y: 225, width: 800, height: 600))
     world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 220, y: 225, width: 560, height: 400), isMinimized: true))
     world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 100 }
     world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
