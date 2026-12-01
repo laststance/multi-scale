@@ -192,7 +192,14 @@ public enum RestorePlanner {
   /// - Parameters:
   ///   - records: The journal entries left by the app that quit.
   ///   - windows: The relaunched app's windows.
-  public static func relaunchCorrections(records: [JournalEntry], windows: [WindowInfo]) -> [Correction] {
+  ///   - isBound: Whether a record is bound to a window of this run. Left
+  ///     out, a record that carries the process number of one of the windows
+  ///     is. A process can get the number its predecessor had, and a record
+  ///     of that predecessor is not bound to anything: whoever knows which
+  ///     records were bound says so here.
+  public static func relaunchCorrections(
+    records: [JournalEntry], windows: [WindowInfo], isBound: ((JournalEntry) -> Bool)? = nil
+  ) -> [Correction] {
     var corrections: [Correction] = []
     var used: Set<Int> = []
 
@@ -201,7 +208,7 @@ public enum RestorePlanner {
     // that is gone, and are matched below.
     var unbound: [JournalEntry] = []
     for record in records {
-      guard windows.contains(where: { $0.pid == record.pid }) else {
+      guard isBound?(record) ?? windows.contains(where: { $0.pid == record.pid }) else {
         unbound.append(record)
         continue
       }

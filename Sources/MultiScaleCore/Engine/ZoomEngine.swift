@@ -381,6 +381,7 @@ public final class ZoomEngine {
     rememberedReapplicationPending = settingsUnread
     // Levels of a previous run: restore needs their geometry.
     for record in journal.levels { levels[record.key] = record }
+    bindRecordsOfRunningProcesses()
     // Who runs now: a copy of an app that is here from the start is not the
     // launch that a record of this run waits for.
     for app in ports.apps.runningApps() { alive[app.pid] = Running(bundleID: app.bundleID, since: nil) }
@@ -2202,7 +2203,7 @@ public final class ZoomEngine {
     let untracked = windows.filter { window in
       window.isZoomable && !journal.entries.contains { $0.pid == pid && $0.windowNumber == window.id && $0.state != .record }
     }
-    let awaited = records.isEmpty ? [] : Set(RestorePlanner.relaunchCorrections(records: records, windows: untracked).map(\.window.id))
+    let awaited = records.isEmpty ? [] : Set(RestorePlanner.relaunchCorrections(records: records, windows: untracked, isBound: isBound).map(\.window.id))
     // While the launch is still waited for, the next check gives the sizes
     // back (``correctRelaunchedApps()``). Afterwards nobody else would, so
     // it is done here, and the check after this one takes the windows in.
@@ -2611,7 +2612,7 @@ public final class ZoomEngine {
     removeEmptyLevels()
     saveJournal()
     publish()
-    if seen { correctSuccessors(of: pid) }
+    if seen, let endKey { correctSuccessors(of: endKey) }
   }
 
   /// Gives the windows of an app's successor the real sizes that the process
@@ -2629,15 +2630,15 @@ public final class ZoomEngine {
   /// that the user resized since has another size and is left alone.
   ///
   /// Called when the end of a process was reported (``appDidTerminate(pid:seen:)``).
-  private func correctSuccessors(of ended: Int32) {
+  private func correctSuccessors(of ended: EndedProcess) {
     for (pid, isYoung) in ranBeside[ended] ?? [:] where isYoung {
       guard let state = apps[pid] else { continue }
-      let records = journal.entries.filter { $0.pid == ended && isRecord($0, for: state.app) }
+      let records = journal.entries.filter { $0.pid == ended.pid && $0.bundleID == ended.bundleID && isRecord($0, for: state.app) }
       // The windows as they came: with the size they were zoomed from.
-      let asTheyCame = journal.entries.filter { $0.pid == pid && $0.state == .active && $0.percent > ZoomSteps.base }.map {
+      let asTheyCame = journal.entries.filter { $0.pid == pid && $0.bundleID == ended.bundleID && $0.state == .active && $0.percent > ZoomSteps.base }.map {
         WindowInfo(id: $0.windowNumber, pid: pid, title: $0.title, frame: $0.realFrame)
       }
-      let corrections = RestorePlanner.relaunchCorrections(records: records, windows: asTheyCame)
+      let corrections = RestorePlanner.relaunchCorrections(records: records, windows: asTheyCame, isBound: isBound)
       guard !corrections.isEmpty else { continue }
       let displays = ports.displays.realDisplays()
       for correction in corrections {
@@ -2837,6 +2838,25 @@ public final class ZoomEngine {
     return ranBeside[EndedProcess(pid: entry.pid, bundleID: entry.bundleID)]?[app.pid] ?? true
   }
 
+  /// Whether a record is bound to a window of a running process: one that
+  /// did not take its size (see ``correct(_:of:placing:)``). Not every record
+  /// with the number of a running process: the process can have got the
+  /// number its predecessor had.
+  private func isBound(_ entry: JournalEntry) -> Bool {
+    bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber))
+  }
+
+  /// Takes the records that carry the number of a running process of their
+  /// app for records that are bound to its windows, in a journal that was read
+  /// from its file: a record is made when a process ends, and only binding it
+  /// gives it the number of one that runs.
+  private func bindRecordsOfRunningProcesses() {
+    let running = ports.apps.runningApps()
+    for entry in journal.entries where entry.state == .record && running.contains(where: { $0.pid == entry.pid && $0.bundleID == entry.bundleID }) {
+      bound.insert(WindowKey(pid: entry.pid, window: entry.windowNumber))
+    }
+  }
+
   /// Whether a record is only lent to a process: the process was running
   /// when the record's process ended, so nobody knows whether it is the app
   /// coming back or a second copy.
@@ -2990,7 +3010,7 @@ public final class ZoomEngine {
     let untracked = windows.filter { window in
       window.isCorrectable && !journal.entries.contains { $0.pid == window.pid && $0.windowNumber == window.id && $0.state != .record }
     }
-    let corrections = RestorePlanner.relaunchCorrections(records: records, windows: untracked)
+    let corrections = RestorePlanner.relaunchCorrections(records: records, windows: untracked, isBound: isBound)
     guard !corrections.isEmpty else { return (matched: false, everySizeTaken: true) }
     var everySizeTaken = true
     let screens = ports.displays.realDisplays().map(\.bounds)
@@ -3299,6 +3319,7 @@ public final class ZoomEngine {
       // one until the next zoom would move windows out of it at the worst
       // moment.
       removeEmptyLevels()
+      bindRecordsOfRunningProcesses()
       damagedJournalPath = nil
       return true
     }

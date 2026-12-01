@@ -439,6 +439,62 @@ struct EngineReconcileTests {
     #expect(ownership.keys.contains { $0.pid == 100 } == false)
   }
 
+  @Test("An app that is launched again with the process number it had before gets its window's real frame back")
+  func aRelaunchWithTheSameProcessNumberIsCorrected() {
+    // Arrange: Homebrew is zoomed to 125%, and quits. macOS gives its next process the number that the last one had.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    world.launch(homebrew, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    _ = engine.handle(.appLaunched(homebrew))
+    world.clock.advance(2)
+
+    // Act: the check after the launch, at which the remembered zoom comes back, and a reset.
+    _ = engine.handle(.tick)
+    let onItsLevel = world.windows.frame(of: 31)?.size
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the record was the window's, whatever number its process has. It was zoomed from its real size.
+    #expect(onItsLevel == CGSize(width: 720, height: 505))
+    #expect(world.windows.frame(of: 31) == fixtureFrame)
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
+  @Test("After the tool was started again, a record whose window refused its size and is minimized waits for that window, and no other gets its size")
+  func aBoundRecordStaysBoundAfterTheToolWasStartedAgain() {
+    // Arrange: Homebrew quit at 125% and is back with one window of the size it saved, which refuses its real size. The
+    // tool is started again; that window is minimized by then, and Homebrew has opened another one of that very size.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.stuckWindows = [31]
+    _ = first.handle(.appLaunched(relaunched))
+    _ = first.handle(.tick)
+    let second = world.makeEngine()
+    world.windows.stuckWindows = []
+    world.windows.windowsByPID[101] = [
+      WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 220, y: 225, width: 720, height: 505), isMinimized: true),
+      WindowInfo(id: 32, pid: 101, title: "Second", frame: CGRect(x: 400, y: 300, width: 720, height: 505)),
+    ]
+
+    // Act
+    _ = second.reapplyRemembered()
+    _ = second.apply(.pid(101), .reset)
+
+    // Assert
+    #expect(world.windows.frame(of: 32) == CGRect(x: 400, y: 300, width: 720, height: 505))
+  }
+
   @Test("An app that starts its successor a moment before it is gone still gets its window's real frame back")
   func aSuccessorThatStartsBeforeTheEndIsNotACopy() {
     // Arrange: Homebrew is zoomed to 125%. It starts a new process of itself, which opens the window with
