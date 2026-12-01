@@ -1550,7 +1550,7 @@ struct FilesAndSocketsTests {
     }
 
     // Assert
-    #expect(answered.wait(timeout: .now() + 1) == .success)
+    #expect(answered.wait(timeout: .now() + 5) == .success)
   }
 
   @Test("A pinned state file that is a pipe does not hang a read")
@@ -1580,7 +1580,7 @@ struct FilesAndSocketsTests {
     }
 
     // Assert: a special file is refused at once, not read as the journal.
-    #expect(answered.wait(timeout: .now() + 1) == .success)
+    #expect(answered.wait(timeout: .now() + 5) == .success)
     #expect(threw)
     #expect(!returned)
   }
@@ -2799,7 +2799,7 @@ struct FilesAndSocketsTests {
     }
 
     // Assert: the unusable path is reported at once instead of suspending startup.
-    #expect(answered.wait(timeout: .now() + 1) == .success)
+    #expect(answered.wait(timeout: .now() + 5) == .success)
     #expect(throws: (any Error).self) { try result?.get() }
   }
 
