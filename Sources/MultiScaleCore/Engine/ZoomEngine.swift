@@ -116,7 +116,7 @@ public final class ZoomEngine {
   /// its windows are given their sizes, and it takes no record away either,
   /// because it may as well be a copy (``lent``). Kept in memory only: after
   /// a restart of the tool every process of the app counts, as before.
-  private struct EndedProcess: Hashable {
+  struct EndedProcess: Hashable {
     let pid: Int32
     let bundleID: String
   }

@@ -364,7 +364,7 @@ struct EngineReconcileTests {
   }
 
   @Test("An end that can leave no recoverable record is not kept in memory forever")
-  func anEndThatCanLeaveNoRecoverableRecordIsNotKept() {
+  func anEndThatCanLeaveNoRecoverableRecordIsNotKept() throws {
     // Arrange: the tool starts while the record's folder is away, so this run can never adopt the
     // journal. The process that was zoomed in the earlier run then ends without entries in memory.
     let world = World()
@@ -379,8 +379,8 @@ struct EngineReconcileTests {
     _ = engine.handle(.appTerminated(pid: 100))
 
     // Assert: nothing is retained for an end whose hidden records this run can never read.
-    let ownership = Mirror(reflecting: engine).children.first { $0.label == "ranBeside" }?.value as? [Int32: [Int32: Bool]]
-    #expect(ownership?[100] == nil)
+    let ownership = try #require(Mirror(reflecting: engine).children.first { $0.label == "ranBeside" }?.value as? [ZoomEngine.EndedProcess: [Int32: Bool]])
+    #expect(ownership.keys.contains { $0.pid == 100 } == false)
   }
 
   @Test("An app that starts its successor a moment before it is gone still gets its window's real frame back")
