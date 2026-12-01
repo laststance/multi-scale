@@ -370,7 +370,7 @@ public final class FileLock {
     // its descriptor, so a child (the keeper) would keep the agent's lock held
     // after the agent died, and restore-only mode could never take it.
     let directory = url.deletingLastPathComponent()
-    let directoryDescriptor = open(directory.path, O_RDONLY | O_CLOEXEC)
+    let directoryDescriptor = open(directory.path, O_RDONLY | O_CLOEXEC | O_DIRECTORY)
     guard directoryDescriptor >= 0 else {
       let code = errno
       throw FileLockError.unavailable(path: url.path, reason: String(cString: strerror(code)))

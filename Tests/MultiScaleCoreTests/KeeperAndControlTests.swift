@@ -2214,6 +2214,28 @@ struct FilesAndSocketsTests {
     _ = first
   }
 
+  @Test("A pipe at the state folder's path does not hang the first lock")
+  func aPipeAtTheStateFolderPathDoesNotHangTheFirstLock() throws {
+    // Arrange: a pipe with no writer where the state folder should be. Opening it
+    // for reading without a directory-only flag would wait for a writer forever.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    #expect(mkfifo(state.path, 0o600) == 0)
+    let url = state.appendingPathComponent("agent.lock")
+    let answered = DispatchSemaphore(value: 0)
+    var result: Result<FileLock?, Error>?
+
+    // Act
+    DispatchQueue.global().async {
+      result = Result { try FileLock.take(url: url) }
+      answered.signal()
+    }
+
+    // Assert: the unusable path is reported at once instead of suspending startup.
+    #expect(answered.wait(timeout: .now() + 1) == .success)
+    #expect(throws: (any Error).self) { try result?.get() }
+  }
+
   @Test("Whether a process holds a lock can be asked without keeping the lock")
   func aLockCanBeAskedAbout() throws {
     // Arrange: a lock that is held, and a folder where nobody ever took one.
