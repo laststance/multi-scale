@@ -1877,8 +1877,10 @@ public final class ZoomEngine {
           && ($0.percent == key.percent || $0.preStep?.percent == key.percent || $0.state == .unresolved)
       }
       if inUse { continue }
+      // Unknown or occupied is not empty: the display is the only thing that
+      // still lets somebody reach the window, and the level keeps its record.
+      guard ports.displays.evacuateForeignWindows(from: record) == 0 else { continue }
       ports.pointer.leave(level: key)
-      ports.displays.evacuateForeignWindows(from: record)
       ports.presentation.dismiss(level: key)
       ports.displays.removeLevel(virtualDisplayID: record.virtualDisplayID)
       levels[key] = nil

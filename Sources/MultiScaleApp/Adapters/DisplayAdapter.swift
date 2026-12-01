@@ -412,7 +412,7 @@ final class DisplayAdapter: DisplayPort {
     return (result.moved, result.left, removed)
   }
 
-  func evacuateForeignWindows(from level: LevelRecord) {
+  func evacuateForeignWindows(from level: LevelRecord) -> Int? {
     let bounds = level.geometry.virtualBounds
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     for entry in list {
@@ -426,6 +426,9 @@ final class DisplayAdapter: DisplayPort {
       guard bounds.contains(CGPoint(x: frame.midX, y: frame.midY)), !frame.contains(bounds) else { continue }
       Self.moveBack(window: number, pid: pid, level: level)
     }
+    // Windows on another Space are not in the on-screen list. The all-desktop
+    // evacuation used at quit moves what it can reach and counts what remains.
+    return Self.evacuate([level.virtualDisplayID])?.left
   }
 
   // MARK: Slots

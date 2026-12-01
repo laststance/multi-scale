@@ -6146,6 +6146,30 @@ struct EngineHeldRevealTests {
     #expect(world.journal.journal.entries.contains { $0.state == .record && $0.bundleID == "sh.brew.app" && $0.windowNumber == 11 })
   }
 
+  @Test("A repaired record keeps a level whose display still holds a window evacuation cannot reach")
+  func aRepairedRecordKeepsAnOccupiedLevel() {
+    // Arrange: Homebrew quit while zoomed, but its end was never told. The journal is damaged at the next start,
+    // and a window that is not in the record still sits on the level's display on another desktop.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    let engine = world.makeEngine()
+    let key = LevelKey(realDisplayID: 1, percent: 125)
+    world.displays.evacuationLeft[key] = 1
+
+    // Act: the journal is repaired and taken over.
+    world.journal.loadError = nil
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the zoomed process is a record, but the display is not removed beneath the window on it.
+    #expect(engine.currentJournal.entries.map(\.state) == [.record])
+    #expect(engine.currentJournal.levels.isEmpty == false)
+    #expect(world.displays.removed.isEmpty)
+  }
+
   @Test("A repaired record is not spent by a copy that was already running when it was taken over")
   func aRepairedRecordIsNotSpentByARunningCopy() {
     // Arrange: as above, but another Homebrew process is already running with only a minimized window.
