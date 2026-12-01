@@ -173,6 +173,7 @@ final class FakeDisplays: DisplayPort {
   var evacuationMoved: [LevelKey: Int] = [:]
   var evacuationLeft: [LevelKey: Int] = [:]
   private var nextID: UInt32 = 1000
+  private var owned: [UInt32: LevelKey] = [:]
 
   func realDisplays() -> [RealDisplay] { displays }
 
@@ -188,12 +189,17 @@ final class FakeDisplays: DisplayPort {
       percent: percent, realBounds: display.bounds, realUsable: display.usable,
       virtualBounds: CGRect(x: origin.x, y: origin.y, width: size.width, height: size.height + 30),
       virtualUsable: CGRect(x: origin.x, y: origin.y + 30, width: size.width, height: size.height))
+    owned[nextID] = LevelKey(realDisplayID: display.id, percent: percent)
     return (nextID, geometry)
   }
 
-  func removeLevel(virtualDisplayID: UInt32) { removed.append(virtualDisplayID) }
+  func removeLevel(_ level: LevelRecord) {
+    guard owned[level.virtualDisplayID] == level.key else { return }
+    removed.append(level.virtualDisplayID)
+  }
   func levelCapacity(on display: RealDisplay) -> Int { capacity }
   func evacuateForeignWindows(from level: LevelRecord) -> (moved: Int, left: Int)? {
+    guard owned[level.virtualDisplayID] == level.key else { return (moved: 0, left: 0) }
     evacuated.append(level.key)
     return (moved: evacuationMoved[level.key] ?? 0, left: evacuationLeft[level.key] ?? 0)
   }

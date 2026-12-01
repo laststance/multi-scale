@@ -32,6 +32,9 @@ final class DisplayAdapter: DisplayPort {
     var levelSize: CGSize?
     /// A place macOS insisted on instead of the corner.
     var acceptedOrigin: CGPoint?
+    /// The level this process gave the slot. A stale journal key never frees
+    /// a slot that now carries another percentage.
+    var levelKey: LevelKey?
 
     var inUse: Bool { levelSize != nil }
 
@@ -211,6 +214,7 @@ final class DisplayAdapter: DisplayPort {
     }
     measured = settled
     levelMade = true
+    slots[index].levelKey = LevelKey(realDisplayID: display.id, percent: percent)
 
     let geometry = LevelGeometry(
       percent: percent, realBounds: display.bounds, realUsable: display.usable, virtualBounds: measured.bounds,
@@ -221,20 +225,41 @@ final class DisplayAdapter: DisplayPort {
     return (slot.id, geometry)
   }
 
-  func removeLevel(virtualDisplayID: UInt32) {
+  func removeLevel(_ level: LevelRecord) {
     lock.lock()
     defer { lock.unlock() }
-    guard let index = slots.firstIndex(where: { $0.id == virtualDisplayID }) else {
-      // Not a slot of this process: a display left by an earlier run.
-      _ = try? keeper.request(.removeDisplay(id: virtualDisplayID))
+    let id = level.virtualDisplayID
+    if let index = slots.firstIndex(where: { $0.id == id }) {
+      // A virtual-display number can be reused. Only the level that currently
+      // owns the slot may free it; a stale record for another percentage is
+      // geometry for restore, not ownership of this display.
+      guard slots[index].levelKey == level.key else { return }
+      // The display itself stays. Only when every slot is idle for a while do
+      // all of them go, together.
+      slots[index].levelSize = nil
+      slots[index].acceptedOrigin = nil
+      slots[index].levelKey = nil
+      Log.info("freed the \(slots[index].corner.rawValue) slot (virtual display \(id))")
+      removeSlotsLaterIfIdle()
       return
     }
-    // The display itself stays. Only when every slot is idle for a while do
-    // all of them go, together.
-    slots[index].levelSize = nil
-    slots[index].acceptedOrigin = nil
-    Log.info("freed the \(slots[index].corner.rawValue) slot (virtual display \(virtualDisplayID))")
-    removeSlotsLaterIfIdle()
+    // Not a slot of this process: a display left by an earlier run. The
+    // keeper that answers now, the online list, and the recorded size all have
+    // to agree before the number may be removed.
+    guard ownsHistoricalLevel(level) else { return }
+    _ = try? keeper.request(.removeDisplay(id: id))
+  }
+
+  /// Whether the keeper that answers now still holds the display a journal
+  /// names, and whether it is the size that level had.
+  private func ownsHistoricalLevel(_ level: LevelRecord) -> Bool {
+    guard case .displays(let all) = try? keeper.request(.listDisplays), let held = all.first(where: { $0.id == level.virtualDisplayID })
+    else { return false }
+    guard Self.onlineDisplayIDs()?.contains(level.virtualDisplayID) == true else { return false }
+    let size = level.geometry.virtualBounds.size
+    let bounds = CGDisplayBounds(level.virtualDisplayID)
+    return abs(Double(held.width) - size.width) < 1 && abs(Double(held.height) - size.height) < 1
+      && abs(bounds.width - size.width) < 1 && abs(bounds.height - size.height) < 1
   }
 
   /// Stops the timer for the idle removal, also one that has fired and
@@ -464,7 +489,9 @@ final class DisplayAdapter: DisplayPort {
   func evacuateForeignWindows(from level: LevelRecord) -> (moved: Int, left: Int)? {
     lock.lock()
     let slotIDs = Set(slots.map(\.id))
+    let cachedOwner = slots.first(where: { $0.id == level.virtualDisplayID })?.levelKey
     lock.unlock()
+    if cachedOwner != nil, cachedOwner != level.key { return (moved: 0, left: 0) }
     let ownership = Self.evacuationOwnership(
       displayID: level.virtualDisplayID, slotIDs: slotIDs, keeperDisplayIDs: Self.displays(heldBy: keeper),
       onlineDisplayIDs: Self.onlineDisplayIDs().map(Set.init))
@@ -478,6 +505,7 @@ final class DisplayAdapter: DisplayPort {
     case .unknown:
       return nil
     }
+    if cachedOwner == nil, !ownsHistoricalLevel(level) { return (moved: 0, left: 0) }
     // Windows on another Space are not in the on-screen list. The all-desktop
     // evacuation used at quit moves what it can reach and counts what remains.
     return Self.foreignEvacuationResult(

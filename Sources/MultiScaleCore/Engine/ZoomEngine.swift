@@ -47,6 +47,9 @@ public final class ZoomEngine {
   private var journal: Journal
   private var settings: Settings
   private var levels: [LevelKey: LevelRecord] = [:]
+  /// Levels whose displays this run asked the keeper for and measured. Journal
+  /// records are evidence for restore until then, not live display allocations.
+  private var allocatedLevels: Set<LevelKey> = []
   private var apps: [Int32: AppState] = [:]
   private var covered: [Int32: [CGRect]] = [:]
   private var revision: UInt64 = 0
@@ -1399,7 +1402,7 @@ public final class ZoomEngine {
     var madeLevel = false
     for display in members.map(\.display) where records[display.id] == nil {
       let key = LevelKey(realDisplayID: display.id, percent: percent)
-      if let existing = levels[key] {
+      if let existing = levels[key], allocatedLevels.contains(key) {
         records[display.id] = existing
         continue
       }
@@ -1407,7 +1410,12 @@ public final class ZoomEngine {
         let made = try ports.displays.createLevel(on: display, percent: percent)
         let record = LevelRecord(realDisplayID: display.id, percent: percent, virtualDisplayID: made.virtualDisplayID, geometry: made.geometry)
         levels[key] = record
-        journal.levels.append(record)
+        if let index = journal.levels.firstIndex(where: { $0.key == key }) {
+          journal.levels[index] = record
+        } else {
+          journal.levels.append(record)
+        }
+        allocatedLevels.insert(key)
         records[display.id] = record
         madeLevel = true
       } catch DisplayPortError.noFreeCorner {
@@ -2026,8 +2034,9 @@ public final class ZoomEngine {
       }
       ports.pointer.leave(level: key)
       ports.presentation.dismiss(level: key)
-      ports.displays.removeLevel(virtualDisplayID: record.virtualDisplayID)
+      ports.displays.removeLevel(record)
       levels[key] = nil
+      allocatedLevels.remove(key)
       journal.levels.removeAll { $0.key == key }
     }
     return moved
@@ -2254,7 +2263,7 @@ public final class ZoomEngine {
     }
 
     let record: LevelRecord
-    if let existing = levels[key] {
+    if let existing = levels[key], allocatedLevels.contains(key) {
       record = existing
     } else {
       guard let made = try? ports.displays.createLevel(on: place.display, percent: state.appliedPercent) else {
@@ -2263,7 +2272,12 @@ public final class ZoomEngine {
       }
       record = LevelRecord(realDisplayID: place.display.id, percent: state.appliedPercent, virtualDisplayID: made.virtualDisplayID, geometry: made.geometry)
       levels[key] = record
-      journal.levels.append(record)
+      if let index = journal.levels.firstIndex(where: { $0.key == key }) {
+        journal.levels[index] = record
+      } else {
+        journal.levels.append(record)
+      }
+      allocatedLevels.insert(key)
     }
 
     // The window is not taken in: it is left alone for a while, and a level

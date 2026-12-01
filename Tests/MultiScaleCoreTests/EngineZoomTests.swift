@@ -4135,6 +4135,70 @@ struct EngineRestoreTests {
     #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame.size == CGSize(width: 900, height: 632))
   }
 
+  @Test("A backup level is measured again before windows move onto it")
+  func aBackupLevelIsMeasuredAgainBeforeWindowsMoveOntoIt() {
+    // Arrange: the journal still has the geometry of a display the keeper may no longer hold.
+    let world = World()
+    let key = LevelKey(realDisplayID: 1, percent: 125)
+    let oldGeometry = LevelGeometry(
+      percent: 125, realBounds: testDisplay.bounds, realUsable: testDisplay.usable,
+      virtualBounds: CGRect(x: 10000, y: 2000, width: 1382, height: 897), virtualUsable: CGRect(x: 10000, y: 2030, width: 1382, height: 867))
+    world.journal.journal = Journal(levels: [LevelRecord(realDisplayID: 1, percent: 125, virtualDisplayID: 999, geometry: oldGeometry)])
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+
+    // Act
+    _ = engine.apply(.frontmost, .percent(125))
+
+    // Assert: historical geometry is evidence for restore, not a live display allocation.
+    #expect(world.displays.created == [key])
+    #expect(world.journal.journal.levels.first { $0.key == key }?.virtualDisplayID != 999)
+  }
+
+  @Test("A backup level with no windows is forgotten without touching a display")
+  func aBackupLevelWithNoWindowsIsForgottenWithoutTouchingADisplay() {
+    // Arrange: nothing on record needs the old geometry any more.
+    let world = World()
+    let oldGeometry = LevelGeometry(
+      percent: 125, realBounds: testDisplay.bounds, realUsable: testDisplay.usable,
+      virtualBounds: CGRect(x: 10000, y: 2000, width: 1382, height: 897), virtualUsable: CGRect(x: 10000, y: 2030, width: 1382, height: 867))
+    world.journal.journal = Journal(levels: [LevelRecord(realDisplayID: 1, percent: 125, virtualDisplayID: 999, geometry: oldGeometry)])
+    let engine = world.makeEngine()
+
+    // Act
+    _ = engine.handle(.tick)
+
+    // Assert: a display number the current keeper does not own is not touched.
+    #expect(world.journal.journal.levels.isEmpty)
+    #expect(world.displays.evacuated.isEmpty)
+    #expect(world.displays.removed.isEmpty)
+  }
+
+  @Test("A backup level does not touch a display another percentage uses")
+  func aBackupLevelDoesNotTouchADisplayAnotherPercentageUses() {
+    // Arrange: Notes owns display 1001 at 150%. Backup evidence then names the
+    // same number for 125%, as a reused virtual-display number can look.
+    let world = World()
+    world.launch(notes, window: 21, frame: CGRect(x: 200, y: 150, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(200), .percent(150))
+    let key125 = LevelKey(realDisplayID: 1, percent: 125)
+    let oldGeometry = LevelGeometry(
+      percent: 125, realBounds: testDisplay.bounds, realUsable: testDisplay.usable,
+      virtualBounds: CGRect(x: 10000, y: 2000, width: 1382, height: 897), virtualUsable: CGRect(x: 10000, y: 2030, width: 1382, height: 867))
+    world.journal.replacementEvidence = Journal(levels: [LevelRecord(realDisplayID: 1, percent: 125, virtualDisplayID: 1001, geometry: oldGeometry)])
+    _ = engine.handle(.windowsChanged(pid: 200))
+    #expect(engine.currentJournal.levels.contains { $0.key == key125 })
+
+    // Act: nothing on record needs the backup's 125% level.
+    _ = engine.handle(.tick)
+
+    // Assert: the live 150% allocation is neither evacuated nor freed for it.
+    #expect(world.displays.evacuated.contains(key125) == false)
+    #expect(world.displays.removed.isEmpty)
+    #expect(world.journal.journal.levels.contains { $0.key == key125 } == false)
+  }
+
   @Test("A restore acts on recovery evidence imported by its final write")
   func aRestoreActsOnRecoveryEvidenceImportedByItsFinalWrite() throws {
     // Arrange: the engine starts with an empty folder. Before the restore, a backup

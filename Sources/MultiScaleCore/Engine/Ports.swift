@@ -85,7 +85,11 @@ public protocol DisplayPort: AnyObject {
 
   /// Removes a level's display. The engine calls this only after every
   /// window has left the display.
-  func removeLevel(virtualDisplayID: UInt32)
+  ///
+  /// A journal record can outlive the display it names, and macOS can reuse
+  /// its number. Implementations have to prove that the number is still this
+  /// level's current keeper allocation before freeing or moving anything on it.
+  func removeLevel(_ level: LevelRecord)
 
   /// How many virtual displays a real display can carry at once: one per
   /// corner that is free and has no hot-corner action. One of them is always
