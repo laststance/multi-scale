@@ -297,6 +297,9 @@ public final class ZoomEngine {
   /// then loses the real size the answer was written to protect.
   private var framesAsked: [WindowID: CGRect] = [:]
   private var moveAttempts: [WindowID: Int] = [:]
+  /// The windows whose entries this step wrote for the first time. Only such
+  /// an entry may be dropped when the step never moved its window at all.
+  private var createdInStep: Set<WindowID> = []
   /// Whether the step in progress is a retry whose closed windows may need
   /// their write-ahead record. Only such a step pays for the window-server
   /// look that tells "closed before the move" from "moved, then closed".
@@ -1102,6 +1105,7 @@ public final class ZoomEngine {
     framesTaken = [:]
     framesAsked = [:]
     moveAttempts = [:]
+    createdInStep = created
     movesCheckExistence = retrying
     // A window that refused to shrink before will probably refuse again: the
     // first pass can start at the percentage that fits it, and save the
@@ -1662,6 +1666,9 @@ public final class ZoomEngine {
     var stuck = 0
     for member in members where touched.contains(member.info.id) {
       guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
+      // No earlier answer put this window anywhere else, and no earlier move
+      // is unanswered: putting it where it already is changes nothing.
+      let rollbackMovesNothing = framesTaken[member.info.id] == nil && framesAsked[member.info.id] == nil
       do {
         let actual = try moveInStep(member.pre.frame, of: member, pid: app.pid)
         if !RestorePlanner.framesMatch(actual, member.pre.frame) {
@@ -1674,6 +1681,12 @@ public final class ZoomEngine {
           journal.entries[index].state = .active
           journal.entries[index].stateSince = ports.clock.now
         }
+      } catch WindowPortError.windowGoneAfterMove
+        where rollbackMovesNothing && createdInStep.contains(member.info.id) && !ports.windows.exists(window: member.info.id)
+      {
+        // A new entry whose window was never moved has nothing to protect:
+        // even the lost answer was to a request for where it already was.
+        journal.entries.remove(at: index)
       } catch WindowPortError.windowGone where !ports.windows.exists(window: member.info.id) {
         // Closed in the middle of the step: nothing to put back.
         journal.entries.remove(at: index)

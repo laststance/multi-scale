@@ -4077,6 +4077,48 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 42) == CGRect(x: 300, y: 600, width: 600, height: 400))
   }
 
+  // Value: protects=a window that never moved is not recorded when its answer is lost during a rollback's no-op move;
+  // fails_when=the rollback treats "gone after move" as uncertain even though the window was still where it was before the step;
+  // why_new=the no-op closing tests answer the move before the window closes, and the unanswered-move tests move the window for real; seam=none;
+  // no_claim=how a real app places a window on a virtual display (FakeWindows stands in; unit only)
+  @Test("A window closed during a rollback's no-op move keeps no record")
+  func aWindowClosedDuringARollbacksNoOpMoveKeepsNoRecord() {
+    // Arrange: Homebrew is at 125%. Notes, for which 125% is remembered, has two windows already on Homebrew's level.
+    // The retry moves the first nowhere, the second stops answering, and the way back moves the first nowhere again.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    engine.updateSettings { $0.update("com.example.notes", name: "Notes") { $0.step = 125 } }
+    world.launch(notes, window: 21, frame: CGRect(x: 10300, y: 2260, width: 400, height: 300))
+    world.launch(notes, window: 22, frame: CGRect(x: 10420, y: 2260, width: 400, height: 480))
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.movesThenFails = [22]
+    let movesBeforeTheTry = world.windows.moves.count
+    world.windows.beforeMove = {
+      // The way back starts with the first window: it closes after a move to where it already was.
+      guard world.windows.moves.count == movesBeforeTheTry + 2 else { return }
+      world.windows.beforeMove = nil
+      world.windows.takesThenGone = [21]
+    }
+
+    // Act: the retry fails at the second window, and the first closes during the way back.
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the first window never moved, so nothing about it is kept.
+    #expect(
+      world.windows.moves.dropFirst(movesBeforeTheTry).map { $0.1 } == [
+        CGRect(x: 10300, y: 2260, width: 400, height: 300),
+        CGRect(x: 10420, y: 2260, width: 400, height: 480),
+        CGRect(x: 10300, y: 2260, width: 400, height: 300),
+        CGRect(x: 10420, y: 2260, width: 400, height: 480),
+      ])
+    #expect(engine.currentJournal.entries.contains { $0.pid == 200 && $0.windowNumber == 21 } == false)
+  }
+
   // Value: protects=a window of an owed zoom that took its move and closed during a slow step keeps its real size on record when its app quits within the grace after the commit;
   // fails_when=the grace of a window kept as closed is counted from the step's record written ahead of the moves, and the first check after a slow step drops it before the app ends;
   // why_new=the closing tests keep the clock still inside a step; none lets the step take longer than the grace; seam=none;
