@@ -295,8 +295,12 @@ public final class ZoomEngine {
   public init(ports: EnginePorts) {
     self.ports = ports
     do {
+      let reachable = ports.journal.folderIsReachable
       journal = try ports.journal.load()
-      journalOnFile = journal
+      // The word on the file only when the folder held through the read: a
+      // folder that is gone reads as an empty record, which says nothing of
+      // the file on its volume.
+      journalOnFile = reachable && ports.journal.folderIsReachable ? journal : nil
     } catch JournalError.unreadable(let path) {
       journal = Journal()
       // This engine owns the journal: it moves the damaged file aside, so
@@ -828,7 +832,11 @@ public final class ZoomEngine {
     // back, in between must not pass for a record that names nothing.
     let reachable = ports.journal.folderIsReachable
     let read = try? ports.journal.load()
-    guard var onDisk = reachable && ports.journal.folderIsReachable ? read : journalOnFile else { return false }
+    let held = reachable && ports.journal.folderIsReachable
+    // What a read that the folder held through found is the word on the file
+    // from now on, also when it is not what the engine knows.
+    if held, let read { journalOnFile = read }
+    guard var onDisk = held ? read : journalOnFile else { return false }
     var known = journal
     guard onDisk.entries.count == known.entries.count else { return false }
     for index in known.entries.indices {

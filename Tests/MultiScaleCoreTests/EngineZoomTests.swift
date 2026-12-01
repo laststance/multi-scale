@@ -1750,6 +1750,65 @@ struct EngineRestoreTests {
     #expect(engine.snapshot.needsPeriodicCheck == true)
   }
 
+  // Value: protects=a saved size that a failed write left owed stays owed while the folder then goes away, and is written once the folder is back writable;
+  // fails_when=a read of the file that the folder held through does not become the engine's word on the file, and an older word clears what is owed;
+  // why_new=the folder tests take the folder away before the first failed write; none reads the file back first and loses the folder after that; seam=none;
+  // no_claim=a real volume and its permissions (MemoryJournal stands in: an empty journal for a removed file, failing saves for a folder that takes none)
+  @Test("A saved size that a failed write left owed stays owed when the state folder then goes away, and is written once it is back")
+  func aSavedSizeOwedBeforeTheFolderGoesIsWrittenOnceTheFolderIsBack() {
+    // Arrange: Homebrew quit while zoomed, so the real size of its window is on record. Then the file is removed and the
+    // folder takes no write, and the user restores every window: the write fails, and the file, read back, names nothing.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    world.journal.journal = Journal()
+    world.journal.failSaves = true
+    _ = engine.restoreAll(reason: .userRequest)
+    let owedAfterTheRestore = engine.unwrittenRecordFailure() != nil
+
+    // Act: the volume goes away and a check comes; then the volume is back, writable, and the next check comes.
+    world.journal.folderGone = true
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    let owedWhileTheFolderIsGone = engine.unwrittenRecordFailure() != nil
+    world.journal.folderGone = false
+    world.journal.failSaves = false
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the record stayed owed while the folder was gone, and the file holds it again once the folder is back.
+    #expect(owedAfterTheRestore == true)
+    #expect(owedWhileTheFolderIsGone == true)
+    #expect(world.journal.journal.entries.map(\.state) == [.record])
+  }
+
+  // Value: protects=a quit of an engine that started while its state folder was gone does not say its record is written while the folder is still gone;
+  // fails_when=the empty read of a folder that was not there becomes the engine's word on the file, and the quit's failed write passes for a written one;
+  // why_new=the quit tests take the folder away after the start; none starts with the folder gone and a record on the volume that names a window; seam=none;
+  // no_claim=what the agent and the keeper do with the answer (MultiScaleApp); MemoryJournal stands in for the volume
+  @Test("A quit of a tool that started while its state folder was gone does not say that the record is written while the folder is still gone")
+  func aQuitAfterAStartWithTheFolderGoneDoesNotTakeAnEmptyReadForTheRecord() {
+    // Arrange: the record on the volume names Homebrew's window at 125%, and the volume is away when the tool starts.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+
+    // Act: the tool quits while the folder is still gone.
+    _ = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 1) {}
+
+    // Assert: nothing says that the file holds what this engine knows: the record on the volume still names the window.
+    #expect(written == false)
+    #expect(world.journal.journal.entries.count == 1)
+  }
+
   @Test("A record that could not be written while its state folder was gone with its volume is written once the folder is back")
   func aRecordStaysOwedWhileItsFolderIsGone() {
     // Arrange: Homebrew at 125%, its window on record. Then the volume that holds the state folder goes away:
