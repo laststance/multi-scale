@@ -56,7 +56,7 @@ enum RestoreOnly {
     // The same lock as the agent's: a running agent owns the journal and
     // restores at its own start, so this process has nothing to do.
     do {
-      var taken = try FileLock.take(url: layout.agentLockURL)
+      var taken = try FileLock.take(url: layout.agentLockURL, ownershipLockURL: layout.agentOwnershipLockURL)
       // Started by the keeper, this run can be ahead of the agent's end: an
       // agent whose quit left windows away closes its connection first and
       // lets go of the lock only when its process is gone. A few seconds
@@ -66,7 +66,7 @@ enum RestoreOnly {
       while taken == nil, byKeeper, waited < lockWait {
         usleep(100_000)
         waited += 0.1
-        taken = try FileLock.take(url: layout.agentLockURL)
+        taken = try FileLock.take(url: layout.agentLockURL, ownershipLockURL: layout.agentOwnershipLockURL)
       }
       guard let taken else { exit(lockBusyExitCode) }
       guard let pinned = PinnedStateDirectory(lock: taken, url: layout.stateDirectory) else {

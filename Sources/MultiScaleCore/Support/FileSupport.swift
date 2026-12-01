@@ -146,8 +146,14 @@ public final class PinnedStateDirectory {
         lockIsCurrent = originalLock.ownsLockFile(inDirectory: descriptor)
       }
       // A backup can replace the lock file while the directory inode stays the
-      // same. The old inode's lock then protects nothing at this path.
-      guard lockIsCurrent else { return nil }
+      // same. The old inode's lock then protects nothing at this path. Once the
+      // replacement is free it can be taken instead; while another holder has
+      // it, this process owns nothing at the public path.
+      guard lockIsCurrent else {
+        guard let taken = takeReplacementLock(inDirectory: descriptor) else { return nil }
+        replaceReboundLock(with: taken)
+        return descriptor
+      }
       return descriptor
     }
     return rebindLocked()
@@ -171,33 +177,51 @@ public final class PinnedStateDirectory {
       // This process already holds the lock in that very directory. Opening
       // the same lock file again would contend with itself — but only when the
       // public name still means the inode whose lock this process holds.
-      guard originalLock.ownsLockFile(inDirectory: newDirectory) else {
-        close(newDirectory)
-        return nil
+      var replacementLock: Int32?
+      if !originalLock.ownsLockFile(inDirectory: newDirectory) {
+        // The inner file was replaced while this process was away from the
+        // public path. Its new inode is a different lock, so it must be taken
+        // rather than assumed. The installation-wide ownership lock is what
+        // keeps another current owner from doing the same at the same time.
+        guard let taken = takeReplacementLock(inDirectory: newDirectory) else {
+          close(newDirectory)
+          return nil
+        }
+        replacementLock = taken
       }
       close(descriptor)
-      if let oldLock = reboundLockDescriptor { close(oldLock) }
+      replaceReboundLock(with: replacementLock)
       descriptor = newDirectory
-      reboundLockDescriptor = nil
       return descriptor
     }
-    let newLock = openat(newDirectory, lockFileName, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-    guard newLock >= 0 else {
-      close(newDirectory)
-      return nil
-    }
-    var locked = flock(newLock, LOCK_EX | LOCK_NB)
-    while locked != 0 && errno == EINTR { locked = flock(newLock, LOCK_EX | LOCK_NB) }
-    guard locked == 0 else {
-      close(newLock)
+    guard let newLock = takeReplacementLock(inDirectory: newDirectory) else {
       close(newDirectory)
       return nil
     }
     close(descriptor)
-    if let oldLock = reboundLockDescriptor { close(oldLock) }
+    replaceReboundLock(with: newLock)
     descriptor = newDirectory
-    reboundLockDescriptor = newLock
     return descriptor
+  }
+
+  /// Takes the lock file currently named inside a directory, without waiting.
+  /// Caller holds `accessLock` and owns the returned descriptor.
+  private func takeReplacementLock(inDirectory directory: Int32) -> Int32? {
+    let lockDescriptor = openat(directory, lockFileName, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    guard lockDescriptor >= 0 else { return nil }
+    var locked = flock(lockDescriptor, LOCK_EX | LOCK_NB)
+    while locked != 0 && errno == EINTR { locked = flock(lockDescriptor, LOCK_EX | LOCK_NB) }
+    guard locked == 0 else {
+      close(lockDescriptor)
+      return nil
+    }
+    return lockDescriptor
+  }
+
+  /// Replaces the rebound inner lock. Caller holds `accessLock`.
+  private func replaceReboundLock(with newLock: Int32?) {
+    if let oldLock = reboundLockDescriptor, oldLock != newLock { close(oldLock) }
+    reboundLockDescriptor = newLock
   }
 
   /// Whether a descriptor still names the directory at the public state path.
@@ -477,11 +501,15 @@ public final class FileLock {
   /// lock, the journal and the settings tied to the same directory even when
   /// its name is later given to a replacement.
   private let directoryDescriptor: Int32
+  /// An installation-wide lock outside the replaceable state folder. Unlike
+  /// the inner lock file, a backup cannot replace it together with that folder.
+  private let ownershipDescriptor: Int32?
 
-  private init(fileName: String, descriptor: Int32, directoryDescriptor: Int32) {
+  private init(fileName: String, descriptor: Int32, directoryDescriptor: Int32, ownershipDescriptor: Int32?) {
     self.fileName = fileName
     self.descriptor = descriptor
     self.directoryDescriptor = directoryDescriptor
+    self.ownershipDescriptor = ownershipDescriptor
   }
 
   /// Tries to take the lock without waiting.
@@ -492,14 +520,43 @@ public final class FileLock {
   /// folder is repaired, and a caller that took it for the first would wait
   /// for a process that does not exist.
   ///
-  /// - Parameter url: The lock file. It is created when missing.
+  /// - Parameters:
+  ///   - url: The lock file. It is created when missing.
+  ///   - ownershipLockURL: An additional lock outside the state folder, for the
+  ///     one ownership decision that must survive restoration of that folder.
   /// - Returns: The lock, or `nil` when another process holds it.
   /// - Throws: ``FileLockError`` when the file cannot be opened or created.
   ///
   /// ```swift
   /// guard let lock = try FileLock.take(url: layout.agentLockURL) else { return }  // somebody else runs
   /// ```
-  public static func take(url: URL) throws -> FileLock? {
+  public static func take(url: URL, ownershipLockURL: URL? = nil) throws -> FileLock? {
+    var ownershipDescriptor: Int32?
+    var keepOwnership = false
+    defer {
+      if !keepOwnership, let ownershipDescriptor {
+        flock(ownershipDescriptor, LOCK_UN)
+        close(ownershipDescriptor)
+      }
+    }
+    if let ownershipLockURL {
+      try? FileManager.default.createDirectory(
+        at: ownershipLockURL.deletingLastPathComponent(), withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700])
+      let ownership = open(ownershipLockURL.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+      guard ownership >= 0 else {
+        let code = errno
+        throw FileLockError.unavailable(path: ownershipLockURL.path, reason: String(cString: strerror(code)))
+      }
+      ownershipDescriptor = ownership
+      var ownershipLocked = flock(ownership, LOCK_EX | LOCK_NB)
+      while ownershipLocked != 0 && errno == EINTR { ownershipLocked = flock(ownership, LOCK_EX | LOCK_NB) }
+      guard ownershipLocked == 0 else {
+        let code = errno
+        if code == EWOULDBLOCK { return nil }
+        throw FileLockError.unavailable(path: ownershipLockURL.path, reason: String(cString: strerror(code)))
+      }
+    }
     try? FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
       attributes: [.posixPermissions: 0o700])
@@ -535,7 +592,10 @@ public final class FileLock {
       if code == EWOULDBLOCK { return nil }
       throw FileLockError.unavailable(path: url.path, reason: String(cString: strerror(code)))
     }
-    return FileLock(fileName: url.lastPathComponent, descriptor: descriptor, directoryDescriptor: directoryDescriptor)
+    keepOwnership = true
+    return FileLock(
+      fileName: url.lastPathComponent, descriptor: descriptor, directoryDescriptor: directoryDescriptor,
+      ownershipDescriptor: ownershipDescriptor)
   }
 
   /// Whether the lock file's name in this directory still means the inode this lock holds.
@@ -557,6 +617,10 @@ public final class FileLock {
     flock(descriptor, LOCK_UN)
     close(descriptor)
     close(directoryDescriptor)
+    if let ownershipDescriptor {
+      flock(ownershipDescriptor, LOCK_UN)
+      close(ownershipDescriptor)
+    }
   }
 
   /// Whether some process holds a lock, without keeping it.

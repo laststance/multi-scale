@@ -60,6 +60,16 @@ public struct PathLayout: Equatable, Sendable {
   /// The lock that makes one process the owner of the journal and the socket.
   public var agentLockURL: URL { stateDirectory.appendingPathComponent("agent.lock") }
 
+  /// The installation-wide ownership lock, outside the replaceable state folder.
+  ///
+  /// The inner ``agentLockURL`` stays for compatibility with earlier versions.
+  /// This one names the state folder through the collision-resistant installation
+  /// identifier, so restoring or replacing the folder cannot give a second
+  /// current-version owner a different inode to lock.
+  public var agentOwnershipLockURL: URL {
+    URL(fileURLWithPath: Self.controlSocketDirectory + "/\(installationIdentifier)-agent-ownership.lock")
+  }
+
   /// What the last restore-only run did, as an encoded ``ControlReply``.
   ///
   /// `multi-scale restore` starts that run through Launch Services, where it

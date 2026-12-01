@@ -2555,6 +2555,87 @@ struct FilesAndSocketsTests {
     _ = lock
   }
 
+  @Test("A second stable owner cannot take a replaced agent lock")
+  func aSecondStableOwnerCannotTakeAReplacedAgentLock() throws {
+    // Arrange: the first owner holds the installation-wide ownership lock. A backup
+    // replaces only the inner agent.lock inode, which a file-only lock would miss.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let ownership = root.appendingPathComponent("ownership.lock")
+    let lockURL = state.appendingPathComponent("agent.lock")
+    let first = try #require(try FileLock.take(url: lockURL, ownershipLockURL: ownership))
+    try FileManager.default.removeItem(at: lockURL)
+
+    // Act
+    let second = try FileLock.take(url: lockURL, ownershipLockURL: ownership)
+
+    // Assert: the new inner inode is free, but the installation already has an owner.
+    #expect(second == nil)
+    _ = first
+  }
+
+  @Test("A replaced state folder does not give a second stable owner control")
+  func aReplacedStateFolderDoesNotGiveASecondStableOwnerControl() throws {
+    // Arrange: the live owner keeps the installation-wide lock while the whole
+    // state directory is moved aside and a backup takes its public path.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let ownership = root.appendingPathComponent("ownership.lock")
+    let lockURL = state.appendingPathComponent("agent.lock")
+    let first = try #require(try FileLock.take(url: lockURL, ownershipLockURL: ownership))
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+
+    // Act
+    let second = try FileLock.take(url: lockURL, ownershipLockURL: ownership)
+
+    // Assert: a fresh inner lock in the backup is not ownership of this installation.
+    #expect(second == nil)
+    _ = first
+  }
+
+  @Test("A replaced agent lock is reacquired once its temporary holder lets go")
+  func aReplacedAgentLockIsReacquiredOnceItsTemporaryHolderLetsGo() throws {
+    // Arrange: the owner keeps the installation-wide lock while a legacy holder
+    // briefly owns the replacement inner lock. The restored journal is recovery evidence.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let ownership = root.appendingPathComponent("ownership.lock")
+    let lockURL = state.appendingPathComponent("agent.lock")
+    let lock = try #require(try FileLock.take(url: lockURL, ownershipLockURL: ownership))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    try FileManager.default.removeItem(at: lockURL)
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+    var legacyHolder = try FileLock.take(url: lockURL)
+    withExtendedLifetime(legacyHolder) {
+      #expect(pinned.duplicateUsableFileDescriptor() == nil)
+    }
+
+    // Act: the legacy holder ends, and the owner writes again.
+    legacyHolder = nil
+    var written: Journal?
+    for _ in 0..<100 where written == nil {
+      written = try? store.save(Journal())
+      if written == nil { usleep(10_000) }
+    }
+
+    // Assert: the free replacement lock is acquired, and the backup is not overwritten.
+    #expect(written?.entries.map(\.windowNumber) == [11])
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
+    #expect(try FileLock.take(url: lockURL) == nil)
+    _ = lock
+  }
+
   @Test("A pipe at the state folder's path does not hang the first lock")
   func aPipeAtTheStateFolderPathDoesNotHangTheFirstLock() throws {
     // Arrange: a pipe with no writer where the state folder should be. Opening it

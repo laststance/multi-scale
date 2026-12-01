@@ -80,7 +80,7 @@ final class AgentRuntime {
   func start() throws -> Bool {
     try? layout.ensureStateDirectory()
     // One lock makes one process the owner of the journal and the socket (decision R25).
-    guard let lock = try FileLock.take(url: layout.agentLockURL) else { return false }
+    guard let lock = try FileLock.take(url: layout.agentLockURL, ownershipLockURL: layout.agentOwnershipLockURL) else { return false }
     guard let pinned = PinnedStateDirectory(lock: lock, url: layout.stateDirectory) else {
       throw FileLockError.unavailable(path: layout.agentLockURL.path, reason: "the state directory could not be pinned")
     }
