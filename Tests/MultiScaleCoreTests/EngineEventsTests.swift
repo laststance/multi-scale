@@ -5342,6 +5342,36 @@ struct EngineSystemEventsTests {
     #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
+  @Test("A minimized window that owes its size does not preserve another window's unclaimed record")
+  func aMinimizedWindowDoesNotPreserveAnUnclaimedRecord() {
+    // Arrange: Homebrew quit at 125% with two windows. Only the first comes back, refuses its real
+    // size, and is minimized; the second window never comes back before the wait ends.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, title: "Casks", frame: CGRect(x: 300, y: 225, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    let shrunken = CGRect(x: 220, y: 225, width: 720, height: 505)
+    world.launch(relaunched, window: 31, frame: shrunken)
+    world.windows.stuckWindows = [31]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: shrunken, isMinimized: true))
+
+    // Act: the wait for the launch ends.
+    for _ in 1...20 {
+      world.clock.advance(2)
+      _ = engine.handle(.tick)
+    }
+
+    // Assert: the bound minimized window keeps its own record; the record no window claimed is spent.
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+  }
+
   @Test("A relaunched window that refused its real size and is on another desktop when the wait ends keeps its record, and gets the size back")
   func aWindowOnAnotherDesktopThatRefusedItsSizeKeepsItsRecord() {
     // Arrange: Homebrew quit at 125% and is launched again with the shrunken size. Its window cannot be resized, and

@@ -2300,8 +2300,23 @@ public final class ZoomEngine {
         // And an app that never answered in all that time was never looked
         // at: its windows may be there with the sizes it saved, so its
         // records stay as well, for the look before its next zoom.
-        if owesSizes, relaunch.looked, !relaunch.sizeOwed {
-          journal.entries.removeAll { maySpend($0, for: relaunch.app) }
+        if owesSizes, relaunch.looked {
+          // A visible window that is bound to its record is still being
+          // retried: while it owes its size, late windows keep their records,
+          // so none of them is zoomed from the size its app saved. A bound
+          // window that is minimized or otherwise out of reach keeps only its
+          // own record; it must not preserve windows that never came back.
+          let listed = try? ports.windows.windows(of: relaunch.app.pid)
+          let keepsUnclaimed = journal.entries.contains { entry in
+            guard entry.pid == relaunch.app.pid, bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) else { return false }
+            return listed?.first(where: { $0.id == entry.windowNumber })?.isZoomable == true
+          }
+          journal.entries.removeAll { entry in
+            guard maySpend(entry, for: relaunch.app) else { return false }
+            let isBound = entry.pid == relaunch.app.pid && bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber))
+            if isBound { return !ports.windows.exists(window: entry.windowNumber) }
+            return !keepsUnclaimed
+          }
           saveJournal()
         }
         pendingRezoom[pid] = nil
