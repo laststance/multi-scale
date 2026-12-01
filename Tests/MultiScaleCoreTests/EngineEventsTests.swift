@@ -5745,4 +5745,32 @@ struct EngineHeldRevealTests {
     #expect(notices.isEmpty)
   }
 
+  @Test("A repaired record is not lent to a copy that was already running when its process ended")
+  func aRepairedRecordIsNotLentToASibling() {
+    // Arrange: Homebrew's first copy is zoomed to 125%. A second copy already runs with a window that happens
+    // to have the shrunken size. The journal then becomes unreadable, the tool starts again, and the first copy ends.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    let sibling = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(sibling, window: 21, frame: CGRect(x: 40, y: 60, width: 720, height: 505))
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 100 }
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    let engine = world.makeEngine()
+    world.windows.windowsByPID[100] = []
+    world.apps.running.removeAll { $0.pid == 100 }
+    _ = engine.handle(.appTerminated(pid: 100))
+
+    // Act: the journal is repaired, the late launch notice of the copy that ran all along arrives, and a check comes.
+    world.journal.loadError = nil
+    _ = engine.restoreAll(reason: .userRequest)
+    _ = engine.handle(.appLaunched(sibling))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the copy keeps the frame its user sees; the record waits for the app that really comes back.
+    #expect(world.windows.frame(of: 21) == CGRect(x: 40, y: 60, width: 720, height: 505))
+    #expect(engine.currentJournal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+  }
+
 }

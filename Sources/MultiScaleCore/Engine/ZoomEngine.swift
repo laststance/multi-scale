@@ -2222,17 +2222,24 @@ public final class ZoomEngine {
     bound = bound.filter { $0.pid != pid }
     for other in ranBeside.keys { ranBeside[other]?[pid] = nil }
     makeRecords(ofEndedProcess: pid, at: now)
-    if seen, let ended, journal.entries.contains(where: { $0.pid == pid && $0.state == .record && $0.bundleID == ended }) {
+    if seen, let ended {
       var beside: [Int32: Bool] = [:]
       for (other, running) in alive where running.bundleID == ended {
         // Launched a moment ago: it may be the app coming back. Here from
         // the start, or for longer than a successor would be: a copy.
         beside[other] = running.since.map { now.timeIntervalSince($0) <= Self.successorWindow } ?? false
       }
+      // Also when the damaged or unreachable journal hid this process's
+      // entries: once repaired, they still need to know which copies were
+      // already running at this end.
       ranBeside[pid] = beside
     }
-    // What is known about ends whose records are all spent is of no use any more.
-    ranBeside = ranBeside.filter { gone, _ in journal.entries.contains { $0.pid == gone && $0.state == .record } }
+    // What is known about ends whose records are all spent is of no use any
+    // more. While the record is unreadable or damaged nobody knows whether
+    // such records exist, so the facts are kept for the moment it is read.
+    if !journalUnread, damagedJournalPath == nil {
+      ranBeside = ranBeside.filter { gone, _ in journal.entries.contains { $0.pid == gone && $0.state == .record } }
+    }
     apps[pid] = nil
     // A step whose picture was held back for further key presses: nobody
     // will show it now. Its stills go, and clicks where they were are no
