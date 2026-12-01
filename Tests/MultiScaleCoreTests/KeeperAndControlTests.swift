@@ -1741,7 +1741,11 @@ struct FilesAndSocketsTests {
     let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
     let journalURL = state.appendingPathComponent("journal.json")
     var replaced = false
+    var ownershipChecks = 0
     let ownershipValidation = { (_: Int32) -> Bool in
+      ownershipChecks += 1
+      // The first check is before the commit; this test exercises loss after it.
+      guard ownershipChecks > 1 else { return true }
       guard !replaced else { return false }
       replaced = true
       try? FileManager.default.moveItem(at: state, to: aside)
@@ -1759,6 +1763,35 @@ struct FilesAndSocketsTests {
     #expect(throws: (any Error).self) { try store.save(Journal()) }
 
     // Assert: the replacement's recovery evidence was not unlinked by the failed write's fallback.
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("A pinned write that displaces a newer journal refuses its stale write")
+  func aPinnedWriteThatDisplacesANewerJournalRefusesItsStaleWrite() throws {
+    // Arrange: a backup arrives after the journal was inspected but before the write commits.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    var restored = false
+    let ownershipValidation = { (_: Int32) -> Bool in
+      guard !restored else { return true }
+      restored = true
+      _ = try? FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+      return true
+    }
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned, ownershipValidation: ownershipValidation)
+
+    // Act
+    #expect(throws: JournalError.changedWhileMeasuring) { try store.save(Journal()) }
+
+    // Assert: the exact evidence displaced by the commit is still the journal.
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
   }
 

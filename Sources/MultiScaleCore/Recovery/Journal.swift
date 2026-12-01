@@ -732,15 +732,38 @@ public final class FileJournalStore: JournalStore {
             dataToWrite = try encoder.encode(journalToWrite)
           }
           guard dataToWrite.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
+          var displacedEvidenceChanged = false
           do {
-            try AtomicFile.write(
+            try AtomicFile.writeCapturingDisplaced(
               dataToWrite, named: url.lastPathComponent, inDirectory: directory,
-              ownershipIsCurrent: ownershipValidation ?? pinnedDirectory.namesSafePublicDirectory)
+              ownershipIsCurrent: ownershipValidation ?? pinnedDirectory.namesSafePublicDirectory
+            ) { displacedName in
+              let captured = try? Self.evidenceDataIfPresent(named: displacedName, inDirectory: directory)
+              // Exactly what was observed before the write is already accounted for.
+              if let expected = observed.data, let captured, captured == expected { return false }
+              displacedEvidenceChanged = true
+              // Anything else arrived after inspection. Put it back atomically;
+              // the write that would have overwritten it must start over.
+              if renameatx_np(directory, displacedName, directory, url.lastPathComponent, UInt32(RENAME_SWAP)) == 0 {
+                fsync(directory)
+                return false
+              }
+              // If rollback itself fails, keep the evidence visible rather than destroy it.
+              let backupName = "journal.displaced-\(UUID().uuidString).json"
+              if renameatx_np(directory, displacedName, directory, backupName, UInt32(RENAME_EXCL)) == 0 {
+                fsync(directory)
+              }
+              return true
+            }
+            if displacedEvidenceChanged { throw JournalError.changedWhileMeasuring }
             writtenJournal = journalToWrite
             writtenIdentity = identity
             noteEvidenceWritten(dataToWrite, in: identity)
             noteEvidenceAdopted(replacementDataToAdopt, in: identity)
           } catch {
+            // A commit that found newer evidence has already put that evidence back.
+            // The empty-journal removal shortcut must never delete it now.
+            if case JournalError.changedWhileMeasuring = error { throw error }
             // The removal shortcut belongs to the same directory as the write.
             // Rebinding here could unlink a replacement's recovery evidence.
             guard journalToWrite.entries.isEmpty, journalToWrite.levels.isEmpty,

@@ -421,6 +421,13 @@ extension AtomicFile {
       throw error
     }
 
+    // Ownership is part of the compare-then-write contract too: a directory
+    // that is no longer current must not even reach the atomic swap.
+    if let ownershipIsCurrent, !ownershipIsCurrent(directory) {
+      unlinkat(directory, temporary, 0)
+      throw POSIXError(.ENOTDIR)
+    }
+
     if renameatx_np(directory, temporary, directory, name, UInt32(RENAME_SWAP)) == 0 {
       // The exact displaced file is now ours at the temporary name.
       let consumed = try displaced(temporary)
