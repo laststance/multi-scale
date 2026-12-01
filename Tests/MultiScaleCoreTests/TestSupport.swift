@@ -294,6 +294,22 @@ final class MemoryJournal: JournalStore {
     }
     return quarantinedTo
   }
+  func reconciled(with current: Journal) throws -> Journal {
+    guard let replacement = replacementEvidence else { return current }
+    replacementEvidence = nil
+    var merged = current
+    for entry in replacement.entries {
+      let known = merged.entries.contains { existing in
+        existing.pid == entry.pid && existing.windowNumber == entry.windowNumber
+          && (existing.bundleID == entry.bundleID || existing.bundleID.isEmpty || entry.bundleID.isEmpty)
+      }
+      if !known { merged.entries.append(entry) }
+    }
+    let knownLevels = Set(merged.levels.map(\.key))
+    merged.levels.append(contentsOf: replacement.levels.filter { !knownLevels.contains($0.key) })
+    return merged
+  }
+
   @discardableResult func save(_ journal: Journal) throws -> Journal {
     beforeSave?()
     if folderGone { throw CocoaError(.fileNoSuchFile) }

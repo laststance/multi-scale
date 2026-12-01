@@ -1035,12 +1035,7 @@ public final class ZoomEngine {
     // would make the window's current, possibly shrunken frame the conflicting
     // record that wins.
     do {
-      let reconciled = try ports.journal.reconciled(with: journal)
-      if reconciled != journal {
-        journal = reconciled
-        for record in reconciled.levels { levels[record.key] = record }
-        publish()
-      }
+      try reconcileReplacementEvidence()
     } catch {
       return .failure(
         MSFailure(.unexpected, what: Strings.Failures.unexpected("the journal could not be read: \(error)"), leftChanged: Strings.Failures.noWindowMoved))
@@ -2055,11 +2050,31 @@ public final class ZoomEngine {
 
   // MARK: Windows that come and go
 
+  /// Brings recovery evidence of a replacement state folder into this run.
+  ///
+  /// Called before a zoom measures windows and before an already-zoomed app
+  /// adopts one. The running journal still wins conflicts, but only after the
+  /// replacement had its chance to say what a returning window really owes.
+  private func reconcileReplacementEvidence() throws {
+    let reconciled = try ports.journal.reconciled(with: journal)
+    guard reconciled != journal else { return }
+    journal = reconciled
+    for record in reconciled.levels { levels[record.key] = record }
+    publish()
+  }
+
   /// Brings an app's windows in line with its zoom: takes in windows it
   /// opened later, notices closed ones, and turns zoom off for a window that
   /// entered native full screen (decisions R9 and R28).
   private func reconcile(pid: Int32) -> [EngineNotice] {
     guard let state = apps[pid], !paused else { return [] }
+    // A replacement folder's records must join before any window is measured:
+    // a returning window's shrunken size is otherwise mistaken for its real one.
+    do {
+      try reconcileReplacementEvidence()
+    } catch {
+      return []
+    }
     guard let windows = try? ports.windows.windows(of: pid) else { return [] }
     var notices: [EngineNotice] = []
     let now = ports.clock.now

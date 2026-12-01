@@ -27,6 +27,32 @@ struct EngineReconcileTests {
     #expect(engine.snapshot.levels.first?.windows == [11, 12])
   }
 
+  @Test("A returning window's backup size is recovered before an already-zoomed app adopts it")
+  func aReturningWindowsBackupSizeIsRecoveredBeforeAdoption() {
+    // Arrange: Homebrew is already zoomed in this run. A restored backup alone still knows
+    // that window 12 was 600 x 400 before it was zoomed; the window returns 480 x 320.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 12, title: "", realFrame: CGRect(x: 300, y: 300, width: 600, height: 400),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 300, y: 267, width: 600, height: 400), percent: 125,
+      zoomedFrame: CGRect(x: 300, y: 300, width: 480, height: 320), state: .record, stateSince: Date(timeIntervalSince1970: 1_800_000_000),
+      realDisplayBounds: testDisplay.bounds)
+    world.journal.replacementEvidence = Journal(entries: [backup])
+    world.launch(homebrew, window: 12, title: "Settings", frame: CGRect(x: 300, y: 300, width: 480, height: 320))
+
+    // Act: the window is noticed, then the next check adopts it once its size is corrected.
+    _ = engine.handle(.windowsChanged(pid: 100))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: adoption must not measure the shrunken size as the real one and shrink the window again.
+    #expect(world.windows.frame(of: 12)?.size == CGSize(width: 480, height: 320))
+    #expect(world.journal.journal.entries.first { $0.windowNumber == 12 }?.realFrame.size == CGSize(width: 600, height: 400))
+  }
+
   @Test("A window too large for its app's zoom is tried once and then left where it is, not moved away and back at every check")
   func aWindowThatCannotFollowIsLeftAlone() {
     // Arrange: the app is at 125% and opens a panel that cannot shrink below 1500 x 900.
