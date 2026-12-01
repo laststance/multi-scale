@@ -2908,7 +2908,7 @@ public final class ZoomEngine {
         // Nobody saw this process end, so nobody knows whether a running
         // process of its app is the relaunch or a copy that was there all
         // along. Lend the records to it once, but never let it spend them.
-        if let bundleID = journal.entries.first(where: { $0.pid == pid })?.bundleID {
+        if let bundleID = journal.entries.first(where: { $0.pid == pid && $0.state != .record })?.bundleID {
           let candidates = running.filter { $0.bundleID == bundleID && $0.pid != pid }
           // One running process is taken for the relaunch, as unknown records
           // always were: without a second copy there is no ownership conflict

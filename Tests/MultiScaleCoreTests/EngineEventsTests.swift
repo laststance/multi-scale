@@ -6114,6 +6114,38 @@ struct EngineHeldRevealTests {
     #expect(world.displays.removed == [1001])
   }
 
+  @Test("A repaired record keeps its ownership when an older record reused its process number for another app")
+  func aRepairedRecordKeepsItsOwnershipAcrossAReusedProcessNumber() {
+    // Arrange: Homebrew was zoomed as process 100. The journal also has an older record in which process
+    // number 100 belonged to Notes, and it comes first. The active Homebrew entry is the one the repair must own.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    let staleNotesRecord = JournalEntry(
+      pid: 100, bundleID: "com.example.notes", appName: "Notes", windowNumber: 99, title: "",
+      realFrame: CGRect(x: 500, y: 300, width: 800, height: 600), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+      relativeFrame: CGRect(x: 500, y: 267, width: 800, height: 600), percent: 125,
+      zoomedFrame: CGRect(x: 10176, y: 2184, width: 640, height: 480), state: .record, stateSince: Date(timeIntervalSince1970: 0))
+    world.journal.journal.entries.insert(staleNotesRecord, at: 0)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    let firstCopy = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    let secondCopy = AppIdentity(pid: 102, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(firstCopy, window: 31, frame: CGRect(x: 40, y: 60, width: 800, height: 600))
+    world.launch(secondCopy, window: 32, frame: CGRect(x: 80, y: 90, width: 800, height: 600))
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+
+    // Act: the journal is repaired, and one of the two copies is zoomed although none of its windows matches the record.
+    world.journal.loadError = nil
+    _ = engine.restoreAll(reason: .userRequest)
+    _ = engine.apply(.pid(101), .percent(125))
+
+    // Assert: both copies may have been beside the end, so the unclaimed record is not spent by either one.
+    #expect(world.journal.journal.entries.contains { $0.state == .record && $0.bundleID == "sh.brew.app" && $0.windowNumber == 11 })
+  }
+
   @Test("A repaired record is not spent by a copy that was already running when it was taken over")
   func aRepairedRecordIsNotSpentByARunningCopy() {
     // Arrange: as above, but another Homebrew process is already running with only a minimized window.
