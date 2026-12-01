@@ -816,6 +816,17 @@ public final class ZoomEngine {
     let held = reachable && ports.journal.folderIsReachable
     if held || read != Settings() {
       settings = read
+      // Choices made while the file was away are older than every edit that
+      // arrives after this read. Replay them before that newer edit is applied.
+      for pending in pendingSettingsEdits {
+        switch pending {
+        case .rememberedStep(let bundleID, let name, let step):
+          settings.update(bundleID, name: name) { $0.step = step }
+        case .edit(let change):
+          change(&settings)
+        }
+      }
+      pendingSettingsEdits.removeAll()
       settingsUnread = false
     }
     return !settingsUnread

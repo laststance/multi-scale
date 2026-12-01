@@ -3908,6 +3908,30 @@ struct EngineRestoreTests {
     #expect(world.settings.settings.step(for: "sh.brew.app") == 125)
   }
 
+  @Test("A queued settings edit does not overwrite a newer edit made when the volume returns")
+  func aQueuedSettingsEditDoesNotOverwriteANewerEditWhenTheVolumeReturns() {
+    // Arrange: the first edit is queued while the volume is away. The volume returns
+    // just before the user makes the opposite choice.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.journal.afterLoad = {
+      world.journal.folderGone = true
+      world.settings.folderGone = true
+      world.journal.afterLoad = nil
+    }
+    let engine = world.makeEngine()
+    engine.updateSettings { $0.showHUD = false }
+    world.journal.folderGone = false
+    world.settings.folderGone = false
+
+    // Act
+    engine.updateSettings { $0.showHUD = true }
+
+    // Assert: the queued older edit is replayed before the newer one, not over it.
+    #expect(engine.currentSettings.showHUD == true)
+    #expect(world.settings.settings.showHUD == true)
+  }
+
   @Test("Settings that were loaded when the volume came back can be edited although the journal stayed unread")
   func settingsLoadedAsTheVolumeReturnedCanBeEdited() {
     // Arrange: the journal's read starts while the volume is away, and the volume returns before the
