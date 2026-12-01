@@ -3021,6 +3021,33 @@ struct FilesAndSocketsTests {
     if let verified { close(verified) }
   }
 
+  @Test("A hashed legacy agent endpoint that only holds the lock file open is not trusted")
+  func aHashedLegacyAgentEndpointThatOnlyHoldsTheLockFileOpenIsNotTrusted() throws {
+    // Arrange: a state path too long for the old in-folder socket endpoint, with a listener in this process.
+    let root = temporaryFolder()
+    let nested = root.appendingPathComponent(String(repeating: "very-long-state-folder-name-", count: 4)).appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    let layout = PathLayout(stateDirectory: nested)
+    try #require(layout.legacySocketUsesHashedFallback(named: "agent.sock"))
+    let listener = try UnixSocket.listen(at: layout.legacyAgentSocketPath)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+      unlink(layout.legacyAgentSocketPath)
+    }
+    FileManager.default.createFile(atPath: layout.agentLockURL.path, contents: Data())
+    let merelyOpen = open(layout.agentLockURL.path, O_RDWR | O_CLOEXEC)
+    try #require(merelyOpen >= 0)
+    defer { close(merelyOpen) }
+
+    // Act
+    let connection = CommandLineClient.connectToAgent(layout: layout)
+
+    // Assert: the file being open is not ownership; nobody holds its exclusive lock here.
+    #expect(connection == nil)
+    if let connection { close(connection) }
+  }
+
   @Test("A hashed legacy keeper endpoint is trusted only when its peer holds this installation's lock")
   func aHashedLegacyKeeperEndpointNeedsTheInstallationsLock() throws {
     // Arrange: a state path too long for the old in-folder socket endpoint.
