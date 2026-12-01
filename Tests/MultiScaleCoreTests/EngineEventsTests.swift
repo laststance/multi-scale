@@ -6702,6 +6702,34 @@ struct EngineHeldRevealTests {
     #expect(world.windows.windowsByPID[100]?.first { $0.id == 11 }?.frame == CGRect(x: 400, y: 300, width: 800, height: 600))
   }
 
+  @Test("A restore keeps another app's record that shares the running window's numbers")
+  func aRestoreKeepsAnotherAppsRecordThatSharesTheRunningWindowsNumbers() {
+    // Arrange: the process number and window number were reused. The running app's
+    // entry comes first; the older app's entry names the same numbers.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 10176, y: 2184, width: 720, height: 505))
+    func entry(bundleID: String, realFrame: CGRect) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: bundleID, appName: "Homebrew", windowNumber: 11, title: "", realFrame: realFrame,
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: realFrame,
+        percent: 125, zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505),
+        state: .active, stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    let current = entry(bundleID: "sh.brew.app", realFrame: fixtureFrame)
+    let older = entry(bundleID: "sh.old.app", realFrame: CGRect(x: 500, y: 300, width: 900, height: 632))
+    world.journal.journal = Journal(entries: [current, older])
+    let engine = world.makeEngine()
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: restoring the running app's window must not erase the older app's evidence.
+    #expect(report.restored == 1)
+    #expect(engine.currentJournal.entries.count == 1)
+    #expect(engine.currentJournal.entries.first?.bundleID == "sh.old.app")
+    #expect(engine.currentJournal.entries.first?.state == .record)
+  }
+
   @Test("A foreign window evacuated during a restore counts as restored")
   func aForeignWindowEvacuatedDuringARestoreCountsAsRestored() {
     // Arrange: a foreign window first keeps the level's display, then becomes reachable.

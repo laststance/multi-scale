@@ -2012,15 +2012,26 @@ public final class ZoomEngine {
   }
 
   private func markUnresolved(_ entry: JournalEntry, at now: Date, in report: inout RestoreReport) {
-    if let index = entryIndex(pid: entry.pid, window: entry.windowNumber) {
+    if let index = entryIndex(of: entry) {
       journal.entries[index].state = .unresolved
       journal.entries[index].stateSince = now
     }
     report.missing.append(RestoreReport.Missing(appName: entry.appName, bundleID: entry.bundleID, title: entry.title))
   }
 
+  /// Whether two entries can mean the same window, with the reconciliation rule:
+  /// a missing bundle in an old journal is compatible with either side, while two
+  /// different bundles are kept apart because the process number may be reused.
+  private func sameWindowIdentity(_ left: JournalEntry, _ right: JournalEntry) -> Bool {
+    left.pid == right.pid && left.windowNumber == right.windowNumber && (left.bundleID == right.bundleID || left.bundleID.isEmpty || right.bundleID.isEmpty)
+  }
+
+  private func entryIndex(of entry: JournalEntry) -> Int? {
+    journal.entries.firstIndex { $0.state != .record && sameWindowIdentity($0, entry) }
+  }
+
   private func removeEntry(_ entry: JournalEntry) {
-    journal.entries.removeAll { $0.pid == entry.pid && $0.windowNumber == entry.windowNumber && $0.state != .record }
+    journal.entries.removeAll { $0.state != .record && sameWindowIdentity($0, entry) }
   }
 
   /// Removes levels that hold no window any more.
