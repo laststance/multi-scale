@@ -3744,6 +3744,57 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 41) == CGRect(x: 300, y: 200, width: 640, height: 480))
   }
 
+  // Value: protects=a window of an owed zoom that took its move and closed during a slow step keeps its real size on record when its app quits within the grace after the commit;
+  // fails_when=the grace of a window kept as closed is counted from the step's record written ahead of the moves, and the first check after a slow step drops it before the app ends;
+  // why_new=the closing tests keep the clock still inside a step; none lets the step take longer than the grace; seam=none;
+  // no_claim=how long a real step takes (FakeClock moved inside the step stands in; unit only)
+  @Test("A window of an owed zoom that took its move and closed during a slow step keeps its real size when its app quits within the grace after the commit")
+  func theGraceOfAClosedWindowOfAnOwedZoomStartsAtTheCommit() {
+    // Arrange: 125% is remembered for Homebrew, which has two windows, and the tool starts while the event tap is off.
+    // With the tap on, at the next check, the first window takes its move; then the step has taken four seconds, and both
+    // windows are gone before the second one's move.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    let movesBeforeTheTry = world.windows.moves.count
+    world.windows.beforeMove = {
+      // The first window's move is done: the step has been slow, and both windows close.
+      guard world.windows.moves.count == movesBeforeTheTry + 1 else { return }
+      world.windows.beforeMove = nil
+      world.clock.advance(4)
+      world.windows.windowsByPID[100] = []
+    }
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    let zoomedSize = world.windows.moves.dropFirst(movesBeforeTheTry).first?.1.size
+
+    // Act: the check two seconds after the commit, Homebrew's end a second later, its relaunch with one window of the size
+    // the first window had, the check after it, at which the remembered zoom comes back, and a reset.
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    let recordsAfterTheCheck = engine.currentJournal.entries.filter { $0.state == .closing }.count
+    world.clock.advance(1)
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 350, y: 200, width: 720, height: 505))
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the first window's move gave it 720 by 505; it was still on record as closed two seconds after the commit,
+    // and the relaunched window of that size got its real size back.
+    #expect(zoomedSize == CGSize(width: 720, height: 505))
+    #expect(recordsAfterTheCheck == 1)
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
+  }
+
   // Value: protects=a window whose shift onto the screen got no answer and that closed leaves no record of the frame its move onto the level gave it;
   // fails_when=the shift that went out without an answer keeps the frame of the move before it, and the window is kept as closed with a frame it may not have had;
   // why_new=the shift tests let the shift answer, or refuse it; none loses the answer to the shift of a window that then closes; seam=none;
