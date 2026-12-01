@@ -6325,6 +6325,34 @@ struct EngineHeldRevealTests {
     #expect(world.displays.removed.isEmpty)
   }
 
+  @Test("A level kept for a foreign window is removed once that window can leave")
+  func aLevelKeptForAForeignWindowIsTriedAgain() {
+    // Arrange: a repaired record leaves no window outstanding, but a foreign window keeps its level's display.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    let engine = world.makeEngine()
+    let key = LevelKey(realDisplayID: 1, percent: 125)
+    world.displays.evacuationLeft[key] = 1
+    world.journal.loadError = nil
+    _ = engine.restoreAll(reason: .userRequest)
+    let checkWasNeeded = engine.snapshot.needsPeriodicCheck
+
+    // Act: the foreign window can leave later, and a periodic check comes.
+    world.displays.evacuationLeft[key] = 0
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the empty display does not stay behind for good.
+    #expect(checkWasNeeded)
+    #expect(engine.currentJournal.levels.isEmpty)
+    #expect(world.displays.removed.isEmpty == false)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
   @Test("A repaired record is not spent by a copy that was already running when it was taken over")
   func aRepairedRecordIsNotSpentByARunningCopy() {
     // Arrange: as above, but another Homebrew process is already running with only a minimized window.

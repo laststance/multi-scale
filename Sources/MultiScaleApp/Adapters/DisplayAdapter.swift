@@ -370,8 +370,9 @@ final class DisplayAdapter: DisplayPort {
       return releaseEveryDisplay()
     }
     defer { lock.unlock() }
-    // A slot with a level on it is not looked at: its windows are on record.
-    guard slots.allSatisfy({ !$0.inUse }) else { return (.gone, 0) }
+    // The caller comes here only when no window on record is left. A slot can
+    // still be in use then because its level was kept for a foreign window:
+    // looking away from it would call that window's display empty.
     guard let strays = bringStraysHome() else { return (.unknown, 0) }
     return (strays.left == 0 ? .empty : .occupied(strays.left), strays.moved)
   }

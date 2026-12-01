@@ -686,6 +686,16 @@ public final class ZoomEngine {
       for pid in Array(apps.keys) { notices += reconcile(pid: pid) }
       notices += servePendingRezooms()
       notices += serveOwedRezooms()
+      // A level kept only because another app's window would not leave is
+      // tried again here; nothing else would ever come back for it.
+      if hasRetainedEmptyLevels {
+        let levelCount = journal.levels.count
+        removeEmptyLevels()
+        if journal.levels.count != levelCount {
+          saveJournal()
+          publish()
+        }
+      }
       return notices
 
     case .windowsChanged(let pid), .appActivated(let pid):
@@ -1886,13 +1896,7 @@ public final class ZoomEngine {
   /// leaves first, and windows of other apps that sit there are moved back.
   private func removeEmptyLevels() {
     for (key, record) in levels {
-      // A window that could not be moved back may sit on any level of its
-      // display: until it is resolved, none of them is taken for empty.
-      let inUse = journal.entries.contains {
-        $0.state != .record && $0.realDisplayID == key.realDisplayID
-          && ($0.percent == key.percent || $0.preStep?.percent == key.percent || $0.state == .unresolved)
-      }
-      if inUse { continue }
+      if levelIsInUse(key) { continue }
       // Unknown or occupied is not empty: the display is the only thing that
       // still lets somebody reach the window, and the level keeps its record.
       guard ports.displays.evacuateForeignWindows(from: record) == 0 else { continue }
@@ -1902,6 +1906,21 @@ public final class ZoomEngine {
       levels[key] = nil
       journal.levels.removeAll { $0.key == key }
     }
+  }
+
+  /// Whether windows on record can still belong to a level of this display.
+  /// An unresolved window can sit on any of them, so it keeps them all.
+  private func levelIsInUse(_ key: LevelKey) -> Bool {
+    journal.entries.contains {
+      $0.state != .record && $0.realDisplayID == key.realDisplayID
+        && ($0.percent == key.percent || $0.preStep?.percent == key.percent || $0.state == .unresolved)
+    }
+  }
+
+  /// Whether a level stayed behind only because a window of another app could
+  /// not leave its display. It has no window on record, so no other event retries it.
+  private var hasRetainedEmptyLevels: Bool {
+    journal.levels.contains { !levelIsInUse($0.key) }
   }
 
   // MARK: Windows that come and go
@@ -3164,7 +3183,7 @@ public final class ZoomEngine {
       // alone (``expireClosingEntries()``), also when its app is no longer
       // zoomed: without it the window would count as away for good.
       needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || !owedRezooms.isEmpty || journalUnsaved || settingsUnsaved
-        || journal.entries.contains { $0.state == .closing },
+        || journal.entries.contains { $0.state == .closing } || hasRetainedEmptyLevels,
       pidsNeedingWindowObservation: Set(apps.keys).union(pendingRezoom.keys))
     onSnapshot?(snapshot)
   }
