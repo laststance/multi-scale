@@ -7,6 +7,11 @@ import Testing
 /// The fixture window of the gate spikes: 900 by 632 points at (220, 225).
 private let fixtureFrame = CGRect(x: 220, y: 225, width: 900, height: 632)
 
+/// A read of the journal that fails for another reason than damage.
+private struct NoPermissionToRead: Error, CustomStringConvertible {
+  let description = "no permission to read the file"
+}
+
 @Suite("Zooming an app")
 struct EngineZoomTests {
   @Test("Zooming in moves the frontmost app's window to the 110% level and remembers the step")
@@ -1948,34 +1953,8 @@ struct EngineRestoreTests {
     #expect(engine.currentJournal.entries.filter { $0.state == .record }.isEmpty)
   }
 
-  // Value: protects=a zoom whose start found the state folder gone, and whose writes found it back, keeps on file what it committed;
-  // fails_when=the first write of the zoom does not end the wait for the file the start could not read, and the commit is replaced by the file's older content;
-  // why_new=the take-over tests have the folder back before the zoom starts; none brings it back in the middle of the zoom; seam=none;
-  // no_claim=a real volume and the moment it mounts (FakeWindows.beforeListing stands in)
-  @Test("A zoom that starts while the state folder is gone, and whose record goes through once it is back, keeps on file what it committed")
-  func aZoomWhoseWritesFindTheFolderBackKeepsItsCommit() {
-    // Arrange: the tool starts with the state folder gone, and nothing on record. Notes runs; the folder comes back as
-    // the zoom lists Notes' windows.
-    let world = World()
-    world.journal.folderGone = true
-    let engine = world.makeEngine()
-    world.launch(notes, window: 21, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
-    world.windows.beforeListing = {
-      world.windows.beforeListing = nil
-      world.journal.folderGone = false
-    }
-
-    // Act
-    let zoomed = engine.apply(.frontmost, .percent(125))
-
-    // Assert: Notes is zoomed, and the file holds its window as zoomed, with the frame it took.
-    #expect(World.outcome(zoomed)?.appliedPercent == 125)
-    #expect(world.journal.journal.entries.map(\.windowNumber) == [21])
-    #expect(world.journal.journal.entries.compactMap(\.zoomedFrame?.size) == [CGSize(width: 640, height: 480)])
-  }
-
-  // Value: protects=a record on a volume that the start could not read, and that cannot be read for another reason than damage once the folder is back, is written over as the start would, without moving the file aside;
-  // fails_when=a file that cannot be read for want of permission is taken for a damaged one and moved aside, or nothing is written at all;
+  // Value: protects=a record on a volume that the start could not read, and that cannot be read for another reason than damage once the folder is back, is written over as the start would, without moving the file aside, and that is told;
+  // fails_when=a file that cannot be read for want of permission is taken for a damaged one and moved aside, or nothing is written at all, or nobody hears of it;
   // why_new=the take-over tests read a file that can be read, or a damaged one; none fails the read for another reason; seam=none;
   // no_claim=a real volume and its permissions (MemoryJournal stands in: a read error that is no damage)
   @Test("A record the start could not read, and that cannot be read for want of permission once the folder is back, is written as at the start")
@@ -1986,15 +1965,17 @@ struct EngineRestoreTests {
     world.journal.folderGone = true
     let engine = world.makeEngine()
     world.journal.folderGone = false
-    world.journal.loadError = CocoaError(.fileReadNoPermission)
+    world.journal.loadError = NoPermissionToRead()
 
-    // Act
+    // Act: a restore, and the first event after it.
     _ = engine.restoreAll(reason: .userRequest)
+    let told = engine.handle(.appActivated(pid: 200))
 
-    // Assert: the record is written, nothing is owed, and the file was not moved aside.
+    // Assert: the record is written, nothing is owed, the file was not moved aside, and the failure to read it is told.
     #expect(world.journal.saves == 1)
     #expect(engine.unwrittenRecordFailure() == nil)
     #expect(world.journal.quarantines == 0)
+    #expect(told == [.failure(MSFailure(.unexpected, what: "unexpected failure: no permission to read the file"))])
   }
 
   // Value: protects=a damaged record on a volume that the start could not read, which cannot be moved aside once the folder is back, is not written over and is named as unreadable;
@@ -2082,12 +2063,11 @@ struct EngineRestoreTests {
     // Act: the user asks for every window back.
     let report = engine.restoreAll(reason: .userRequest)
 
-    // Assert: the window is back where it was, the file names no window and no level, and the display of the level is gone.
+    // Assert: the window is back where it was, and the file names no window and no level.
     #expect(report.restored == 1)
     #expect(world.windows.frame(of: 11) == fixtureFrame)
     #expect(world.journal.journal.entries.isEmpty)
     #expect(world.journal.journal.levels.isEmpty)
-    #expect(world.displays.removed == [1001])
   }
 
   // Value: protects=a zoom once the state folder is back moves aside a damaged record the start could not read, and is refused while the record cannot be moved;
@@ -2166,6 +2146,571 @@ struct EngineRestoreTests {
     #expect(World.outcome(zoomed)?.appliedPercent == 125)
     #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
     #expect(world.journal.journal.entries.filter { $0.state == .record }.isEmpty)
+  }
+
+  // Value: protects=a zoom that starts while the record the start could not read is out of reach is refused, and the record on the volume stays as it was, also when its folder comes back meanwhile;
+  // fails_when=the zoom goes on, lists the windows while the folder comes back, and its first write goes over the record of the run before;
+  // why_new=the gone-folder tests zoom once the folder is back; none starts a zoom while the record is unread and lets the folder come back in the middle; seam=none;
+  // no_claim=a real volume and the moment it mounts (FakeWindows.beforeListing stands in)
+  @Test("A zoom that starts while the record the start could not read is out of reach is refused, and that record stays as it was")
+  func aZoomIsRefusedWhileTheRecordTheStartCouldNotReadIsOutOfReach() {
+    // Arrange: Homebrew quit while zoomed, so the real size of its window is on record. The tool starts as the volume goes
+    // away, and Notes runs. The volume would be back as a zoom lists Notes' windows.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.launch(notes, window: 21, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.windows.beforeListing = {
+      world.windows.beforeListing = nil
+      world.journal.folderGone = false
+    }
+    let movesBefore = world.windows.moves.count
+    let savesBefore = world.journal.saves
+
+    // Act
+    let refused = engine.apply(.frontmost, .percent(125))
+
+    // Assert: the zoom is refused for the folder that is not there. No window moved, nothing was written, no display was
+    // made for it, and the record on the volume names Homebrew's saved size.
+    #expect(World.failure(refused)?.code == .unexpected)
+    #expect(World.failure(refused)?.what == "unexpected failure: the journal could not be written: its folder is not there")
+    #expect(World.failure(refused)?.leftChanged == "nothing; no window was moved")
+    #expect(world.windows.moves.count == movesBefore)
+    #expect(world.journal.saves == savesBefore)
+    #expect(world.displays.created == [LevelKey(realDisplayID: 1, percent: 125)])
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+    #expect(world.journal.journal.entries.map(\.state) == [.record])
+  }
+
+  // Value: protects=an app without a window is not zoomed while the record the start could not read is out of reach: a window it opens later is not taken in, and the record stays;
+  // fails_when=the zoom of an app without a window counts although no record can be written, and the window that it opens once the folder is back is written over the record;
+  // why_new=every gone-folder zoom has a window to move; none zooms an app that shows none and opens one after the folder is back; seam=none;
+  // no_claim=a real volume and the moment it mounts (MemoryJournal.folderGone stands in)
+  @Test("An app without a window is not zoomed while the record the start could not read is out of reach, and a later window does not cost that record")
+  func anAppWithoutAWindowIsNotZoomedWhileTheRecordIsOutOfReach() {
+    // Arrange: Homebrew quit while zoomed, so the real size of its window is on record. The tool starts as the volume goes
+    // away, and Notes runs and shows no window.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.apps.running = [notes]
+    world.apps.front = notes
+
+    // Act: Notes is zoomed. Then the volume is back, and Notes opens a window.
+    let refused = engine.apply(.frontmost, .percent(125))
+    world.journal.folderGone = false
+    world.launch(notes, window: 21, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    _ = engine.handle(.windowsChanged(pid: 200))
+
+    // Assert: the zoom was refused, the window stays where Notes opened it, and the record names Homebrew's saved size.
+    #expect(World.failure(refused)?.code == .unexpected)
+    #expect(world.windows.frame(of: 21) == CGRect(x: 300, y: 200, width: 800, height: 600))
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+    #expect(world.journal.journal.entries.map(\.state) == [.record])
+  }
+
+  // Value: protects=a zoom once the state folder is back gives back first the real frame of a window that the record the start could not read names as zoomed;
+  // fails_when=the window that the earlier run left is taken for one that is zoomed, or for one at its real size: the shrunken size it has goes on record as the real one;
+  // why_new=the gone-folder zooms meet saved sizes of apps that quit; none zooms an app whose window the run before left away; seam=none;
+  // no_claim=a real volume, and where macOS puts a window whose display went (the test puts it on the screen with its shrunken size)
+  @Test("A zoom once the state folder is back first gives back the real frame of a window that the record the start could not read names as zoomed")
+  func aZoomOnceTheFolderIsBackGivesBackTheFrameOfAWindowTheEarlierRunLeft() {
+    // Arrange: Homebrew is zoomed to 125% and its tool ends without a word. The display of the level goes with it, so the
+    // window is on the screen with its shrunken size. A new tool starts as the volume goes away, and the volume is back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    let zoomedSize = world.windows.frame(of: 11)?.size
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 100, y: 100, width: 720, height: 505)))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+
+    // Act: Homebrew is zoomed, and reset.
+    let zoomed = engine.apply(.frontmost, .percent(125))
+    let realSizeOnRecord = world.journal.journal.entries.map(\.realFrame)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the real frame that the record named was given back before the zoom, so it is what is on record, and what
+    // the reset gives back.
+    #expect(zoomedSize == CGSize(width: 720, height: 505))
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(realSizeOnRecord == [CGRect(x: 220, y: 225, width: 900, height: 632)])
+    #expect(world.windows.frame(of: 11) == CGRect(x: 220, y: 225, width: 900, height: 632))
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
+  // Value: protects=a level that the record the start could not read names is not used by a zoom once the folder is back: its display went with the earlier run;
+  // fails_when=the level is taken over with the record, and the zoom moves the window to where the display of the earlier run was;
+  // why_new=no gone-folder test looks at which display a zoom after the late read uses; seam=none;
+  // no_claim=the displays a keeper still holds (the agent lets go of them at its start; FakeDisplays stands in)
+  @Test("A zoom once the state folder is back makes a display of its own, and does not use the one that the record the start could not read names")
+  func aZoomOnceTheFolderIsBackDoesNotUseADisplayOfTheEarlierRun() {
+    // Arrange: Homebrew is zoomed to 125% and its tool ends without a word. The display of the level, at x = 10000, goes
+    // with it. A new tool starts as the volume goes away, and the volume is back. Notes runs.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 100, y: 100, width: 720, height: 505)))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+    world.launch(notes, window: 21, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+
+    // Act
+    let zoomed = engine.apply(.frontmost, .percent(125))
+
+    // Assert: a second display was made, Notes' window is on it, and the file names that display alone.
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(world.displays.created == [LevelKey(realDisplayID: 1, percent: 125), LevelKey(realDisplayID: 1, percent: 125)])
+    #expect(world.windows.frame(of: 21) == CGRect(x: 20240, y: 2164, width: 640, height: 480))
+    #expect(world.journal.journal.levels.map(\.virtualDisplayID) == [1002])
+  }
+
+  // Value: protects=the window of an app that the record the start could not read names as zoomed, and that ended and was launched again since, gets its real size at the next zoom;
+  // fails_when=the entry of the process that ended is not turned into a saved size, also when another app has that process number by now, and the relaunched window is zoomed from its shrunken size;
+  // why_new=the gone-folder tests have the app's end told to the earlier tool; none has the app end while no tool runs or while the record is unread; seam=none;
+  // no_claim=a real volume and a real relaunch (the fakes stand in)
+  @Test("A zoom once the state folder is back gives its real size to a window of an app that ended and was launched again since the record was written")
+  func aZoomOnceTheFolderIsBackGivesItsRealSizeToAWindowOfAnAppThatEndedSince() {
+    // Arrange: in two worlds, Homebrew is zoomed to 125% and its tool ends without a word; then Homebrew ends, and in the
+    // second world Notes gets its process number. A new tool starts as the volume goes away. Homebrew is launched again
+    // with one window of the size it saved, and the volume is back.
+    let numberIsFree = World()
+    let numberIsTaken = World()
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    let engines = [numberIsFree, numberIsTaken].map { world in
+      world.launch(homebrew, window: 11, frame: fixtureFrame)
+      _ = world.makeEngine().apply(.frontmost, .percent(125))
+      world.windows.windowsByPID[100] = []
+      world.apps.running = world === numberIsTaken ? [AppIdentity(pid: 100, bundleID: "com.example.notes", name: "Notes")] : []
+      world.journal.folderGone = true
+      let engine = world.makeEngine()
+      world.launch(relaunched, window: 31, frame: CGRect(x: 350, y: 200, width: 720, height: 505))
+      world.journal.folderGone = false
+      return engine
+    }
+
+    // Act: Homebrew is zoomed, and reset.
+    let zoomed = engines.map { $0.apply(.frontmost, .percent(125)) }
+    for engine in engines { _ = engine.apply(.frontmost, .reset) }
+
+    // Assert: the window got its real size before it was zoomed, and the record is spent.
+    #expect(zoomed.map { World.outcome($0)?.appliedPercent } == [125, 125])
+    #expect([numberIsFree, numberIsTaken].map { $0.windows.frame(of: 31)?.size } == [CGSize(width: 900, height: 632), CGSize(width: 900, height: 632)])
+    #expect([numberIsFree, numberIsTaken].map { $0.journal.journal.entries.count } == [0, 0])
+  }
+
+  // Value: protects=a window in a state that a later version of the tool wrote stays in that state when the record that names it is read late, and a restore puts it back;
+  // fails_when=the late read gives every window that is away this version's state, and the later version no longer finds what it wrote;
+  // why_new=the later version's state is looked at in a record that the start reads; none reads it late; seam=none;
+  // no_claim=what a later version means by its state ("parked" stands in), and a real volume
+  @Test("A window in a state of a later version stays in it when the record the start could not read is read late, and a restore puts it back")
+  func aStateOfALaterVersionSurvivesTheLateRead() {
+    // Arrange: the record on the volume, which a later version wrote, says "parked" for Homebrew's window. The tool starts
+    // as the volume goes away, and the volume is back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 720, height: 505))
+    world.journal.journal.entries = [
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: fixtureFrame, realDisplayID: 1,
+        realDisplayUUID: "DISPLAY-1", relativeFrame: fixtureFrame, percent: 125, zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505),
+        state: EntryState(rawValue: "parked"), stateSince: Date(timeIntervalSince1970: 0))
+    ]
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+
+    // Act: an event comes, and then the user restores every window.
+    _ = engine.handle(.appActivated(pid: 200))
+    let afterTheEvent = engine.currentJournal.entries.map(\.state.rawValue)
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert
+    #expect(afterTheEvent == ["parked"])
+    #expect(report == RestoreReport(restored: 1, missing: []))
+    #expect(world.windows.frame(of: 11) == CGRect(x: 220, y: 225, width: 900, height: 632))
+  }
+
+  // Value: protects=an app that ended before its window had left its real frame leaves nothing on record, and no window counts as away for it, when the record is read late;
+  // fails_when=the entry of a process that ended stays although it has no size to give back: a window counts as away until somebody restores;
+  // why_new=the ended apps of the late-read tests had been zoomed; none ended between the write ahead of its first move and that move; seam=none;
+  // no_claim=a real volume and a tool that ends between a write and a move (the entry is written by hand)
+  @Test("An app that ended before its window had left its real frame leaves nothing on record when the record is read late")
+  func anEndedAppWhoseWindowNeverMovedLeavesNothingAtTheLateRead() {
+    // Arrange: the record on the volume was written ahead of the first move of Homebrew's window, which never came: the
+    // tool ended, and so did Homebrew. A new tool starts as the volume goes away, and the volume is back.
+    let world = World()
+    world.journal.journal.entries = [
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: fixtureFrame, realDisplayID: 1,
+        realDisplayUUID: "DISPLAY-1", relativeFrame: fixtureFrame, percent: 100, zoomedFrame: nil, preStep: Placement(percent: 100, frame: fixtureFrame),
+        state: .active, stateSince: Date(timeIntervalSince1970: 0))
+    ]
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+
+    // Act
+    _ = engine.handle(.appActivated(pid: 200))
+
+    // Assert
+    #expect(engine.currentJournal.entries.isEmpty)
+    #expect(engine.snapshot.hasWindowsAway == false)
+    #expect(engine.snapshot.needsPeriodicCheck == false)
+  }
+
+  // Value: protects=a remembered zoom that finds the state folder back waits for the windows of an app that the record the start could not read names, and gives them their real size;
+  // fails_when=the record is read in the middle of the zoom, after the look for saved sizes, and is spent at once because the app shows no window yet;
+  // why_new=the gone-folder tests zoom apps that show their windows; none applies the remembered zoom to one that is still opening them; seam=none;
+  // no_claim=a real volume, and a login at which the tool and the app start together (the fakes stand in)
+  @Test("A remembered zoom that finds the state folder back waits for the windows of an app whose saved size the start could not read")
+  func aRememberedZoomOnceTheFolderIsBackWaitsForTheWindowsOfAnAppOnRecord() {
+    // Arrange: Homebrew quit while zoomed, so the real size of its window is on record. The tool starts as the volume goes
+    // away. Homebrew is running again and shows no window yet, and the volume is back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    world.journal.folderGone = true
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.apps.running = [relaunched]
+    world.apps.front = relaunched
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+
+    // Act: the remembered zooms are applied. Then Homebrew opens its window, with the size it saved, and a check comes.
+    _ = engine.reapplyRemembered()
+    let onRecordWhileItShowsNoWindow = world.journal.journal.entries.map(\.state)
+    world.launch(relaunched, window: 31, frame: CGRect(x: 350, y: 200, width: 720, height: 505))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    let zoomedAtTheCheck = engine.snapshot.apps.map(\.appliedPercent)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the record waited, the window got its real size and was zoomed from it, and the reset gives that size back.
+    #expect(onRecordWhileItShowsNoWindow == [.record])
+    #expect(zoomedAtTheCheck == [125])
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
+  }
+
+  // Value: protects=a remembered zoom that was refused at the start is not tried again against what the record the start could not read says, once its folder is back;
+  // fails_when=the retry reads the record in the middle of its zoom and moves a window back that the user has given another size since;
+  // why_new=the retry's own test has a damaged record that is repaired; none has one that was out of reach; seam=none;
+  // no_claim=a real volume and the moment it mounts (MemoryJournal.folderGone stands in)
+  @Test("A remembered zoom refused at the start is not tried again, once the state folder is back, against a record that names a window the user resized")
+  func anOwedZoomIsNotTriedAgainstARecordThatWasOutOfReach() {
+    // Arrange: Homebrew is zoomed to 125% and its tool ends without a word; its window is on the screen, and the user has
+    // made it larger. A new tool starts as the volume goes away, while the event tap is off.
+    let resized = CGRect(x: 220, y: 225, width: 1000, height: 700)
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: resized))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    let movesBefore = world.windows.moves.count
+
+    // Act: the volume is back, the tap is on again, and the next check comes.
+    world.journal.folderGone = false
+    world.pointer.running = true
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the window keeps the size the user gave it, nothing is zoomed, and the window counts as away.
+    #expect(world.windows.moves.count == movesBefore)
+    #expect(world.windows.frame(of: 11) == resized)
+    #expect(engine.snapshot.apps.isEmpty)
+    #expect(engine.snapshot.hasUnresolvedWindows == true)
+  }
+
+  // Value: protects=once the state folder is back, the next event shows that the record the start could not read names a window that is away, without moving it;
+  // fails_when=the record is not read until somebody zooms or restores, or it is read and the window passes for zoomed and in place;
+  // why_new=the gone-folder tests act by a zoom, a restore or a check that has a write to do; none looks at what an event alone makes known; seam=none;
+  // no_claim=the menu bar's state (MultiScaleApp reads the snapshot)
+  @Test("At the first event once the state folder is back, a window that the record the start could not read names is known to be away")
+  func anEventOnceTheFolderIsBackMakesTheWindowsOnRecordKnown() {
+    // Arrange: Homebrew is zoomed to 125% and its tool ends without a word; its window is on the screen with its shrunken
+    // size. A new tool starts as the volume goes away, and the volume is back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 100, y: 100, width: 720, height: 505)))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    let awayWhileTheFolderIsGone = engine.snapshot.hasWindowsAway
+    world.journal.folderGone = false
+
+    // Act: the user brings another app to the front; later "Try again" is chosen.
+    let notices = engine.handle(.appActivated(pid: 200))
+    let awayOnceItIsBack = engine.snapshot.hasUnresolvedWindows
+    let frameAfterTheEvent = world.windows.frame(of: 11)
+    let report = engine.retryUnresolved()
+
+    // Assert: the window is known to be away and was not moved by the event; the retry puts it back.
+    #expect(awayWhileTheFolderIsGone == false)
+    #expect(notices.isEmpty)
+    #expect(awayOnceItIsBack == true)
+    #expect(frameAfterTheEvent == CGRect(x: 100, y: 100, width: 720, height: 505))
+    #expect(report == RestoreReport(restored: 1, missing: []))
+    #expect(world.windows.frame(of: 11) == CGRect(x: 220, y: 225, width: 900, height: 632))
+  }
+
+  // Value: protects="Try again" once the state folder is back puts back a window that the record the start could not read names, also when nothing happened in between;
+  // fails_when=the retry looks for windows before the record is read, and answers that nothing is left;
+  // why_new=the gone-folder restore test asks for every window; none tries again as the first thing once the folder is back; seam=none;
+  // no_claim=the notice and its button (MultiScaleApp)
+  @Test("A second try as the first thing once the state folder is back puts back the window that the record the start could not read names")
+  func aSecondTryOnceTheFolderIsBackReadsTheRecordFirst() {
+    // Arrange: Homebrew is zoomed to 125% and its tool ends without a word. A new tool starts as the volume goes away, and
+    // the volume is back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+
+    // Act
+    let report = engine.retryUnresolved()
+
+    // Assert
+    #expect(report == RestoreReport(restored: 1, missing: []))
+    #expect(world.windows.frame(of: 11) == CGRect(x: 220, y: 225, width: 900, height: 632))
+  }
+
+  // Value: protects=remembered zooms are not applied beside a window that the record the start could not read names as away, when that record is read as they are about to be applied;
+  // fails_when=the record is read there and the remembered zooms go on, so that a window the user may have resized is moved without being asked for;
+  // why_new=the agent looks for such windows before it applies the remembered zooms, and finds none while the record is unread; seam=none;
+  // no_claim=the agent's own look at its start (MultiScaleApp)
+  @Test("Remembered zooms are not applied beside a window that the record names as away when the state folder is back only as they are about to be applied")
+  func rememberedZoomsAreNotAppliedBesideAWindowTheLateRecordNames() {
+    // Arrange: Homebrew is zoomed to 125% and its tool ends without a word; its window is on the screen, and the user has
+    // made it larger. Notes has 125% remembered as well. A new tool starts as the volume goes away, and the volume is back.
+    let resized = CGRect(x: 220, y: 225, width: 1000, height: 700)
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: resized))
+    world.settings.settings.update("com.example.notes", name: "Notes") { $0.step = 125 }
+    world.launch(notes, window: 21, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    let notices = engine.reapplyRemembered()
+
+    // Assert: nothing is zoomed and nothing moved, and the window is known to be away.
+    #expect(notices.isEmpty)
+    #expect(engine.snapshot.apps.isEmpty)
+    #expect(world.windows.moves.count == movesBefore)
+    #expect(engine.snapshot.hasUnresolvedWindows == true)
+  }
+
+  // Value: protects=remembered zooms are not applied beside a window that the record the start could not read names as away, when that record is read as the displays or the session settle;
+  // fails_when=the record is read at the beginning of that event, and the remembered zooms that follow in it move a window the user may have resized;
+  // why_new=the start's remembered zooms have their own test; none has the folder come back between a change of displays or of the session and its end; seam=none;
+  // no_claim=a real change of displays or session, and a disk that mounts with it
+  @Test("Remembered zooms are not applied beside a window on record when the state folder is back only as the displays or the session settle")
+  func rememberedZoomsAfterAChangeAreNotAppliedBesideAWindowTheLateRecordNames() {
+    // Arrange: Homebrew is zoomed to 125% and its tool ends without a word; its window is on the screen, and the user has
+    // made it larger. A new tool starts as the volume goes away. The displays begin to change, in a second world the
+    // session pauses, and the volume is back.
+    let resized = CGRect(x: 220, y: 225, width: 1000, height: 700)
+    let changes: [(begins: SystemEvent, ends: SystemEvent)] = [(.displaysChanging, .displaysSettled), (.sessionWillPause, .sessionResumed)]
+    let worlds = changes.map { _ in World() }
+    let engines = zip(worlds, changes).map { world, change in
+      world.launch(homebrew, window: 11, frame: fixtureFrame)
+      _ = world.makeEngine().apply(.frontmost, .percent(125))
+      world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: resized))
+      world.journal.folderGone = true
+      let engine = world.makeEngine()
+      _ = engine.handle(change.begins)
+      world.journal.folderGone = false
+      return engine
+    }
+    let movesBefore = worlds.map { $0.windows.moves.count }
+
+    // Act
+    let notices = zip(engines, changes).map { engine, change in engine.handle(change.ends) }
+
+    // Assert: nothing is zoomed and nothing moved, and the window is known to be away.
+    #expect(notices == [[], []])
+    #expect(engines.map { $0.snapshot.apps.count } == [0, 0])
+    #expect(worlds.map { $0.windows.moves.count } == movesBefore)
+    #expect(engines.map { $0.snapshot.hasUnresolvedWindows } == [true, true])
+  }
+
+  // Value: protects=remembered zooms are not applied when the record turns out to be damaged as they are about to be applied, and the user is told;
+  // fails_when=the late read of a damaged record passes for a read of one that names nothing, and the zooms go on as if every window were known to be back;
+  // why_new=the damaged record found late is looked at after an event and after a zoom by hand; none finds it as the remembered zooms are applied; seam=none;
+  // no_claim=the notice itself (MultiScaleApp), and a real volume
+  @Test("Remembered zooms are not applied when the record turns out to be damaged as they are about to be applied, and that is told")
+  func rememberedZoomsAreNotAppliedAfterADamagedRecordFoundLate() {
+    // Arrange: 125% is remembered for Notes. The tool starts while its state folder is gone, and the folder is back with a
+    // damaged record in it, which can be moved aside.
+    let world = World()
+    world.launch(notes, window: 21, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.settings.settings.update("com.example.notes", name: "Notes") { $0.step = 125 }
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = "/state/journal.unreadable-1.json"
+
+    // Act
+    let notices = engine.reapplyRemembered()
+
+    // Assert: the failure names the place the record was kept at, and nothing was zoomed or moved.
+    let told = MSFailure(
+      .partialRestore, what: "the record of moved windows could not be read; it was kept at /state/journal.unreadable-1.json",
+      leftChanged: "windows that were zoomed are brought back onto the screen; one may still have its zoomed size, because the real sizes were in the record",
+      fix: "resize a window that is too small by hand; if one is missing, look on your first desktop, and attach the kept file to an issue")
+    #expect(notices == [.failure(told)])
+    #expect(engine.snapshot.apps.isEmpty)
+    #expect(world.windows.moves.isEmpty)
+  }
+
+  // Value: protects=a damaged record that the start could not read, and that is moved aside once the folder is back, is told of at the next event, with the place it was kept at;
+  // fails_when=the late read moves the only record of the windows aside and nobody hears of it, as a start would have told;
+  // why_new=the damaged-record tests find the damage at the start, which tells of it, or look at what is written; seam=none;
+  // no_claim=the notice itself (MultiScaleApp), and a real volume
+  @Test("A damaged record that the start could not read is told of at the first event once the state folder is back, whoever read it")
+  func aDamagedRecordFoundLateIsToldOfOnce() {
+    // Arrange: two tools start while their state folder is gone. The folder of each is back with a damaged record in it,
+    // which can be moved aside. In the first an event comes; in the second the user zooms Notes, and then an event comes.
+    let byAnEvent = World()
+    let byAZoom = World()
+    for world in [byAnEvent, byAZoom] {
+      world.launch(notes, window: 21, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+      world.journal.folderGone = true
+    }
+    let first = byAnEvent.makeEngine()
+    let second = byAZoom.makeEngine()
+    for world in [byAnEvent, byAZoom] {
+      world.journal.folderGone = false
+      world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+      world.journal.quarantinedTo = "/state/journal.unreadable-1.json"
+    }
+
+    // Act
+    let toldByTheEvent = first.handle(.appActivated(pid: 200))
+    let toldByTheNextEvent = first.handle(.appActivated(pid: 200))
+    let zoomed = second.apply(.frontmost, .percent(125))
+    let toldAfterTheZoom = second.handle(.appActivated(pid: 200))
+
+    // Assert: each tool tells once that the record could not be read, and where it was kept.
+    let told = MSFailure(
+      .partialRestore, what: "the record of moved windows could not be read; it was kept at /state/journal.unreadable-1.json",
+      leftChanged: "windows that were zoomed are brought back onto the screen; one may still have its zoomed size, because the real sizes were in the record",
+      fix: "resize a window that is too small by hand; if one is missing, look on your first desktop, and attach the kept file to an issue")
+    #expect(toldByTheEvent == [.failure(told)])
+    #expect(toldByTheNextEvent.isEmpty)
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(toldAfterTheZoom == [.failure(told)])
+    #expect([byAnEvent, byAZoom].map { $0.journal.quarantines } == [1, 1])
+  }
+
+  // Value: protects=a quit whose state folder comes back between the tries of its last write does not say that the record is written, and leaves the record the start could not read as it is;
+  // fails_when=the last write takes the record over and writes it back, and the quit says that the file holds what it knows, with the windows it names still away;
+  // why_new=the quit tests of a record the start could not read keep the folder gone; none brings it back between two tries; seam=none;
+  // no_claim=what the agent and the keeper do with the answer (MultiScaleApp); a real volume (MemoryJournal.folderGone stands in)
+  @Test("A quit whose state folder comes back between the tries of its last write does not say that the record is written, and leaves that record as it is")
+  func aQuitWhoseFolderComesBackBetweenItsTriesLeavesTheRecordTheStartCouldNotRead() {
+    // Arrange: Homebrew is zoomed to 125% and its tool ends without a word, so the record on the volume names the window. A
+    // new tool starts as the volume goes away, and quits.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    let onFile = world.journal.journal
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    let report = engine.restoreAll(reason: .quit)
+
+    // Act: the volume is back after the first try of the last write.
+    let written = engine.writeJournalNow(tries: 3) { world.journal.folderGone = false }
+    let displaysGo = engine.displaysGoAtQuit(after: report, recordWritten: written)
+
+    // Assert: the quit does not say "written", keeps the displays, and the record is the one of the run before.
+    #expect(written == false)
+    #expect(displaysGo == false)
+    #expect(world.journal.journal == onFile)
+  }
+
+  // Value: protects=a zoom after somebody repaired a damaged record first gives back the real frame of a window that the record names as zoomed;
+  // fails_when=the repaired record is taken over with its window as zoomed, and the shrunken size the window has goes on record as the real one;
+  // why_new=the repaired-record tests restore, or zoom another app than the one on record; seam=none;
+  // no_claim=a real file and its repair (MemoryJournal.loadError stands in), and where macOS puts a window whose display went
+  @Test("A zoom after somebody repaired the damaged record first gives back the real frame of a window that the record names as zoomed")
+  func aZoomAfterTheRecordWasRepairedGivesBackTheFrameOfAWindowOnRecord() {
+    // Arrange: Homebrew is zoomed to 125% and its tool ends without a word; its window is on the screen with its shrunken
+    // size. A new tool finds the record unreadable and cannot move it aside; then somebody repairs it.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 100, y: 100, width: 720, height: 505)))
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    world.journal.loadError = nil
+
+    // Act: Homebrew is zoomed, and reset.
+    let zoomed = engine.apply(.frontmost, .percent(125))
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(world.windows.frame(of: 11) == CGRect(x: 220, y: 225, width: 900, height: 632))
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
+  // Value: protects=a zoom after somebody repaired a damaged record gives its real size to a window of an app on record that ended and was launched again since;
+  // fails_when=the repaired record is taken over with the entry of the process that ended, and the relaunched window is zoomed from the shrunken size it saved;
+  // why_new=the repaired-record tests have the app on record still running; seam=none;
+  // no_claim=a real file and its repair (MemoryJournal.loadError stands in), and a real relaunch
+  @Test("A zoom after somebody repaired the damaged record gives its real size to a window of an app that ended and was launched again since")
+  func aZoomAfterTheRecordWasRepairedGivesItsRealSizeToAWindowOfAnAppThatEndedSince() {
+    // Arrange: Homebrew is zoomed to 125% and its tool ends without a word; then Homebrew ends. A new tool finds the record
+    // unreadable and cannot move it aside. Homebrew is launched again, and somebody repairs the record.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 350, y: 200, width: 720, height: 505))
+    world.journal.loadError = nil
+
+    // Act: Homebrew is zoomed, and reset.
+    let zoomed = engine.apply(.frontmost, .percent(125))
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
+    #expect(world.journal.journal.entries.isEmpty)
   }
 
   @Test("A record that could not be written while its state folder was gone with its volume is written once the folder is back")

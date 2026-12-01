@@ -127,6 +127,13 @@ enum RestoreOnly {
       return Outcome(result: .failure(failure))
     }
     let outcome = engine.restoreAll(reason: reason)
+    // Found damaged only now, because its folder was out of reach when the
+    // engine was made: nobody knows which windows are away, and "nothing to
+    // restore" must not be the answer. The displays stay where they are.
+    if let failure = engine.startupFailure {
+      keeper.disconnect()
+      return Outcome(result: .failure(failure))
+    }
     Log.info("restore-only: restored \(outcome.restored) of \(outcome.total) windows")
     // With every window of the record back, the displays are looked at
     // before they go. A window without a record can still sit on one: the
@@ -318,6 +325,8 @@ enum RestoreOnly {
     // In this mode no app is zoomed and every entry is owed, also one whose
     // "waiting" mark the first try could not write.
     let outcome = engine.retryUnresolved(includingActive: true)
+    // As at the first try: found damaged only now.
+    if let failure = engine.startupFailure { return Outcome(result: .failure(failure)) }
     // With every window back, the displays go, once nothing sits on them. A
     // window that is on no record and still sits there keeps them, and is
     // told like at the first try: "every window is back" would be wrong.

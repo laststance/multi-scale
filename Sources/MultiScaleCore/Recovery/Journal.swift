@@ -252,7 +252,7 @@ public protocol JournalStore: AnyObject {
   /// file that is not in its folder, and says nothing when the folder itself
   /// went away with its volume: the file may still stand there, and come
   /// back with it. Asked before a journal that was read is taken for what the
-  /// disk holds (the engine, after a write that failed).
+  /// disk holds (the engine, at each read and after a write that failed).
   var folderIsReachable: Bool { get }
 }
 
