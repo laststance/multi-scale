@@ -2847,6 +2847,64 @@ struct FilesAndSocketsTests {
     #expect(rightReply.status?.agentRunning == true)
   }
 
+  @Test("A hashed legacy agent endpoint is trusted only when its peer holds this installation's lock")
+  func aHashedLegacyAgentEndpointNeedsTheInstallationsLock() throws {
+    // Arrange: a state path too long for the old in-folder socket endpoint.
+    let root = temporaryFolder()
+    let nested = root.appendingPathComponent(String(repeating: "very-long-state-folder-name-", count: 4)).appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    let layout = PathLayout(stateDirectory: nested)
+    try #require(layout.legacySocketUsesHashedFallback(named: "agent.sock"))
+    let listener = try UnixSocket.listen(at: layout.legacyAgentSocketPath)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+      unlink(layout.legacyAgentSocketPath)
+    }
+
+    // Act: first the listener's process holds no agent lock; then it holds this one.
+    let unverified = CommandLineClient.connectToAgent(layout: layout)
+    let lock = try #require(try FileLock.take(url: layout.agentLockURL))
+    var verified: Int32?
+    withExtendedLifetime(lock) {
+      verified = CommandLineClient.connectToAgent(layout: layout)
+    }
+
+    // Assert
+    #expect(unverified == nil)
+    #expect(verified != nil)
+    if let verified { close(verified) }
+  }
+
+  @Test("A hashed legacy keeper endpoint is trusted only when its peer holds this installation's lock")
+  func aHashedLegacyKeeperEndpointNeedsTheInstallationsLock() throws {
+    // Arrange: a state path too long for the old in-folder socket endpoint.
+    let root = temporaryFolder()
+    let nested = root.appendingPathComponent(String(repeating: "very-long-state-folder-name-", count: 4)).appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    let layout = PathLayout(stateDirectory: nested)
+    try #require(layout.legacySocketUsesHashedFallback(named: "keeper.sock"))
+    let listener = try UnixSocket.listen(at: layout.legacyKeeperSocketPath)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+      unlink(layout.legacyKeeperSocketPath)
+    }
+
+    // Act: first the listener's process holds no keeper lock; then it holds this one.
+    let unverified = KeeperClient.connectToKeeper(layout: layout)
+    let lock = try #require(try FileLock.take(url: layout.keeperLockURL))
+    var verified: Int32?
+    withExtendedLifetime(lock) {
+      verified = KeeperClient.connectToKeeper(layout: layout)
+    }
+
+    // Assert
+    #expect(unverified == nil)
+    #expect(verified != nil)
+    if let verified { close(verified) }
+  }
+
   @Test("A new command line reaches a surviving agent on its legacy endpoint")
   func aNewCommandLineReachesASurvivingAgentOnItsLegacyEndpoint() throws {
     // Arrange: only the endpoint of a previous-version agent listens.

@@ -275,6 +275,16 @@ public struct PathLayout: Equatable, Sendable {
     return "/tmp/multi-scale-\(getuid())/\(Self.shortName(of: stateDirectory.path))-\(name)"
   }
 
+  /// Whether the legacy endpoint is the collision-prone fallback under `/tmp`.
+  ///
+  /// Only the endpoint inside the state directory is installation-specific by
+  /// its location. The hash fallback needs independent proof of its peer's
+  /// state folder before it may carry a command.
+  public func legacySocketUsesHashedFallback(named name: String) -> Bool {
+    let preferred = stateDirectory.appendingPathComponent(name).path
+    return preferred.utf8.count > Self.maximumSocketPathLength
+  }
+
   /// The modern endpoint first and the transition endpoint second.
   private func socketPaths(named name: String) -> [String] {
     let modern = socketPath(named: name)
