@@ -1673,6 +1673,35 @@ struct FilesAndSocketsTests {
     #expect(FileManager.default.fileExists(atPath: journalURL.path) == false)
   }
 
+  @Test("A healthy replacement journal is not quarantined for another folder's damaged file")
+  func aHealthyReplacementJournalIsNotQuarantinedForAnotherFoldersDamagedFile() throws {
+    // Arrange: the damaged file is read in the original folder, then a healthy backup takes the public path.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    try Data("not a journal".utf8).write(to: journalURL)
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try? store.load()
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    _ = try FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+
+    // Act
+    let keptAt = store.quarantine()
+
+    // Assert: the healthy replacement is recovery evidence, not the damaged file that was read elsewhere.
+    #expect(keptAt == nil)
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
+  }
+
   @Test("Pinned settings move to the replacement folder when that folder's lock is free")
   func pinnedSettingsMoveIntoAFreeReplacementFolder() throws {
     // Arrange: as with the journal, one state folder is locked and then replaced at its path.

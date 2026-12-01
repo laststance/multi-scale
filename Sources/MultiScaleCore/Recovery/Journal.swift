@@ -280,6 +280,14 @@ public final class FileJournalStore: JournalStore {
   /// State directories this store has read or written through its pinned descriptor.
   /// A return to one of them is not a restored backup: what this run knows is newer.
   private var knownPinnedIdentities: Set<DirectoryIdentity> = []
+  /// The exact unreadable file a pinned load found, so only that evidence can be quarantined.
+  private var unreadableEvidence: UnreadableEvidence?
+
+  /// Bytes that failed to decode, tied to the directory that held them.
+  private struct UnreadableEvidence {
+    let identity: DirectoryIdentity
+    let data: Data
+  }
 
   /// A state directory as the filesystem knows it, not as its public path spells it.
   private struct DirectoryIdentity: Hashable {
@@ -369,7 +377,10 @@ public final class FileJournalStore: JournalStore {
               return try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
             })
           else {
-            if let seenIdentity { knownPinnedIdentities.insert(seenIdentity) }
+            if let seenIdentity {
+              knownPinnedIdentities.insert(seenIdentity)
+              if unreadableEvidence?.identity == seenIdentity { unreadableEvidence = nil }
+            }
             // No file in the pinned directory: nothing was ever moved. A
             // vanished volume or replacement path cannot make this answer.
             return Journal()
@@ -385,9 +396,18 @@ public final class FileJournalStore: JournalStore {
         // be entered, a file without the right to read it) is not.
         return Journal()
       }
-      let journal = try Self.decode(data, path: url.path)
+      let journal: Journal
+      do {
+        journal = try Self.decode(data, path: url.path)
+      } catch {
+        if let readIdentity { unreadableEvidence = UnreadableEvidence(identity: readIdentity, data: data) }
+        throw error
+      }
       // Bytes are not evidence that this directory was understood until they decode.
-      if let readIdentity { knownPinnedIdentities.insert(readIdentity) }
+      if let readIdentity {
+        knownPinnedIdentities.insert(readIdentity)
+        if unreadableEvidence?.identity == readIdentity { unreadableEvidence = nil }
+      }
       return journal
     } catch {
       throw JournalError.unreadable(path: url.path)
@@ -400,7 +420,25 @@ public final class FileJournalStore: JournalStore {
       let name = "journal.unreadable-\(stamp)-\(UUID().uuidString.prefix(8)).json"
       let moved =
         (try? pinnedDirectory.withUsableFileDescriptor { directory in
-          renameat(directory, url.lastPathComponent, directory, name) == 0
+          guard let identity = Self.identity(of: directory),
+            let currentData = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+          else { return false }
+          if let evidence = unreadableEvidence {
+            // Only the file whose bytes failed decoding may be moved aside.
+            guard evidence.identity == identity, evidence.data == currentData else { return false }
+          } else {
+            // A direct quarantine still protects evidence: never move a readable journal.
+            guard (try? Self.decode(currentData, path: url.path)) == nil else { return false }
+          }
+          guard renameat(directory, url.lastPathComponent, directory, name) == 0 else { return false }
+          guard pinnedDirectory.namesPublicDirectory(directory) else {
+            // A replacement owns the public path now; put the evidence back rather
+            // than claim a quarantine path nobody can reach.
+            _ = renameat(directory, name, directory, url.lastPathComponent)
+            return false
+          }
+          unreadableEvidence = nil
+          return true
         }) ?? false
       guard moved else { return nil }
       return url.deletingLastPathComponent().appendingPathComponent(name).path
