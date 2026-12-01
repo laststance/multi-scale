@@ -1205,6 +1205,9 @@ public final class ZoomEngine {
       hint = nil
       switch place(&members, app: app, percent: percent, asking: tried?.limits ?? [:], retrying: retrying) {
       case .placed(let frames):
+        // A window that set the hint's percentage and closed after its own
+        // placement limits nothing any more, whatever it answered before.
+        for window in tried?.limits.keys.sorted() ?? [] where !ports.windows.exists(window: window) { probed[window] = nil }
         if let tried, !tried.holds(in: probed) {
           // The windows did not confirm the hint: more may fit than it said.
           // The step starts over at the percentage that was asked for, as

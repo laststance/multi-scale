@@ -3355,6 +3355,32 @@ struct EngineRestoreTests {
     #expect(world.journal.journal.entries.map(\.windowNumber) == [12])
   }
 
+  @Test("A window that closes after it was placed, while the next one is, does not cap the other windows either")
+  func aHintedWindowThatClosesAfterItsPlacementDoesNotCapTheOthers() {
+    // Arrange: two windows. The first fills the display and would not be shorter than 732 points, so the app got
+    // 148% for 150%. Then a reset. At the next zoom the first window is asked how small it can be, answers, is placed,
+    // and closes as the second one is placed.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 0, y: 33, width: 1728, height: 1084))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 300, y: 200, width: 600, height: 400))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    let movesBefore = world.windows.moves.count
+    world.windows.beforeMove = {
+      if world.windows.moves.count == movesBefore + 2 { world.windows.windowsByPID[100]?.removeAll { $0.id == 11 } }
+    }
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert: the window that is left is zoomed to the step that was asked for, and the closed one is on no record.
+    #expect(World.outcome(reply)?.appliedPercent == 150)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [12])
+    #expect(world.journal.journal.entries.map(\.percent) == [150])
+  }
+
   @Test("A window that may be closing keeps the periodic check running until it is known to be closed, also when no app is zoomed")
   func aClosingEntryKeepsTheCheckRunning() {
     // Arrange: Homebrew was zoomed to 125%, and its window was not listed a moment ago: its entry waits to be
