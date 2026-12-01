@@ -149,7 +149,20 @@ extension AtomicFile {
       if errno == ENOENT { return nil }
       throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
-    return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true).readDataToEndOfFile()
+    defer { close(descriptor) }
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 16_384)
+    // A disconnected volume can make FileHandle raise an Objective-C exception that Swift cannot catch.
+    while true {
+      let count = Darwin.read(descriptor, &buffer, buffer.count)
+      if count > 0 {
+        data.append(contentsOf: buffer.prefix(count))
+      } else if count == 0 {
+        return data
+      } else if errno != EINTR {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      }
+    }
   }
 }
 
