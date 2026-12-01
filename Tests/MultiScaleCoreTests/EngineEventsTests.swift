@@ -462,6 +462,38 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.first { $0.windowNumber == 31 }?.realFrame == fixtureFrame)
   }
 
+  @Test("A successor whose window was zoomed from the size that its app saved, before the app was gone, gets the real size when the app is gone")
+  func aSuccessorTakenInBeforeTheEndGetsTheRealSize() {
+    // Arrange: Homebrew is zoomed to 125%. It starts a new process of itself, which opens the window with the size
+    // that was saved. A check comes, at which the remembered zoom is applied to it; then the old process ends.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let successor = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(successor, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    _ = engine.handle(.appLaunched(successor))
+    world.clock.advance(0.3)
+    _ = engine.handle(.tick)
+    let zoomedFromTheSavedSize = world.windows.frame(of: 31)?.size
+    world.clock.advance(0.3)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [successor]
+
+    // Act: the old process ends.
+    _ = engine.handle(.appTerminated(pid: 100))
+    let onItsLevel = world.windows.frame(of: 31)?.size
+    let zoomed = engine.snapshot.apps.map(\.appliedPercent)
+    _ = engine.apply(.pid(101), .reset)
+
+    // Assert: 720 by 505 was what the app had saved, not its window's size. On the level it has the size of the
+    // real one at 125%, and the reset gives the real frame back.
+    #expect(zoomedFromTheSavedSize == CGSize(width: 576, height: 404))
+    #expect(onItsLevel == CGSize(width: 720, height: 505))
+    #expect(zoomed == [125])
+    #expect(world.windows.frame(of: 31) == fixtureFrame)
+  }
+
   @Test("A new window of a copy that was opened a minute before the other one quit is not given a size that the other one saved")
   func aCopyOpenedAMinuteEarlierIsACopy() {
     // Arrange: Homebrew is zoomed to 125%. A second copy of it is opened and zoomed to 125% as well, and a minute

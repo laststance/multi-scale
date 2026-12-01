@@ -2611,6 +2611,50 @@ public final class ZoomEngine {
     removeEmptyLevels()
     saveJournal()
     publish()
+    if seen { correctSuccessors(of: pid) }
+  }
+
+  /// Gives the windows of an app's successor the real sizes that the process
+  /// before it left, when they were taken in before that process was gone.
+  ///
+  /// An app can start its successor before it is gone itself. The successor
+  /// opens its windows with the sizes that were saved, the shrunken ones, and
+  /// no record says so yet: they are zoomed from those sizes. Once the old
+  /// process has ended and left its records, a window that came with the
+  /// size a record says was saved is the window coming back. It gets its real
+  /// frame on record, and is placed anew at its app's percentage.
+  ///
+  /// The record is only lent, as it is to a window that was not zoomed yet
+  /// (``isOnlyLent(_:to:)``): the process may as well be a second copy. A window
+  /// that the user resized since has another size and is left alone.
+  ///
+  /// Called when the end of a process was reported (``appDidTerminate(pid:seen:)``).
+  private func correctSuccessors(of ended: Int32) {
+    for (pid, isYoung) in ranBeside[ended] ?? [:] where isYoung {
+      guard let state = apps[pid] else { continue }
+      let records = journal.entries.filter { $0.pid == ended && isRecord($0, for: state.app) }
+      // The windows as they came: with the size they were zoomed from.
+      let asTheyCame = journal.entries.filter { $0.pid == pid && $0.state == .active && $0.percent > ZoomSteps.base }.map {
+        WindowInfo(id: $0.windowNumber, pid: pid, title: $0.title, frame: $0.realFrame)
+      }
+      let corrections = RestorePlanner.relaunchCorrections(records: records, windows: asTheyCame)
+      guard !corrections.isEmpty else { continue }
+      let displays = ports.displays.realDisplays()
+      for correction in corrections {
+        guard let index = entryIndex(pid: pid, window: correction.window.id) else { continue }
+        lent[WindowKey(pid: correction.record.pid, window: correction.record.windowNumber), default: []].insert(pid)
+        let real = CGRect(origin: correction.origin ?? correction.window.frame.origin, size: correction.size)
+        journal.entries[index].realFrame = real
+        if let display = displays.first(where: { $0.id == journal.entries[index].realDisplayID }) {
+          journal.entries[index].relativeFrame = relative(real, to: display)
+        }
+      }
+      saveJournal()
+      // The step that the app has, once more, from the real sizes. When it
+      // cannot be made, the windows keep their places and the reset gives
+      // them their real frames all the same.
+      _ = zoom(state.app, to: state.requestedStep, repeatIsNoOp: false)
+    }
   }
 
   /// Turns what a process that ended leaves zoomed into records of the sizes
