@@ -1425,6 +1425,29 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: movedAside.appendingPathComponent("journal.json")).load().entries.isEmpty)
   }
 
+  @Test("A pinned journal does not hang when a pipe replaces the state folder")
+  func aPinnedJournalDoesNotHangWhenAPipeReplacesTheStateFolder() throws {
+    // Arrange: the locked state folder is renamed away, and a pipe with no writer takes its public path.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let movedAside = root.appendingPathComponent("state-old")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    try FileManager.default.moveItem(at: state, to: movedAside)
+    #expect(mkfifo(state.path, 0o600) == 0)
+
+    // Act: asking for the replacement must fail at once. Opening a pipe for reading would otherwise wait for a writer.
+    let answered = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      _ = pinned.duplicateUsableFileDescriptor()
+      answered.signal()
+    }
+
+    // Assert
+    #expect(answered.wait(timeout: .now() + 1) == .success)
+  }
+
   @Test("Pinned settings move to the replacement folder when that folder's lock is free")
   func pinnedSettingsMoveIntoAFreeReplacementFolder() throws {
     // Arrange: as with the journal, one state folder is locked and then replaced at its path.

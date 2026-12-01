@@ -64,7 +64,7 @@ public final class PinnedStateDirectory {
 
   /// Opens the public state directory and takes its lock. Caller holds `accessLock`.
   private func rebindLocked() -> Int32? {
-    let newDirectory = open(url.path, O_RDONLY | O_CLOEXEC)
+    let newDirectory = open(url.path, O_RDONLY | O_CLOEXEC | O_DIRECTORY)
     guard newDirectory >= 0 else { return nil }
     var folder = stat()
     guard fstat(newDirectory, &folder) == 0, (folder.st_mode & S_IFMT) == S_IFDIR else {
