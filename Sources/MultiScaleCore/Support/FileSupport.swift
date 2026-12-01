@@ -344,6 +344,61 @@ extension AtomicFile {
     if let ownershipIsCurrent, !ownershipIsCurrent(directory) { throw POSIXError(.ENOTDIR) }
   }
 
+  /// Writes inside a pinned directory while capturing the exact file the write displaces.
+  ///
+  /// An atomic swap turns the target into the temporary name instead of deleting it.
+  /// The caller can then decide whether that exact file has to be kept: a backup can
+  /// replace the target after it was inspected, and compare-then-write cannot see that.
+  ///
+  /// - Parameter displaced: Called with the temporary name when a target was swapped out.
+  ///   Return whether the file was consumed or deliberately left in place; otherwise it is removed.
+  static func writeCapturingDisplaced(
+    _ data: Data, named name: String, inDirectory directory: Int32,
+    ownershipIsCurrent: ((Int32) -> Bool)? = nil,
+    displaced: (String) throws -> Bool
+  ) throws {
+    let temporary = ".\(name).\(UUID().uuidString).tmp"
+    let descriptor = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    do {
+      try data.withUnsafeBytes { buffer in
+        var offset = 0
+        // write() may accept fewer bytes than asked; loop until all are out.
+        while offset < buffer.count {
+          let written = Darwin.write(descriptor, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
+          if written < 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+          offset += written
+        }
+      }
+      if fsync(descriptor) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+      close(descriptor)
+    } catch {
+      close(descriptor)
+      unlinkat(directory, temporary, 0)
+      throw error
+    }
+
+    if renameatx_np(directory, temporary, directory, name, UInt32(RENAME_SWAP)) == 0 {
+      // The exact displaced file is now ours at the temporary name.
+      let consumed = try displaced(temporary)
+      if !consumed { unlinkat(directory, temporary, 0) }
+    } else {
+      let firstError = errno
+      guard firstError == ENOENT else {
+        unlinkat(directory, temporary, 0)
+        throw POSIXError(POSIXErrorCode(rawValue: firstError) ?? .EIO)
+      }
+      // No target was there for the swap. Never overwrite one that arrives meanwhile.
+      guard renameatx_np(directory, temporary, directory, name, UInt32(RENAME_EXCL)) == 0 else {
+        let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+        unlinkat(directory, temporary, 0)
+        throw POSIXError(code)
+      }
+    }
+    fsync(directory)
+    if let ownershipIsCurrent, !ownershipIsCurrent(directory) { throw POSIXError(.ENOTDIR) }
+  }
+
   /// Reads one small state file inside a pinned directory.
   public static func data(named name: String, inDirectory directory: Int32) throws -> Data {
     guard let data = try dataIfPresent(named: name, inDirectory: directory) else {

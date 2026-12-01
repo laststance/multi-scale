@@ -2101,6 +2101,30 @@ struct FilesAndSocketsTests {
     #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == newer)
   }
 
+  @Test("A settings file replaced in place during inspection is preserved")
+  func aSettingsFileReplacedInPlaceDuringInspectionIsPreserved() throws {
+    // Arrange: inspection reads this version's file. Before the write, a backup
+    // replaces only `settings.json` in the same directory with a newer schema.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    let older = #"{"schema":1,"showHUD":true}"#
+    let newer = #"{"schema":2,"showHUD":false,"somethingNew":"kept"}"#
+    try Data(older.utf8).write(to: settingsURL)
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned) {
+      try? Data(newer.utf8).write(to: settingsURL)
+    }
+
+    // Act
+    try store.save(Settings())
+
+    // Assert: the exact displaced file, not the stale inspection answer, is preserved.
+    #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == newer)
+  }
+
   @Test("A settings retry keeps the backup whose preservation already finished")
   func aSettingsRetryKeepsTheBackupWhosePreservationAlreadyFinished() throws {
     // Arrange: the first save moved the unreadable file aside, and its own write

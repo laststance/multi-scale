@@ -298,9 +298,26 @@ public final class FileSettingsStore: SettingsStore {
           throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
       }
-      try AtomicFile.write(
+      try AtomicFile.writeCapturingDisplaced(
         bytes, named: url.lastPathComponent, inDirectory: directory,
-        ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
+        ownershipIsCurrent: pinnedDirectory.namesPublicDirectory
+      ) { displacedName in
+        let captured = try? AtomicFile.dataIfPresent(named: displacedName, inDirectory: directory)
+        // The file seen during inspection is already accounted for. Anything
+        // else was swapped in meanwhile and is not part of what this write knows.
+        if let captured, captured == onDiskBytes { return false }
+        let preferred = unreadableURL.lastPathComponent
+        let unique = "\(unreadableURL.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).json"
+        for backupName in [preferred, unique] {
+          if renameatx_np(directory, displacedName, directory, backupName, UInt32(RENAME_EXCL)) == 0 {
+            fsync(directory)
+            return true
+          }
+          if errno != EEXIST { break }
+        }
+        // Better a hidden leftover than destruction of evidence that cannot be moved.
+        return true
+      }
     }
   }
 
