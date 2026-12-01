@@ -334,7 +334,14 @@ final class DisplayAdapter: DisplayPort {
   ///   displays afterwards, or `nil` when the window server did not say:
   ///   then nothing may go.
   private func bringStraysHome() -> (moved: Int, left: Int)? {
-    guard let result = Self.evacuate(slots.map(\.id)) else {
+    guard
+      let targets = Self.evacuationTargets(
+        displayIDs: slots.map(\.id), keeperDisplayIDs: Self.displays(heldBy: keeper), onlineDisplayIDs: Self.onlineDisplayIDs().map(Set.init))
+    else {
+      Log.error("the keeper could not confirm who owns the cached displays; their windows are left alone")
+      return nil
+    }
+    guard let result = Self.evacuate(targets) else {
       Log.error("the windows on the tool's displays could not be listed")
       return nil
     }
@@ -431,6 +438,27 @@ final class DisplayAdapter: DisplayPort {
     if let onlineDisplayIDs, !onlineDisplayIDs.contains(displayID) { return .displayGone }
     guard let keeperDisplayIDs else { return .unknown }
     return keeperDisplayIDs.contains(displayID) ? .ownDisplay : .foreignDisplay
+  }
+
+  /// The displays an evacuation may touch, or `nil` when one of them may be somebody else's.
+  ///
+  /// A cached slot number is only a hint. The keeper that answers now has to
+  /// confirm that it still holds the display; foreign and confirmed-offline
+  /// displays are left out, while unknown ownership makes the whole pass unsafe.
+  static func evacuationTargets(displayIDs: [UInt32], keeperDisplayIDs: [UInt32]?, onlineDisplayIDs: Set<UInt32>?) -> [UInt32]? {
+    var targets: [UInt32] = []
+    let cached = Set(displayIDs)
+    for displayID in displayIDs {
+      switch evacuationOwnership(displayID: displayID, slotIDs: cached, keeperDisplayIDs: keeperDisplayIDs, onlineDisplayIDs: onlineDisplayIDs) {
+      case .ownDisplay:
+        targets.append(displayID)
+      case .foreignDisplay, .displayGone:
+        continue
+      case .unknown:
+        return nil
+      }
+    }
+    return targets
   }
 
   func evacuateForeignWindows(from level: LevelRecord) -> (moved: Int, left: Int)? {

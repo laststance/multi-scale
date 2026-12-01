@@ -91,4 +91,34 @@ struct DisplayAdapterTests {
     #expect(ownership == .foreignDisplay)
   }
 
+  @Test("A leftover evacuation touches only displays the keeper confirms")
+  func aLeftoverEvacuationTouchesOnlyDisplaysTheKeeperConfirms() {
+    // Arrange: the process remembers two slots, but only one is still held by this copy's keeper.
+    // Act
+    let targets = DisplayAdapter.evacuationTargets(displayIDs: [77, 78], keeperDisplayIDs: [78], onlineDisplayIDs: [77, 78])
+
+    // Assert: display 77 may have been reassigned to another copy and is left alone.
+    #expect(targets == [78])
+  }
+
+  @Test("A leftover evacuation with unknown ownership does not happen")
+  func aLeftoverEvacuationWithUnknownOwnershipDoesNotHappen() {
+    // Arrange: the keeper cannot say whether the reused display numbers are still this copy's.
+    // Act
+    let targets = DisplayAdapter.evacuationTargets(displayIDs: [77], keeperDisplayIDs: nil, onlineDisplayIDs: [77])
+
+    // Assert
+    #expect(targets == nil)
+  }
+
+  @Test("A leftover evacuation omits slots whose displays are gone")
+  func aLeftoverEvacuationOmitsSlotsWhoseDisplaysAreGone() {
+    // Arrange: the keeper is gone too, but macOS confirms that the cached display no longer exists.
+    // Act
+    let targets = DisplayAdapter.evacuationTargets(displayIDs: [77], keeperDisplayIDs: nil, onlineDisplayIDs: [41])
+
+    // Assert: there is nothing to move on a display that is gone.
+    #expect(targets == [])
+  }
+
 }
