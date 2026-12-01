@@ -486,6 +486,9 @@ public final class ZoomEngine {
       owedRezooms = [:]
     }
     if reason == .userRequest {
+      // The user asked for every window back. A remembered zoom whose settings
+      // were not read yet must not arrive later and undo that choice.
+      rememberedReapplicationPending = false
       // The user asked for every window back. A launched app whose first
       // window is still awaited is not zoomed when that window comes: that
       // would undo the restore a moment later. The sizes its windows are

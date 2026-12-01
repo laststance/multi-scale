@@ -4078,6 +4078,30 @@ struct EngineRestoreTests {
     #expect(world.windows.windowsByPID[100]?.first?.frame.size == CGSize(width: 720, height: 505))
   }
 
+  @Test("After Restore all windows, settings that return with their volume do not undo it")
+  func restoreAllEndsTheSettingsReapplicationThatWasWaitingForTheVolume() {
+    // Arrange: Homebrew remembers 125%, but the volume is away through the settings read.
+    let world = World()
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.settings.beforeLoad = {
+      world.journal.folderGone = true
+      world.settings.folderGone = true
+      world.settings.beforeLoad = nil
+    }
+    let engine = world.makeEngine()
+
+    // Act: the user asks for every window back while the settings are still unread; then the volume returns.
+    _ = engine.restoreAll(reason: .userRequest)
+    world.journal.folderGone = false
+    world.settings.folderGone = false
+    _ = engine.handle(.tick)
+
+    // Assert: the explicit restore is not undone by the deferred remembered zoom.
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+    #expect(engine.snapshot.apps.isEmpty)
+  }
+
   @Test("Settings that were loaded when the volume came back can be edited although the journal stayed unread")
   func settingsLoadedAsTheVolumeReturnedCanBeEdited() {
     // Arrange: the journal's read starts while the volume is away, and the volume returns before the
