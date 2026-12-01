@@ -8,6 +8,24 @@ import Foundation
 /// renamed away, or its volume came back after a forced unmount, the public
 /// directory is the only one a crash helper will open. It is adopted only after
 /// its lock is taken; without that lock nothing may be written there.
+/// Whether an opened item's access list may let somebody else change it.
+///
+/// Entries that deny are harmless; an entry that allows, or a list that cannot
+/// be read, is treated as unsafe because recovery files are written with the
+/// agent's Accessibility power.
+private func accessListMayLetOthersIn(descriptor: Int32) -> Bool {
+  guard let list = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) else { return errno != ENOENT }
+  defer { acl_free(UnsafeMutableRawPointer(list)) }
+  var entry: acl_entry_t?
+  var position = ACL_FIRST_ENTRY.rawValue
+  while acl_get_entry(list, position, &entry) == 0 {
+    position = ACL_NEXT_ENTRY.rawValue
+    var kind = ACL_UNDEFINED_TAG
+    guard acl_get_tag_type(entry, &kind) == 0, kind == ACL_EXTENDED_DENY else { return true }
+  }
+  return false
+}
+
 public final class PinnedStateDirectory {
   public let url: URL
   private let lockFileName: String
@@ -79,7 +97,12 @@ public final class PinnedStateDirectory {
     let newDirectory = open(url.path, O_RDONLY | O_CLOEXEC | O_DIRECTORY)
     guard newDirectory >= 0 else { return nil }
     var folder = stat()
-    guard fstat(newDirectory, &folder) == 0, (folder.st_mode & S_IFMT) == S_IFDIR else {
+    // Recovery files are acted on with this user's Accessibility grant. A
+    // replacement that another local account may change is not a state folder.
+    guard fstat(newDirectory, &folder) == 0, (folder.st_mode & S_IFMT) == S_IFDIR,
+      folder.st_uid == getuid(), (folder.st_mode & 0o022) == 0,
+      !accessListMayLetOthersIn(descriptor: newDirectory)
+    else {
       close(newDirectory)
       return nil
     }

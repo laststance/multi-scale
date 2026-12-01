@@ -1619,6 +1619,28 @@ struct FilesAndSocketsTests {
     #expect(try Data(contentsOf: journalURL) == Data("not a journal".utf8))
   }
 
+  @Test("A writable replacement folder is not adopted as the state folder")
+  func aWritableReplacementFolderIsNotAdoptedAsTheStateFolder() throws {
+    // Arrange: a replacement whose permissions let others change its recovery record takes the public path.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: state.path)
+
+    // Act
+    #expect(throws: (any Error).self) { try store.save(Journal()) }
+
+    // Assert: the agent did not adopt a folder whose contents another local user could control.
+    #expect(FileManager.default.fileExists(atPath: journalURL.path) == false)
+  }
+
   @Test("Pinned settings move to the replacement folder when that folder's lock is free")
   func pinnedSettingsMoveIntoAFreeReplacementFolder() throws {
     // Arrange: as with the journal, one state folder is locked and then replaced at its path.
