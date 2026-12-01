@@ -6,14 +6,14 @@ A unit test checks a case that somebody thought of. A property test checks the p
 
 | # | The promise | Bound by |
 |---|---|---|
-| 1 | A window's real size is never lost | `theRealSizeIsNeverLost`, `sizesComeBackWhenTheAppAnswersAtTheStart`; one case is a known issue (below) |
+| 1 | A window's real size is never lost | `theRealSizeIsNeverLost`, `sizesComeBackWhenTheAppAnswersAtTheStart`, `everyWindowCanGetItsRealSizeBackWhateverTheStartFound`; one case is a known issue (below) |
 | 2 | The user's last action wins over any automatic retry | `aResetByHandHoldsAgainstEveryRetry`, `aCopyThatWasResetStaysSo` |
 | 3 | Every automatic retry ends within its deadline, and the periodic check stops when nothing is owed | `aRetryEndsWithinItsHalfMinute`, `aRememberedZoomComesOnceItsReasonHasPassed` |
 | 4 | Every record has one owner | `aCopyThatRanBesideNeverTakesTheRecord` |
 | 5 | The record on disk never names fewer windows away than the engine knows | `theRecordOnDiskIsTrueWhenNothingIsOwed`, `aWriteThatWasOwedIsWrittenOnceTheVolumeIsBack`, `aQuitThatSaysWrittenDidWrite`, `aWindowOnAVirtualDisplayIsAlwaysOnRecord` |
 | 6 | A window on a virtual display always has a record and a way back, with a notice | `aWindowOnAVirtualDisplayIsAlwaysOnRecord`, `aWindowThatCannotComeBackIsToldAndComesBackLater` |
 
-The tests are in `Tests/MultiScaleCoreTests`: `SizePropertyTests.swift`, `UserActionPropertyTests.swift`, `RetryPropertyTests.swift`, `OwnerPropertyTests.swift` and `RecordPropertyTests.swift`. What they share (the knobs, the random source, the failure message) is in `PropertySupport.swift`.
+The tests are in `Tests/MultiScaleCoreTests`: `SizePropertyTests.swift`, `UserActionPropertyTests.swift`, `RetryPropertyTests.swift`, `OwnerPropertyTests.swift`, `RecordPropertyTests.swift` and `RecordAtStartPropertyTests.swift`. What they share (the knobs, the random source, the failure message) is in `PropertySupport.swift`.
 
 ## 1. A window's real size is never lost
 
@@ -25,6 +25,7 @@ The tests are in `Tests/MultiScaleCoreTests`: `SizePropertyTests.swift`, `UserAc
 
 - `theRealSizeIsNeverLost`: Homebrew quit at 125% and runs again with the smaller size it saved. Twelve random events follow: the app goes silent or answers, the window will not move, the event tap goes off, the live picture fails, a listing fails, the user zooms or resets, Restore all windows, the displays change, the session pauses, half a minute goes by, the tool quits and starts again after a crash's restore. Then every obstacle ends, a check passes, the user zooms to 125% and resets. The window has 900 by 632 points again.
 - `sizesComeBackWhenTheAppAnswersAtTheStart`: the same world, with the app answering when the tool starts. Obstacles come and go for up to 24 seconds, then they end and two checks pass. Without a remembered zoom the window has its real size, and nothing is owed: the periodic check has stopped. With 125% remembered, the app is zoomed from its real size.
+- `everyWindowCanGetItsRealSizeBackWhateverTheStartFound`: two apps that an earlier run zoomed or not, each of which may have quit and be back, with its window or before it, and a tool that starts on what that run left. Its record can be read, or is out of reach with its volume. Fourteen random events follow: zooms and resets by hand, Restore all windows, "Try again", checks, half a minute, apps that quit and are launched with the size they saved, the displays changing, a disk that takes no write, the event tap off, no live picture, an app that goes silent, the tool quitting or ending without a word and starting again, and the volume going away or coming back, also in the middle of any of them. Then everything works again, a tool that could not read its record is started again as it asks, every app is zoomed and reset by hand, and every window is asked back: each has its real size. Three things lose a size by design and are not played: a window that is not seen by the end of the half minute after its app's launch, a zoom by hand of an app that shows no window, and a tool that ends beside a write it owes. A damaged record that stays in its place and is repaired while the tool runs is not played either: a zoom by hand right after the repair takes the size a window has for the real one (issue #REPAIRED).
 
 **Known issue.** If the app does not answer when the tool starts, or its window does not take its real size then, nothing tries again at a later check. The window keeps the smaller size until the next zoom of the app, which gives the real size back first. That case is left as it is on `main`, and it is tracked in [issue #43](https://github.com/laststance/multi-scale/issues/43). `sizesComeBackWithinTheHalfMinute` plays it, inside `withKnownIssue(isIntermittent: true)`: it fails within its first sequences, and the run goes on. When the case is fixed, remove the wrapper, and the test becomes a plain check.
 
@@ -100,7 +101,7 @@ The tests are in `Tests/MultiScaleCoreTests`: `SizePropertyTests.swift`, `UserAc
 
 ## Running the property tests
 
-Every `make test`, and every pull request, plays **3000 sequences of each property**. They start at seed 1, so that a run plays the same sequences everywhere. Together they add about 1.4 seconds to `make test` (2.9 seconds instead of 1.6, measured four times each), and 4.4 seconds when they run one after another. The Mac was Apple silicon with 16 cores, and busy with other builds.
+Every `make test`, and every pull request, plays **3000 sequences of each property**. They start at seed 1, so that a run plays the same sequences everywhere. Together they add about 1.6 seconds to the run of the tests (2.0 seconds instead of 0.4, measured four times each), and take 5.0 seconds when they run one after another. The Mac was Apple silicon with 16 cores, and busy with other builds.
 
 Two variables change that:
 
