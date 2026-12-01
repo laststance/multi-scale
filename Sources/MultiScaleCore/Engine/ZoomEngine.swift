@@ -198,6 +198,11 @@ public final class ZoomEngine {
     /// Whether the app has said which windows it has, at least once. Until
     /// then nobody knows whether a window with a shrunken size is there.
     var looked = false
+    /// What the app said at its last successful look, and whether windows may
+    /// have changed since. A silent expiry look may spend records only on the
+    /// evidence of a successful look that is still current.
+    var listedWindows: [WindowInfo]?
+    var listingMayBeStale = true
     /// Whether the app's remembered zoom is switched on when the wait ends
     /// without a window. For an app that was running without one when the
     /// tool started: it is not at its launch, and may open its first window
@@ -282,6 +287,16 @@ public final class ZoomEngine {
   /// (``finishFailedStep(_:app:failure:percent:retrying:)``) and when all its
   /// windows closed before the commit.
   private var framesTaken: [WindowID: CGRect] = [:]
+  /// What each window was last asked for in the step in progress, and how
+  /// often a move of it was tried. A single unanswered forward move may have
+  /// reached the window before its app ended; dropping the write-ahead entry
+  /// then loses the real size the answer was written to protect.
+  private var framesAsked: [WindowID: CGRect] = [:]
+  private var moveAttempts: [WindowID: Int] = [:]
+  /// Whether the step in progress is a retry whose closed windows may need
+  /// their write-ahead record. Only such a step pays for the window-server
+  /// look that tells "closed before the move" from "moved, then closed".
+  private var movesCheckExistence = false
 
   /// The state as readers see it. Replaced after every change.
   public private(set) var snapshot = ZoomSnapshot()
@@ -670,6 +685,7 @@ public final class ZoomEngine {
       return notices
 
     case .windowsChanged(let pid), .appActivated(let pid):
+      pendingRezoom[pid]?.listingMayBeStale = true
       correctRelaunchedApps()
       return reconcile(pid: pid) + servePendingRezooms()
 
@@ -1054,6 +1070,9 @@ public final class ZoomEngine {
     var attempt = 0
     touched = []
     framesTaken = [:]
+    framesAsked = [:]
+    moveAttempts = [:]
+    movesCheckExistence = retrying
     // A window that refused to shrink before will probably refuse again: the
     // first pass can start at the percentage that fits it, and save the
     // display of a pass that fails. This is a hint only; the frames read
@@ -1494,6 +1513,14 @@ public final class ZoomEngine {
         guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
         if let frame = framesTaken[member.info.id] {
           commit(member, at: index, frame: frame, percent: percent, state: .closing, now: now)
+        } else if moveAttempts[member.info.id] == 1, let asked = framesAsked[member.info.id],
+          !RestorePlanner.framesMatch(asked, member.pre.frame)
+        {
+          // One forward move went out and its answer never came. If the app
+          // ends here, the window may have closed with that size; keeping the
+          // write-ahead record is what gives its real size back. A window
+          // whose app keeps running is dropped by the closing grace as before.
+          commit(member, at: index, frame: asked, percent: percent, state: .closing, now: now)
         } else {
           journal.entries.remove(at: index)
         }
@@ -1570,10 +1597,24 @@ public final class ZoomEngine {
   /// - Returns: The frame the window took, as read back.
   /// - Throws: What the move threw (``setFrame(_:window:pid:)``).
   private func moveInStep(_ frame: CGRect, of member: Member, pid: Int32) throws -> CGRect {
+    // In a retry a window can close between the listing and its move. Such a
+    // move may never have gone out, so its answer is not worth a closing record.
+    let wasThere = !movesCheckExistence || ports.windows.exists(window: member.info.id)
     framesTaken[member.info.id] = nil
-    let taken = try setFrame(frame, window: member.info.id, pid: pid)
-    framesTaken[member.info.id] = RestorePlanner.framesMatch(taken, member.pre.frame) ? nil : taken
-    return taken
+    framesAsked[member.info.id] = wasThere ? frame : nil
+    moveAttempts[member.info.id, default: 0] += 1
+    do {
+      let taken = try setFrame(frame, window: member.info.id, pid: pid)
+      // This move was answered: nothing about its outcome has to be guessed.
+      framesAsked[member.info.id] = nil
+      framesTaken[member.info.id] = RestorePlanner.framesMatch(taken, member.pre.frame) ? nil : taken
+      return taken
+    } catch WindowPortError.windowGone where !ports.windows.exists(window: member.info.id) {
+      // A window that was already gone was never asked: there is no forward
+      // move whose outcome a closing record could stand for.
+      framesAsked[member.info.id] = nil
+      throw WindowPortError.windowGone
+    }
   }
 
   /// Moves every window that was touched in this step back to its placement
@@ -2324,12 +2365,20 @@ public final class ZoomEngine {
           // so none of them is zoomed from the size its app saved. A bound
           // window that is minimized or otherwise out of reach keeps only its
           // own record; it must not preserve windows that never came back.
-          let listed = try? ports.windows.windows(of: relaunch.app.pid)
-          // A look that did not answer says nothing about which windows are there: nobody may spend their records.
-          let keepsUnclaimed = listed == nil || journal.entries.contains { entry in
-            guard entry.pid == relaunch.app.pid, bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) else { return false }
-            return listed?.first(where: { $0.id == entry.windowNumber })?.isZoomable == true
+          let answer = try? ports.windows.windows(of: relaunch.app.pid)
+          if let answer {
+            pendingRezoom[pid]?.listedWindows = answer
+            pendingRezoom[pid]?.listingMayBeStale = false
           }
+          // A silent look may use the last successful one only while nothing
+          // can have changed since it. Otherwise nobody knows which records are unclaimed.
+          let listed = answer ?? (relaunch.listingMayBeStale ? nil : relaunch.listedWindows)
+          let keepsUnclaimed =
+            listed == nil
+            || journal.entries.contains { entry in
+              guard entry.pid == relaunch.app.pid, bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) else { return false }
+              return listed?.first(where: { $0.id == entry.windowNumber })?.isZoomable == true
+            }
           journal.entries.removeAll { entry in
             guard maySpend(entry, for: relaunch.app) else { return false }
             let isBound = entry.pid == relaunch.app.pid && bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber))
@@ -2486,6 +2535,8 @@ public final class ZoomEngine {
       // An app that does not answer keeps its records for the next check.
       guard let windows = try? ports.windows.windows(of: pid) else { continue }
       pendingRezoom[pid]?.looked = true
+      pendingRezoom[pid]?.listedWindows = windows
+      pendingRezoom[pid]?.listingMayBeStale = false
       // Only the first look gives a place back: later, one window and one
       // record can be what is left of a pair of look-alikes, and would only
       // seem to belong together (decision R28).
@@ -2494,7 +2545,8 @@ public final class ZoomEngine {
       // yet: zoomed from its shrunken size, it would keep that size for good.
       // An empty match is not "the size is taken": minimized and otherwise
       // hidden windows cannot be asked, and a window on another desktop is
-      // not listed at all. Only a window the window server no longer has is
+      // not listed at all. A minimized window is listed and can be asked.
+      // Only a window the window server no longer has is
       // closed; one that is listed and simply matches no record is no longer
       // owed its size.
       if correction.matched {
@@ -2567,7 +2619,7 @@ public final class ZoomEngine {
     let records = journal.entries.filter { isRecord($0, for: app) }
     // A window the tool tracks has its size from the tool, not from what the app saved.
     let untracked = windows.filter { window in
-      window.isZoomable && !journal.entries.contains { $0.pid == window.pid && $0.windowNumber == window.id && $0.state != .record }
+      window.isCorrectable && !journal.entries.contains { $0.pid == window.pid && $0.windowNumber == window.id && $0.state != .record }
     }
     let corrections = RestorePlanner.relaunchCorrections(records: records, windows: untracked)
     guard !corrections.isEmpty else { return (matched: false, everySizeTaken: true) }

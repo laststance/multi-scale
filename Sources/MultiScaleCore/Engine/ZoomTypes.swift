@@ -45,6 +45,10 @@ public struct WindowInfo: Equatable, Sendable {
   /// window whose frame is not a finite number: nothing can be computed
   /// from it, and it must not go on record.
   public var isZoomable: Bool { id != 0 && isStandard && !isMinimized && !isFullScreen && frame.isFinite }
+
+  /// Whether the engine may ask this window to take the real size it owes.
+  /// A minimized window is not zoomed, but its app can still move and resize it.
+  public var isCorrectable: Bool { id != 0 && isStandard && !isFullScreen && frame.isFinite }
 }
 
 /// A physical display (or any display that is not one of the tool's own).

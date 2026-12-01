@@ -3491,6 +3491,44 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
   }
 
+  @Test("A window whose only move was accepted before its answer was lost keeps its real size when its app quits")
+  func aWindowWhoseOnlyMoveWasAcceptedBeforeItsAnswerWasLostKeepsItsRealSize() {
+    // Arrange: 125% is remembered for Homebrew. The tool starts while the event tap is off. With the tap on,
+    // the retry moves the window to 720 by 505; the move reaches it, and the answer never comes as Homebrew quits.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.movesThenFails = [11]
+    var savedSize: CGSize?
+    world.windows.afterMove = {
+      world.windows.afterMove = nil
+      savedSize = world.windows.frame(of: 11)?.size
+      world.windows.windowsByPID[100] = []
+      world.windows.silentPIDs = [100]
+    }
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.windows.silentPIDs = []
+    world.apps.running = []
+
+    // Act: its end is told within the grace, and Homebrew comes back with the size it saved.
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(origin: CGPoint(x: 220, y: 225), size: savedSize ?? .zero))
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the move reached the window, so the size it saved was the shrunken one; its real size comes back.
+    #expect(savedSize == CGSize(width: 720, height: 505))
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
+  }
+
   @Test("A window that took the move of an owed zoom keeps its real size on record when its app quits while the zoom fails")
   func anAppThatQuitsWhileAnOwedZoomFailsKeepsItsRealSizeOnRecord() {
     // Arrange: 125% is remembered for Homebrew, which has two windows. The tool starts while the event tap is off. With
@@ -5466,17 +5504,85 @@ struct EngineSystemEventsTests {
     _ = engine.handle(.appLaunched(relaunched))
     _ = engine.handle(.tick)
     world.launch(relaunched, window: 32, title: "Casks", frame: CGRect(x: 300, y: 225, width: 640, height: 480))
-    world.windows.failNextListings = 2
+    world.windows.silentPIDs = [101]
+    _ = engine.handle(.windowsChanged(pid: 101))
 
     // Act: the half minute ends, and the app answers neither the correction look nor the expiry look.
     world.clock.advance(31)
     _ = engine.handle(.tick)
 
     // Assert: nobody could tell which windows were there, so neither record is spent.
-    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [
-      CGSize(width: 900, height: 632),
-      CGSize(width: 800, height: 600),
-    ])
+    #expect(
+      world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [
+        CGSize(width: 900, height: 632),
+        CGSize(width: 800, height: 600),
+      ])
+  }
+
+  @Test("A minimized window that owes its size keeps its record when another window is zoomed")
+  func aMinimizedWindowThatOwesItsSizeKeepsItsRecordWhenAnotherWindowIsZoomed() {
+    // Arrange: Homebrew quit at 125% and comes back with the shrunken size. Its window refuses the real
+    // size, so its record is bound to it; the user then minimizes it and the launch wait ends.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let shrunken = CGRect(x: 220, y: 225, width: 720, height: 505)
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: shrunken)
+    world.windows.stuckWindows = [31]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: shrunken, isMinimized: true))
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+    world.launch(relaunched, window: 32, title: "Casks", frame: CGRect(x: 300, y: 225, width: 640, height: 480))
+
+    // Act: the user zooms the visible window while the minimized one still owes its size.
+    let firstReply = engine.apply(.pid(101), .percent(125))
+    let recordsAfterTheZoom = world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size)
+    world.windows.stuckWindows = []
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: shrunken))
+    let secondReply = engine.apply(.pid(101), .percent(125))
+
+    // Assert: the first zoom is refused until the owed size is safe; once the window can answer,
+    // its real size is the one the zoom starts from.
+    #expect(World.failure(firstReply)?.code == .sizeStillOwed)
+    #expect(recordsAfterTheZoom == [CGSize(width: 900, height: 632)])
+    #expect(World.outcome(secondReply)?.appliedPercent == 125)
+    #expect(world.journal.journal.entries.contains { $0.windowNumber == 31 && $0.realFrame.size == CGSize(width: 900, height: 632) })
+  }
+
+  @Test("A minimized window that owes its size keeps its record when the tool restarts before the wait ends")
+  func aMinimizedWindowThatOwesItsSizeKeepsItsRecordAfterARestart() {
+    // Arrange: the first engine binds the relaunched window's record to it. The user minimizes the
+    // window, and the tool starts again with no memory of that binding.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let shrunken = CGRect(x: 220, y: 225, width: 720, height: 505)
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: shrunken)
+    world.windows.stuckWindows = [31]
+    _ = first.handle(.appLaunched(relaunched))
+    _ = first.handle(.tick)
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: shrunken, isMinimized: true))
+    let restarted = world.makeEngine()
+    _ = restarted.reapplyRemembered()
+
+    // Act: the wait ends in the restarted engine.
+    world.clock.advance(31)
+    _ = restarted.handle(.tick)
+
+    // Assert: the record was not spent only because the in-memory binding was gone.
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
   @Test("A relaunched window that refused its real size and is on another desktop when the wait ends keeps its record, and gets the size back")
