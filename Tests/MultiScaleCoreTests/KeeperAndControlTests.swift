@@ -2744,6 +2744,34 @@ struct FilesAndSocketsTests {
     _ = lock
   }
 
+  @Test("The original lock can return without locking its owner out")
+  func theOriginalLockCanReturnWithoutLockingItsOwnerOut() throws {
+    // Arrange: the original lock inode is kept by a hard link, then the public name is replaced.
+    let state = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lockURL = state.appendingPathComponent("agent.lock")
+    let originalAside = state.appendingPathComponent("agent-original.lock")
+    let lock = try #require(try FileLock.take(url: lockURL))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    try FileManager.default.linkItem(at: lockURL, to: originalAside)
+    try FileManager.default.removeItem(at: lockURL)
+    FileManager.default.createFile(atPath: lockURL.path, contents: Data())
+
+    // The pinned directory adopts the replacement lock while its inode owns the name.
+    let rebound = try #require(pinned.duplicateUsableFileDescriptor())
+    close(rebound)
+
+    // Act: the original inode returns to the public lock name in the same directory.
+    try FileManager.default.removeItem(at: lockURL)
+    try FileManager.default.moveItem(at: originalAside, to: lockURL)
+    let descriptor = pinned.duplicateUsableFileDescriptor()
+
+    // Assert: the owner recognizes the lock it already holds instead of contending with itself.
+    #expect(descriptor != nil)
+    if let descriptor { close(descriptor) }
+    _ = lock
+  }
+
   @Test("A second stable owner cannot take a replaced agent lock")
   func aSecondStableOwnerCannotTakeAReplacedAgentLock() throws {
     // Arrange: the first owner holds the installation-wide ownership lock. A backup

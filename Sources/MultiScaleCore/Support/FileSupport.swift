@@ -146,10 +146,16 @@ public final class PinnedStateDirectory {
         lockIsCurrent = originalLock.ownsLockFile(inDirectory: descriptor)
       }
       // A backup can replace the lock file while the directory inode stays the
-      // same. The old inode's lock then protects nothing at this path. Once the
-      // replacement is free it can be taken instead; while another holder has
-      // it, this process owns nothing at the public path.
+      // same. The old inode's lock then protects nothing at this path. If that
+      // original inode returns, the lock this process already keeps is current
+      // again; opening it once more would contend with itself.
       guard lockIsCurrent else {
+        if originalLock.ownsLockFile(inDirectory: descriptor) {
+          replaceReboundLock(with: nil)
+          return descriptor
+        }
+        // Once the replacement is free it can be taken instead; while another
+        // holder has it, this process owns nothing at the public path.
         guard let taken = takeReplacementLock(inDirectory: descriptor) else { return nil }
         replaceReboundLock(with: taken)
         return descriptor
