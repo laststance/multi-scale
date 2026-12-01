@@ -883,8 +883,12 @@ public final class ZoomEngine {
     // from now on, also when it is not what the engine knows. One that could
     // not read the file leaves no word: an older one no longer says what the
     // file holds.
-    if held { journalOnFile = read }
-    guard var onDisk = held ? read : journalOnFile else { return false }
+    // A nonempty journal could only have come from the real file: later
+    // ejection cannot make that successful read ambiguous. An empty one can,
+    // because a missing file reads the same way.
+    let decodedNonempty = read != nil && read != Journal()
+    if held || decodedNonempty { journalOnFile = read }
+    guard var onDisk = held || decodedNonempty ? read : journalOnFile else { return false }
     var known = journal
     guard onDisk.entries.count == known.entries.count else { return false }
     for index in known.entries.indices {

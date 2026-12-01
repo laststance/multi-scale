@@ -3107,6 +3107,33 @@ struct EngineRestoreTests {
     #expect(written == true)
   }
 
+  @Test("A nonempty record read back before the volume went away proves that no write is owed")
+  func aNonemptyReadBeforeTheVolumeWentAwayProvesTheRecordCurrent() {
+    // Arrange: a failed zoom of another app clears the write cache although memory and file still
+    // hold the same nonempty record. On the next write the record is read back, and the volume goes
+    // away before the trailing folder check.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    world.launch(notes, window: 21, frame: fixtureFrame)
+    world.journal.failSaves = true
+    _ = engine.apply(.pid(200), .percent(125))
+    world.journal.afterLoad = {
+      world.journal.folderGone = true
+      world.journal.afterLoad = nil
+    }
+
+    // Act
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the decoded record was read from the real file, so its later disappearance cannot make it ambiguous.
+    #expect(engine.unwrittenRecordFailure() == nil)
+  }
+
   @Test("A zoom is refused while macOS does not hand the keys and the pointer to the tool, and no window moves")
   func aZoomNeedsTheKeysAndThePointer() {
     // Arrange: both permissions are granted, and the event tap is off.
