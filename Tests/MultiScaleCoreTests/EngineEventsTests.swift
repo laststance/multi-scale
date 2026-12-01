@@ -5611,6 +5611,46 @@ struct EngineSystemEventsTests {
     #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
+  @Test("A relaunched window that is full screen keeps its recovery record when zoom is refused")
+  func aFullScreenWindowThatRefusedItsSizeKeepsItsRecordWhenZoomIsRefused() {
+    // Arrange: Homebrew quit at 125% and is launched again with the shrunken size. Its window cannot be resized,
+    // and the user puts it into full screen before the wait for the launch ends.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let shrunken = CGRect(x: 220, y: 225, width: 720, height: 505)
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: shrunken)
+    world.windows.stuckWindows = [31]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 0, y: 0, width: 1728, height: 1117), isFullScreen: true))
+
+    // Act: the wait ends, and the user zooms while the window is still in full screen.
+    for _ in 1...20 {
+      world.clock.advance(2)
+      _ = engine.handle(.tick)
+    }
+    let movesBefore = world.windows.moves.count
+    let refused = engine.apply(.pid(101), .percent(125))
+    let movesAfterTheRefusal = world.windows.moves.count
+    let realSizesAfterTheRefusal = world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size)
+    world.windows.stuckWindows = []
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: shrunken))
+    _ = engine.apply(.pid(101), .percent(125))
+
+    // Assert: full screen refuses the zoom without spending the record, so leaving full screen zooms from the real size.
+    #expect(World.failure(refused)?.code == .windowInFullScreen)
+    #expect(movesAfterTheRefusal == movesBefore)
+    #expect(realSizesAfterTheRefusal == [CGSize(width: 900, height: 632)])
+    #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
+    #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+  }
+
   @Test("A minimized window that owes its size does not preserve another window's unclaimed record")
   func aMinimizedWindowDoesNotPreserveAnUnclaimedRecord() {
     // Arrange: Homebrew quit at 125% with two windows. Only the first comes back, refuses its real

@@ -2725,7 +2725,18 @@ public final class ZoomEngine {
     // A window that is there and refused its real size keeps its record.
     guard correction.everySizeTaken else { return .sizeOwed }
     guard pendingRezoom[app.pid] == nil else { return .done }
-    journal.entries.removeAll { maySpend($0, for: app) }
+    journal.entries.removeAll { entry in
+      guard maySpend(entry, for: app) else { return false }
+      // A bound window that is listed but cannot be corrected, as one in full
+      // screen, is no evidence that its record is spent. Leaving full screen
+      // would otherwise expose the shrunken size with no real size on record.
+      if entry.pid == app.pid, bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)),
+        let listed = windows.first(where: { $0.id == entry.windowNumber }), !listed.isCorrectable
+      {
+        return false
+      }
+      return true
+    }
     saveJournal()
     return .done
   }
