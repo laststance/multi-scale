@@ -3538,6 +3538,33 @@ struct EngineRestoreTests {
     #expect(corrections.isEmpty)
   }
 
+  @Test("An older exact record never overrides the newest termination's uncertain record")
+  func anOlderExactRecordNeverOverridesTheNewestTermination() {
+    // Arrange: both records fit the returning window's 720×505 size. The newer end says its real size is 900×632;
+    // the older exact record would restore the 800×600 size of one run earlier.
+    func record(real: CGSize, zoomed: CGSize, uncertaintyLimit: CGSize?, stateSince: Date) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "",
+        realFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+        relativeFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), percent: 125,
+        zoomedFrame: CGRect(origin: CGPoint(x: 10176, y: 2184), size: zoomed), zoomedFrameUncertaintyLimit: uncertaintyLimit,
+        state: .record, stateSince: stateSince)
+    }
+    let olderExact = record(
+      real: CGSize(width: 800, height: 600), zoomed: CGSize(width: 720, height: 505), uncertaintyLimit: nil,
+      stateSince: Date(timeIntervalSince1970: 10))
+    let newerUncertain = record(
+      real: CGSize(width: 900, height: 632), zoomed: CGSize(width: 720, height: 505), uncertaintyLimit: CGSize(width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 20))
+    let windows = [WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 50, y: 60, width: 720, height: 505))]
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: [olderExact, newerUncertain], windows: windows)
+
+    // Assert: the newest end is matched first, so its real size wins.
+    #expect(corrections.map(\.size) == [CGSize(width: 900, height: 632)])
+  }
+
   @Test("A record whose window took only a part of its size is tried again on that window, not on a look-alike that has that size by now")
   func aBoundRecordIsTriedOnItsOwnWindow() {
     // Arrange: two windows called "Untitled" came back. Window 32 got its real size, 800 by 562, and its record is
