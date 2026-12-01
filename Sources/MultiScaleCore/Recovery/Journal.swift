@@ -700,6 +700,9 @@ public final class FileJournalStore: JournalStore {
         try write(data, url)
       }
     } catch {
+      // A version refusal is proof that newer evidence exists. The empty-journal
+      // removal shortcut would delete precisely what the refusal protected.
+      if case JournalError.changedWhileMeasuring = error { throw error }
       // A replacement's journal is recovery evidence even when it cannot be
       // understood: the empty-journal removal shortcut must never erase it.
       if replacementEvidenceProtected { throw error }

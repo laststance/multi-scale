@@ -1850,6 +1850,26 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
   }
 
+  @Test("An unpinned write that refuses changed evidence leaves the newer journal in place")
+  func anUnpinnedWriteThatRefusesChangedEvidenceLeavesTheNewerJournal() throws {
+    // Arrange: the measurement starts before a restored backup arrives.
+    let journalURL = temporaryFolder().appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL)
+    let version = try store.measurementVersion()
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    _ = try FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+    let backupBytes = try Data(contentsOf: journalURL)
+
+    // Act: an empty write measured before the backup arrived is refused.
+    #expect(throws: JournalError.changedWhileMeasuring) { try store.save(Journal(), matching: version) }
+
+    // Assert: the refusal must not delete the evidence it detected.
+    #expect(try Data(contentsOf: journalURL) == backupBytes)
+  }
+
   @Test("A pinned write refuses journal evidence that changed during measurement")
   func aPinnedWriteRefusesEvidenceThatChangedDuringMeasurement() throws {
     // Arrange: a measurement starts while the replacement folder has no journal.
