@@ -214,11 +214,6 @@ public final class ZoomEngine {
     /// Whether the app has said which windows it has, at least once. Until
     /// then nobody knows whether a window with a shrunken size is there.
     var looked = false
-    /// What the app said at its last successful look, and whether windows may
-    /// have changed since. A silent expiry look may spend records only on the
-    /// evidence of a successful look that is still current.
-    var listedWindows: [WindowInfo]?
-    var listingMayBeStale = true
     /// Whether the app's remembered zoom is switched on when the wait ends
     /// without a window. For an app that was running without one when the
     /// tool started: it is not at its launch, and may open its first window
@@ -721,14 +716,10 @@ public final class ZoomEngine {
       return notices
 
     case .windowsChanged(let pid), .appActivated(let pid):
-      pendingRezoom[pid]?.listingMayBeStale = true
       correctRelaunchedApps()
       return reconcile(pid: pid) + servePendingRezooms()
 
     case .desktopChanged:
-      // Accessibility lists only the desktop that is now current: a listing
-      // from the desktop before the change is no evidence of what is closed.
-      for pid in Array(pendingRezoom.keys) { pendingRezoom[pid]?.listingMayBeStale = true }
       return apps.keys.flatMap { reconcile(pid: $0) }
 
     case .appLaunched(let app):
@@ -2557,14 +2548,12 @@ public final class ZoomEngine {
           // own record; it must not preserve windows that never came back.
           let answer = try? ports.windows.windows(of: relaunch.app.pid)
           if let answer {
-            pendingRezoom[pid]?.listedWindows = answer
-            pendingRezoom[pid]?.listingMayBeStale = false
             // This fresh look can be the first one to hold a returning window. Spend its record only after it was offered back.
             _ = correct(answer, of: relaunch.app, placing: false)
           }
-          // A silent look may use the last successful one only while nothing
-          // can have changed since it. Otherwise nobody knows which records are unclaimed.
-          let listed = answer ?? (relaunch.listingMayBeStale ? nil : relaunch.listedWindows)
+          // Only a fresh successful look is evidence of which windows are back.
+          // An app is not required to send a notice for every window it creates.
+          let listed = answer
           let keepsUnclaimed =
             listed == nil
             || journal.entries.contains { entry in
@@ -2727,8 +2716,6 @@ public final class ZoomEngine {
       // An app that does not answer keeps its records for the next check.
       guard let windows = try? ports.windows.windows(of: pid) else { continue }
       pendingRezoom[pid]?.looked = true
-      pendingRezoom[pid]?.listedWindows = windows
-      pendingRezoom[pid]?.listingMayBeStale = false
       // Only the first look gives a place back: later, one window and one
       // record can be what is left of a pair of look-alikes, and would only
       // seem to belong together (decision R28).

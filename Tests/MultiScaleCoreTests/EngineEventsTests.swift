@@ -332,6 +332,36 @@ struct EngineReconcileTests {
     #expect(entry?.realFrame.size.height == 632)
   }
 
+  @Test("A silent relaunch does not spend a record on the evidence of a stale window list")
+  func aSilentRelaunchDoesNotSpendARecordOnAStaleWindowList() {
+    // Arrange: Homebrew quit at 125%. Its successor first answers with no windows;
+    // a window then comes back without a change notice, and the app stops answering.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.apps.running = [relaunched]
+    world.apps.front = relaunched
+    world.windows.windowsByPID = [101: []]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    world.windows.windowsByPID[101] = [
+      WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    ]
+    world.windows.silentPIDs = [101]
+
+    // Act: the wait ends while the app's fresh listing cannot be read.
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+
+    // Assert: the empty listing from before the window came back is no evidence that the record is spent.
+    #expect(world.journal.journal.entries.contains { $0.state == .record && $0.windowNumber == 11 })
+  }
+
   @Test("A process that leaves a bound record still records which copies ran beside it")
   func aProcessLeavingABoundRecordRecordsWhoRanBesideIt() {
     // Arrange: a relaunched window refuses its real size, so its record is bound to its new
@@ -5989,12 +6019,12 @@ struct EngineSystemEventsTests {
     #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
-  // Value: protects=the record of a window that did not come back is spent when the wait for the launch ends, also when the app does not answer at that moment;
-  // fails_when=a record that no window of the app claimed needs the app's answer to be spent, and stays while the app does not answer;
-  // why_new=the silent-app test keeps the record of a window that refused its size; none spends one that no window claimed; seam=none;
+  // Value: protects=the record of a window whose return cannot be ruled out is kept when the app does not answer at the end of the wait;
+  // fails_when=a record that no listed window claimed is spent on the evidence of a stale listing;
+  // why_new=applications can create windows without sending a change notice; seam=none;
   // no_claim=why a real app stops answering (FakeWindows.silentPIDs stands in)
-  @Test("The record of a window that did not come back is spent when the wait ends, also when its app does not answer at that moment")
-  func aRecordNoWindowClaimedIsSpentWhenTheAppIsSilentAtTheEndOfTheWait() {
+  @Test("The record of a window whose return cannot be ruled out is kept when its app does not answer at the end of the wait")
+  func aRecordWhoseWindowMayHaveReturnedIsKeptWhenTheAppIsSilentAtTheEndOfTheWait() {
     // Arrange: Homebrew quit at 125%, and its remembered zoom was reset since. It is launched again, and its only window is
     // another one than the window on record. The app answers at the first check, and then stops answering.
     let world = worldAfterAQuitAt125(remembering: 100)
@@ -6009,9 +6039,9 @@ struct EngineSystemEventsTests {
     world.clock.advance(31)
     _ = engine.handle(.tick)
 
-    // Assert: the app said which windows it has, and none of them is the one on record, so the record is spent.
+    // Assert: the listing is stale now, so it is no evidence that the window never came back.
     #expect(recordsWhileWaiting == [.record])
-    #expect(world.journal.journal.entries.isEmpty)
+    #expect(world.journal.journal.entries.map(\.state) == [.record])
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
