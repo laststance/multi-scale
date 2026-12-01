@@ -1149,7 +1149,7 @@ public final class ZoomEngine {
       // The hint this pass tries, if it is the pass that tries one.
       let tried = hint
       hint = nil
-      switch place(&members, app: app, percent: percent, asking: tried?.limits ?? [:]) {
+      switch place(&members, app: app, percent: percent, asking: tried?.limits ?? [:], retrying: retrying) {
       case .placed(let frames):
         if let tried, !tried.holds(in: probed) {
           // The windows did not confirm the hint: more may fit than it said.
@@ -1369,7 +1369,7 @@ public final class ZoomEngine {
   ///   remembered sizes set its percentage (``HintedFit/limits``). Each is
   ///   first asked for less than that size, and what it takes is noted in
   ///   ``probed``; then it gets the size the level asks for.
-  private func place(_ members: inout [Member], app: AppIdentity, percent: Int, asking limits: [WindowID: CGSize] = [:]) -> Placing {
+  private func place(_ members: inout [Member], app: AppIdentity, percent: Int, asking limits: [WindowID: CGSize] = [:], retrying: Bool = false) -> Placing {
     probed = [:]
     // 7. Make sure each display's level exists.
     var records: [UInt32: LevelRecord] = [:]
@@ -1476,7 +1476,7 @@ public final class ZoomEngine {
           // Every shifted window is one of the step's: its frame was read back above.
           guard let member = members.first(where: { $0.info.id == window }) else { continue }
           do {
-            let moved = try moveInStep(frame, of: member, pid: app.pid)
+            let moved = try moveInStep(frame, of: member, pid: app.pid, preserveConfirmedPlacementWhenAlreadyGone: true)
             // A window that does not take the shift still sticks out of the
             // usable area, and that part of it would be in no picture.
             guard Self.liesInside(moved, window: window, geometry: record.geometry) else {
@@ -1488,7 +1488,13 @@ public final class ZoomEngine {
             actual[window] = nil
             probed[window] = nil
             members.removeAll { $0.info.id == window }
-            journal.entries.removeAll { $0.pid == app.pid && $0.windowNumber == window }
+            if retrying, let frame = framesTaken[window], let index = entryIndex(pid: app.pid, window: window) {
+              // The placement was confirmed before the window was gone. No new
+              // move went out, so that frame is what the app may have saved.
+              commit(member, at: index, frame: frame, percent: percent, state: .closing, now: ports.clock.now)
+            } else {
+              journal.entries.removeAll { $0.pid == app.pid && $0.windowNumber == window }
+            }
           } catch {
             // No answer to the shift: where the window is now is not known.
             return .failed(windowFailure(error, app: app, percent: percent, leftChanged: nil))
@@ -1667,11 +1673,14 @@ public final class ZoomEngine {
   ///
   /// - Returns: The frame the window took, as read back.
   /// - Throws: What the move threw (``setFrame(_:window:pid:)``).
-  private func moveInStep(_ frame: CGRect, of member: Member, pid: Int32) throws -> CGRect {
+  private func moveInStep(_ frame: CGRect, of member: Member, pid: Int32, preserveConfirmedPlacementWhenAlreadyGone: Bool = false) throws -> CGRect {
     // In a retry a window can close between the listing and its move. Such a
     // move may never have gone out, so its answer is not worth a closing record.
     let wasThere = !movesCheckExistence || ports.windows.exists(window: member.info.id)
-    framesTaken[member.info.id] = nil
+    // Only a follow-up shift may keep the last confirmed frame for a window
+    // already gone: every other move belongs to a probe, a first placement, or
+    // the way back, none of which proves the zoom the app may have saved.
+    if wasThere || !preserveConfirmedPlacementWhenAlreadyGone { framesTaken[member.info.id] = nil }
     framesAsked[member.info.id] = wasThere ? frame : nil
     moveAttempts[member.info.id, default: 0] += 1
     do {

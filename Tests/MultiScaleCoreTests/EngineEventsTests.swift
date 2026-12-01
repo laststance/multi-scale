@@ -2341,6 +2341,34 @@ struct EngineSystemEventsTests {
   // fails_when=every refusal, not only a passing one, starts the half-minute wait, and the window moves out and back each time;
   // why_new=no test makes the start's zoom fail for a reason that a wait cannot cure; seam=none;
   // no_claim=other lasting reasons than MS2001 (a window that will not shrink stands in; unit only)
+  @Test("A retry that loses a window after its placement keeps its real size on record")
+  func aRetryThatLosesAWindowAfterItsPlacementKeepsItsRealSizeOnRecord() {
+    // Arrange: the first remembered pass cannot start while the event tap is off.
+    // At the retry, the second window takes its placement and closes before the shift.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.launch(homebrew, window: 12, title: "Second", frame: CGRect(x: 1200, y: 100, width: 500, height: 600))
+    world.windows.minimumSizes[12] = CGSize(width: 500, height: 100)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 110 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.afterMove = {
+      if world.windows.moves.count == 2 { world.windows.windowsByPID[100]?.removeAll { $0.id == 12 } }
+    }
+
+    // Act
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the confirmed placement is evidence that the app may have quit zoomed.
+    let closing = world.journal.journal.entries.first { $0.windowNumber == 12 }
+    #expect(closing?.state == .closing)
+    #expect(closing?.realFrame == CGRect(x: 1200, y: 100, width: 500, height: 600))
+    #expect(closing?.zoomedFrame?.size == CGSize(width: 500, height: 545))
+  }
+
   @Test("A remembered zoom that is refused for a lasting reason when the tool starts is not tried again at every check")
   func aRememberedZoomAtTheStartIsNotRepeatedForALastingReason() {
     // Arrange: an earlier run remembered 125% for Homebrew. Its window nearly fills the display and will not be
