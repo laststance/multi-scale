@@ -707,6 +707,9 @@ public final class ZoomEngine {
       return reconcile(pid: pid) + servePendingRezooms()
 
     case .desktopChanged:
+      // Accessibility lists only the desktop that is now current: a listing
+      // from the desktop before the change is no evidence of what is closed.
+      for pid in Array(pendingRezoom.keys) { pendingRezoom[pid]?.listingMayBeStale = true }
       return apps.keys.flatMap { reconcile(pid: $0) }
 
     case .appLaunched(let app):
