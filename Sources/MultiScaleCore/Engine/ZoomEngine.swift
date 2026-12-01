@@ -1864,10 +1864,19 @@ public final class ZoomEngine {
   ///   - bringForward: Bring each app forward first, to reach windows that
   ///     are stranded on another desktop.
   ///   - selected: Which entries to restore.
-  private func restore(bringForward: Bool, where selected: (JournalEntry) -> Bool) -> RestoreReport {
+  private func restore(bringForward: Bool, where selected: (JournalEntry) -> Bool, alreadyRestored: [JournalEntry] = []) -> RestoreReport {
     // A journal that was found damaged and that somebody repaired since is
     // taken over before the windows to bring back are chosen: they are in it.
     _ = damagedJournalIsAside()
+    var alreadyRestored = alreadyRestored
+    // A write can import an older copy of a window this very restore already
+    // put back. That copy is stale evidence, not another window to move.
+    for resolved in alreadyRestored {
+      journal.entries.removeAll { candidate in
+        candidate.state != .record && candidate.pid == resolved.pid && candidate.windowNumber == resolved.windowNumber
+          && (candidate.bundleID == resolved.bundleID || candidate.bundleID.isEmpty || resolved.bundleID.isEmpty)
+      }
+    }
     var report = RestoreReport()
     let displays = ports.displays.realDisplays()
     let running = ports.apps.runningApps()
@@ -1921,6 +1930,7 @@ public final class ZoomEngine {
           let actual = try setFrame(goal.frame, window: window.id, pid: pid)
           if RestorePlanner.isRestored(actual: actual, target: goal.frame, exact: goal.exact, displays: displays) {
             removeEntry(entry)
+            alreadyRestored.append(entry)
             report.restored += 1
           } else {
             markUnresolved(entry, at: now, in: &report)
@@ -1953,7 +1963,7 @@ public final class ZoomEngine {
       // The write can reconcile a replacement folder's evidence into this run.
       // Those entries were not there when the windows above were chosen, so
       // they still have to be restored before the answer is made.
-      let imported = restore(bringForward: bringForward, where: selected)
+      let imported = restore(bringForward: bringForward, where: selected, alreadyRestored: alreadyRestored)
       report.restored += imported.restored
       for window in imported.missing where !report.missing.contains(window) {
         report.missing.append(window)

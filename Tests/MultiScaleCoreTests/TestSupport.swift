@@ -253,6 +253,8 @@ final class MemoryJournal: JournalStore {
   /// Where a damaged journal was moved to, and how often that was asked for.
   var quarantinedTo: String?
   var quarantines = 0
+  /// Recovery evidence a replacement folder contributes to the next successful write, once.
+  var replacementEvidence: Journal?
   /// The state folder went away with its volume. A read finds no file there,
   /// as ``FileJournalStore/load()`` does then, and a write fails; what was on
   /// file stays for when the folder is back.
@@ -304,13 +306,26 @@ final class MemoryJournal: JournalStore {
       savesBeforeOneFailure = left > 0 ? left - 1 : nil
       if left == 0 { throw CocoaError(.fileWriteOutOfSpace) }
     }
-    self.journal = journal
+    var written = journal
+    if let replacement = replacementEvidence {
+      replacementEvidence = nil
+      for entry in replacement.entries {
+        let known = written.entries.contains { existing in
+          existing.pid == entry.pid && existing.windowNumber == entry.windowNumber
+            && (existing.bundleID == entry.bundleID || existing.bundleID.isEmpty || entry.bundleID.isEmpty)
+        }
+        if !known { written.entries.append(entry) }
+      }
+      let knownLevels = Set(written.levels.map(\.key))
+      written.levels.append(contentsOf: replacement.levels.filter { !knownLevels.contains($0.key) })
+    }
+    self.journal = written
     saves += 1
     if tellsTheNextSaveAsFailed {
       tellsTheNextSaveAsFailed = false
       throw CocoaError(.fileWriteUnknown)
     }
-    return journal
+    return written
   }
 }
 

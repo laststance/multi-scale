@@ -6563,6 +6563,31 @@ struct EngineHeldRevealTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
+  @Test("A restore does not apply an older record for a window it already put back")
+  func aRestoreDoesNotApplyAnOlderRecordForAWindowItAlreadyPutBack() {
+    // Arrange: the live journal names the window's current real frame. A replacement
+    // folder still holds an older record of that same window, which the final write imports.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    guard var older = world.journal.journal.entries.first(where: { $0.windowNumber == 11 }) else {
+      Issue.record("the zoom wrote no journal entry")
+      return
+    }
+    older.realFrame = CGRect(x: 500, y: 300, width: 900, height: 632)
+    world.journal.replacementEvidence = Journal(entries: [older], levels: world.journal.journal.levels)
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the older duplicate is recovery evidence already superseded by this restore.
+    #expect(report.restored == 1)
+    #expect(world.windows.windowsByPID[100]?.first?.frame == fixtureFrame)
+    #expect(world.windows.moves.dropFirst(movesBefore).map(\.frame) == [fixtureFrame])
+  }
+
   @Test("A foreign window evacuated during a restore counts as restored")
   func aForeignWindowEvacuatedDuringARestoreCountsAsRestored() {
     // Arrange: a foreign window first keeps the level's display, then becomes reachable.
