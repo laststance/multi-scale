@@ -86,6 +86,10 @@ jobs:
                 ;;
             esac
           done
+          # Bash arithmetic treats a leading zero as octal. These inputs are
+          # decimal strings even when a manual run pads them.
+          total=$((10#$total))
+          if [ -n "$SEED_INPUT" ]; then seed_input=$((10#$SEED_INPUT)); fi
           per_shard=$((total / SHARDS))
           remainder=$((total % SHARDS))
           if [ "$per_shard" -lt 1 ]; then
@@ -99,7 +103,7 @@ jobs:
           skipped=$((SHARD * per_shard))
           if [ "$SHARD" -lt "$remainder" ]; then skipped=$((skipped + SHARD)); else skipped=$((skipped + remainder)); fi
           if [ -n "$SEED_INPUT" ]; then
-            first="$SEED_INPUT"
+            first="$seed_input"
           else
             # The day's own range: no night plays the sequences of another.
             day=$(($(date -u +%s) / 86400))
