@@ -3070,7 +3070,7 @@ public final class ZoomEngine {
     switch error {
     case WindowPortError.notPermitted:
       return MSFailure(.accessibilityNotGranted, what: Strings.Failures.accessibilityMissing, leftChanged: leftChanged)
-    case WindowPortError.noAnswer:
+    case WindowPortError.noAnswer, WindowPortError.windowGoneAfterMove:
       return MSFailure(.appDidNotAnswer, what: Strings.Failures.didNotAnswer(app, percent: percent), leftChanged: leftChanged)
     default:
       return MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)"), leftChanged: leftChanged)

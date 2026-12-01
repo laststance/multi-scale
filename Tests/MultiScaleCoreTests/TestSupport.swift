@@ -61,6 +61,8 @@ final class FakeWindows: WindowPort {
   /// that is quitting does: it refuses a move, and is gone before the step
   /// looks at what the window did.
   var afterRefusedMove: (() -> Void)?
+  /// The next move of these windows takes effect, and the window is gone before its answer.
+  var takesThenGone: Set<WindowID> = []
   /// Runs before each listing of an app's windows. Lets a test open a
   /// window between two looks of one check.
   var beforeListing: (() -> Void)?
@@ -117,6 +119,10 @@ final class FakeWindows: WindowPort {
       isFullScreen: old.isFullScreen)
     afterMove?()
     if movesThenFails.remove(window) != nil { throw WindowPortError.noAnswer }
+    if takesThenGone.remove(window) != nil {
+      windowsByPID[pid]?.removeAll { $0.id == window }
+      throw WindowPortError.windowGoneAfterMove
+    }
     return taken
   }
 

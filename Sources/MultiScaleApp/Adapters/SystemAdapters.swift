@@ -133,9 +133,16 @@ final class AccessibilityWindows: WindowPort {
     return try Self.ownWindows(pid) {
       // Size, position, size: the first size lets the window fit its target
       // display, the second undoes any clamp the old display caused.
-      try set(element, kAXSizeAttribute, size: frame.size)
-      try set(element, kAXPositionAttribute, point: frame.origin)
-      try set(element, kAXSizeAttribute, size: frame.size)
+      var moveReached = false
+      do {
+        try set(element, kAXSizeAttribute, size: frame.size)
+        moveReached = true
+        try set(element, kAXPositionAttribute, point: frame.origin)
+        try set(element, kAXSizeAttribute, size: frame.size)
+      } catch WindowPortError.windowGone where moveReached {
+        // A part of the move is already on the window: "gone" is not a safe answer to where it closed.
+        throw WindowPortError.windowGoneAfterMove
+      }
       guard let actual = Self.frame(of: element) else { throw WindowPortError.noAnswer }
       return actual
     }

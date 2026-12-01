@@ -3567,6 +3567,34 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
   }
 
+  @Test("A window gone after taking a retry's move keeps its real size when its app quits")
+  func aWindowGoneAfterTakingARetryMoveKeepsItsRealSize() {
+    // Arrange: the window was there when the retry checked it, takes the forward move, and is gone before the answer.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.takesThenGone = [11]
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.apps.running = []
+
+    // Act: Homebrew ends within the grace and comes back with the size it saved after the move.
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the forward move may have reached the window, so its real size is kept for the relaunch.
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
+  }
+
   @Test("A window that took the move of an owed zoom keeps its real size on record when its app quits while the zoom fails")
   func anAppThatQuitsWhileAnOwedZoomFailsKeepsItsRealSizeOnRecord() {
     // Arrange: 125% is remembered for Homebrew, which has two windows. The tool starts while the event tap is off. With

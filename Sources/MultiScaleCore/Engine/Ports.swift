@@ -10,8 +10,10 @@ import Foundation
 public enum WindowPortError: Error, Equatable {
   /// The app did not answer within the time limit (1 second per call).
   case noAnswer
-  /// The window no longer exists.
+  /// The window no longer exists, and no part of the move is known to have reached it.
   case windowGone
+  /// The window vanished after at least one part of its move reached it, so where it closed is uncertain.
+  case windowGoneAfterMove
   /// Accessibility is not granted.
   case notPermitted
 }
