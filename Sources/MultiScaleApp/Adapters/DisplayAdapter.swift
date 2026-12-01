@@ -478,22 +478,35 @@ final class DisplayAdapter: DisplayPort {
     case .unknown:
       return nil
     }
-    let bounds = level.geometry.virtualBounds
-    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-    for entry in list {
-      guard let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
-        let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
-        let number = entry[kCGWindowNumber as String] as? CGWindowID,
-        let box = entry[kCGWindowBounds as String] as? [String: CGFloat]
-      else { continue }
-      let frame = CGRect(x: box["X"] ?? 0, y: box["Y"] ?? 0, width: box["Width"] ?? 0, height: box["Height"] ?? 0)
-      // Only windows that sit on this display, and not ones that cover all of it.
-      guard bounds.contains(CGPoint(x: frame.midX, y: frame.midY)), !frame.contains(bounds) else { continue }
-      Self.moveBack(window: number, pid: pid, level: level)
-    }
     // Windows on another Space are not in the on-screen list. The all-desktop
     // evacuation used at quit moves what it can reach and counts what remains.
-    return Self.evacuate([level.virtualDisplayID])
+    return Self.foreignEvacuationResult(
+      visibleWindows: WindowServer.onScreenWindows(), level: level,
+      moveBack: { window, pid in Self.moveBack(window: window, pid: pid, level: level) },
+      evacuate: { Self.evacuateDetailed([level.virtualDisplayID]) })
+  }
+
+  /// Evacuates the visible strays of one level, then those on another desktop.
+  ///
+  /// The first pass can reach only what is on screen. The second pass is the
+  /// all-desktop evacuation used at quit, whose answer also says how many
+  /// windows are left.
+  static func foreignEvacuationResult(
+    visibleWindows: [ServerWindow], level: LevelRecord,
+    moveBack: (CGWindowID, pid_t) -> Bool,
+    evacuate: () -> (moved: Set<CGWindowID>, left: Int)?
+  ) -> (moved: Int, left: Int)? {
+    let bounds = level.geometry.virtualBounds
+    var moved: Set<CGWindowID> = []
+    for window in visibleWindows {
+      // Only windows that sit on this display, and not ones that cover all of it.
+      guard window.layer == 0, bounds.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)), !window.frame.contains(bounds)
+      else { continue }
+      if moveBack(window.id, window.owner) { moved.insert(window.id) }
+    }
+    guard let rest = evacuate() else { return nil }
+    moved.formUnion(rest.moved)
+    return (moved.count, rest.left)
   }
 
   // MARK: Slots
@@ -843,14 +856,14 @@ final class DisplayAdapter: DisplayPort {
   /// The window list can lag behind a move by a moment, so the window's
   /// position is read again from the app itself: a window that the engine has
   /// just restored is already on the real display and must not be touched.
-  private static func moveBack(window: CGWindowID, pid: pid_t, level: LevelRecord) {
+  private static func moveBack(window: CGWindowID, pid: pid_t, level: LevelRecord) -> Bool {
     // A window of the tool's own is moved on the main thread.
-    _ = try? AccessibilityWindows.ownWindows(pid) {
+    (try? AccessibilityWindows.ownWindows(pid) {
       move(window: window, pid: pid) { frame in
         // Already off this display: nothing to do.
         level.geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) ? level.geometry.toReal(frame).origin : nil
       }
-    }
+    }) ?? false
   }
 
   /// Moves one window to the origin `target` gives for its frame, as its app
@@ -878,16 +891,18 @@ final class DisplayAdapter: DisplayPort {
   /// The app is asked for its windows once.
   ///
   /// - Returns: Which of the wanted windows the app lists as its windows,
-  ///   and how many of them it moved. A window an app lists is a window of
+  ///   and which of them it moved. A window an app lists is a window of
   ///   the user's, also while the window server shows nothing of it: a
   ///   minimized one. Nothing is listed when the app does not answer.
-  private static func bringHome(_ wanted: Set<CGWindowID>, of pid: pid_t, to target: (CGRect) -> CGPoint?) -> (listed: Set<CGWindowID>, moved: Int) {
+  private static func bringHome(_ wanted: Set<CGWindowID>, of pid: pid_t, to target: (CGRect) -> CGPoint?) -> (
+    listed: Set<CGWindowID>, moved: Set<CGWindowID>
+  ) {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
     var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return ([], 0) }
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return ([], []) }
     var listed: Set<CGWindowID> = []
-    var moved = 0
+    var moved: Set<CGWindowID> = []
     for element in (value as? [AXUIElement]) ?? [] {
       var number: CGWindowID = 0
       guard MSWindowNumber(element, &number) == .success, wanted.contains(number) else { continue }
@@ -895,7 +910,7 @@ final class DisplayAdapter: DisplayPort {
       // A window that is to stay where it is, or that cannot say where it is.
       guard let frame = AccessibilityWindows.frame(of: element), var origin = target(frame), let position = AXValueCreate(.cgPoint, &origin)
       else { continue }
-      if AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position) == .success { moved += 1 }
+      if AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position) == .success { moved.insert(number) }
     }
     return (listed, moved)
   }
@@ -926,13 +941,19 @@ final class DisplayAdapter: DisplayPort {
   ///   when the window server did not list its windows: an unknown number is
   ///   not zero, and the caller keeps the displays.
   static func evacuate(_ displays: [CGDirectDisplayID]) -> (moved: Int, left: Int)? {
+    guard let result = evacuateDetailed(displays) else { return nil }
+    return (result.moved.count, result.left)
+  }
+
+  /// The detailed form of ``evacuate(_:)``: which windows moved, not only how many.
+  private static func evacuateDetailed(_ displays: [CGDirectDisplayID]) -> (moved: Set<CGWindowID>, left: Int)? {
     // Displays that could not be listed are not displays that are gone:
     // read as "none of them exists", the caller would have the keeper
     // remove displays that may hold windows.
     guard let existing = onlineDisplayIDs() else { return nil }
     let online = Set(existing)
     let homes = displays.filter { online.contains($0) && isVirtual($0) }.map { CGDisplayBounds($0) }
-    guard !homes.isEmpty else { return (0, 0) }
+    guard !homes.isEmpty else { return ([], 0) }
     // The display with the menu bar at the origin: never one of the tool's own.
     let real = CGDisplayBounds(CGMainDisplayID())
     func home(of frame: CGRect) -> CGRect? { homes.first { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) } }
@@ -961,7 +982,7 @@ final class DisplayAdapter: DisplayPort {
     // be there is looked at again: four looks that move, and a last one
     // that only counts, so that the answer is about what is there after the
     // last move and not before it.
-    var moved = 0
+    var moved: Set<CGWindowID> = []
     var left = 0
     // The windows an app has listed at any look. An app that stops answering
     // later does not take that back: a minimized window is known through
@@ -990,7 +1011,7 @@ final class DisplayAdapter: DisplayPort {
           }
         }
         listed.formUnion(result?.listed ?? [])
-        moved += result?.moved ?? 0
+        moved.formUnion(result?.moved ?? [])
       }
       // The windows that are there at this look and are somebody's. Those
       // that were moved just now are among them: the next look tells
