@@ -50,8 +50,11 @@ enum CommandLineClient {
   /// - Returns: The agent's reply, the offline answer, or MS9001 when an
   ///   agent took the request and no reply could be read.
   private static func ask(_ request: ControlRequest, offline: () -> ControlReply) -> ControlReply {
-    guard let connection = try? UnixSocket.connect(to: PathLayout.current.agentSocketPath, timeout: 5) else { return offline() }
+    let layout = PathLayout.current
+    guard let connection = connectToAgent(layout: layout) else { return offline() }
     defer { close(connection) }
+    var request = request
+    request.installation = layout.installationIdentifier
     // Somebody took the connection, so an agent is there. A request that
     // cannot be written is then not "nobody listens": the agent may have
     // answered already (it turns a caller away when it is busy) and closed.
@@ -65,6 +68,15 @@ enum CommandLineClient {
       MSFailure(
         .unexpected, what: Strings.Failures.agentDidNotAnswer, leftChanged: Strings.Failures.agentMayStillWork,
         fix: Strings.Failures.agentDidNotAnswerFix))
+  }
+
+  /// Connects to the modern endpoint first and to the endpoint of a surviving
+  /// previous-version agent second.
+  static func connectToAgent(layout: PathLayout) -> Int32? {
+    for path in layout.agentSocketPaths {
+      if let connection = try? UnixSocket.connect(to: path, timeout: 5) { return connection }
+    }
+    return nil
   }
 
   /// Prints a reply as text or JSON and returns its exit code.

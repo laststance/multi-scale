@@ -129,7 +129,7 @@ public enum RestoreTarget: Equatable, Sendable {
 public enum KeeperRequest: Codable, Equatable, Sendable {
   /// Says who is calling. It names no program and no folder: what the keeper
   /// starts after a crash is its own decision (see ``RestoreTarget``).
-  case hello(role: KeeperRole, pid: Int32)
+  case hello(role: KeeperRole, pid: Int32, installation: String? = nil)
   case createDisplay(DisplaySpec)
   /// Creates several displays and places them in one configuration change,
   /// which is much faster than one change per display.
@@ -355,7 +355,7 @@ public enum KeeperPolicy {
       return nil
     }
     switch request {
-    case .hello(let role, let pid):
+    case .hello(let role, let pid, _):
       // The keeper ends a silent agent with a signal to this number. Zero
       // and negative numbers name groups of processes, down to every process
       // of the user, and 1 is launchd: none of them is an agent.
@@ -375,6 +375,15 @@ public enum KeeperPolicy {
     default:
       return nil
     }
+  }
+
+  /// Why a hello names the wrong state folder, or `nil` when it names this one.
+  ///
+  /// The socket name already carries the same collision-resistant identity.
+  /// This second check keeps a client that reached the wrong endpoint from
+  /// asking that keeper for displays or a quit.
+  public static func installationProblem(received: String?, expected: String) -> String? {
+    received == expected ? nil : "this keeper belongs to another state folder"
   }
 
   /// Why an agent's hello is refused, or `nil` when it is taken.

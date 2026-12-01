@@ -60,9 +60,11 @@ final class KeeperClient {
   /// lives: the lock decides then. A lock that cannot be asked counts as
   /// held, because "no keeper" lets displays go.
   static func isRunning(layout: PathLayout) -> Bool {
-    if let descriptor = try? UnixSocket.connect(to: layout.keeperSocketPath, timeout: 1) {
-      close(descriptor)
-      return true
+    for path in layout.keeperSocketPaths {
+      if let descriptor = try? UnixSocket.connect(to: path, timeout: 1) {
+        close(descriptor)
+        return true
+      }
     }
     return FileLock.isHeld(url: layout.keeperLockURL) ?? true
   }
@@ -79,18 +81,27 @@ final class KeeperClient {
     try open(role: role, startIfNeeded: startIfNeeded)
   }
 
+  /// Connects to the modern endpoint first and to the endpoint of a surviving
+  /// previous-version keeper second.
+  static func connectToKeeper(layout: PathLayout) -> Int32? {
+    for path in layout.keeperSocketPaths {
+      if let descriptor = try? UnixSocket.connect(to: path, timeout: 5) { return descriptor }
+    }
+    return nil
+  }
+
   /// Opens the connection when there is none. The caller holds the lock.
   private func open(role: KeeperRole, startIfNeeded: Bool) throws {
     self.role = role
     if connection >= 0 { return }
 
-    var descriptor = try? UnixSocket.connect(to: layout.keeperSocketPath, timeout: 5)
+    var descriptor = Self.connectToKeeper(layout: layout)
     if descriptor == nil {
       guard startIfNeeded else { throw KeeperClientError.notStarted }
       try startKeeper()
       // The keeper needs a moment to take its lock and listen.
       for _ in 0..<60 {
-        descriptor = try? UnixSocket.connect(to: layout.keeperSocketPath, timeout: 5)
+        descriptor = Self.connectToKeeper(layout: layout)
         if descriptor != nil { break }
         usleep(50_000)
       }
@@ -100,7 +111,7 @@ final class KeeperClient {
 
     // The hello names nobody's program: after a crash the keeper starts the
     // tool it sits beside, in the state folder it was started with.
-    let greeting = try exchange(.hello(role: role, pid: getpid()))
+    let greeting = try exchange(.hello(role: role, pid: getpid(), installation: layout.installationIdentifier))
     if case .failed(let reason) = greeting {
       // The keeper does not know this process: it would neither watch it nor
       // restore after it, and it answers nothing else on this connection. An

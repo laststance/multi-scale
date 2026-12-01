@@ -106,7 +106,7 @@ final class AgentRuntime {
     // while every client takes it for not running: `status` says so, `quit`
     // cannot reach it, and an install would replace the app under it. It is
     // a failure of the start, like a state folder that cannot be written to.
-    let server = ControlServer(path: layout.agentSocketPath) { [weak self] request in
+    let server = ControlServer(path: layout.agentSocketPath, installation: layout.installationIdentifier) { [weak self] request in
       guard let self else {
         return ControlServer.Answer(reply: .failed(MSFailure(.agentNotRunning, what: Strings.Failures.agentNotRunning)))
       }

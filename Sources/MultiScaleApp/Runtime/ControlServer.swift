@@ -25,6 +25,7 @@ final class ControlServer {
   }
 
   private let path: String
+  private let installation: String
   private let handler: (ControlRequest) -> Answer
   /// Set by ``stop()``, read by the thread that accepts connections.
   private let stopped = Flag()
@@ -51,9 +52,11 @@ final class ControlServer {
 
   /// - Parameters:
   ///   - path: The socket path, normally ``PathLayout/agentSocketPath``.
+  ///   - installation: The state-folder identity this server answers for.
   ///   - handler: Answers one request. Called on a thread of the server.
-  init(path: String, handler: @escaping (ControlRequest) -> Answer) {
+  init(path: String, installation: String, handler: @escaping (ControlRequest) -> Answer) {
     self.path = path
+    self.installation = installation
     self.handler = handler
   }
 
@@ -70,6 +73,7 @@ final class ControlServer {
     let handler = self.handler
     let stopped = self.stopped
     let working = self.working
+    let installation = self.installation
     Thread.detachNewThread {
       // The flag ends the loop, not a look at the listener's number: once
       // the listener is closed, that number can belong to another file.
@@ -110,6 +114,8 @@ final class ControlServer {
           // only bounds each read, and a sender that trickles its request
           // would hold this thread for hours.
           guard let request = try? UnixSocket.receive(ControlRequest.self, from: connection, within: Self.requestTimeLimit) else { return }
+          // A request that names another state folder, or none, is not acted on.
+          guard request.installation == installation else { return }
           // A zoom can take a moment: the answer may take as long as it takes.
           UnixSocket.setTimeout(0, on: connection)
           let answer = handler(request)

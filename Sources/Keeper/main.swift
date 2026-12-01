@@ -148,7 +148,11 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
     return .failed(refusal)
   }
   switch request {
-  case .hello(let role, let pid):
+  case .hello(let role, let pid, let installation):
+    if let problem = KeeperPolicy.installationProblem(received: installation, expected: layout.installationIdentifier) {
+      log("refused a peer that named another state folder")
+      return .failed(problem)
+    }
     if role == .agent {
       // The number a silent agent is ended by must be the number of the
       // process that is really at the other end, not one a message claims.

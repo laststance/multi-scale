@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 
+@testable import MultiScaleApp
 @testable import MultiScaleCore
 
 /// The repository's root, found from this file's place in it.
@@ -2492,6 +2493,182 @@ struct FilesAndSocketsTests {
     #expect(peer == getpid())
   }
 
+  @Test("A control socket lives below the user's own temporary folder")
+  func aControlSocketLivesBelowTheUsersOwnTemporaryFolder() throws {
+    // Arrange
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/ms-modern-\(UUID().uuidString.prefix(8))"))
+    let root = try #require(PathLayout.userTemporaryDirectory)
+
+    // Act
+    let path = layout.agentSocketPath
+
+    // Assert: a foreign account cannot claim the socket namespace first in shared /tmp.
+    #expect(path.hasPrefix(root.path + "/multi-scale/"))
+    #expect(!path.hasPrefix("/tmp/multi-scale-"))
+    #expect(path.utf8.count <= PathLayout.maximumSocketPathLength)
+  }
+
+  @Test("The legacy endpoint of a short state folder stays beside it during an upgrade")
+  func theLegacyEndpointOfAShortStateFolderStaysBesideItDuringAnUpgrade() {
+    // Arrange
+    let state = URL(fileURLWithPath: "/tmp/ms-legacy")
+    let layout = PathLayout(stateDirectory: state)
+
+    // Act
+    let agent = layout.legacyAgentSocketPath
+    let keeper = layout.legacyKeeperSocketPath
+
+    // Assert
+    #expect(agent == "/tmp/ms-legacy/agent.sock")
+    #expect(keeper == "/tmp/ms-legacy/keeper.sock")
+    #expect(layout.agentSocketPaths == [layout.agentSocketPath, agent])
+    #expect(layout.keeperSocketPaths == [layout.keeperSocketPath, keeper])
+  }
+
+  @Test("Control endpoints use a collision-resistant state identity")
+  func controlEndpointsUseACollisionResistantStateIdentity() {
+    // Arrange
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/ms-one"))
+    let other = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/ms-two"))
+
+    // Act
+    let token = layout.installationIdentifier
+    let path = layout.agentSocketPath
+
+    // Assert: 128 bits of a SHA-256 digest, in a file-name-safe alphabet.
+    #expect(token.count == 22)
+    #expect(token.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" })
+    #expect(token != other.installationIdentifier)
+    #expect(path.contains(token + "-agent.sock"))
+  }
+
+  @Test("A control request carries the installation identity only when it knows it")
+  func aControlRequestCarriesTheInstallationIdentityOnlyWhenItKnowsIt() throws {
+    // Arrange
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let legacy = Data(#"{"command":"status"}"#.utf8)
+
+    // Act
+    let withoutIdentity = String(decoding: try encoder.encode(ControlRequest(command: .status)), as: UTF8.self)
+    let decodedLegacy = try JSONDecoder().decode(ControlRequest.self, from: legacy)
+    var modern = ControlRequest(command: .status)
+    modern.installation = "abc"
+
+    // Assert: an old peer can still decode the request, and a new one can prove its folder.
+    #expect(withoutIdentity == #"{"command":"status"}"#)
+    #expect(decodedLegacy.installation == nil)
+    #expect(modern.installation == "abc")
+  }
+
+  @Test("The control server ignores a request for another state folder")
+  func theControlServerIgnoresARequestForAnotherStateFolder() throws {
+    // Arrange: a modern listener for one state folder.
+    let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/ms-control-\(UUID().uuidString.prefix(8))"))
+    let server = ControlServer(path: layout.agentSocketPath, installation: layout.installationIdentifier) { _ in
+      ControlServer.Answer(reply: ControlReply(status: StatusReport(agentRunning: true)))
+    }
+    try server.start()
+    defer { server.stop() }
+
+    // Act: a wrong folder asks first, then the right one.
+    let wrong = try UnixSocket.connect(to: layout.agentSocketPath, timeout: 1)
+    defer { close(wrong) }
+    var wrongRequest = ControlRequest(command: .status)
+    wrongRequest.installation = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/ms-other")).installationIdentifier
+    try UnixSocket.send(wrongRequest, on: wrong)
+    let wrongReply = try? UnixSocket.receive(ControlReply.self, from: wrong, within: 1)
+
+    let right = try UnixSocket.connect(to: layout.agentSocketPath, timeout: 1)
+    defer { close(right) }
+    var rightRequest = ControlRequest(command: .status)
+    rightRequest.installation = layout.installationIdentifier
+    try UnixSocket.send(rightRequest, on: right)
+    let rightReply = try UnixSocket.receive(ControlReply.self, from: right, within: 1)
+
+    // Assert
+    #expect(wrongReply == nil)
+    #expect(rightReply.status?.agentRunning == true)
+  }
+
+  @Test("A new command line reaches a surviving agent on its legacy endpoint")
+  func aNewCommandLineReachesASurvivingAgentOnItsLegacyEndpoint() throws {
+    // Arrange: only the endpoint of a previous-version agent listens.
+    let suffix = UUID().uuidString.prefix(8)
+    let state = URL(fileURLWithPath: "/tmp/ms-upgrade-agent-\(suffix)")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: state) }
+    let layout = PathLayout(stateDirectory: state)
+    let listener = try UnixSocket.listen(at: layout.legacyAgentSocketPath)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+      unlink(layout.legacyAgentSocketPath)
+    }
+
+    // Act
+    let connection = CommandLineClient.connectToAgent(layout: layout)
+
+    // Assert
+    #expect(connection != nil)
+    if let connection { close(connection) }
+  }
+
+  @Test("A new agent reaches a surviving keeper on its legacy endpoint")
+  func aNewAgentReachesASurvivingKeeperOnItsLegacyEndpoint() throws {
+    // Arrange: only the endpoint of a previous-version keeper listens.
+    let suffix = UUID().uuidString.prefix(8)
+    let state = URL(fileURLWithPath: "/tmp/ms-upgrade-keeper-\(suffix)")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: state) }
+    let layout = PathLayout(stateDirectory: state)
+    let listener = try UnixSocket.listen(at: layout.legacyKeeperSocketPath)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+      unlink(layout.legacyKeeperSocketPath)
+    }
+
+    // Act
+    let connection = KeeperClient.connectToKeeper(layout: layout)
+
+    // Assert
+    #expect(connection != nil)
+    if let connection { close(connection) }
+  }
+
+  @Test("The keeper accepts only a hello for its own state folder")
+  func theKeeperAcceptsOnlyAHelloForItsOwnStateFolder() {
+    // Arrange
+    let expected = "abc"
+
+    // Act
+    let missing = KeeperPolicy.installationProblem(received: nil, expected: expected)
+    let wrong = KeeperPolicy.installationProblem(received: "def", expected: expected)
+    let right = KeeperPolicy.installationProblem(received: "abc", expected: expected)
+
+    // Assert
+    #expect(missing == "this keeper belongs to another state folder")
+    #expect(wrong == "this keeper belongs to another state folder")
+    #expect(right == nil)
+  }
+
+  @Test("A keeper hello carries installation identity without breaking old peers")
+  func aKeeperHelloCarriesInstallationIdentityWithoutBreakingOldPeers() throws {
+    // Arrange
+    let legacy = Data(#"{"hello":{"pid":4242,"role":"agent"}}"#.utf8)
+
+    // Act
+    let decodedLegacy = try JSONDecoder().decode(KeeperRequest.self, from: legacy)
+    let modern = KeeperRequest.hello(role: .agent, pid: 4242, installation: "abc")
+    let line = try JSONEncoder().encode(modern)
+    let decodedModern = try JSONDecoder().decode(KeeperRequest.self, from: line)
+
+    // Assert
+    #expect(decodedLegacy == .hello(role: .agent, pid: 4242))
+    #expect(decodedModern == modern)
+  }
+
   @Test("A running listener keeps another listener from taking its socket")
   func aRunningListenerKeepsAnotherListenerFromTakingItsSocket() throws {
     // Arrange: one listener owns the socket path.
@@ -2550,8 +2727,8 @@ struct FilesAndSocketsTests {
     close(connection)
   }
 
-  @Test("A socket path that is too long for a socket address falls back to a short folder under /tmp")
-  func aLongSocketPathFallsBack() {
+  @Test("A legacy socket path that is too long for a socket address falls back to a short folder under /tmp")
+  func aLongLegacySocketPathFallsBack() {
     // Arrange
     let deep = URL(fileURLWithPath: "/Users/someone-with-a-very-long-account-name/Library/Application Support/multi-scale-with-a-long-suffix-for-testing")
     let layout = PathLayout(stateDirectory: deep)
@@ -2561,8 +2738,8 @@ struct FilesAndSocketsTests {
         fileURLWithPath: "/Users/someone-with-a-very-long-account-name/Library/Application Support/multi-scale-with-another-suffix-for-testing"))
 
     // Act
-    let path = layout.socketPath(named: "agent.sock")
-    let otherPath = other.socketPath(named: "agent.sock")
+    let path = layout.legacySocketPath(named: "agent.sock")
+    let otherPath = other.legacySocketPath(named: "agent.sock")
 
     // Assert: each state folder gets a socket of its own.
     #expect(path == "/tmp/multi-scale-\(getuid())/ad2c7536-agent.sock")
@@ -2583,8 +2760,9 @@ struct FilesAndSocketsTests {
     let commandLine = PathLayout.forOverride(link).agentSocketPath
 
     // Assert
+    let root = try #require(PathLayout.userTemporaryDirectory)
     #expect(commandLine == agent)
-    #expect(agent.hasPrefix("/tmp/multi-scale-\(getuid())/"))
+    #expect(agent.hasPrefix(root.path + "/multi-scale/"))
   }
 
   @Test("A state folder that is named relative to the working directory or through `..` is one absolute folder")

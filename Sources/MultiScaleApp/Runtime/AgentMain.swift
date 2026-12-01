@@ -35,7 +35,7 @@ enum AgentMain {
     } catch {
       // Not "already running": the state folder cannot be used, so nothing
       // could be recorded and nothing may be zoomed. Or the folder is fine
-      // and the socket under /tmp is not: then
+      // and the control socket is not: then
       // that is what is said, with the folder the socket lives in.
       let failure: MSFailure
       if case AgentRuntime.StartError.controlSocket(let reason) = error {
