@@ -1846,6 +1846,223 @@ struct EngineRestoreTests {
     #expect([goesAway, comesBack].map { $0.journal.journal.entries.count } == [1, 1])
   }
 
+  // Value: protects=a saved size on the volume that the tool's start could not read, as its folder went away, is still on record after a restore while the folder was gone and its return;
+  // fails_when=the write that the restore left owed goes to the file before the file is read, and the record of the run before is lost;
+  // why_new=the start tests with the folder gone end at a quit while it is still gone; none restores then and lets the folder come back; seam=none;
+  // no_claim=a real volume and the moment the agent takes its lock (MemoryJournal stands in: an empty journal while the folder is gone)
+  @Test("A saved size on a volume that the start could not read stays on record after a restore while its folder was gone and the folder's return")
+  func aRecordTheStartCouldNotReadIsNotWrittenOverOnceItsFolderIsBack() {
+    // Arrange: Homebrew quit while zoomed, so the real size of its window is on record. The tool starts again as the
+    // volume goes away, and the user restores every window while it is gone.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    _ = engine.restoreAll(reason: .userRequest)
+    let owedWhileTheFolderIsGone = engine.unwrittenRecordFailure() != nil
+    let causeWhileTheFolderIsGone = engine.journalWriteFailure
+
+    // Act: the volume is back, and a check comes.
+    world.journal.folderGone = false
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the restore owed its record while the folder was gone, for that reason. Once it is back, the record on the
+    // volume is read and kept, in the file and in the tool, and nothing is owed any more.
+    #expect(owedWhileTheFolderIsGone == true)
+    #expect(causeWhileTheFolderIsGone == "its folder is not there")
+    #expect(world.journal.journal.entries.map(\.state) == [.record])
+    #expect(engine.currentJournal.entries.map(\.state) == [.record])
+    #expect(engine.unwrittenRecordFailure() == nil)
+  }
+
+  // Value: protects=a zoom made once the folder is back keeps on record the saved size of the run before that the tool's start could not read;
+  // fails_when=the zoom's record is written before the file is read, and the saved size of the run before is lost;
+  // why_new=the start tests with the folder gone never zoom; none writes a zoom's record once the folder is back; seam=none;
+  // no_claim=a real volume and the moment the agent takes its lock (MemoryJournal stands in: an empty journal while the folder is gone)
+  @Test("A zoom once the state folder is back keeps on record the saved size of the run before that the start could not read")
+  func aZoomAfterTheFolderIsBackKeepsTheRecordTheStartCouldNotRead() {
+    // Arrange: Homebrew quit while zoomed, so the real size of its window is on record. The tool starts again as the
+    // volume goes away; the volume is back, and Notes runs.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+    world.launch(notes, window: 21, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+
+    // Act
+    let zoomed = engine.apply(.frontmost, .percent(125))
+
+    // Assert: Notes is zoomed, and the file names Homebrew's saved size beside Notes' window.
+    let onFile = world.journal.journal.entries.sorted { $0.windowNumber < $1.windowNumber }
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(onFile.map(\.windowNumber) == [11, 21])
+    #expect(onFile.map(\.state) == [.record, .active])
+  }
+
+  // Value: protects=a saved size that the tool's start read as its state folder came back is spent at the app's next launch, and not read in again from the file;
+  // fails_when=a start whose read found the file is taken for one that read nothing, and the file's older record is taken over again after it was spent;
+  // why_new=the start tests with the folder gone read no file; none finds the file as the folder comes back and then spends a record; seam=none;
+  // no_claim=a real volume and the moment it mounts (MemoryJournal.beforeLoad stands in)
+  @Test("A saved size that the start read as its state folder came back is spent at the app's next launch and not read in again")
+  func aRecordTheStartReadAsItsFolderCameBackIsSpentOnce() {
+    // Arrange: Homebrew quit while zoomed, so the real size of its window is on record. The tool starts again as the
+    // volume comes back: gone when the start asks for the folder, back for the read. Homebrew is launched again with one
+    // window of the zoomed size, which its user has put at (350, 200).
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    let zoomedSize = world.windows.frame(of: 11)?.size
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    world.journal.folderGone = true
+    world.journal.beforeLoad = { world.journal.folderGone = false }
+    let engine = world.makeEngine()
+    world.journal.beforeLoad = nil
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 350, y: 200, width: 720, height: 505))
+
+    // Act: the relaunch, the check after it, at which the remembered zoom comes back, and a reset.
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the window had the zoomed size, and got its real size back; the record is spent, in the file as in the tool.
+    #expect(zoomedSize == CGSize(width: 720, height: 505))
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.isEmpty)
+    #expect(engine.currentJournal.entries.filter { $0.state == .record }.isEmpty)
+  }
+
+  // Value: protects=a zoom whose start found the state folder gone, and whose writes found it back, keeps on file what it committed;
+  // fails_when=the first write of the zoom does not end the wait for the file the start could not read, and the commit is replaced by the file's older content;
+  // why_new=the take-over tests have the folder back before the zoom starts; none brings it back in the middle of the zoom; seam=none;
+  // no_claim=a real volume and the moment it mounts (FakeWindows.beforeListing stands in)
+  @Test("A zoom that starts while the state folder is gone, and whose record goes through once it is back, keeps on file what it committed")
+  func aZoomWhoseWritesFindTheFolderBackKeepsItsCommit() {
+    // Arrange: the tool starts with the state folder gone, and nothing on record. Notes runs; the folder comes back as
+    // the zoom lists Notes' windows.
+    let world = World()
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.launch(notes, window: 21, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.windows.beforeListing = {
+      world.windows.beforeListing = nil
+      world.journal.folderGone = false
+    }
+
+    // Act
+    let zoomed = engine.apply(.frontmost, .percent(125))
+
+    // Assert: Notes is zoomed, and the file holds its window as zoomed, with the frame it took.
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [21])
+    #expect(world.journal.journal.entries.compactMap(\.zoomedFrame?.size) == [CGSize(width: 640, height: 480)])
+  }
+
+  // Value: protects=a record on a volume that the start could not read, and that cannot be read for another reason than damage once the folder is back, is written over as the start would, without moving the file aside;
+  // fails_when=a file that cannot be read for want of permission is taken for a damaged one and moved aside, or nothing is written at all;
+  // why_new=the take-over tests read a file that can be read, or a damaged one; none fails the read for another reason; seam=none;
+  // no_claim=a real volume and its permissions (MemoryJournal stands in: a read error that is no damage)
+  @Test("A record the start could not read, and that cannot be read for want of permission once the folder is back, is written as at the start")
+  func aRecordTheStartCouldNotReadThatCannotBeReadForAnotherReasonIsWritten() {
+    // Arrange: the tool starts while the state folder is gone. The folder is back, and the file in it cannot be read
+    // for want of permission.
+    let world = World()
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+    world.journal.loadError = CocoaError(.fileReadNoPermission)
+
+    // Act
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the record is written, nothing is owed, and the file was not moved aside.
+    #expect(world.journal.saves == 1)
+    #expect(engine.unwrittenRecordFailure() == nil)
+    #expect(world.journal.quarantines == 0)
+  }
+
+  // Value: protects=a damaged record on a volume that the start could not read, which cannot be moved aside once the folder is back, is not written over and is named as unreadable;
+  // fails_when=the damaged file found by the late read is not kept as the record in the way, and the next write goes over it;
+  // why_new=the damaged-record tests find the damage at the start; none finds it once the folder of a start that read nothing is back; seam=none;
+  // no_claim=a real volume and a damaged file (MemoryJournal stands in: loadError, a move aside that fails)
+  @Test("A damaged record that the start could not read and that cannot be moved aside once the folder is back is not written over")
+  func aDamagedRecordTheStartCouldNotReadIsNotWrittenOver() {
+    // Arrange: the tool starts while the state folder is gone. The folder is back with a damaged record in it, which
+    // cannot be moved aside.
+    let world = World()
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+
+    // Act: a restore, and two checks after it.
+    _ = engine.restoreAll(reason: .userRequest)
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: nothing was written over the file, the record is still owed, and a restore's answer names the file.
+    #expect(world.journal.saves == 0)
+    #expect(engine.unwrittenRecordFailure() != nil)
+    #expect(engine.unreadableRecordFailure()?.code == .partialRestore)
+  }
+
+  // Value: protects=a record that a failed write left owed while its file could not be read stays owed when the state folder then goes away, and is written once it is back;
+  // fails_when=a read of a file that cannot be read leaves the older word on the file, and that word clears what is owed while the folder is gone;
+  // why_new=the unreadable-file test keeps the folder; the folder tests read a file that can be read; none loses the folder after a read that failed; seam=none;
+  // no_claim=a real volume, a damaged file and permissions (MemoryJournal stands in: loadError, failing saves, an empty journal while the folder is gone)
+  @Test("A record owed while its file cannot be read stays owed when the state folder then goes away, and is written once it is back")
+  func aRecordOwedOverAnUnreadableFileStaysOwedWhileItsFolderIsGone() {
+    // Arrange: Homebrew quit while zoomed, so the real size of its window is on record. Then the file cannot be read and
+    // the folder takes no write, and the user restores every window: the write fails, and so does the read after it.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.failSaves = true
+    _ = engine.restoreAll(reason: .userRequest)
+    let owedAfterTheRestore = engine.unwrittenRecordFailure() != nil
+
+    // Act: the volume goes away and a check comes; then the volume is back, writable, and the next check comes.
+    world.journal.folderGone = true
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    let owedWhileTheFolderIsGone = engine.unwrittenRecordFailure() != nil
+    world.journal.folderGone = false
+    world.journal.failSaves = false
+    let savesBeforeTheReturn = world.journal.saves
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the record stayed owed while the folder was gone, and was written once it was back.
+    #expect(owedAfterTheRestore == true)
+    #expect(owedWhileTheFolderIsGone == true)
+    #expect(world.journal.saves == savesBeforeTheReturn + 1)
+    #expect(world.journal.journal.entries.map(\.state) == [.record])
+  }
+
   @Test("A record that could not be written while its state folder was gone with its volume is written once the folder is back")
   func aRecordStaysOwedWhileItsFolderIsGone() {
     // Arrange: Homebrew at 125%, its window on record. Then the volume that holds the state folder goes away:

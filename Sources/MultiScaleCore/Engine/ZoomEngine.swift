@@ -159,6 +159,13 @@ public final class ZoomEngine {
   /// word on the file while its folder is out of reach
   /// (``journalFileIsCurrent()``). `nil` while the file could not be read.
   private var journalOnFile: Journal?
+  /// Set when the start's read found no record while the folder was out of
+  /// reach: the file on the volume was not read, and may name windows of the
+  /// run before. It is read, and taken over, before anything is written over
+  /// it (``damagedJournalIsAside()``). Until then the engine holds nothing to
+  /// lose: no zoom starts without a write, and a write of this engine that
+  /// goes through leaves nothing to take over.
+  private var journalUnread = false
   /// Set when the settings could not be written. They are written again at
   /// the next change and at every periodic check until that works: what the
   /// user chose must not be gone at the next start.
@@ -302,8 +309,11 @@ public final class ZoomEngine {
       journal = try ports.journal.load()
       // The word on the file only when the folder held through the read: a
       // folder that is gone reads as an empty record, which says nothing of
-      // the file on its volume.
-      journalOnFile = reachable && ports.journal.folderIsReachable ? journal : nil
+      // the file on its volume. That file is read once the folder is back. A
+      // read that found a record did read the file, as the volume came back.
+      let held = reachable && ports.journal.folderIsReachable
+      journalOnFile = held ? journal : nil
+      journalUnread = !held && journal.entries.isEmpty && journal.levels.isEmpty
     } catch JournalError.unreadable(let path) {
       journal = Journal()
       // This engine owns the journal: it moves the damaged file aside, so
@@ -837,8 +847,10 @@ public final class ZoomEngine {
     let read = try? ports.journal.load()
     let held = reachable && ports.journal.folderIsReachable
     // What a read that the folder held through found is the word on the file
-    // from now on, also when it is not what the engine knows.
-    if held, let read { journalOnFile = read }
+    // from now on, also when it is not what the engine knows. One that could
+    // not read the file leaves no word: an older one no longer says what the
+    // file holds.
+    if held { journalOnFile = read }
     guard var onDisk = held ? read : journalOnFile else { return false }
     var known = journal
     guard onDisk.entries.count == known.entries.count else { return false }
@@ -870,8 +882,11 @@ public final class ZoomEngine {
   private func zoom(_ app: AppIdentity, to requested: Int, repeatIsNoOp: Bool = true, retrying: Bool = false) -> Result<ZoomOutcome, MSFailure> {
     let previous = apps[app.pid]?.appliedPercent ?? ZoomSteps.base
     if let failure = permissionFailure() { return .failure(failure) }
-    // A zoom needs a record, and the place of the record is taken.
-    if let path = damagedJournalPath, !damagedJournalIsAside() {
+    // A zoom needs a record, and the place of the record is taken. A record
+    // that the start could not read is read first, so that the zoom's record
+    // keeps what it names.
+    let journalIsAside = damagedJournalIsAside()
+    if let path = damagedJournalPath, !journalIsAside {
       return .failure(
         MSFailure(
           .unexpected, what: Strings.Failures.journalInTheWay(path), leftChanged: Strings.Failures.noWindowMoved,
@@ -2659,20 +2674,38 @@ public final class ZoomEngine {
   /// out of the way. Whenever something wants to write, the file is read
   /// again, because somebody may have repaired or removed it, and only a file
   /// that still cannot be read is moved aside.
-  /// Called by ``zoom(_:to:repeatIsNoOp:)``, ``saveJournal()`` and every restore.
+  ///
+  /// A journal that the start read while its folder was out of reach
+  /// (``journalUnread``) is read the same way once the folder is there, and
+  /// taken over, before anything is written over it: it may name windows of
+  /// the run before, which a write of what this engine knows would lose.
+  ///
+  /// Called by ``zoom(_:to:repeatIsNoOp:retrying:)``, ``saveJournal()`` and every restore.
   private func damagedJournalIsAside() -> Bool {
-    guard damagedJournalPath != nil else { return true }
-    // Somebody removed the file, or repaired it: then it can be read, and
-    // what it holds is taken over. Nothing was recorded in the meantime.
+    guard damagedJournalPath != nil || journalUnread else { return true }
+    // Somebody removed the file, or repaired it, or the folder of a file the
+    // start could not read is back: then it can be read, and what it holds is
+    // taken over. Nothing was recorded in the meantime (``journalUnread``).
     // This comes first: moving the file aside would take a repaired record
     // out of reach again.
     let reachable = ports.journal.folderIsReachable
-    let readable = try? ports.journal.load()
+    let readable: Journal?
+    var unreadablePath: String?
+    do {
+      readable = try ports.journal.load()
+    } catch JournalError.unreadable(let path) {
+      readable = nil
+      unreadablePath = path
+    } catch {
+      readable = nil
+    }
     // "No file" says nothing of a folder that is gone: the damaged file is on
     // the volume, and comes back with it. Asked before and after the read, as
     // in ``journalFileIsCurrent()``: a read during which the volume came back
     // found no file on the folder above it.
     guard reachable, ports.journal.folderIsReachable else { return false }
+    let wasUnread = journalUnread
+    journalUnread = false
     if let readable {
       journal = readable
       journalOnFile = readable
@@ -2680,7 +2713,15 @@ public final class ZoomEngine {
       damagedJournalPath = nil
       return true
     }
-    guard ports.journal.quarantine() != nil else { return false }
+    // Not read for another reason than damage: as at the start then, nothing
+    // is taken over.
+    if wasUnread, damagedJournalPath == nil, unreadablePath == nil { return true }
+    // Damaged: as at the start, it is moved aside, or stays where it is and
+    // nothing is written over it.
+    guard ports.journal.quarantine() != nil else {
+      if damagedJournalPath == nil { damagedJournalPath = unreadablePath }
+      return false
+    }
     journalOnFile = Journal()
     damagedJournalPath = nil
     return true
@@ -2698,6 +2739,8 @@ public final class ZoomEngine {
   private func write(_ journal: Journal) throws {
     try ports.journal.save(journal)
     journalOnFile = journal
+    // The file holds what this engine wrote: nothing on it is left to take over.
+    journalUnread = false
   }
 
   /// Writes the journal. A write that fails is noted and tried again at the
@@ -2706,8 +2749,9 @@ public final class ZoomEngine {
     // Nothing is written over a damaged journal that is still in place.
     guard damagedJournalIsAside() else {
       journalUnsaved = true
-      // Not the cause of an earlier failure: this is why nothing is written now.
-      journalWriteFailure = Strings.Failures.journalInTheWayOfAWrite
+      // Not the cause of an earlier failure: this is why nothing is written
+      // now. A record that the start could not read waits for its folder.
+      journalWriteFailure = damagedJournalPath != nil ? Strings.Failures.journalInTheWayOfAWrite : Strings.Failures.journalFolderGone
       return
     }
     do {

@@ -271,6 +271,11 @@ final class MemoryJournal: JournalStore {
   }
   func quarantine() -> String? {
     quarantines += 1
+    // As the file store does: a damaged file that was moved aside is no longer where the journal is read.
+    if quarantinedTo != nil {
+      journal = Journal()
+      loadError = nil
+    }
     return quarantinedTo
   }
   func save(_ journal: Journal) throws {
