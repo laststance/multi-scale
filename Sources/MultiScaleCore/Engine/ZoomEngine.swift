@@ -2715,7 +2715,7 @@ public final class ZoomEngine {
     // never the real frame a later restore belongs to.
     if let entry, entry.percent > ZoomSteps.base, entry.zoomedFrame != nil {
       let display = displays.first { $0.id == entry.realDisplayID } ?? self.display(for: entry.realFrame, in: displays)
-      return (entry.realFrame, display, Placement(percent: ZoomSteps.base, frame: window.frame))
+      return (entry.realFrame, display, Placement(percent: entry.percent, frame: window.frame))
     }
     // Not tracked, but the app opened it on a level's display.
     if let record = levels.values.first(where: { $0.geometry.virtualBounds.contains(center) }) {

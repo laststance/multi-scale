@@ -3610,4 +3610,46 @@ struct EngineRestoreTests {
     #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame.size == CGSize(width: 900, height: 632))
   }
 
+  @Test("A restored window whose app does not answer keeps its record after a repaired journal is taken over")
+  func aSilentRestoreAfterARepairedJournalKeepsItsRecord() {
+    // Arrange: Homebrew is zoomed, the journal is damaged at the next start, and it is repaired while
+    // Homebrew does not answer.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    let shrunken = world.windows.frame(of: 11)!.size
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(origin: CGPoint(x: 100, y: 100), size: shrunken)))
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    let engine = world.makeEngine()
+    world.journal.loadError = nil
+    world.windows.silentPIDs = [100]
+
+    // Act
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Assert: nobody put the window back, so its real frame stays on record.
+    #expect(engine.currentJournal.entries.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+    #expect(world.journal.journal.entries.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+  }
+
+  @Test("A failed zoom of a window put back on screen keeps its earlier record")
+  func aFailedZoomOfAWindowBackOnScreenKeepsItsRecord() {
+    // Arrange: Homebrew is zoomed, its virtual display goes away, and the shrunken window is back on
+    // the real display. Then it cannot be moved for the next zoom.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let shrunken = world.windows.frame(of: 11)!.size
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(origin: CGPoint(x: 100, y: 100), size: shrunken)))
+    world.windows.stuckWindows = [11]
+
+    // Act
+    _ = engine.apply(.frontmost, .percent(150))
+
+    // Assert: the failed step did not turn the earlier zoom into a window that was never zoomed.
+    #expect(engine.currentJournal.entries.contains { $0.windowNumber == 11 && $0.state == .active })
+    #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame.size == CGSize(width: 900, height: 632))
+  }
+
 }
