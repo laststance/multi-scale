@@ -1987,6 +1987,33 @@ struct FilesAndSocketsTests {
     #expect(peer == getpid())
   }
 
+  @Test("The control socket stays reachable when the state folder is replaced")
+  func theControlSocketStaysReachableWhenTheStateFolderIsReplaced() throws {
+    // Arrange: an agent owns a socket for a short state path.
+    let suffix = UUID().uuidString.prefix(8)
+    let state = URL(fileURLWithPath: "/tmp/ms8-\(suffix)")
+    let aside = URL(fileURLWithPath: "/tmp/ms8a-\(suffix)")
+    defer {
+      try? FileManager.default.removeItem(at: state)
+      try? FileManager.default.removeItem(at: aside)
+    }
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let layout = PathLayout(stateDirectory: state)
+    let listener = try UnixSocket.listen(at: layout.agentSocketPath)
+    defer {
+      close(listener)
+      unlink(layout.agentSocketPath)
+    }
+
+    // Act: the state directory is renamed away and a replacement takes the public path.
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+
+    // Assert: the command line still reaches the running agent through the public state path's socket.
+    let connection = try UnixSocket.connect(to: layout.agentSocketPath, timeout: 1)
+    close(connection)
+  }
+
   @Test("A socket path that is too long for a socket address falls back to a short folder under /tmp")
   func aLongSocketPathFallsBack() {
     // Arrange

@@ -16,8 +16,7 @@ public enum SocketError: Error, Equatable {
 
 /// Whether a folder may hold the tool's sockets.
 ///
-/// The sockets live in the state folder, or, when that path is too long for
-/// a socket, in a folder under `/tmp` that anybody could have made first. A
+/// The sockets live in a folder under `/tmp` that anybody could have made first. A
 /// folder of another account is refused: its owner can replace what is in
 /// it. So is a link another account made, also when it leads into a folder
 /// of this user's: the tool would remove and create files where that
@@ -45,7 +44,7 @@ public enum SocketFolderRule {
 /// Small helpers for the two local sockets: command line to agent, and agent
 /// to keeper.
 ///
-/// Both are Unix domain sockets inside the tool's 0700 folder, with mode 0600,
+/// Both are Unix domain sockets inside the tool's 0700 `/tmp` folder, with mode 0600,
 /// and both check that the peer is the same user (decision R19). The protocol
 /// on each is one JSON document per line.
 public enum UnixSocket {

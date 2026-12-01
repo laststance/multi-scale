@@ -206,19 +206,20 @@ public struct PathLayout: Equatable, Sendable {
   /// The longest path a Unix domain socket address can hold on macOS.
   public static let maximumSocketPathLength = 103
 
-  /// A socket path inside the state folder, or under `/tmp` when that would be
-  /// too long for a socket address. ``UnixSocket/listen(at:)`` refuses a
-  /// folder that belongs to another user, which matters under `/tmp`.
+  /// A socket path under `/tmp`, named for the public state folder.
+  ///
+  /// The socket does not live inside the state folder: that folder can be
+  /// renamed or replaced while the agent keeps running, and a socket inside it
+  /// would go with the old directory while the command line looks at the new
+  /// one. The short folder is this user's own; ``UnixSocket/listen(at:)``
+  /// refuses one that belongs to another user. The name carries the state
+  /// folder, so that two state folders (an installed tool and a build under
+  /// test) never meet at one socket.
   ///
   /// - Parameter name: The file name of the socket.
   /// - Returns: A path of at most ``maximumSocketPathLength`` bytes.
   public func socketPath(named name: String) -> String {
-    let preferred = stateDirectory.appendingPathComponent(name).path
-    if preferred.utf8.count <= Self.maximumSocketPathLength { return preferred }
-    // Too long for a socket address: a short folder of this user's. The
-    // name carries the state folder, so that two state folders (an installed
-    // tool and a build under test) never meet at one socket.
-    return "/tmp/multi-scale-\(getuid())/\(Self.shortName(of: stateDirectory.path))-\(name)"
+    "/tmp/multi-scale-\(getuid())/\(Self.shortName(of: stateDirectory.path))-\(name)"
   }
 
   /// Eight hexadecimal digits that stand for a path: the same in every
