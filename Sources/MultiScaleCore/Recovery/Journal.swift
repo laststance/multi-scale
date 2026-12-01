@@ -347,6 +347,7 @@ public final class FileJournalStore: JournalStore {
   public func load() throws -> Journal {
     do {
       let data: Data
+      var readIdentity: DirectoryIdentity?
       do {
         if let pinnedDirectory {
           var seenIdentity: DirectoryIdentity?
@@ -362,7 +363,7 @@ public final class FileJournalStore: JournalStore {
             return Journal()
           }
           data = pinned
-          if let seenIdentity { knownPinnedIdentities.insert(seenIdentity) }
+          readIdentity = seenIdentity
         } else {
           data = try Data(contentsOf: url)
         }
@@ -372,7 +373,10 @@ public final class FileJournalStore: JournalStore {
         // be entered, a file without the right to read it) is not.
         return Journal()
       }
-      return try Self.decode(data, path: url.path)
+      let journal = try Self.decode(data, path: url.path)
+      // Bytes are not evidence that this directory was understood until they decode.
+      if let readIdentity { knownPinnedIdentities.insert(readIdentity) }
+      return journal
     } catch {
       throw JournalError.unreadable(path: url.path)
     }

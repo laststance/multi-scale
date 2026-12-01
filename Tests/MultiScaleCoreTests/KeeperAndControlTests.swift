@@ -1610,10 +1610,12 @@ struct FilesAndSocketsTests {
     try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
     try Data("not a journal".utf8).write(to: journalURL)
 
-    // Act: the running agent tries to write its empty journal.
+    // Act: the running agent tries to write its empty journal, then compares the file as the engine does.
     #expect(throws: (any Error).self) { try store.save(Journal()) }
+    _ = try? store.load()
 
-    // Assert: the damaged evidence is still there for repair or inspection.
+    // Assert: the failed comparison did not make the damaged replacement safe to overwrite.
+    #expect(throws: (any Error).self) { try store.save(Journal()) }
     #expect(try Data(contentsOf: journalURL) == Data("not a journal".utf8))
   }
 
