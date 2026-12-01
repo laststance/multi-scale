@@ -1021,7 +1021,10 @@ public final class ZoomEngine {
   ///     (``serveOwedRezooms()``). Such a zoom is for windows that are there,
   ///     of the app that was refused: it holds nothing for a window that comes
   ///     later, and does not zoom a process whose number another app got.
-  private func zoom(_ app: AppIdentity, to requested: Int, repeatIsNoOp: Bool = true, retrying: Bool = false) -> Result<ZoomOutcome, MSFailure> {
+  private func zoom(
+    _ app: AppIdentity, to requested: Int, repeatIsNoOp: Bool = true, retrying: Bool = false,
+    restartingAfterMeasurementChange: Bool = false
+  ) -> Result<ZoomOutcome, MSFailure> {
     let previous = apps[app.pid]?.appliedPercent ?? ZoomSteps.base
     if let failure = permissionFailure() { return .failure(failure) }
     // A zoom needs a record, and the place of the record is taken: by one that
@@ -1041,6 +1044,17 @@ public final class ZoomEngine {
     // While the displays or the session change, the sizes a level would be
     // built from are on their way out. A reset is still allowed: it only moves back.
     guard !paused else { return .failure(MSFailure(.displaysChanging, what: Strings.Failures.displaysChanging(app))) }
+
+    // The measurement basis is fixed before evidence is reconciled. Evidence
+    // that appears even during that reconciliation invalidates the first try;
+    // the restart then measures with the evidence already imported.
+    let measurementVersion: JournalMeasurementVersion
+    do {
+      measurementVersion = try ports.journal.measurementVersion()
+    } catch {
+      return .failure(
+        MSFailure(.unexpected, what: Strings.Failures.unexpected("the journal could not be read: \(error)"), leftChanged: Strings.Failures.noWindowMoved))
+    }
 
     // Recovery evidence in a replacement state folder has to join this run
     // before sizes are corrected or measured. Waiting for the write-ahead
@@ -1146,8 +1160,13 @@ public final class ZoomEngine {
     // placement before this step.
     let created: Set<WindowID>
     do {
-      created = try writeAhead(members, app: app)
+      created = try writeAhead(members, app: app, measurementVersion: measurementVersion)
     } catch {
+      if let error = error as? JournalError, error == .changedWhileMeasuring, !restartingAfterMeasurementChange {
+        return zoom(
+          app, to: requested, repeatIsNoOp: repeatIsNoOp, retrying: retrying,
+          restartingAfterMeasurementChange: true)
+      }
       return .failure(
         MSFailure(.unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(error)"), leftChanged: Strings.Failures.noWindowMoved))
     }
@@ -1803,7 +1822,7 @@ public final class ZoomEngine {
   /// the step, and flushes the journal.
   ///
   /// - Returns: The windows that got a new entry.
-  private func writeAhead(_ members: [Member], app: AppIdentity) throws -> Set<WindowID> {
+  private func writeAhead(_ members: [Member], app: AppIdentity, measurementVersion: JournalMeasurementVersion) throws -> Set<WindowID> {
     let backup = journal
     var created: Set<WindowID> = []
     let now = ports.clock.now
@@ -1828,7 +1847,7 @@ public final class ZoomEngine {
       }
     }
     do {
-      try write(journal)
+      try write(journal, matching: measurementVersion)
     } catch {
       // Nothing may move without a record: undo the edit and report.
       journal = backup
@@ -2108,7 +2127,9 @@ public final class ZoomEngine {
     // A replacement folder's records must join before any window is measured:
     // a returning window's shrunken size is otherwise mistaken for its real one.
     var evidenceIsCurrent = true
+    var measurementVersion: JournalMeasurementVersion?
     do {
+      measurementVersion = try ports.journal.measurementVersion()
       try reconcileReplacementEvidence()
     } catch {
       // The windows already zoomed are still observable in memory. Only work
@@ -2197,7 +2218,7 @@ public final class ZoomEngine {
       if entry?.state == .unresolved { continue }
       // New or displaced windows are evidence-sensitive work: they wait for
       // the state folder rather than being measured without replacement records.
-      guard evidenceIsCurrent else { continue }
+      guard evidenceIsCurrent, let measurementVersion else { continue }
       // Its size comes first (above, or at the next check): not taken in yet.
       if entry == nil, awaited.contains(window.id) { continue }
       // It could not follow a moment ago, and nothing about it has changed.
@@ -2206,7 +2227,7 @@ public final class ZoomEngine {
       {
         continue
       }
-      if settle(window, app: state, displays: displays) {
+      if settle(window, app: state, displays: displays, measurementVersion: measurementVersion) {
         changed = true
         leftBehind[window.id] = nil
       }
@@ -2264,7 +2285,9 @@ public final class ZoomEngine {
   /// Moves one window onto its app's level without a transition.
   ///
   /// - Returns: Whether the window is now tracked at the app's percentage.
-  private func settle(_ window: WindowInfo, app state: AppState, displays: [RealDisplay]) -> Bool {
+  private func settle(
+    _ window: WindowInfo, app state: AppState, displays: [RealDisplay], measurementVersion: JournalMeasurementVersion
+  ) -> Bool {
     guard !displays.isEmpty else { return false }
     let place = locate(window, displays: displays)
     let key = LevelKey(realDisplayID: place.display.id, percent: state.appliedPercent)
@@ -2272,7 +2295,17 @@ public final class ZoomEngine {
 
     // The app opened the window on its own level's display: only record it.
     if place.pre.percent == state.appliedPercent, levels[key] != nil {
+      let beforeUpsert = journal
       upsertEntry(window, app: state.app, place: place, percent: state.appliedPercent, zoomedFrame: window.frame, at: now)
+      do {
+        try write(journal, matching: measurementVersion)
+      } catch {
+        // The measurement was never committed. Do not let a later unversioned
+        // write make it win over recovery evidence that arrived meanwhile.
+        journal = beforeUpsert
+        leave(window, behind: state, until: now.addingTimeInterval(Self.followRetryPause))
+        return false
+      }
       guard refreshPicture(of: key) else {
         // The level's picture cannot be shown. The window comes onto the
         // real display, where it can be seen, and is tried again later. Its
@@ -2328,11 +2361,16 @@ public final class ZoomEngine {
     let later = now.addingTimeInterval(Self.followRetryPause)
 
     // Journal first, as for any move.
+    let beforeWriteAhead = journal
     upsertEntry(
       window, app: state.app, place: place, percent: place.pre.percent, zoomedFrame: place.pre.percent > ZoomSteps.base ? place.pre.frame : nil, at: now,
       preStep: place.pre)
-    guard (try? write(journal)) != nil else {
-      journal.entries.removeAll { $0.pid == window.pid && $0.windowNumber == window.id && $0.percent == ZoomSteps.base }
+    do {
+      try write(journal, matching: measurementVersion)
+    } catch {
+      // Nothing may move without a record, and a measurement that did not
+      // reach the journal must not win a later evidence merge either.
+      journal = beforeWriteAhead
       return giveUp(until: later)
     }
     // Told before the move, as in a step: an app with a remembered zoom and
@@ -3226,10 +3264,15 @@ public final class ZoomEngine {
   /// names a window for one that names none.
   ///
   /// - Throws: What the file system said; what the engine kept is unchanged.
-  private func write(_ journal: Journal) throws {
+  private func write(_ journal: Journal, matching measurementVersion: JournalMeasurementVersion? = nil) throws {
     let folderWasReachable = ports.journal.folderIsReachable
     do {
-      let written = try ports.journal.save(journal)
+      let written: Journal
+      if let measurementVersion {
+        written = try ports.journal.save(journal, matching: measurementVersion)
+      } else {
+        written = try ports.journal.save(journal)
+      }
       if written != journal {
         // A replacement folder can contribute recovery evidence to the write.
         // What is on disk is then the journal this engine must know as well.

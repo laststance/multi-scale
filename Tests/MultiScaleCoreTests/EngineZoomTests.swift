@@ -4181,6 +4181,32 @@ struct EngineRestoreTests {
     #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame.size == CGSize(width: 900, height: 632))
   }
 
+  @Test("A journal that changes during measurement restarts the zoom with its original size")
+  func aJournalThatChangesDuringMeasurementRestartsTheZoom() {
+    // Arrange: the first recovery check sees no replacement evidence. The window listing then
+    // reveals the moment a backup arrives: the window is still at the shrunken size its app saved.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 720, height: 505))
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: fixtureFrame,
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632), percent: 125,
+      zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), state: .record,
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000), realDisplayBounds: testDisplay.bounds)
+    world.windows.beforeListing = {
+      world.journal.replacementEvidence = Journal(entries: [backup])
+      world.windows.beforeListing = nil
+    }
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert: the late evidence is not overwritten by the size measured in the race.
+    #expect(World.outcome(reply)?.appliedPercent == 125)
+    #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame.size == CGSize(width: 900, height: 632))
+    #expect(world.windows.moves.contains { $0.frame.size == CGSize(width: 900, height: 632) })
+  }
+
   @Test("A backup level is measured again before windows move onto it")
   func aBackupLevelIsMeasuredAgainBeforeWindowsMoveOntoIt() {
     // Arrange: the journal still has the geometry of a display the keeper may no longer hold.

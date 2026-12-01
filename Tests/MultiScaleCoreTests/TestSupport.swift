@@ -260,7 +260,14 @@ final class MemoryJournal: JournalStore {
   var quarantinedTo: String?
   var quarantines = 0
   /// Recovery evidence a replacement folder contributes to the next successful write, once.
-  var replacementEvidence: Journal?
+  var replacementEvidence: Journal? {
+    didSet {
+      // Adoption removes the copy this store hands out; the evidence itself did not change.
+      if replacementEvidence != nil, replacementEvidence != oldValue { evidenceVersion += 1 }
+    }
+  }
+  /// Changes whenever replacement evidence appears or is adopted, as a file's bytes would.
+  private var evidenceVersion = 0
   /// The state folder went away with its volume. A read finds no file there,
   /// as ``FileJournalStore/load()`` does then, and a write fails; what was on
   /// file stays for when the folder is back.
@@ -300,6 +307,11 @@ final class MemoryJournal: JournalStore {
     }
     return quarantinedTo
   }
+  func measurementVersion() throws -> JournalMeasurementVersion {
+    if folderGone { throw CocoaError(.fileNoSuchFile) }
+    return JournalMeasurementVersion(value: "memory:\(evidenceVersion)")
+  }
+
   func reconciled(with current: Journal) throws -> Journal {
     if folderGone { throw CocoaError(.fileNoSuchFile) }
     guard let replacement = replacementEvidence else { return current }
@@ -318,7 +330,16 @@ final class MemoryJournal: JournalStore {
   }
 
   @discardableResult func save(_ journal: Journal) throws -> Journal {
+    try save(journal, expectedVersion: nil)
+  }
+
+  @discardableResult func save(_ journal: Journal, matching version: JournalMeasurementVersion) throws -> Journal {
+    try save(journal, expectedVersion: version)
+  }
+
+  @discardableResult private func save(_ journal: Journal, expectedVersion: JournalMeasurementVersion?) throws -> Journal {
     beforeSave?()
+    if let expectedVersion, try measurementVersion() != expectedVersion { throw JournalError.changedWhileMeasuring }
     if folderGone { throw CocoaError(.fileNoSuchFile) }
     if failSaves { throw CocoaError(.fileWriteNoPermission) }
     if failNextSaves > 0 {

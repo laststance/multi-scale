@@ -1819,6 +1819,120 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
   }
 
+  @Test("A pinned write refuses journal evidence that changed during measurement")
+  func aPinnedWriteRefusesEvidenceThatChangedDuringMeasurement() throws {
+    // Arrange: a measurement starts while the replacement folder has no journal.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try store.load()
+    store.noteLastReadAsAdopted()
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    #expect(try store.reconciled(with: Journal()).entries.isEmpty)
+    let version = try store.measurementVersion()
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let backupJournal = Journal(entries: [backup])
+    _ = try FileJournalStore(url: journalURL).save(backupJournal)
+    let backupBytes = try Data(contentsOf: journalURL)
+
+    // Act: the write-ahead measured before the backup arrived.
+    #expect(throws: JournalError.changedWhileMeasuring) { try store.save(Journal(), matching: version) }
+
+    // Assert: the evidence was not overwritten by the stale measurement.
+    #expect(try Data(contentsOf: journalURL) == backupBytes)
+  }
+
+  @Test("Evidence reconciled after measurement still invalidates that measurement")
+  func evidenceReconciledAfterMeasurementInvalidatesIt() throws {
+    // Arrange: the measurement starts before the backup is even seen.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try store.load()
+    store.noteLastReadAsAdopted()
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let version = try store.measurementVersion()
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    _ = try FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+
+    // Act: reconciliation imports the backup, but only after the measurement's version was fixed.
+    let reconciled = try store.reconciled(with: Journal())
+
+    // Assert: the first measurement must start over; a fresh one may use the imported evidence.
+    #expect(reconciled.entries.map(\.windowNumber) == [11])
+    #expect(throws: JournalError.changedWhileMeasuring) { try store.save(reconciled, matching: version) }
+    let fresh = try store.measurementVersion()
+    #expect(try store.save(reconciled, matching: fresh).entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("A store's own write does not invalidate a measurement version")
+  func aStoresOwnWriteDoesNotInvalidateAMeasurementVersion() throws {
+    // Arrange: correction or restore work may write between measurement and write-ahead.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    let version = try store.measurementVersion()
+
+    // Act
+    _ = try store.save(Journal())
+    let written = try store.save(Journal(), matching: version)
+
+    // Assert
+    #expect(written.entries.isEmpty)
+  }
+
+  @Test("A pinned write accepts evidence that is unchanged since measurement")
+  func aPinnedWriteAcceptsEvidenceUnchangedSinceMeasurement() throws {
+    // Arrange: the same replacement directory and journal remain untouched.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try store.load()
+    store.noteLastReadAsAdopted()
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    _ = try FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+    let version = try store.measurementVersion()
+
+    // Act
+    let written = try store.save(Journal(), matching: version)
+
+    // Assert: reconciliation still happens when the evidence never changed.
+    #expect(written.entries.map(\.windowNumber) == [11])
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
+  }
+
   @Test("A running journal wins conflicts while a replacement keeps its other windows")
   func aRunningJournalWinsConflictsWhileAReplacementKeepsItsOtherWindows() throws {
     // Arrange: a restored backup has an older record of one window and evidence of another.

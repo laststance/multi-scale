@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 
 /// What a journal entry is waiting for.
@@ -222,11 +223,27 @@ public struct Journal: Equatable, Codable, Sendable {
   }
 }
 
+/// The recovery evidence a measurement was based on, as an opaque version.
+///
+/// The engine does not inspect the value. It hands it back when the measured
+/// positions are written, and the store accepts them only while the directory
+/// and journal they came from are still the same.
+public struct JournalMeasurementVersion: Equatable, Sendable {
+  public let value: String
+
+  public init(value: String) {
+    self.value = value
+  }
+}
+
 /// Failures of the journal file.
 public enum JournalError: Error, Equatable {
   /// The file exists but cannot be decoded. It is still where it was:
   /// reading never changes anything on disk.
   case unreadable(path: String)
+  /// Recovery evidence changed between measurement and the write that would
+  /// make the measurement authoritative. The step must start over.
+  case changedWhileMeasuring
 }
 
 /// Where the journal is kept. The engine talks to this protocol so that unit
@@ -268,12 +285,23 @@ public protocol JournalStore: AnyObject {
   /// - Returns: Where the file is now, or `nil` when it could not be moved.
   func quarantine() -> String?
 
+  /// The recovery evidence version a measurement may be tied to.
+  ///
+  /// Stores without replaceable state directories can use the default, which
+  /// has one constant version: there is no replacement evidence to race.
+  func measurementVersion() throws -> JournalMeasurementVersion
+
   /// Replaces the journal on disk and flushes it.
   ///
   /// Returns what was actually written. That is the journal it was given,
   /// except when an adopted replacement folder held recovery evidence that had
   /// to be reconciled into the write first.
   @discardableResult func save(_ journal: Journal) throws -> Journal
+
+  /// Replaces the journal only while the evidence used for measurement is current.
+  ///
+  /// - Throws: ``JournalError/changedWhileMeasuring`` when the version no longer matches.
+  @discardableResult func save(_ journal: Journal, matching version: JournalMeasurementVersion) throws -> Journal
 
   /// Whether the folder that holds the journal is there.
   ///
@@ -291,6 +319,17 @@ extension JournalStore {
 
   /// Stores that have no replaceable state directory have no replacement evidence to reconcile.
   public func reconciled(with current: Journal) throws -> Journal { current }
+
+  /// A store without replacement evidence has one unchanging measurement basis.
+  public func measurementVersion() throws -> JournalMeasurementVersion {
+    JournalMeasurementVersion(value: "constant")
+  }
+
+  /// The default check is enough for a store whose version already covers its state.
+  public func save(_ journal: Journal, matching version: JournalMeasurementVersion) throws -> Journal {
+    guard try measurementVersion() == version else { throw JournalError.changedWhileMeasuring }
+    return try save(journal)
+  }
 }
 
 /// The journal as a JSON file with mode 0600.
@@ -307,6 +346,9 @@ public final class FileJournalStore: JournalStore {
   /// State directories whose journals this store has written or whose records
   /// the engine has adopted. A return to one of them is not a restored backup.
   private var knownPinnedIdentities: Set<DirectoryIdentity> = []
+  /// The recovery evidence observed in each pinned directory. A generation
+  /// changes only for bytes this store did not write or observe before.
+  private var evidenceStates: [DirectoryIdentity: EvidenceState] = [:]
   /// The pinned directory of the last successful read, held only until the
   /// caller says whether its records were adopted or merely compared.
   private var lastReadIdentity: DirectoryIdentity?
@@ -325,6 +367,13 @@ public final class FileJournalStore: JournalStore {
     let inode: UInt64
   }
 
+  /// What this store last saw in one state directory.
+  private struct EvidenceState {
+    var generation = 0
+    var digest: String?
+    var initialized = false
+  }
+
   /// Whether two entries can mean the same window. A missing bundle in an old
   /// journal must not duplicate the window it describes; two different bundle
   /// identifiers are kept apart, because the process number may have been reused.
@@ -336,6 +385,38 @@ public final class FileJournalStore: JournalStore {
     var info = stat()
     guard fstat(directory, &info) == 0 else { return nil }
     return DirectoryIdentity(device: UInt64(bitPattern: Int64(info.st_dev)), inode: info.st_ino)
+  }
+
+  /// A digest for comparison, short enough that the file itself is not kept in memory.
+  private static func digest(of data: Data?) -> String {
+    guard let data else { return "missing" }
+    return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// Observes the current recovery bytes and gives their generation.
+  ///
+  /// Bytes written by this store are part of the same generation. Only bytes
+  /// that appeared without such a write advance it, and with it every
+  /// measurement made before they appeared becomes invalid.
+  private func observeEvidence(
+    named name: String, inDirectory directory: Int32, identity: DirectoryIdentity
+  ) throws -> (data: Data?, version: JournalMeasurementVersion) {
+    let data = try Self.evidenceDataIfPresent(named: name, inDirectory: directory)
+    let digest = Self.digest(of: data)
+    var state = evidenceStates[identity] ?? EvidenceState()
+    if state.initialized, state.digest != digest { state.generation += 1 }
+    state.initialized = true
+    state.digest = digest
+    evidenceStates[identity] = state
+    return (data, JournalMeasurementVersion(value: "directory:\(identity.device):\(identity.inode);evidence:\(state.generation)"))
+  }
+
+  /// Marks bytes written by this store as observed, without a new generation.
+  private func noteEvidenceWritten(_ data: Data?, in identity: DirectoryIdentity) {
+    var state = evidenceStates[identity] ?? EvidenceState()
+    state.initialized = true
+    state.digest = Self.digest(of: data)
+    evidenceStates[identity] = state
   }
 
   /// Reads recovery evidence, including a valid oversized file left by an affected writer.
@@ -506,24 +587,49 @@ public final class FileJournalStore: JournalStore {
     }
   }
 
+  public func measurementVersion() throws -> JournalMeasurementVersion {
+    if let pinnedDirectory {
+      return try pinnedDirectory.withUsableFileDescriptor { directory in
+        guard let identity = Self.identity(of: directory) else { throw POSIXError(.EIO) }
+        return try observeEvidence(named: url.lastPathComponent, inDirectory: directory, identity: identity).version
+      }
+    }
+    let data: Data?
+    do {
+      data = try Data(contentsOf: url)
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      data = nil
+    }
+    return JournalMeasurementVersion(value: "file:\(Self.digest(of: data))")
+  }
+
   public func reconciled(with current: Journal) throws -> Journal {
     guard let pinnedDirectory else { return current }
     return try pinnedDirectory.withUsableFileDescriptor { directory in
-      let identity = Self.identity(of: directory)
-      let isUnseenDirectory = identity.map { !knownPinnedIdentities.contains($0) } ?? true
+      guard let identity = Self.identity(of: directory) else { throw POSIXError(.EIO) }
+      let isUnseenDirectory = !knownPinnedIdentities.contains(identity)
       guard isUnseenDirectory else { return current }
-      guard let replacementData = try Self.evidenceDataIfPresent(named: url.lastPathComponent, inDirectory: directory) else {
+      let observed = try observeEvidence(named: url.lastPathComponent, inDirectory: directory, identity: identity)
+      guard let replacementData = observed.data else {
         // No evidence yet is not evidence that none will arrive before the write.
         return current
       }
       let replacement = try Self.decode(replacementData, path: url.path)
       guard replacement.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: url.path) }
-      if let identity { knownPinnedIdentities.insert(identity) }
+      knownPinnedIdentities.insert(identity)
       return Self.reconciling(current: current, replacement: replacement)
     }
   }
 
   @discardableResult public func save(_ journal: Journal) throws -> Journal {
+    try save(journal, expectedVersion: nil)
+  }
+
+  @discardableResult public func save(_ journal: Journal, matching version: JournalMeasurementVersion) throws -> Journal {
+    try save(journal, expectedVersion: version)
+  }
+
+  @discardableResult private func save(_ journal: Journal, expectedVersion: JournalMeasurementVersion?) throws -> Journal {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -537,23 +643,18 @@ public final class FileJournalStore: JournalStore {
       if let pinnedDirectory {
         var writtenIdentity: DirectoryIdentity?
         try pinnedDirectory.withUsableFileDescriptor { directory in
-          let identity = Self.identity(of: directory)
+          guard let identity = Self.identity(of: directory) else { throw POSIXError(.EIO) }
+          let observed = try observeEvidence(named: url.lastPathComponent, inDirectory: directory, identity: identity)
+          if let expectedVersion, observed.version != expectedVersion { throw JournalError.changedWhileMeasuring }
           var journalToWrite = journal
           // A directory this store has never read or written can be a restored
           // backup. Its journal is evidence too: read and reconcile it before
           // the first write. A return to a known folder is not such a backup:
           // what this run knows is newer than what was left there.
-          let isUnseenDirectory = identity.map { !knownPinnedIdentities.contains($0) } ?? true
+          let isUnseenDirectory = !knownPinnedIdentities.contains(identity)
           if isUnseenDirectory {
-            let replacementData: Data?
-            do {
-              replacementData = try Self.evidenceDataIfPresent(named: url.lastPathComponent, inDirectory: directory)
-              replacementEvidenceProtected = replacementData != nil
-            } catch {
-              // Anything but a plain missing file may still be recovery evidence.
-              replacementEvidenceProtected = true
-              throw error
-            }
+            let replacementData = observed.data
+            replacementEvidenceProtected = replacementData != nil
             if let replacementData {
               let replacement = try Self.decode(replacementData, path: url.path)
               guard replacement.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: url.path) }
@@ -577,6 +678,7 @@ public final class FileJournalStore: JournalStore {
               ownershipIsCurrent: ownershipValidation ?? pinnedDirectory.namesPublicDirectory)
             writtenJournal = journalToWrite
             writtenIdentity = identity
+            noteEvidenceWritten(dataToWrite, in: identity)
           } catch {
             // The removal shortcut belongs to the same directory as the write.
             // Rebinding here could unlink a replacement's recovery evidence.
@@ -589,10 +691,12 @@ public final class FileJournalStore: JournalStore {
             guard removed == 0 || removalError == ENOENT else { throw error }
             writtenJournal = journalToWrite
             writtenIdentity = identity
+            noteEvidenceWritten(nil, in: identity)
           }
         }
         if let writtenIdentity { knownPinnedIdentities.insert(writtenIdentity) }
       } else {
+        if let expectedVersion, try measurementVersion() != expectedVersion { throw JournalError.changedWhileMeasuring }
         try write(data, url)
       }
     } catch {
