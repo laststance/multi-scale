@@ -4053,4 +4053,45 @@ struct EngineRestoreTests {
     #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame.size == CGSize(width: 900, height: 632))
   }
 
+  @Test("A restore acts on recovery evidence imported by its final write")
+  func aRestoreActsOnRecoveryEvidenceImportedByItsFinalWrite() throws {
+    // Arrange: the engine starts with an empty folder. Before the restore, a backup
+    // takes the public state path with one window still zoomed away.
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("multi-scale-engine-test-\(UUID().uuidString)")
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    let world = World()
+    let awayFrame = CGRect(x: 10000, y: 2000, width: 720, height: 505)
+    world.launch(homebrew, window: 11, frame: awayFrame)
+    let engine = ZoomEngine(
+      ports: EnginePorts(
+        apps: world.apps, windows: world.windows, displays: world.displays, presentation: world.presentation, pointer: world.pointer,
+        permissions: world.permissions, journal: store, settings: world.settings, clock: world.clock))
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try #require(chmod(state.path, 0o700) == 0)
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: fixtureFrame,
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632), percent: 125,
+      zoomedFrame: awayFrame, stateSince: Date(timeIntervalSince1970: 1_800_000_000), realDisplayBounds: testDisplay.bounds)
+    let geometry = LevelGeometry(
+      percent: 125, realBounds: testDisplay.bounds, realUsable: testDisplay.usable,
+      virtualBounds: CGRect(x: 10000, y: 2000, width: 1382, height: 897), virtualUsable: CGRect(x: 10000, y: 2030, width: 1382, height: 867))
+    _ = try FileJournalStore(url: journalURL).save(
+      Journal(entries: [entry], levels: [LevelRecord(realDisplayID: 1, percent: 125, virtualDisplayID: 1001, geometry: geometry)]))
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the evidence imported during the restore is part of its answer.
+    #expect(report == RestoreReport(restored: 1, missing: []))
+    #expect(world.windows.frame(of: 11)?.size == CGSize(width: 900, height: 632))
+  }
+
 }

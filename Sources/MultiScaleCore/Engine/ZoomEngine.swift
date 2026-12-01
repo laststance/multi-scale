@@ -1918,7 +1918,18 @@ public final class ZoomEngine {
       if !journal.entries.contains(where: { $0.pid == pid && $0.state == .active }) { apps[pid] = nil }
     }
     report.restored += removeEmptyLevels()
+    let beforeWrite = journal
     saveJournal()
+    if journal != beforeWrite {
+      // The write can reconcile a replacement folder's evidence into this run.
+      // Those entries were not there when the windows above were chosen, so
+      // they still have to be restored before the answer is made.
+      let imported = restore(bringForward: bringForward, where: selected)
+      report.restored += imported.restored
+      for window in imported.missing where !report.missing.contains(window) {
+        report.missing.append(window)
+      }
+    }
     return report
   }
 
