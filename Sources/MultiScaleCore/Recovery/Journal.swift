@@ -275,6 +275,8 @@ public final class FileJournalStore: JournalStore {
   /// Puts the new content in place of the file. ``AtomicFile/write(_:to:)``,
   /// except in a test of a disk that takes no write.
   private let write: (Data, URL) throws -> Void
+  /// Test seam for the final ownership check of a pinned atomic write.
+  private let ownershipValidation: ((Int32) -> Bool)?
   /// State directories this store has read or written through its pinned descriptor.
   /// A return to one of them is not a restored backup: what this run knows is newer.
   private var knownPinnedIdentities: Set<DirectoryIdentity> = []
@@ -335,6 +337,15 @@ public final class FileJournalStore: JournalStore {
     self.url = url
     self.pinnedDirectory = pinnedDirectory
     self.write = AtomicFile.write
+    ownershipValidation = nil
+  }
+
+  /// A store whose pinned writes use a test-defined final ownership check.
+  init(url: URL, pinnedDirectory: PinnedStateDirectory, ownershipValidation: @escaping (Int32) -> Bool) {
+    self.url = url
+    self.pinnedDirectory = pinnedDirectory
+    self.write = AtomicFile.write
+    self.ownershipValidation = ownershipValidation
   }
 
   /// A store whose writes go through `write`, for a test of a disk that is full.
@@ -342,6 +353,7 @@ public final class FileJournalStore: JournalStore {
     self.url = url
     pinnedDirectory = nil
     self.write = write
+    ownershipValidation = nil
   }
 
   public func load() throws -> Journal {
@@ -452,11 +464,25 @@ public final class FileJournalStore: JournalStore {
             encoder.nonConformingFloatEncodingStrategy = Self.numbersThatAreNone.encoding
             dataToWrite = try encoder.encode(journalToWrite)
           }
-          try AtomicFile.write(
-            dataToWrite, named: url.lastPathComponent, inDirectory: directory,
-            ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
-          writtenJournal = journalToWrite
-          writtenIdentity = identity
+          do {
+            try AtomicFile.write(
+              dataToWrite, named: url.lastPathComponent, inDirectory: directory,
+              ownershipIsCurrent: ownershipValidation ?? pinnedDirectory.namesPublicDirectory)
+            writtenJournal = journalToWrite
+            writtenIdentity = identity
+          } catch {
+            // The removal shortcut belongs to the same directory as the write.
+            // Rebinding here could unlink a replacement's recovery evidence.
+            guard journalToWrite.entries.isEmpty, journalToWrite.levels.isEmpty,
+              !replacementEvidenceProtected,
+              (ownershipValidation ?? pinnedDirectory.namesPublicDirectory)(directory)
+            else { throw error }
+            let removed = unlinkat(directory, url.lastPathComponent, 0)
+            let removalError = errno
+            guard removed == 0 || removalError == ENOENT else { throw error }
+            writtenJournal = journalToWrite
+            writtenIdentity = identity
+          }
         }
         if let writtenIdentity { knownPinnedIdentities.insert(writtenIdentity) }
       } else {
@@ -466,6 +492,9 @@ public final class FileJournalStore: JournalStore {
       // A replacement's journal is recovery evidence even when it cannot be
       // understood: the empty-journal removal shortcut must never erase it.
       if replacementEvidenceProtected { throw error }
+      // Pinned writes already decided inside the directory whose write failed.
+      // Rebinding here could make an empty write erase a replacement's journal.
+      guard pinnedDirectory == nil else { throw error }
       // A journal without an entry and without a level is also what no file
       // at all says (``load()``). On a disk that is full a new file cannot be
       // written, and the old one can still be removed: that needs no space,
@@ -475,29 +504,15 @@ public final class FileJournalStore: JournalStore {
       guard journal.entries.isEmpty, journal.levels.isEmpty else { throw error }
       // `unlink`: it takes one file away and refuses a folder that sits at
       // the path, where a removal that goes into folders would empty it.
-      var removal: (result: Int32, code: Int32)
-      if let pinnedDirectory {
-        removal =
-          (try? pinnedDirectory.withUsableFileDescriptor { directory in
-            let result = unlinkat(directory, url.lastPathComponent, 0)
-            return (result, errno)
-          }) ?? (-1, 0)
-      } else {
-        removal = (unlink(url.path), errno)
-      }
+      let removal: (result: Int32, code: Int32) = (unlink(url.path), errno)
       guard removal.result != 0 else { return writtenJournal }
       // It did not take the file away. Only "there is no such file", in a
       // folder that is there to be looked into, says the same as a removal.
       // Every other answer (no way into the folder, a volume that is gone, a
       // folder where the file belongs) says nothing about the old record,
       // which may still stand: the write's failure is the answer.
-      let reason = removal.code
       var folder = stat()
-      if pinnedDirectory != nil {
-        guard reason == ENOENT else { throw error }
-      } else {
-        guard reason == ENOENT, stat(url.deletingLastPathComponent().path, &folder) == 0 else { throw error }
-      }
+      guard removal.code == ENOENT, stat(url.deletingLastPathComponent().path, &folder) == 0 else { throw error }
     }
     return writtenJournal
   }

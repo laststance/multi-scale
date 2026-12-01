@@ -1469,6 +1469,38 @@ struct FilesAndSocketsTests {
     }
   }
 
+  @Test("An empty write that loses its folder does not erase the replacement's journal")
+  func anEmptyWriteThatLosesItsFolderDoesNotEraseTheReplacementJournal() throws {
+    // Arrange: the write begins in the original folder; the public path is replaced before acceptance.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    var replaced = false
+    let ownershipValidation = { (_: Int32) -> Bool in
+      guard !replaced else { return false }
+      replaced = true
+      try? FileManager.default.moveItem(at: state, to: aside)
+      try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+      let backup = JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+        stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+      _ = try? FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+      return false
+    }
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned, ownershipValidation: ownershipValidation)
+
+    // Act
+    #expect(throws: (any Error).self) { try store.save(Journal()) }
+
+    // Assert: the replacement's recovery evidence was not unlinked by the failed write's fallback.
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
+  }
+
   @Test("A pinned journal returns to its original folder without locking itself out")
   func aPinnedJournalReturnsToItsOriginalFolderWithoutLockingItselfOut() throws {
     // Arrange: the owner adopts a replacement folder, and the original folder then comes back to the public path.
