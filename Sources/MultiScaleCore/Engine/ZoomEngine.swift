@@ -262,11 +262,13 @@ public final class ZoomEngine {
   private var touched: Set<WindowID> = []
   /// Where each window of the step in progress is after its last move, as
   /// read back, while that is not where it was before the step. Every move of
-  /// the step keeps it (``noteFrame(_:of:)``), so a window that refused its
-  /// move, or is back where it was, has none, and neither has one whose last
-  /// move got no answer: where that window is, is not known. A retry's failed
-  /// step keeps a window that took its move and then closed on record with it
-  /// (``finishFailedStep(_:app:failure:percent:retrying:)``).
+  /// the step forgets it first and keeps the answer (``moveInStep(_:of:pid:)``),
+  /// so a window that refused its move, or is back where it was, has none, and
+  /// neither has one whose last move ended without an answer, also in "gone":
+  /// where that window is, is not known. A retry keeps a window that took its
+  /// move and then closed on record with it, in its failed step
+  /// (``finishFailedStep(_:app:failure:percent:retrying:)``) and when all its
+  /// windows closed before the commit.
   private var framesTaken: [WindowID: CGRect] = [:]
 
   /// The state as readers see it. Replaced after every change.
@@ -1066,17 +1068,24 @@ public final class ZoomEngine {
       if retrying {
         // Gone, as the window server says: nothing to put back, and no app
         // to ask. Asked anyway, a moment without an answer would leave each
-        // on record as away, and keep a display and the checks for it. Each
-        // took its move, so it is on record as a zoomed window that
-        // disappeared, as ``reconcile(pid:)`` marks one: an app that ends
+        // on record as away, and keep a display and the checks for it. One
+        // that took its move (``framesTaken``) is on record as a zoomed window
+        // that disappeared, as ``reconcile(pid:)`` marks one: an app that ends
         // within the grace leaves its real size for its next launch
         // (``appDidTerminate(pid:seen:)``), and for an app that lives on the
         // check after the grace drops it (``expireClosingEntries()``). Its
-        // display goes with it, as for any closed window.
+        // display goes with it, as for any closed window. One whose answer
+        // showed it where it was before the step, as one that sat on the
+        // level's display already, moved nowhere and keeps nothing, as in a
+        // failed step.
         let now = ports.clock.now
         for member in members {
-          guard let index = entryIndex(pid: app.pid, window: member.info.id), let frame = actual[member.info.id] else { continue }
-          commit(member, at: index, frame: frame, percent: percent, state: .closing, now: now)
+          guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
+          if let frame = framesTaken[member.info.id] {
+            commit(member, at: index, frame: frame, percent: percent, state: .closing, now: now)
+          } else {
+            journal.entries.remove(at: index)
+          }
         }
         members = []
       }
@@ -1272,9 +1281,8 @@ public final class ZoomEngine {
           var less = target
           if limit.width > 0 { less.size.width = max(1, min(target.width, limit.width - Self.hintProbe)) }
           if limit.height > 0 { less.size.height = max(1, min(target.height, limit.height - Self.hintProbe)) }
-          let answer = try setFrame(less, window: member.info.id, pid: app.pid)
+          let answer = try moveInStep(less, of: member, pid: app.pid)
           probed[member.info.id] = answer
-          noteFrame(answer, of: member)
           learn(about: member.info.id, asked: less, took: answer)
           // Asked for the level's size already: that was the placement.
           if less == target {
@@ -1282,9 +1290,8 @@ public final class ZoomEngine {
             continue
           }
         }
-        let taken = try setFrame(target, window: member.info.id, pid: app.pid)
+        let taken = try moveInStep(target, of: member, pid: app.pid)
         actual[member.info.id] = taken
-        noteFrame(taken, of: member)
         learn(about: member.info.id, asked: target, took: taken)
       } catch WindowPortError.windowGone where !ports.windows.exists(window: member.info.id) {
         gone.insert(member.info.id)
@@ -1294,8 +1301,8 @@ public final class ZoomEngine {
         // No answer, or "gone" for a window the window server still has
         // (its Accessibility element went stale): the step fails, and the
         // way back keeps the window on record. Where the window is now is not
-        // known: nothing of an earlier move is kept for it.
-        framesTaken[member.info.id] = nil
+        // known, and nothing of an earlier move is kept for it
+        // (``moveInStep(_:of:pid:)``).
         return .failed(windowFailure(error, app: app, percent: percent, leftChanged: nil))
       }
     }
@@ -1314,9 +1321,10 @@ public final class ZoomEngine {
       case .fits(let shifted):
         // A window that had to grow keeps its corner unless it would leave the screen.
         for (window, frame) in shifted.sorted(by: { $0.key < $1.key }) {
+          // Every shifted window is one of the step's: its frame was read back above.
+          guard let member = members.first(where: { $0.info.id == window }) else { continue }
           do {
-            let moved = try setFrame(frame, window: window, pid: app.pid)
-            if let member = members.first(where: { $0.info.id == window }) { noteFrame(moved, of: member) }
+            let moved = try moveInStep(frame, of: member, pid: app.pid)
             // A window that does not take the shift still sticks out of the
             // usable area, and that part of it would be in no picture.
             guard Self.liesInside(moved, window: window, geometry: record.geometry) else {
@@ -1331,7 +1339,6 @@ public final class ZoomEngine {
             journal.entries.removeAll { $0.pid == app.pid && $0.windowNumber == window }
           } catch {
             // No answer to the shift: where the window is now is not known.
-            framesTaken[window] = nil
             return .failed(windowFailure(error, app: app, percent: percent, leftChanged: nil))
           }
         }
@@ -1482,17 +1489,27 @@ public final class ZoomEngine {
     return (stuck, revealFailure)
   }
 
-  /// Keeps where a window is after a move of the step in progress
-  /// (``framesTaken``), or nothing while that is where it was before the step.
-  /// A window that refused its move, or was put back, moved nowhere: kept as
-  /// one that closed, it would leave a record of its own frame, which the
-  /// app's next launch would offer to another window of that size.
+  /// Moves a window of the step in progress, and keeps where the answer puts
+  /// it (``framesTaken``), or nothing while that is where it was before the
+  /// step. A window that refused its move, or was put back, moved nowhere:
+  /// kept as one that closed, it would leave a record of its own frame, which
+  /// the app's next launch would offer to another window of that size.
   ///
-  /// Called after every move of a step: the probe and the placement in
+  /// What an earlier move kept goes first: a move that ends without an
+  /// answer, also in "gone", leaves the window's place unknown, since it may
+  /// have taken the frame before it closed.
+  ///
+  /// Every move of a step goes through here: the probe and the placement in
   /// ``place(_:app:percent:asking:)``, its shift onto the usable area, and
   /// ``moveBack(_:app:)``.
-  private func noteFrame(_ frame: CGRect, of member: Member) {
-    framesTaken[member.info.id] = RestorePlanner.framesMatch(frame, member.pre.frame) ? nil : frame
+  ///
+  /// - Returns: The frame the window took, as read back.
+  /// - Throws: What the move threw (``setFrame(_:window:pid:)``).
+  private func moveInStep(_ frame: CGRect, of member: Member, pid: Int32) throws -> CGRect {
+    framesTaken[member.info.id] = nil
+    let taken = try setFrame(frame, window: member.info.id, pid: pid)
+    framesTaken[member.info.id] = RestorePlanner.framesMatch(taken, member.pre.frame) ? nil : taken
+    return taken
   }
 
   /// Moves every window that was touched in this step back to its placement
@@ -1505,8 +1522,7 @@ public final class ZoomEngine {
     for member in members where touched.contains(member.info.id) {
       guard let index = entryIndex(pid: app.pid, window: member.info.id) else { continue }
       do {
-        let actual = try setFrame(member.pre.frame, window: member.info.id, pid: app.pid)
-        noteFrame(actual, of: member)
+        let actual = try moveInStep(member.pre.frame, of: member, pid: app.pid)
         if !RestorePlanner.framesMatch(actual, member.pre.frame) {
           stuck += 1
           journal.entries[index].state = .unresolved
@@ -1527,7 +1543,6 @@ public final class ZoomEngine {
         // (as in ``restore(bringForward:where:)``). Where it is now is not
         // known: nothing of an earlier move is kept for it.
         stuck += 1
-        framesTaken[member.info.id] = nil
         journal.entries[index].state = .unresolved
         journal.entries[index].stateSince = ports.clock.now
       }
@@ -2554,7 +2569,7 @@ public final class ZoomEngine {
   /// step stays there only when they refuse again
   /// (``HintedFit/holds(in:)``): the memory alone decides nothing.
   ///
-  /// Called by ``zoom(_:to:repeatIsNoOp:)`` before the first pass.
+  /// Called by ``zoom(_:to:repeatIsNoOp:retrying:)`` before the first pass.
   ///
   /// - Parameters:
   ///   - members: The windows of the step.
