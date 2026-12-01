@@ -224,10 +224,15 @@ public enum KeeperPolicy {
   /// - Parameters:
   ///   - saidGoodbye: Whether the agent announced a clean end.
   ///   - heldDisplays: How many displays the keeper holds.
+  ///   - quitWithRecordOwed: Whether the agent said that it quit with its
+  ///     record owed (``KeeperRequest/quitWithRecordOwed``).
   /// - Returns: Whether to start restore-only mode. Displays that are still
-  ///   held mean windows may still be on them.
-  public static func shouldStartRestore(saidGoodbye: Bool, heldDisplays: Int) -> Bool {
-    !saidGoodbye && heldDisplays > 0
+  ///   held mean windows may still be on them. A record that is owed needs no
+  ///   display: two minutes after the last reset the idle ones are gone, and
+  ///   without the run the next start would put the windows back once more,
+  ///   from wherever the user has put them since.
+  public static func shouldStartRestore(saidGoodbye: Bool, heldDisplays: Int, quitWithRecordOwed: Bool = false) -> Bool {
+    !saidGoodbye && (heldDisplays > 0 || quitWithRecordOwed)
   }
 
   /// The argument that tells restore-only mode why the keeper started it.
@@ -259,14 +264,17 @@ public enum KeeperPolicy {
   /// would bring the windows back, so the keeper tries again, up to
   /// ``restoreStartTries`` times in all. An agent that connected meanwhile
   /// restores by itself, and a keeper without displays has no window to
-  /// bring back.
+  /// bring back, only a record to write when the agent quit with one owed.
   ///
   /// - Parameters:
   ///   - attempt: The try that failed, counted from 1.
   ///   - agentConnected: Whether an agent is connected now.
   ///   - heldDisplays: How many displays the keeper holds now.
-  public static func restoreStartIsTriedAgain(after attempt: Int, agentConnected: Bool, heldDisplays: Int) -> Bool {
-    attempt < restoreStartTries && !agentConnected && heldDisplays > 0
+  ///   - quitWithRecordOwed: Whether the agent said that it quit with its record owed.
+  public static func restoreStartIsTriedAgain(
+    after attempt: Int, agentConnected: Bool, heldDisplays: Int, quitWithRecordOwed: Bool = false
+  ) -> Bool {
+    attempt < restoreStartTries && !agentConnected && (heldDisplays > 0 || quitWithRecordOwed)
   }
 
   /// How long a new connection may stay silent before the keeper closes it,

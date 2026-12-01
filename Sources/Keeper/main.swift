@@ -283,7 +283,7 @@ func answer(_ request: KeeperRequest, peer: Int32?, connection: inout KeeperPeer
 }
 
 /// The agent's connection ended. Starts restore-only mode when it ended
-/// without a goodbye while displays are held.
+/// without a goodbye while displays are held, or quit with its record owed.
 ///
 /// - Parameter connection: Which of the agent's connections ended. The end of
 ///   an older one, after the agent has connected again, changes nothing: the
@@ -299,7 +299,9 @@ func agentDidDisconnect(connection: Int) {
   // The number belongs to a process that is gone. It may be given to another
   // process soon, and nothing may ever send a signal to that one.
   state.agentPID = nil
-  guard KeeperPolicy.shouldStartRestore(saidGoodbye: state.agentSaidGoodbye, heldDisplays: state.displays.count) else {
+  let decision = KeeperPolicy.shouldStartRestore(
+    saidGoodbye: state.agentSaidGoodbye, heldDisplays: state.displays.count, quitWithRecordOwed: state.agentQuitWithRecordOwed)
+  guard decision else {
     log("agent \(pid) ended cleanly")
     return
   }
@@ -406,9 +408,10 @@ func retryRestoreStart(after attempt: Int, agents: Int, because reason: String) 
   guard attempt < KeeperPolicy.restoreStartTries else { return }
   DispatchQueue.main.asyncAfter(deadline: .now() + KeeperPolicy.restoreStartPause) {
     // An agent that connected meanwhile restores by itself, and a keeper
-    // without displays has no window to bring back.
-    guard KeeperPolicy.restoreStartIsTriedAgain(after: attempt, agentConnected: state.agentConnected, heldDisplays: state.displays.count)
-    else { return }
+    // without displays has no window to bring back, at most a record to write.
+    let again = KeeperPolicy.restoreStartIsTriedAgain(
+      after: attempt, agentConnected: state.agentConnected, heldDisplays: state.displays.count, quitWithRecordOwed: state.agentQuitWithRecordOwed)
+    guard again else { return }
     // An agent that said hello since, whether it is still connected or
     // not, has a restore of its own: its end started one. A second one
     // beside it would work on the same windows.

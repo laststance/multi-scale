@@ -115,7 +115,7 @@ struct KeeperProtocolTests {
     #expect(afterACrash == "--after-crash")
   }
 
-  @Test("Restore-only mode is started when the agent ends without goodbye while displays are held")
+  @Test("Restore-only mode is started when the agent ends without goodbye while displays are held, or quits with its record owed, whatever is held")
   func anUncleanEndStartsARestore() {
     // Arrange
     let heldDisplays = 1
@@ -124,11 +124,13 @@ struct KeeperProtocolTests {
     let afterCrash = KeeperPolicy.shouldStartRestore(saidGoodbye: false, heldDisplays: heldDisplays)
     let afterCleanExit = KeeperPolicy.shouldStartRestore(saidGoodbye: true, heldDisplays: heldDisplays)
     let nothingHeld = KeeperPolicy.shouldStartRestore(saidGoodbye: false, heldDisplays: 0)
+    let nothingHeldAndTheRecordOwed = KeeperPolicy.shouldStartRestore(saidGoodbye: false, heldDisplays: 0, quitWithRecordOwed: true)
 
     // Assert
     #expect(afterCrash == true)
     #expect(afterCleanExit == false)
     #expect(nothingHeld == false)
+    #expect(nothingHeldAndTheRecordOwed == true)
   }
 
   @Test("A virtual display hangs from the first corner that has no hot-corner action")
@@ -768,11 +770,14 @@ struct KeeperProtocolTests {
     let afterEachTry = [1, 2, 3].map { KeeperPolicy.restoreStartIsTriedAgain(after: $0, agentConnected: false, heldDisplays: 4) }
     let withAnAgent = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: true, heldDisplays: 4)
     let withoutDisplays = KeeperPolicy.restoreStartIsTriedAgain(after: 1, agentConnected: false, heldDisplays: 0)
+    let withoutDisplaysForTheRecord = KeeperPolicy.restoreStartIsTriedAgain(
+      after: 1, agentConnected: false, heldDisplays: 0, quitWithRecordOwed: true)
 
     // Assert
     #expect(afterEachTry == [true, true, false])
     #expect(withAnAgent == false)
     #expect(withoutDisplays == false)
+    #expect(withoutDisplaysForTheRecord == true)
   }
 
   @Test("A display request that took twelve seconds does not end the agent: an answered request on the agent's connection counts as a heartbeat")
