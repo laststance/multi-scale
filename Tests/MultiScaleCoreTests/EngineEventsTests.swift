@@ -229,6 +229,60 @@ struct EngineReconcileTests {
     #expect(back?.realFrame == fixtureFrame)
   }
 
+  @Test("An unrelated process that reuses an ended app's process number does not erase which copy ran beside it")
+  func pidReuseByAnotherAppDoesNotEraseCopyOwnership() {
+    // Arrange: two copies of Homebrew run. The zoomed one quits, and an unrelated app reuses its
+    // process number without ever being zoomed.
+    let world = World()
+    let copy = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 21, title: "Other", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [copy]
+    world.apps.front = copy
+    _ = engine.handle(.appTerminated(pid: 100))
+    let reused = AppIdentity(pid: 100, bundleID: "com.example.notes", name: "Notes")
+    world.apps.running = [copy, reused]
+    _ = engine.handle(.appLaunched(reused))
+    world.apps.running = [copy]
+    _ = engine.handle(.appTerminated(pid: 100))
+
+    // Act: the copy that already ran beside the zoomed process is zoomed.
+    _ = engine.apply(.pid(150), .percent(110))
+
+    // Assert: the first copy's record is still only lent, not spent by the long-running sibling.
+    #expect(world.journal.journal.entries.contains { $0.state == .record && $0.windowNumber == 11 })
+  }
+
+  @Test("Copies launched after an observed end are not all made borrowers of a repaired record")
+  func copiesLaunchedAfterAnObservedEndAreNotAllBorrowers() {
+    // Arrange: the tool starts with a damaged record while the zoomed process still runs, sees that
+    // process end with no copy beside it, and then two copies launch before the record is repaired.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let first = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    let second = AppIdentity(pid: 102, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(first, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.launch(second, window: 32, frame: CGRect(x: 300, y: 225, width: 720, height: 505))
+    world.journal.loadError = nil
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Act: the first post-exit copy is zoomed.
+    _ = engine.apply(.pid(101), .percent(110))
+
+    // Assert: its correction spent the record; the same saved frame is not lent to the second copy too.
+    #expect(world.journal.journal.entries.contains { $0.state == .record && $0.windowNumber == 11 } == false)
+  }
+
   @Test("An app that starts its successor a moment before it is gone still gets its window's real frame back")
   func aSuccessorThatStartsBeforeTheEndIsNotACopy() {
     // Arrange: Homebrew is zoomed to 125%. It starts a new process of itself, which opens the window with

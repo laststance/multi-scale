@@ -2221,8 +2221,11 @@ public final class ZoomEngine {
     // one that the process left behind, like the ones made below.
     bound = bound.filter { $0.pid != pid }
     for other in ranBeside.keys { ranBeside[other]?[pid] = nil }
+    // Whether this process itself leaves entries. Without one, its end says
+    // nothing about an earlier process whose number it reused.
+    let leavesEntries = journal.entries.contains { $0.pid == pid && $0.state != .record }
     makeRecords(ofEndedProcess: pid, at: now)
-    if seen, let ended {
+    if seen, let ended, leavesEntries || journalUnread || damagedJournalPath != nil || ranBeside[pid] == nil {
       var beside: [Int32: Bool] = [:]
       for (other, running) in alive where running.bundleID == ended {
         // Launched a moment ago: it may be the app coming back. Here from
@@ -2808,8 +2811,10 @@ public final class ZoomEngine {
           // to protect against, and lending it only once would keep the common
           // relaunch from its real size. With several copies nobody knows
           // which is which, so they are lent the records but cannot spend them.
-          if candidates.count > 1 {
-            for other in candidates where ranBeside[pid]?[other.pid] == nil {
+          // Only an end nobody saw leaves this unknown. An observed map —
+          // even an empty one — already says which copies ran beside it.
+          if candidates.count > 1, ranBeside[pid] == nil {
+            for other in candidates {
               ranBeside[pid, default: [:]][other.pid] = true
             }
           }
