@@ -151,6 +151,10 @@ public final class FileSettingsStore: SettingsStore {
   /// The understandable settings this store last read or wrote. A save can
   /// then tell an edit made from them apart from choices restored meanwhile.
   private var lastReadableSettings: Settings?
+  /// The snapshot the caller last submitted successfully. A merged write can
+  /// know more than the caller's copy; the next edit still descends from what
+  /// the caller had, unless the caller reads the merged settings again.
+  private var lastSubmittedSettings: Settings?
 
   public func load() -> Settings {
     if let pinnedDirectory {
@@ -177,11 +181,15 @@ public final class FileSettingsStore: SettingsStore {
       guard let decoded else {
         answeredWithDefaults = fileIsThere
         // A file known to be absent is an understandable empty baseline.
-        if !fileIsThere { lastReadableSettings = Settings() }
+        if !fileIsThere {
+          lastReadableSettings = Settings()
+          lastSubmittedSettings = Settings()
+        }
         return Settings()
       }
       answeredWithDefaults = false
       if decoded.schema <= Settings.currentSchema { lastReadableSettings = decoded }
+      lastSubmittedSettings = decoded
       return decoded
     }
     // "No file" says nothing in a folder that is gone. Asked before and after
@@ -197,6 +205,7 @@ public final class FileSettingsStore: SettingsStore {
     }
     answeredWithDefaults = false
     if settings.schema <= Settings.currentSchema { lastReadableSettings = settings }
+    lastSubmittedSettings = settings
     return settings
   }
 
@@ -307,6 +316,13 @@ public final class FileSettingsStore: SettingsStore {
       guard let editApp else { continue }
       if let baseApp, let diskApp {
         apps[bundleID] = mergingApp(base: baseApp, edit: editApp, disk: diskApp)
+      } else if baseApp == nil, let diskApp {
+        // Both sides learned the app independently. The edit's preference
+        // changes are measured from the defaults, while the disk keeps fields
+        // the edit never touched. The current name is metadata, not a choice.
+        var merged = mergingApp(base: AppSettings(name: editApp.name), edit: editApp, disk: diskApp)
+        merged.name = editApp.name
+        apps[bundleID] = merged.isDefault ? nil : merged
       } else {
         apps[bundleID] = editApp
       }
@@ -366,7 +382,7 @@ public final class FileSettingsStore: SettingsStore {
       var settingsToWrite = requested
       if let onDiskSettings, onDiskSettings.schema <= Settings.currentSchema {
         // The file itself is the safest base when this store never read one.
-        settingsToWrite = Self.merging(base: lastReadableSettings ?? onDiskSettings, edit: requested, disk: onDiskSettings)
+        settingsToWrite = Self.merging(base: lastSubmittedSettings ?? lastReadableSettings ?? onDiskSettings, edit: requested, disk: onDiskSettings)
       }
       let encoder = JSONEncoder()
       encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -395,7 +411,10 @@ public final class FileSettingsStore: SettingsStore {
       }
       writtenSettings = settingsToWrite
     }
-    if let writtenSettings { lastReadableSettings = writtenSettings }
+    if let writtenSettings {
+      lastReadableSettings = writtenSettings
+      lastSubmittedSettings = requested
+    }
   }
 
 }

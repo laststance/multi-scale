@@ -2383,6 +2383,64 @@ struct FilesAndSocketsTests {
     #expect(loaded.apps["sh.brew.app"]?.keyOwner == .tool)
   }
 
+  @Test("A second preference edit keeps settings preserved by the first")
+  func aSecondPreferenceEditKeepsSettingsPreservedByTheFirst() throws {
+    // Arrange: a backup restored app B after the agent's first read; the agent edits app A twice.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+    let original = store.load()
+    var restored = original
+    restored.apps["sh.backup.app"] = AppSettings(name: "Backup", step: 150, keyOwner: .tool)
+    try FileSettingsStore(url: settingsURL).save(restored)
+    var firstEdit = original
+    firstEdit.showHUD = false
+    try store.save(firstEdit)
+    var secondEdit = firstEdit
+    secondEdit.pointerSpeedCompensation = false
+
+    // Act: the second edit still descends from the caller's pre-merge settings.
+    try store.save(secondEdit)
+    let loaded = store.load()
+
+    // Assert: the intervening backup and both independent edits survive.
+    #expect(loaded.showHUD == false)
+    #expect(loaded.pointerSpeedCompensation == false)
+    #expect(loaded.apps["sh.backup.app"]?.step == 150)
+    #expect(loaded.apps["sh.backup.app"]?.keyOwner == .tool)
+  }
+
+  @Test("A first edit to a restored app merges the app's restored fields")
+  func aFirstEditToARestoredAppMergesTheAppsRestoredFields() throws {
+    // Arrange: the backup restored a shortcut choice for an app the agent had not seen at load.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+    let original = store.load()
+    var restored = original
+    restored.apps["sh.brew.app"] = AppSettings(name: "Homebrew", keyOwner: .tool, takeoverNoticeShown: true)
+    try FileSettingsStore(url: settingsURL).save(restored)
+    var edited = original
+    edited.apps["sh.brew.app"] = AppSettings(name: "Homebrew", step: 150)
+
+    // Act: the agent independently changes only the app's zoom step.
+    try store.save(edited)
+    let loaded = store.load()
+
+    // Assert: the new step and the restored shortcut ownership both survive.
+    #expect(loaded.apps["sh.brew.app"]?.step == 150)
+    #expect(loaded.apps["sh.brew.app"]?.keyOwner == .tool)
+    #expect(loaded.apps["sh.brew.app"]?.takeoverNoticeShown == true)
+  }
+
   @Test("Settings too large to read back are not written")
   func settingsTooLargeToReadBackAreNotWritten() throws {
     // Arrange: enough per-app settings cross the state-file ceiling.
