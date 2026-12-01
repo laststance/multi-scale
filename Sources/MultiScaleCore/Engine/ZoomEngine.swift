@@ -166,6 +166,10 @@ public final class ZoomEngine {
   /// word on the file while its folder is out of reach
   /// (``journalFileIsCurrent()``). `nil` while the file could not be read.
   private var journalOnFile: Journal?
+  /// Windows this engine already put back during recovery. Restore-only mode
+  /// reuses one engine while its notice is up, so a stale copy imported by a
+  /// later write must not move such a window away from where the user put it.
+  private var restoredInRecovery: [JournalEntry] = []
   /// Whether the start's read found no record, or failed, while the folder
   /// was out of reach: the file on the volume was not read, and may name
   /// windows of the run before. The volume went away in the moment between
@@ -931,6 +935,42 @@ public final class ZoomEngine {
       if attempt < tries { pause() }
     }
     return false
+  }
+
+  /// Writes the journal and restores any recovery evidence the write imports.
+  ///
+  /// A pinned write can adopt a replacement folder only when it commits. In a
+  /// process that ends right after the restore there is no later periodic check:
+  /// entries that appear in that write have to be served before its report and
+  /// before the tool's displays are released.
+  ///
+  /// - Returns: Whether the journal reached a stable written state. The report
+  ///   is present when at least one imported-evidence restore pass ran; its
+  ///   `restored` count covers only those passes, while `missing` is the final
+  ///   state rather than a sum of intermediate attempts.
+  public func writeJournalNowRestoringImportedEntries(tries: Int, pause: () -> Void) -> (written: Bool, report: RestoreReport?) {
+    var restored = 0
+    var missing: [RestoreReport.Missing] = []
+    var restoreRan = false
+    // Live interference could keep changing the evidence. Bound the settlement;
+    // an unbounded loop would keep a process that is supposed to exit alive.
+    for _ in 0..<10 {
+      let before = journal
+      guard writeJournalNow(tries: tries, pause: pause) else {
+        let report = restoreRan ? RestoreReport(restored: restored, missing: missing) : nil
+        return (false, report)
+      }
+      guard journal != before else {
+        let report = restoreRan ? RestoreReport(restored: restored, missing: missing) : nil
+        return (true, report)
+      }
+      let imported = restore(bringForward: true, where: { _ in true }, alreadyRestored: restoredInRecovery)
+      restored += imported.restored
+      missing = imported.missing
+      restoreRan = true
+    }
+    let report = restoreRan ? RestoreReport(restored: restored, missing: missing) : nil
+    return (false, report)
   }
 
   /// Whether a quit lets go of the displays, once its restore and the last
@@ -2009,6 +2049,7 @@ public final class ZoomEngine {
           if RestorePlanner.isRestored(actual: actual, target: goal.frame, exact: goal.exact, displays: displays) {
             removeEntry(entry)
             alreadyRestored.append(entry)
+            noteRestoredInRecovery(entry)
             report.restored += 1
           } else {
             markUnresolved(entry, at: now)
@@ -2058,6 +2099,16 @@ public final class ZoomEngine {
     }
     report.missing = unresolved.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: $0.title) }
     return report
+  }
+
+  /// Remembers one window this recovery already put back, replacing an older
+  /// claim for the same window when a newer zoom created one.
+  private func noteRestoredInRecovery(_ entry: JournalEntry) {
+    if let index = restoredInRecovery.firstIndex(where: { sameWindowIdentity($0, entry) }) {
+      restoredInRecovery[index] = entry
+    } else {
+      restoredInRecovery.append(entry)
+    }
   }
 
   private func markUnresolved(_ entry: JournalEntry, at now: Date) {

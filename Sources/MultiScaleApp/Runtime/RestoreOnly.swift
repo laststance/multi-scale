@@ -143,26 +143,27 @@ enum RestoreOnly {
     let outcome = engine.restoreAll(reason: reason)
     firstTry = (engine, keeper)
     Log.info("restore-only: restored \(outcome.restored) of \(outcome.total) windows")
+    // The last write can itself import replacement evidence. Serve that
+    // evidence before displays are released or the report is made final.
+    let settlement = engine.writeJournalNowRestoringImportedEntries(tries: 5, pause: { usleep(250_000) })
+    let unwritten = journalNotWritten(by: engine, written: settlement.written)
     // With every window of the record back, the displays are looked at
     // before they go. A window without a record can still sit on one: the
     // record was lost in an earlier run and its app did not answer then, or
     // it is a window of another app. This is the retry for such a window.
     let looked: (failure: MSFailure?, moved: Int) = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : (nil, 0)
     keeper.disconnect()
-    // The journal is written again whatever became of the displays: a file
-    // that still names a window that is back would have the next start
-    // move that window once more.
-    let unwritten = journalNotWritten(by: engine)
     if let stranded = looked.failure { return Outcome(result: .failure(stranded)) }
+    let report = merged(outcome, settlement: settlement.report, movedFromDisplays: looked.moved)
     // The answer for a record that could not be written says that the
     // windows are back. With one still away that is untrue, and the window
     // is what the user has to hear of first: the report below names it, and
     // the restore that brings it back writes the record as well.
-    if let unwritten, outcome.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
+    if let unwritten, report.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
     // A window without a record that came back from a display was brought
     // back by this restore, and is counted: "nothing to restore" would not
     // be what happened.
-    return Outcome(result: .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing)))
+    return Outcome(result: .success(report))
   }
 
   /// The failure to report when the journal on disk does not hold what the
@@ -173,9 +174,9 @@ enum RestoreOnly {
   /// restore: a file that still names a window that is back would have the
   /// next start move that window once more, from wherever the user has put
   /// it since. Called by both tries of a restore.
-  private static func journalNotWritten(by engine: ZoomEngine) -> MSFailure? {
+  private static func journalNotWritten(by engine: ZoomEngine, written: Bool) -> MSFailure? {
     // Tried for a second: this process ends right after, as the agent does at its quit.
-    guard !engine.writeJournalNow(tries: 5, pause: { usleep(250_000) }) else { return nil }
+    guard !written else { return nil }
     Log.error("restore-only: the journal could not be written after the restore")
     // In this mode's own words: nothing writes the record "again every two
     // seconds" here, and there is no Quit command to use until then.
@@ -183,6 +184,16 @@ enum RestoreOnly {
       .unexpected, what: Strings.Failures.journalNotWrittenAfterRestore(path: PathLayout.current.journalURL.path, cause: engine.journalWriteFailure),
       leftChanged: Strings.Failures.journalNotWrittenAfterRestoreLeft, fix: Strings.Failures.journalNotWrittenAtQuitFix,
       logPath: Log.fileURL.path)
+  }
+
+  /// Combines the first restore with evidence served by its final write.
+  ///
+  /// A settlement report's missing list is final for every selected window,
+  /// while its restored count covers only the extra passes. Without such a
+  /// pass the first restore's own report is still the final one.
+  private static func merged(_ first: RestoreReport, settlement: RestoreReport?, movedFromDisplays: Int) -> RestoreReport {
+    guard let settlement else { return RestoreReport(restored: first.restored + movedFromDisplays, missing: first.missing) }
+    return RestoreReport(restored: first.restored + settlement.restored + movedFromDisplays, missing: settlement.missing)
   }
 
   /// Looks at the keeper's displays once every window on record is back,
@@ -323,16 +334,19 @@ enum RestoreOnly {
     // In this mode no app is zoomed and every entry is owed, also one whose
     // "waiting" mark the first try could not write.
     let outcome = engine.retryUnresolved(includingActive: true)
+    // As at the first try, evidence imported by the last write is served
+    // before either the displays or the answer are final.
+    let settlement = engine.writeJournalNowRestoringImportedEntries(tries: 5, pause: { usleep(250_000) })
+    let unwritten = journalNotWritten(by: engine, written: settlement.written)
     // With every window back, the displays go, once nothing sits on them. A
     // window that is on no record and still sits there keeps them, and is
     // told like at the first try: "every window is back" would be wrong.
     let looked: (failure: MSFailure?, moved: Int) = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : (nil, 0)
-    // As at the first try: the journal is written again in any case.
-    let unwritten = journalNotWritten(by: engine)
     if let stranded = looked.failure { return Outcome(result: .failure(stranded)) }
+    let report = merged(outcome, settlement: settlement.report, movedFromDisplays: looked.moved)
     // As at the first try: a window that is still away comes before the record.
-    if let unwritten, outcome.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
-    return Outcome(result: .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing)))
+    if let unwritten, report.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
+    return Outcome(result: .success(report))
   }
 
   /// A restore's report as the reply the command line prints: a failure with

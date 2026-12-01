@@ -1750,6 +1750,61 @@ struct EngineReconcileTests {
     #expect(report.missing.isEmpty)
   }
 
+  @Test("A final journal write restores evidence it imports before the restore ends")
+  func aFinalJournalWriteRestoresEvidenceItImportsBeforeTheRestoreEnds() {
+    // Arrange: the first restore puts window 11 back, but its cleanup write fails.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.failNextSaves = 1
+    let initial = engine.restoreAll(reason: .userRequest)
+    world.windows.replace(WindowInfo(id: 12, pid: 100, title: "Settings", frame: CGRect(x: 300, y: 300, width: 480, height: 320)))
+    let imported = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 12, title: "Settings",
+      realFrame: CGRect(x: 300, y: 300, width: 600, height: 400), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+      relativeFrame: CGRect(x: 300, y: 267, width: 600, height: 400), percent: 125,
+      zoomedFrame: CGRect(x: 300, y: 300, width: 480, height: 320), state: .active,
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000), realDisplayBounds: testDisplay.bounds)
+    world.journal.replacementEvidence = Journal(entries: [imported])
+
+    // Act: the final write imports window 12 only when it commits.
+    let settlement = engine.writeJournalNowRestoringImportedEntries(tries: 1, pause: {})
+
+    // Assert: the imported window is restored before the answer and the record are final.
+    #expect(initial.restored == 1)
+    #expect(settlement.written)
+    #expect(settlement.report?.restored == 1)
+    #expect(settlement.report?.missing.isEmpty == true)
+    #expect(world.windows.frame(of: 12)?.size == CGSize(width: 600, height: 400))
+    #expect(engine.currentJournal.outstanding.isEmpty)
+  }
+
+  @Test("A final journal write does not restore a stale copy of a window already put back")
+  func aFinalJournalWriteDoesNotRestoreAStaleCopyOfAWindowAlreadyPutBack() throws {
+    // Arrange: window 11 is restored, the cleanup write fails, and the user moves it.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let original = try #require(engine.currentJournal.entries.first { $0.windowNumber == 11 })
+    world.journal.failNextSaves = 1
+    #expect(engine.restoreAll(reason: .userRequest).restored == 1)
+    let userFrame = CGRect(x: 420, y: 260, width: 700, height: 500)
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: userFrame))
+    world.journal.replacementEvidence = Journal(entries: [original])
+
+    // Act: the final write imports the stale copy of the window already put back.
+    let settlement = engine.writeJournalNowRestoringImportedEntries(tries: 1, pause: {})
+
+    // Assert: the evidence is consumed, but the user's newer position is not undone.
+    #expect(settlement.written)
+    #expect(settlement.report?.restored == 0)
+    #expect(settlement.report?.missing.isEmpty == true)
+    #expect(world.windows.frame(of: 11) == userFrame)
+    #expect(engine.currentJournal.outstanding.isEmpty)
+  }
+
   @Test("A setting that could not be saved is saved at the next periodic check")
   func settingsAreSavedAgain() {
     // Arrange: the disk is full for one write.
