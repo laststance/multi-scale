@@ -1223,9 +1223,13 @@ public final class ZoomEngine {
   ///   - percent: The percentage of that level.
   ///   - state: What the entry says from now on.
   ///   - now: The moment of the commit.
-  private func commit(_ member: Member, at index: Int, frame: CGRect, percent: Int, state: EntryState, now: Date) {
+  private func commit(
+    _ member: Member, at index: Int, frame: CGRect, percent: Int, state: EntryState, now: Date,
+    zoomedFrameUncertaintyLimit: CGSize? = nil
+  ) {
     journal.entries[index].percent = percent
     journal.entries[index].zoomedFrame = frame
+    journal.entries[index].zoomedFrameUncertaintyLimit = zoomedFrameUncertaintyLimit
     journal.entries[index].preStep = nil
     journal.entries[index].state = state
     journal.entries[index].stateSince = now
@@ -1530,7 +1534,9 @@ public final class ZoomEngine {
           // ends here, the window may have closed with that size; keeping the
           // write-ahead record is what gives its real size back. A window
           // whose app keeps running is dropped by the closing grace as before.
-          commit(member, at: index, frame: asked, percent: percent, state: .closing, now: now)
+          commit(
+            member, at: index, frame: asked, percent: percent, state: .closing, now: now,
+            zoomedFrameUncertaintyLimit: member.pre.frame.size)
         } else {
           journal.entries.remove(at: index)
         }
@@ -2028,6 +2034,7 @@ public final class ZoomEngine {
     let onScreen = record.geometry.toReal(window.frame)
     let usable = record.geometry.realUsable
     journal.entries[index].zoomedFrame = window.frame
+    journal.entries[index].zoomedFrameUncertaintyLimit = nil
     journal.entries[index].realFrame = onScreen
     journal.entries[index].relativeFrame = CGRect(
       x: onScreen.minX - usable.minX, y: onScreen.minY - usable.minY, width: onScreen.width, height: onScreen.height)
@@ -2690,6 +2697,7 @@ public final class ZoomEngine {
           // The frame as the app reports it now, or the one it was listed
           // with when it did not answer.
           journal.entries[index].zoomedFrame = taken ?? correction.window.frame
+          journal.entries[index].zoomedFrameUncertaintyLimit = nil
           // A window whose number could not be read cannot be named.
           if correction.window.id != 0 {
             journal.entries[index].pid = app.pid

@@ -2115,6 +2115,22 @@ struct FilesAndSocketsTests {
     #expect(fromOlder.entries.map(\.realFrame) == [CGRect(x: 220, y: 225, width: 900, height: 632)])
   }
 
+  @Test("The uncertainty of an unanswered move survives a save and a load")
+  func theUncertaintyOfAnUnansweredMoveTravelsWithTheEntry() throws {
+    // Arrange
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Main",
+      realFrame: CGRect(x: 2000, y: 100, width: 900, height: 632), realDisplayID: 2, realDisplayUUID: "DISPLAY-2",
+      relativeFrame: CGRect(x: 272, y: 75, width: 900, height: 632), zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505),
+      zoomedFrameUncertaintyLimit: CGSize(width: 900, height: 632), stateSince: Date(timeIntervalSince1970: 0))
+
+    // Act
+    let copy = try JSONDecoder().decode(JournalEntry.self, from: try JSONEncoder().encode(entry))
+
+    // Assert
+    #expect(copy.zoomedFrameUncertaintyLimit == CGSize(width: 900, height: 632))
+  }
+
   @Test("A journal file of zero bytes is damage, not \"nothing is away\"")
   func anEmptyJournalFileIsDamage() throws {
     // Arrange: the writer never leaves an empty file, so something else emptied this one.

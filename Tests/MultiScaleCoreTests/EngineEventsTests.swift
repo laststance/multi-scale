@@ -3529,6 +3529,44 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
   }
 
+  @Test("A window whose unanswered move was clamped keeps its real size when its app quits")
+  func aWindowWhoseUnansweredMoveWasClampedKeepsItsRealSize() {
+    // Arrange: the window takes the forward move but clamps it to its minimum size, and the answer never comes.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.windows.minimumSizes[11] = CGSize(width: 900, height: 600)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.movesThenFails = [11]
+    var savedSize: CGSize?
+    world.windows.afterMove = {
+      world.windows.afterMove = nil
+      savedSize = world.windows.frame(of: 11)?.size
+      world.windows.windowsByPID[100] = []
+      world.windows.silentPIDs = [100]
+    }
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.windows.silentPIDs = []
+    world.apps.running = []
+
+    // Act: Homebrew ends within the grace and comes back with the clamped size it saved.
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(origin: CGPoint(x: 220, y: 225), size: savedSize ?? .zero))
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the uncertain closing record still recognizes the clamped size and gives the real size back.
+    #expect(savedSize == CGSize(width: 900, height: 600))
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 900, height: 632))
+  }
+
   @Test("A window that took the move of an owed zoom keeps its real size on record when its app quits while the zoom fails")
   func anAppThatQuitsWhileAnOwedZoomFailsKeepsItsRealSizeOnRecord() {
     // Arrange: 125% is remembered for Homebrew, which has two windows. The tool starts while the event tap is off. With

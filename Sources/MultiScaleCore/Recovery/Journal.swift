@@ -71,7 +71,11 @@ public struct JournalEntry: Equatable, Codable, Sendable {
   /// The percentage in effect for this window. 100 until the first commit.
   public var percent: Int
   /// The frame the window took on the virtual display at the last commit.
+  /// When its move was never answered, this is the frame it was asked for.
   public var zoomedFrame: CGRect?
+  /// The size the window had before an unanswered move whose outcome is on
+  /// record in ``zoomedFrame``. `nil` means the frame is exact.
+  public var zoomedFrameUncertaintyLimit: CGSize?
   /// Where the window was before the step in progress. A failed step returns
   /// to it (decision R22). `nil` when no step is running.
   public var preStep: Placement?
@@ -88,8 +92,8 @@ public struct JournalEntry: Equatable, Codable, Sendable {
   public init(
     pid: Int32, bundleID: String, appName: String, windowNumber: WindowID, title: String, realFrame: CGRect,
     realDisplayID: UInt32, realDisplayUUID: String, relativeFrame: CGRect, percent: Int = ZoomSteps.base,
-    zoomedFrame: CGRect? = nil, preStep: Placement? = nil, state: EntryState = .active, stateSince: Date,
-    realDisplayBounds: CGRect? = nil
+    zoomedFrame: CGRect? = nil, zoomedFrameUncertaintyLimit: CGSize? = nil, preStep: Placement? = nil,
+    state: EntryState = .active, stateSince: Date, realDisplayBounds: CGRect? = nil
   ) {
     self.pid = pid
     self.bundleID = bundleID
@@ -102,6 +106,7 @@ public struct JournalEntry: Equatable, Codable, Sendable {
     self.relativeFrame = relativeFrame
     self.percent = percent
     self.zoomedFrame = zoomedFrame
+    self.zoomedFrameUncertaintyLimit = zoomedFrameUncertaintyLimit
     self.preStep = preStep
     self.state = state
     self.stateSince = stateSince
@@ -111,7 +116,7 @@ public struct JournalEntry: Equatable, Codable, Sendable {
   // No `title`: what is not a key here is not written (see ``title``).
   private enum CodingKeys: String, CodingKey {
     case pid, bundleID, appName, windowNumber, realFrame, realDisplayID, realDisplayUUID, relativeFrame
-    case percent, zoomedFrame, preStep, state, stateSince, realDisplayBounds
+    case percent, zoomedFrame, zoomedFrameUncertaintyLimit, preStep, state, stateSince, realDisplayBounds
   }
 
   /// A key that builds before the first release wrote. It is read, so that
@@ -137,6 +142,7 @@ public struct JournalEntry: Equatable, Codable, Sendable {
     relativeFrame = try values.decodeIfPresent(CGRect.self, forKey: .relativeFrame) ?? realFrame
     percent = try values.decodeIfPresent(Int.self, forKey: .percent) ?? ZoomSteps.base
     zoomedFrame = try values.decodeIfPresent(CGRect.self, forKey: .zoomedFrame)
+    zoomedFrameUncertaintyLimit = try values.decodeIfPresent(CGSize.self, forKey: .zoomedFrameUncertaintyLimit)
     preStep = try values.decodeIfPresent(Placement.self, forKey: .preStep)
     state = try values.decodeIfPresent(EntryState.self, forKey: .state) ?? .active
     stateSince = try values.decodeIfPresent(Date.self, forKey: .stateSince) ?? Date(timeIntervalSince1970: 0)

@@ -3467,6 +3467,28 @@ struct EngineRestoreTests {
     #expect(corrections.map(\.origin) == [CGPoint(x: 300, y: 200)])
   }
 
+  @Test("An uncertain record never guesses between two windows its unanswered move could have produced")
+  func anUncertainRecordNeverGuessesBetweenLookAlikes() {
+    // Arrange: a record asked for 720 by 505 from 900 by 632, but the answer never came. Two windows have sizes inside what it could have taken.
+    let record = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 100, y: 100, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 100, y: 100, width: 900, height: 632), percent: 125,
+      zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), zoomedFrameUncertaintyLimit: CGSize(width: 900, height: 632),
+      state: .record, stateSince: Date(timeIntervalSince1970: 0))
+    let one = WindowInfo(id: 31, pid: 101, title: "One", frame: CGRect(x: 50, y: 60, width: 900, height: 600))
+    let other = WindowInfo(id: 32, pid: 101, title: "Other", frame: CGRect(x: 90, y: 100, width: 800, height: 550))
+
+    // Act: one plausible window, then two.
+    let unique = RestorePlanner.relaunchCorrections(records: [record], windows: [one])
+    let ambiguous = RestorePlanner.relaunchCorrections(records: [record], windows: [one, other])
+
+    // Assert: one plausible window gets only its size back; two are never guessed between.
+    #expect(unique.map(\.window.id) == [31])
+    #expect(unique.map(\.size) == [CGSize(width: 900, height: 632)])
+    #expect(unique.map(\.origin) == [nil])
+    #expect(ambiguous.isEmpty)
+  }
+
   @Test("A record whose window took only a part of its size is tried again on that window, not on a look-alike that has that size by now")
   func aBoundRecordIsTriedOnItsOwnWindow() {
     // Arrange: two windows called "Untitled" came back. Window 32 got its real size, 800 by 562, and its record is

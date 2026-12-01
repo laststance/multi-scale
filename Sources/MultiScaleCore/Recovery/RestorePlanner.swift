@@ -22,6 +22,24 @@ public enum RestorePlanner {
     sizesMatch(a.size, b.size) && abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance
   }
 
+  /// Whether a size can be the outcome of an unanswered move whose answer was
+  /// lost. The asked size is one end on each axis; the size before the move is
+  /// the other.
+  private static func isPossibleSize(_ actual: CGSize, ofUnansweredMoveTo requested: CGSize, limit: CGSize) -> Bool {
+    let width = min(requested.width, limit.width) - tolerance...max(requested.width, limit.width) + tolerance
+    let height = min(requested.height, limit.height) - tolerance...max(requested.height, limit.height) + tolerance
+    return width.contains(actual.width) && height.contains(actual.height)
+  }
+
+  /// Whether a window still has the size its record expects, allowing for the
+  /// bounded uncertainty of a move whose answer never came.
+  private static func sizeMatchesRecord(_ size: CGSize, record: JournalEntry) -> Bool {
+    guard let zoomed = record.zoomedFrame else { return false }
+    if sizesMatch(size, zoomed.size) { return true }
+    guard let limit = record.zoomedFrameUncertaintyLimit else { return false }
+    return isPossibleSize(size, ofUnansweredMoveTo: zoomed.size, limit: limit)
+  }
+
   /// Finds the window a journal entry names.
   ///
   /// The window number decides. The title and then the shrunken size are
@@ -192,7 +210,7 @@ public enum RestorePlanner {
       used.insert(index)
       // Another size than the one it was left with: somebody resized it,
       // and it is taken as it is.
-      guard let known = record.zoomedFrame, sizesMatch(windows[index].frame.size, known.size) else { continue }
+      guard sizeMatchesRecord(windows[index].frame.size, record: record) else { continue }
       corrections.append(Correction(window: windows[index], record: record, size: record.realFrame.size, origin: nil))
     }
 
@@ -207,12 +225,37 @@ public enum RestorePlanner {
       one.element.stateSince == other.element.stateSince ? one.offset < other.offset : one.element.stateSince > other.element.stateSince
     }.map(\.element)
 
+    // A record whose forward move was never answered cannot honestly join an
+    // exact-size group. It may match one window inside its possible size
+    // range; with two plausible windows there is no safe choice.
+    let exactEnd = newestEndFirst.filter { $0.zoomedFrameUncertaintyLimit == nil }
+    for record in newestEndFirst where record.zoomedFrameUncertaintyLimit != nil {
+      guard let zoomed = record.zoomedFrame, let limit = record.zoomedFrameUncertaintyLimit else { continue }
+      // An exact record of the same end of the app is stronger evidence: a
+      // window that has its size is never lent to an uncertain one first.
+      func exactRecordCouldClaim(_ index: Int) -> Bool {
+        exactEnd.contains { record in
+          guard let known = record.zoomedFrame else { return false }
+          return sizesMatch(windows[index].frame.size, known.size)
+        }
+      }
+      let exact = windows.indices.filter { !used.contains($0) && !exactRecordCouldClaim($0) && sizesMatch(windows[$0].frame.size, zoomed.size) }
+      let possible = windows.indices.filter {
+        !used.contains($0) && !exactRecordCouldClaim($0) && isPossibleSize(windows[$0].frame.size, ofUnansweredMoveTo: zoomed.size, limit: limit)
+      }
+      let chosen = exact.count == 1 ? exact.first : (exact.isEmpty && possible.count == 1 ? possible.first : nil)
+      if let chosen {
+        used.insert(chosen)
+        corrections.append(Correction(window: windows[chosen], record: record, size: record.realFrame.size, origin: nil))
+      }
+    }
+
     // Records that look alike (same title, same shrunken size) form a group.
     // A record that was read from the journal file has no title (titles are
     // kept in memory only): such records are told apart by their size alone,
     // and match a window of that size whatever its title.
     var groups: [[JournalEntry]] = []
-    for record in newestEndFirst {
+    for record in exactEnd {
       guard let zoomed = record.zoomedFrame else { continue }
       if let index = groups.firstIndex(where: {
         $0[0].title == record.title && sizesMatch($0[0].zoomedFrame!.size, zoomed.size)
