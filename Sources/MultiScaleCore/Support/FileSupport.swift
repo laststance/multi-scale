@@ -398,6 +398,7 @@ extension AtomicFile {
   static func writeCapturingDisplaced(
     _ data: Data, named name: String, inDirectory directory: Int32,
     ownershipIsCurrent: ((Int32) -> Bool)? = nil,
+    beforeExclusiveCreate: (() -> Void)? = nil,
     displaced: (String) throws -> Bool
   ) throws {
     let temporary = ".\(name).\(UUID().uuidString).tmp"
@@ -439,6 +440,7 @@ extension AtomicFile {
         throw POSIXError(POSIXErrorCode(rawValue: firstError) ?? .EIO)
       }
       // No target was there for the swap. Never overwrite one that arrives meanwhile.
+      beforeExclusiveCreate?()
       guard renameatx_np(directory, temporary, directory, name, UInt32(RENAME_EXCL)) == 0 else {
         let code = POSIXErrorCode(rawValue: errno) ?? .EIO
         unlinkat(directory, temporary, 0)

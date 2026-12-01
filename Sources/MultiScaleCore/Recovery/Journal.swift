@@ -343,6 +343,10 @@ public final class FileJournalStore: JournalStore {
   private let write: (Data, URL) throws -> Void
   /// Test seam for the final ownership check of a pinned atomic write.
   private let ownershipValidation: ((Int32) -> Bool)?
+  /// Test seam: evidence can arrive exactly before an exclusive create.
+  private let beforePinnedExclusiveCreate: (() -> Void)?
+  /// Test seam: evidence can arrive exactly before a conflict is resolved.
+  private let beforePinnedConflictResolution: (() -> Void)?
   /// State directories whose journals this store has written or whose records
   /// the engine has adopted. A return to one of them is not a restored backup.
   private var knownPinnedIdentities: Set<DirectoryIdentity> = []
@@ -498,14 +502,22 @@ public final class FileJournalStore: JournalStore {
     self.pinnedDirectory = pinnedDirectory
     self.write = AtomicFile.write
     ownershipValidation = nil
+    beforePinnedExclusiveCreate = nil
+    beforePinnedConflictResolution = nil
   }
 
-  /// A store whose pinned writes use a test-defined final ownership check.
-  init(url: URL, pinnedDirectory: PinnedStateDirectory, ownershipValidation: @escaping (Int32) -> Bool) {
+  /// A store whose pinned writes use test-defined ownership and race checks.
+  init(
+    url: URL, pinnedDirectory: PinnedStateDirectory, ownershipValidation: @escaping (Int32) -> Bool,
+    beforePinnedExclusiveCreate: (() -> Void)? = nil,
+    beforePinnedConflictResolution: (() -> Void)? = nil
+  ) {
     self.url = url
     self.pinnedDirectory = pinnedDirectory
     self.write = AtomicFile.write
     self.ownershipValidation = ownershipValidation
+    self.beforePinnedExclusiveCreate = beforePinnedExclusiveCreate
+    self.beforePinnedConflictResolution = beforePinnedConflictResolution
   }
 
   /// A store whose writes go through `write`, for a test of a disk that is full.
@@ -514,6 +526,8 @@ public final class FileJournalStore: JournalStore {
     pinnedDirectory = nil
     self.write = write
     ownershipValidation = nil
+    beforePinnedExclusiveCreate = nil
+    beforePinnedConflictResolution = nil
   }
 
   public func load() throws -> Journal {
@@ -721,41 +735,80 @@ public final class FileJournalStore: JournalStore {
             journalToWrite = Self.reconciling(current: journal, replacement: replacement)
             replacementDataToAdopt = replacementData
           }
-          let dataToWrite: Data
-          if journalToWrite == journal {
-            dataToWrite = data
-          } else {
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            encoder.nonConformingFloatEncodingStrategy = Self.numbersThatAreNone.encoding
+          var dataToWrite = data
+          if journalToWrite != journal {
             dataToWrite = try encoder.encode(journalToWrite)
           }
           guard dataToWrite.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
-          var displacedEvidenceChanged = false
-          do {
-            try AtomicFile.writeCapturingDisplaced(
-              dataToWrite, named: url.lastPathComponent, inDirectory: directory,
-              ownershipIsCurrent: ownershipValidation ?? pinnedDirectory.namesSafePublicDirectory
-            ) { displacedName in
-              let captured = try? Self.evidenceDataIfPresent(named: displacedName, inDirectory: directory)
-              // Exactly what was observed before the write is already accounted for.
-              if let expected = observed.data, let captured, captured == expected { return false }
-              displacedEvidenceChanged = true
-              // Anything else arrived after inspection. Put it back atomically;
-              // the write that would have overwritten it must start over.
-              if renameatx_np(directory, displacedName, directory, url.lastPathComponent, UInt32(RENAME_SWAP)) == 0 {
-                fsync(directory)
-                return false
-              }
-              // If rollback itself fails, keep the evidence visible rather than destroy it.
-              let backupName = "journal.displaced-\(UUID().uuidString).json"
-              if renameatx_np(directory, displacedName, directory, backupName, UInt32(RENAME_EXCL)) == 0 {
-                fsync(directory)
-              }
-              return true
+
+          // Evidence that cannot be reconciled is never unlinked. A visible copy
+          // is better than a hidden temporary, and a hidden temporary is better than destruction.
+          func preserveDisplacedEvidence(_ displacedName: String) {
+            let backupName = "journal.displaced-\(UUID().uuidString).json"
+            if renameatx_np(directory, displacedName, directory, backupName, UInt32(RENAME_EXCL)) == 0 {
+              fsync(directory)
             }
-            if displacedEvidenceChanged { throw JournalError.changedWhileMeasuring }
+          }
+
+          // Writes move only forward. Rolling back over a newer public journal can
+          // capture that journal in the temporary name and then delete it; instead,
+          // every unexpected readable journal is merged and written again. A third
+          // writer that races the merge is merged by the same rule.
+          func writeMergedEvidence(expectedEvidence: Data?, attemptsRemaining: Int) throws -> Bool {
+            guard attemptsRemaining > 0 else { throw JournalError.changedWhileMeasuring }
+            let writtenData = dataToWrite
+            let writtenJournalSnapshot = journalToWrite
+            var evidenceChanged = false
+            var resolutionError: (any Error)?
+            try AtomicFile.writeCapturingDisplaced(
+              writtenData, named: url.lastPathComponent, inDirectory: directory,
+              ownershipIsCurrent: ownershipValidation ?? pinnedDirectory.namesSafePublicDirectory,
+              beforeExclusiveCreate: beforePinnedExclusiveCreate
+            ) { displacedName in
+              guard let captured = try? Self.evidenceDataIfPresent(named: displacedName, inDirectory: directory) else {
+                evidenceChanged = true
+                preserveDisplacedEvidence(displacedName)
+                resolutionError = JournalError.changedWhileMeasuring
+                return true
+              }
+              // Exactly what this write expected to displace is already accounted for.
+              if let expectedEvidence, captured == expectedEvidence { return false }
+              evidenceChanged = true
+              beforePinnedConflictResolution?()
+              guard let unexpected = try? Self.decode(captured, path: url.path),
+                unexpected.schema <= Journal.currentSchema
+              else {
+                preserveDisplacedEvidence(displacedName)
+                resolutionError = JournalError.changedWhileMeasuring
+                return true
+              }
+              let merged = Self.reconciling(current: writtenJournalSnapshot, replacement: unexpected)
+              // Records already represented by this write are redundant evidence;
+              // conflicting windows belong to the newer running journal by design.
+              guard merged != writtenJournalSnapshot else { return false }
+              do {
+                let mergedData = try encoder.encode(merged)
+                guard mergedData.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
+                journalToWrite = merged
+                dataToWrite = mergedData
+                // The public path should still hold this write. If it does not,
+                // that newer evidence is merged by the recursive write rather than displaced backward.
+                _ = try writeMergedEvidence(expectedEvidence: writtenData, attemptsRemaining: attemptsRemaining - 1)
+                // The merged write is durable now, so the captured bytes are represented.
+                return false
+              } catch {
+                preserveDisplacedEvidence(displacedName)
+                resolutionError = error
+                return true
+              }
+            }
+            if let resolutionError { throw resolutionError }
+            return evidenceChanged
+          }
+
+          do {
+            let evidenceChanged = try writeMergedEvidence(expectedEvidence: observed.data, attemptsRemaining: 8)
+            if evidenceChanged { throw JournalError.changedWhileMeasuring }
             writtenJournal = journalToWrite
             writtenIdentity = identity
             noteEvidenceWritten(dataToWrite, in: identity)
@@ -764,6 +817,10 @@ public final class FileJournalStore: JournalStore {
             // A commit that found newer evidence has already put that evidence back.
             // The empty-journal removal shortcut must never delete it now.
             if case JournalError.changedWhileMeasuring = error { throw error }
+            // An exclusive create that lost its race means evidence arrived at
+            // the exact commit point. It is never an ordinary write failure that
+            // may fall through to the empty-journal removal shortcut.
+            if let posix = error as? POSIXError, posix.code == .EEXIST { throw JournalError.changedWhileMeasuring }
             // The removal shortcut belongs to the same directory as the write.
             // Rebinding here could unlink a replacement's recovery evidence.
             guard journalToWrite.entries.isEmpty, journalToWrite.levels.isEmpty,

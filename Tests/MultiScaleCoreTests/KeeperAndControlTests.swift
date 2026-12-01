@@ -1795,6 +1795,76 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
   }
 
+  @Test("An empty write that loses the journal creation race preserves the evidence that won")
+  func anEmptyWriteThatLosesTheJournalCreationRacePreservesTheEvidenceThatWon() throws {
+    // Arrange: no journal exists when the empty write is measured; a backup wins the create race.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    var restored = false
+    let store = FileJournalStore(
+      url: journalURL, pinnedDirectory: pinned,
+      ownershipValidation: { _ in true },
+      beforePinnedExclusiveCreate: {
+        guard !restored else { return }
+        restored = true
+        _ = try? FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+      })
+
+    // Act: the exclusive create loses to the backup.
+    #expect(throws: JournalError.changedWhileMeasuring) { try store.save(Journal()) }
+
+    // Assert: the losing empty write must not unlink the evidence that won.
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("A journal conflict preserves evidence written during its resolution")
+  func aJournalConflictPreservesEvidenceWrittenDuringItsResolution() throws {
+    // Arrange: a backup arrives before the first swap, and a third writer arrives while it is resolved.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let third = JournalEntry(
+      pid: 101, bundleID: "sh.third.app", appName: "Third", windowNumber: 12, title: "", realFrame: CGRect(x: 320, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 320, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    var restored = false
+    var thirdWritten = false
+    let store = FileJournalStore(
+      url: journalURL, pinnedDirectory: pinned,
+      ownershipValidation: { _ in
+        guard !restored else { return true }
+        restored = true
+        _ = try? FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+        return true
+      },
+      beforePinnedConflictResolution: {
+        guard !thirdWritten else { return }
+        thirdWritten = true
+        _ = try? FileJournalStore(url: journalURL).save(Journal(entries: [third]))
+      })
+
+    // Act
+    #expect(throws: JournalError.changedWhileMeasuring) { try store.save(Journal()) }
+
+    // Assert: resolving the first conflict must not delete the third writer's evidence.
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber).sorted() == [11, 12])
+  }
+
   @Test("A pinned journal returns to its original folder without locking itself out")
   func aPinnedJournalReturnsToItsOriginalFolderWithoutLockingItselfOut() throws {
     // Arrange: the owner adopts a replacement folder, and the original folder then comes back to the public path.
