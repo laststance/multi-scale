@@ -3932,6 +3932,31 @@ struct EngineRestoreTests {
     #expect(world.settings.settings.showHUD == true)
   }
 
+  @Test("Settings that return later are read by a scheduled check and their remembered zoom is applied")
+  func settingsThatReturnLaterAreReadByAScheduledCheckAndTheirRememberedZoomIsApplied() {
+    // Arrange: Homebrew remembers 125%, but the volume is away through the settings read.
+    let world = World()
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.settings.beforeLoad = {
+      world.journal.folderGone = true
+      world.settings.folderGone = true
+      world.settings.beforeLoad = nil
+    }
+    let engine = world.makeEngine()
+    _ = engine.reapplyRemembered()
+
+    // Act: the volume comes back before an otherwise ordinary periodic check.
+    world.journal.folderGone = false
+    world.settings.folderGone = false
+    let checkIsNeeded = engine.snapshot.needsPeriodicCheck
+    _ = engine.handle(.tick)
+
+    // Assert
+    #expect(checkIsNeeded == true)
+    #expect(world.windows.windowsByPID[100]?.first?.frame.size == CGSize(width: 720, height: 505))
+  }
+
   @Test("Settings that were loaded when the volume came back can be edited although the journal stayed unread")
   func settingsLoadedAsTheVolumeReturnedCanBeEdited() {
     // Arrange: the journal's read starts while the volume is away, and the volume returns before the

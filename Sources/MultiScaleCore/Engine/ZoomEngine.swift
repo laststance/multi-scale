@@ -691,6 +691,12 @@ public final class ZoomEngine {
     case .tick:
       var notices = expireClosingEntries()
       notices += retryUnsavedJournal()
+      // A volume that was away at the start can make the remembered zooms look
+      // like defaults. When it returns, apply the settings that really came back.
+      if settingsUnread, readUnreadSettingsAgain() {
+        publish()
+        notices += reapplyRemembered()
+      }
       if settingsUnsaved {
         saveSettings()
         // Written: the periodic check is no longer needed for this.
@@ -3330,7 +3336,7 @@ public final class ZoomEngine {
       // An entry that waits to be known as closed is ended by the check
       // alone (``expireClosingEntries()``), also when its app is no longer
       // zoomed: without it the window would count as away for good.
-      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || !owedRezooms.isEmpty || journalUnsaved || settingsUnsaved
+      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || !owedRezooms.isEmpty || journalUnsaved || settingsUnread || settingsUnsaved
         || journal.entries.contains { $0.state == .closing } || hasRetainedEmptyLevels,
       pidsNeedingWindowObservation: Set(apps.keys).union(pendingRezoom.keys))
     onSnapshot?(snapshot)

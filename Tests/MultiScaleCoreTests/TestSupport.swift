@@ -335,9 +335,12 @@ final class MemorySettings: SettingsStore {
   var folderGone = false
   /// How many of the next saves fail; counted down.
   var failNextSaves = 0
+  /// Runs before each read. Lets a test take the volume away after the journal's read is already done.
+  var beforeLoad: (() -> Void)?
   /// Runs at the end of each read. Lets a test bring the folder back while the start is reading settings.
   var afterLoad: (() -> Void)?
   func load() -> Settings {
+    beforeLoad?()
     defer { afterLoad?() }
     return folderGone ? Settings() : settings
   }
