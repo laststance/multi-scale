@@ -1809,6 +1809,43 @@ struct EngineRestoreTests {
     #expect(world.journal.journal.entries.count == 1)
   }
 
+  // Value: protects=a quit of a tool that started as its state folder went away, or came back, in the middle of its read of the record does not say the record is written;
+  // fails_when=the start takes the read for the word on the file when the folder was there only before the read or only after it; the quit's failed write passes for written;
+  // why_new=the start test has the folder gone before and after its read; none loses the folder in the middle of the read, or finds it back right after it; seam=none;
+  // no_claim=a real volume and the moment it mounts (MemoryJournal.beforeLoad and afterLoad stand in); what the agent does with the answer (MultiScaleApp)
+  @Test("A quit of a tool whose state folder went away or came back during its read at the start does not say that the record is written")
+  func aQuitAfterAStartWhoseFolderChangedDuringTheReadDoesNotTakeThatReadForTheRecord() {
+    // Arrange: the record on each volume names Homebrew's window at 125%. One tool starts as its volume goes away in the
+    // middle of its read of the record. The other starts with its volume gone, which is back right after the read, and
+    // goes away again before the tool quits.
+    let goesAway = World()
+    goesAway.launch(homebrew, window: 11, frame: fixtureFrame)
+    let firstOfTheOne = goesAway.makeEngine()
+    _ = firstOfTheOne.apply(.frontmost, .percent(125))
+    goesAway.journal.beforeLoad = { goesAway.journal.folderGone = true }
+    let startedAsItGoesAway = goesAway.makeEngine()
+    goesAway.journal.beforeLoad = nil
+    let comesBack = World()
+    comesBack.launch(homebrew, window: 11, frame: fixtureFrame)
+    let firstOfTheOther = comesBack.makeEngine()
+    _ = firstOfTheOther.apply(.frontmost, .percent(125))
+    comesBack.journal.folderGone = true
+    comesBack.journal.afterLoad = { comesBack.journal.folderGone = false }
+    let startedAsItComesBack = comesBack.makeEngine()
+    comesBack.journal.afterLoad = nil
+    comesBack.journal.folderGone = true
+
+    // Act: each tool quits while its folder is gone.
+    let written = [startedAsItGoesAway, startedAsItComesBack].map { engine in
+      _ = engine.restoreAll(reason: .quit)
+      return engine.writeJournalNow(tries: 1) {}
+    }
+
+    // Assert: nothing says that the file holds what the tool knows: the record on each volume still names the window.
+    #expect(written == [false, false])
+    #expect([goesAway, comesBack].map { $0.journal.journal.entries.count } == [1, 1])
+  }
+
   @Test("A record that could not be written while its state folder was gone with its volume is written once the folder is back")
   func aRecordStaysOwedWhileItsFolderIsGone() {
     // Arrange: Homebrew at 125%, its window on record. Then the volume that holds the state folder goes away:
