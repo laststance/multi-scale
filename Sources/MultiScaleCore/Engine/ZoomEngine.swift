@@ -759,7 +759,17 @@ public final class ZoomEngine {
   /// - Parameter change: The edit to make.
   public func updateSettings(_ change: (inout Settings) -> Void) {
     // The settings in memory are the defaults then, not what the disk holds:
-    // writing them would erase every remembered zoom.
+    // writing them would erase every remembered zoom. Once the folder is back
+    // they can be read again, and the edit is made to what was really there.
+    if settingsUnread {
+      let reachable = ports.journal.folderIsReachable
+      let read = ports.settings.load()
+      let held = reachable && ports.journal.folderIsReachable
+      if held || read != Settings() {
+        settings = read
+        settingsUnread = false
+      }
+    }
     guard !settingsUnread else { return }
     change(&settings)
     saveSettings()

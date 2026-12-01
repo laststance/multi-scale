@@ -307,7 +307,12 @@ final class MemorySettings: SettingsStore {
   var folderGone = false
   /// How many of the next saves fail; counted down.
   var failNextSaves = 0
-  func load() -> Settings { folderGone ? Settings() : settings }
+  /// Runs at the end of each read. Lets a test bring the folder back while the start is reading settings.
+  var afterLoad: (() -> Void)?
+  func load() -> Settings {
+    defer { afterLoad?() }
+    return folderGone ? Settings() : settings
+  }
   func save(_ settings: Settings) throws {
     if folderGone { throw CocoaError(.fileWriteNoPermission) }
     if failNextSaves > 0 {

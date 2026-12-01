@@ -3660,10 +3660,40 @@ struct EngineRestoreTests {
     world.clock.advance(2)
     _ = engine.handle(.tick)
 
-    // Assert: the file still says what it said before the start.
+    // Assert: the edit first read the file back, so no defaults replaced what it said before the start.
     #expect(world.settings.settings.step(for: "sh.brew.app") == 125)
     #expect(world.settings.settings.setupCompleted == true)
-    #expect(engine.currentSettings.setupCompleted == false)
+    #expect(engine.currentSettings.setupCompleted == true)
+  }
+
+  @Test("Settings that could not be read at the start are read again before the first edit once the folder is back")
+  func settingsUnreadAtTheStartAreReadAgainBeforeTheFirstEdit() {
+    // Arrange: the journal is read while the folder is there. The folder goes away only for the settings
+    // read and is back immediately after it, so the start keeps defaults that are not authoritative.
+    let world = World()
+    world.settings.settings.setupCompleted = true
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.afterLoad = {
+      world.journal.folderGone = true
+      world.settings.folderGone = true
+      world.journal.afterLoad = nil
+    }
+    world.settings.afterLoad = {
+      world.journal.folderGone = false
+      world.settings.folderGone = false
+      world.settings.afterLoad = nil
+    }
+    let engine = world.makeEngine()
+
+    // Act
+    engine.updateSettings { $0.showHUD = false }
+
+    // Assert: the edit applies to the settings that were really on disk, and is saved.
+    #expect(engine.currentSettings.showHUD == false)
+    #expect(engine.currentSettings.setupCompleted == true)
+    #expect(world.settings.settings.showHUD == false)
+    #expect(world.settings.settings.step(for: "sh.brew.app") == 125)
   }
 
   @Test("Settings that were loaded when the volume came back can be edited although the journal stayed unread")
