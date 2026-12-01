@@ -324,10 +324,24 @@ extension AtomicFile {
 
   /// The most a journal or settings file may hold. These files name windows,
   /// displays and a handful of preferences; a larger file is damage, not state.
-  private static let maximumStateFileBytes = 1_048_576
+  static let maximumStateFileBytes = 1_048_576
+  /// The most recovery may read to rescue a valid journal written before the
+  /// writer enforced the ceiling. This is not the normal input ceiling.
+  static let maximumRecoverableStateFileBytes = 16 * 1_048_576
 
   /// Reads one small state file inside a pinned directory, or answers `nil` when no such file is there.
   public static func dataIfPresent(named name: String, inDirectory directory: Int32) throws -> Data? {
+    try dataIfPresent(named: name, inDirectory: directory, maximumBytes: maximumStateFileBytes)
+  }
+
+  /// Reads enough of a state file to rescue a valid journal written before the
+  /// writer enforced the ceiling. Damage is still bounded, just not mistaken
+  /// for unrecoverable only because an affected writer made it validly large.
+  static func recoveryDataIfPresent(named name: String, inDirectory directory: Int32) throws -> Data? {
+    try dataIfPresent(named: name, inDirectory: directory, maximumBytes: maximumRecoverableStateFileBytes)
+  }
+
+  private static func dataIfPresent(named name: String, inDirectory directory: Int32, maximumBytes: Int) throws -> Data? {
     // Nonblocking first: a pipe with no writer must never suspend the agent
     // while it holds the state lock. The descriptor itself is then checked:
     // whatever the name does later cannot turn this input into another file.
@@ -350,7 +364,7 @@ extension AtomicFile {
       if count > 0 {
         data.append(contentsOf: buffer.prefix(count))
         // Even a regular file can be endless damage: state input has a hard ceiling.
-        if data.count > maximumStateFileBytes { throw POSIXError(.EFBIG) }
+        if data.count > maximumBytes { throw POSIXError(.EFBIG) }
       } else if count == 0 {
         return data
       } else if errno != EINTR {

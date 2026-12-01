@@ -1498,6 +1498,82 @@ struct FilesAndSocketsTests {
     }
   }
 
+  @Test("A journal beyond the size ceiling is not written over the record that is there")
+  func aJournalBeyondTheSizeCeilingIsNotWritten() throws {
+    // Arrange: a small journal is already safe on disk, and a later state would be too large to read back.
+    let url = temporaryFolder().appendingPathComponent("journal.json")
+    func entry(window: WindowID) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+        stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    let store = FileJournalStore(url: url)
+    try store.save(Journal(entries: [entry(window: 11)]))
+    let oversized = Journal(entries: (0..<3000).map { entry(window: WindowID($0 + 1000)) })
+
+    // Act
+    let result = Result { try store.save(oversized) }
+
+    // Assert: the write is refused before it can authorize window moves; the readable record stays.
+    #expect(throws: (any Error).self) { try result.get() }
+    if case .failure(let error) = result { #expect((error as? POSIXError)?.code == .EFBIG) }
+    #expect(try store.load().entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("A valid oversized journal written by an affected version is recovered")
+  func aValidOversizedJournalIsRecovered() throws {
+    // Arrange: a locked state folder holds a valid journal that is already over the normal input ceiling.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    func entry(window: WindowID) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+        stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    let entries = (0..<3000).map { entry(window: WindowID($0 + 1000)) }
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let data = try encoder.encode(Journal(entries: entries))
+    #expect(data.count > 1_048_576)
+    try data.write(to: state.appendingPathComponent("journal.json"))
+    let store = FileJournalStore(url: state.appendingPathComponent("journal.json"), pinnedDirectory: pinned)
+
+    // Act
+    let recovered = try store.load()
+
+    // Assert: a journal this version could have written is evidence, not damage.
+    #expect(recovered.entries.count == 3000)
+    #expect(recovered.entries.first?.windowNumber == 1000)
+  }
+
+  @Test("An unreadable oversized journal can still be moved aside")
+  func anUnreadableOversizedJournalCanStillBeMovedAside() throws {
+    // Arrange: a pinned journal is damaged and already beyond the normal input ceiling.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    try Data(repeating: 120, count: 1_048_577).write(to: journalURL)
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    #expect(throws: JournalError.unreadable(path: journalURL.path)) { try store.load() }
+
+    // Act
+    let movedAside = store.quarantine()
+
+    // Assert: recovery is not blocked forever by evidence the normal reader cannot load.
+    let movedURL = try #require(movedAside.map { URL(fileURLWithPath: $0) })
+    #expect(FileManager.default.fileExists(atPath: journalURL.path) == false)
+    #expect((try Data(contentsOf: movedURL)).count == 1_048_577)
+  }
+
   @Test("An atomic write is not accepted after its folder leaves the public path")
   func anAtomicWriteIsNotAcceptedAfterItsFolderLeavesThePublicPath() throws {
     // Arrange: a write is in progress in the folder that was public when it began.

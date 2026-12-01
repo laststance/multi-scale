@@ -405,7 +405,14 @@ public final class FileJournalStore: JournalStore {
           guard
             let pinned = try pinnedDirectory.withUsableFileDescriptor({ directory in
               seenIdentity = Self.identity(of: directory)
-              return try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+              do {
+                return try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+              } catch let error as POSIXError where error.code == .EFBIG {
+                // Versions before the writer ceiling could leave a valid journal
+                // just beyond the normal input ceiling. Recovery reads it with a
+                // larger hard bound; damage beyond that is still refused.
+                return try AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+              }
             })
           else {
             lastReadIdentity = seenIdentity
@@ -454,7 +461,7 @@ public final class FileJournalStore: JournalStore {
       let moved =
         (try? pinnedDirectory.withUsableFileDescriptor { directory in
           guard let identity = Self.identity(of: directory),
-            let currentData = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+            let currentData = try AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory)
           else { return false }
           if let evidence = unreadableEvidence {
             // Only the file whose bytes failed decoding may be moved aside.
@@ -513,6 +520,8 @@ public final class FileJournalStore: JournalStore {
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     encoder.nonConformingFloatEncodingStrategy = Self.numbersThatAreNone.encoding
     let data = try encoder.encode(journal)
+    // A journal too large to read back must never authorize window moves.
+    guard data.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
     var replacementEvidenceProtected = false
     var writtenJournal = journal
     do {
@@ -552,6 +561,7 @@ public final class FileJournalStore: JournalStore {
             encoder.nonConformingFloatEncodingStrategy = Self.numbersThatAreNone.encoding
             dataToWrite = try encoder.encode(journalToWrite)
           }
+          guard dataToWrite.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
           do {
             try AtomicFile.write(
               dataToWrite, named: url.lastPathComponent, inDirectory: directory,
