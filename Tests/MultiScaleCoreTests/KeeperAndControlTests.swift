@@ -3670,6 +3670,37 @@ struct FilesAndSocketsTests {
     #expect([foreignLink, ownLink, foreignFolder, aFile] == [false, true, false, false])
   }
 
+  @Test("Something that took four seconds to fail is left alone for the whole pause after that, and its row of failures is told once")
+  func aFailedTryIsLeftAloneForTheWholePause() {
+    // Arrange: a try that takes four seconds and fails, with a pause of five; and the time that passes.
+    var pause = PauseAfterFailure(5)
+    var uptime: TimeInterval = 100
+    var tries = 0
+    let failing = { () -> Bool in
+      tries += 1
+      uptime += 4
+      return false
+    }
+
+    // Act: a try, one 4.9 seconds after it ended, one 5 seconds after it ended, and one 5 seconds after that which succeeds.
+    let first = pause.attempt(now: { uptime }, failing)
+    uptime += 4.9
+    let tooSoon = pause.attempt(now: { uptime }, failing)
+    uptime += 0.1
+    let second = pause.attempt(now: { uptime }, failing)
+    uptime += 5
+    let third = pause.attempt(now: { uptime }, { true })
+    let afterASuccess = pause.attempt(now: { uptime }, failing)
+
+    // Assert: counted from the try's beginning, the pause would have left 0.9 seconds of itself.
+    #expect(first == .failed(isFirst: true))
+    #expect(tooSoon == .tooSoon)
+    #expect(second == .failed(isFirst: false))
+    #expect(third == .succeeded)
+    #expect(afterASuccess == .failed(isFirst: true))
+    #expect(tries == 3)
+  }
+
   @Test("A window that is dragged for longer than the engine needs gets one look at a time, and one more for its last frame")
   func aDragDoesNotPileUpLooks() {
     // Arrange
