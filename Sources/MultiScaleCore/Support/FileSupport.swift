@@ -26,6 +26,28 @@ private func accessListMayLetOthersIn(descriptor: Int32) -> Bool {
   return false
 }
 
+/// Whether a state directory's owner and permissions keep its recovery files
+/// under this user's control. The journal is acted on with this user's
+/// Accessibility grant, so write access for anybody else makes the input unsafe.
+private func stateDirectoryIsSafe(descriptor: Int32) -> Bool {
+  var folder = stat()
+  return fstat(descriptor, &folder) == 0 && (folder.st_mode & S_IFMT) == S_IFDIR && folder.st_uid == getuid()
+    && (folder.st_mode & 0o022) == 0 && !accessListMayLetOthersIn(descriptor: descriptor)
+}
+
+/// Whether a held lock descriptor and a name inside one directory still mean
+/// the same lock file inode. A backup can replace the name while the process
+/// keeps the old inode locked; the directory's identity alone proves nothing then.
+private func lockFileIsCurrent(lockDescriptor: Int32, named name: String, inDirectory directory: Int32) -> Bool {
+  var held = stat()
+  guard fstat(lockDescriptor, &held) == 0 else { return false }
+  let candidate = openat(directory, name, O_RDWR | O_CLOEXEC)
+  guard candidate >= 0 else { return false }
+  defer { close(candidate) }
+  var named = stat()
+  return fstat(candidate, &named) == 0 && held.st_dev == named.st_dev && held.st_ino == named.st_ino
+}
+
 public final class PinnedStateDirectory {
   public let url: URL
   private let lockFileName: String
@@ -87,6 +109,15 @@ public final class PinnedStateDirectory {
       pinned.st_dev == named.st_dev, pinned.st_ino == named.st_ino,
       (named.st_mode & S_IFMT) == S_IFDIR
     {
+      let lockIsCurrent: Bool
+      if let reboundLockDescriptor {
+        lockIsCurrent = lockFileIsCurrent(lockDescriptor: reboundLockDescriptor, named: lockFileName, inDirectory: descriptor)
+      } else {
+        lockIsCurrent = originalLock.ownsLockFile(inDirectory: descriptor)
+      }
+      // A backup can replace the lock file while the directory inode stays the
+      // same. The old inode's lock then protects nothing at this path.
+      guard lockIsCurrent else { return nil }
       return descriptor
     }
     return rebindLocked()
@@ -99,10 +130,7 @@ public final class PinnedStateDirectory {
     var folder = stat()
     // Recovery files are acted on with this user's Accessibility grant. A
     // replacement that another local account may change is not a state folder.
-    guard fstat(newDirectory, &folder) == 0, (folder.st_mode & S_IFMT) == S_IFDIR,
-      folder.st_uid == getuid(), (folder.st_mode & 0o022) == 0,
-      !accessListMayLetOthersIn(descriptor: newDirectory)
-    else {
+    guard fstat(newDirectory, &folder) == 0, stateDirectoryIsSafe(descriptor: newDirectory) else {
       close(newDirectory)
       return nil
     }
@@ -111,7 +139,12 @@ public final class PinnedStateDirectory {
       original.st_dev == folder.st_dev, original.st_ino == folder.st_ino
     {
       // This process already holds the lock in that very directory. Opening
-      // the same lock file again would contend with itself.
+      // the same lock file again would contend with itself — but only when the
+      // public name still means the inode whose lock this process holds.
+      guard originalLock.ownsLockFile(inDirectory: newDirectory) else {
+        close(newDirectory)
+        return nil
+      }
       close(descriptor)
       if let oldLock = reboundLockDescriptor { close(oldLock) }
       descriptor = newDirectory
@@ -375,6 +408,10 @@ public final class FileLock {
       let code = errno
       throw FileLockError.unavailable(path: url.path, reason: String(cString: strerror(code)))
     }
+    guard stateDirectoryIsSafe(descriptor: directoryDescriptor) else {
+      close(directoryDescriptor)
+      throw FileLockError.unavailable(path: url.path, reason: "the state folder is not private to this user")
+    }
     // openat, not the full path: the lock is in this very directory also when
     // the path is made to name another directory a moment later.
     let descriptor = openat(directoryDescriptor, url.lastPathComponent, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
@@ -395,6 +432,11 @@ public final class FileLock {
       throw FileLockError.unavailable(path: url.path, reason: String(cString: strerror(code)))
     }
     return FileLock(fileName: url.lastPathComponent, descriptor: descriptor, directoryDescriptor: directoryDescriptor)
+  }
+
+  /// Whether the lock file's name in this directory still means the inode this lock holds.
+  func ownsLockFile(inDirectory directory: Int32) -> Bool {
+    lockFileIsCurrent(lockDescriptor: descriptor, named: fileName, inDirectory: directory)
   }
 
   /// A close-on-exec copy of the pinned state directory's descriptor.

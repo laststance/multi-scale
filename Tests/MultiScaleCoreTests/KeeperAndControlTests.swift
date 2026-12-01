@@ -2214,6 +2214,39 @@ struct FilesAndSocketsTests {
     _ = first
   }
 
+  @Test("The first lock is not taken in a state folder that others may write")
+  func theFirstLockIsNotTakenInAWritableStateFolder() throws {
+    // Arrange: recovery files in this folder would be under another local account's control.
+    let state = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: state.path)
+
+    // Act / Assert
+    #expect(throws: (any Error).self) { try FileLock.take(url: state.appendingPathComponent("agent.lock")) }
+  }
+
+  @Test("A replaced lock file does not prove that the pinned folder is still owned")
+  func aReplacedLockFileDoesNotProvePinnedOwnership() throws {
+    // Arrange: the process holds the original lock's inode. A backup restored over
+    // the folder replaces the named file, so another process can lock that new file.
+    let state = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lockURL = state.appendingPathComponent("agent.lock")
+    let lock = try #require(try FileLock.take(url: lockURL))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    try FileManager.default.removeItem(at: lockURL)
+    let secondLock = try #require(try FileLock.take(url: lockURL))
+
+    // Act
+    let descriptor = withExtendedLifetime(secondLock) {
+      pinned.duplicateUsableFileDescriptor()
+    }
+
+    // Assert: both processes must never believe they own the same state folder.
+    #expect(descriptor == nil)
+    _ = lock
+  }
+
   @Test("A pipe at the state folder's path does not hang the first lock")
   func aPipeAtTheStateFolderPathDoesNotHangTheFirstLock() throws {
     // Arrange: a pipe with no writer where the state folder should be. Opening it
