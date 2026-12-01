@@ -1558,6 +1558,10 @@ struct EngineRestoreTests {
     // Assert: no move gave the window the size it had before its user made it larger.
     let sizesAskedFor = world.windows.moves.dropFirst(movesBefore).map(\.frame.size)
     #expect(!sizesAskedFor.contains(CGSize(width: 900, height: 632)))
+
+    // A reset after the remembered zoom gives back the size the user chose, not the one before it.
+    _ = engine.apply(.frontmost, .reset)
+    #expect(world.windows.frame(of: 11)?.size == CGSize(width: 1000, height: 700))
   }
 
   // Value: protects=the real size of a window that a restore could not put back and that closes as its app quits stays on record, also with a remembered zoom to come;

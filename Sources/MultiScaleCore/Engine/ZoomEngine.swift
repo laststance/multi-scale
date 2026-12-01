@@ -2713,9 +2713,13 @@ public final class ZoomEngine {
     // it there: the display itself is off screen, so the user cannot drag a
     // window away from it. The frame it takes here is still its shrunken one,
     // never the real frame a later restore belongs to.
-    if let entry, entry.percent > ZoomSteps.base, entry.zoomedFrame != nil {
-      let display = displays.first { $0.id == entry.realDisplayID } ?? self.display(for: entry.realFrame, in: displays)
-      return (entry.realFrame, display, Placement(percent: entry.percent, frame: window.frame))
+    if let entry, entry.percent > ZoomSteps.base, let zoomed = entry.zoomedFrame {
+      // The system can put the window back with its shrunken size. A different
+      // size is the user's own resize and replaces the frame the record knew.
+      let kept = RestorePlanner.sizesMatch(window.frame.size, zoomed.size)
+      let onScreen = kept ? entry.realFrame : window.frame
+      let display = displays.first { $0.id == entry.realDisplayID } ?? self.display(for: onScreen, in: displays)
+      return (onScreen, display, Placement(percent: entry.percent, frame: window.frame))
     }
     // Not tracked, but the app opened it on a level's display.
     if let record = levels.values.first(where: { $0.geometry.virtualBounds.contains(center) }) {
