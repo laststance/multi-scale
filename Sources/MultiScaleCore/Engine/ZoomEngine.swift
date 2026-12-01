@@ -116,7 +116,11 @@ public final class ZoomEngine {
   /// its windows are given their sizes, and it takes no record away either,
   /// because it may as well be a copy (``lent``). Kept in memory only: after
   /// a restart of the tool every process of the app counts, as before.
-  private var ranBeside: [Int32: [Int32: Bool]] = [:]
+  private struct EndedProcess: Hashable {
+    let pid: Int32
+    let bundleID: String
+  }
+  private var ranBeside: [EndedProcess: [Int32: Bool]] = [:]
   /// The records a process that ran when the record's process ended has
   /// been given its one try with, by the record's own process and window.
   ///
@@ -2311,7 +2315,8 @@ public final class ZoomEngine {
     // hide, make its end worth remembering. In particular a run whose
     // journal stayed unreachable can never adopt hidden entries later.
     let leavesRecords = journal.entries.contains { $0.pid == pid }
-    let firstObservedEnd = ranBeside[pid] == nil
+    let endKey = ended.map { EndedProcess(pid: pid, bundleID: $0) }
+    let firstObservedEnd = endKey.map { ranBeside[$0] == nil } ?? true
     if seen, let ended, leavesEntries || (firstObservedEnd && leavesRecords) || damagedJournalPath != nil {
       var beside: [Int32: Bool] = [:]
       for (other, running) in alive where running.bundleID == ended {
@@ -2322,13 +2327,15 @@ public final class ZoomEngine {
       // Also when the damaged or unreachable journal hid this process's
       // entries: once repaired, they still need to know which copies were
       // already running at this end.
-      ranBeside[pid] = beside
+      if let endKey { ranBeside[endKey] = beside }
     }
     // What is known about ends whose records are all spent is of no use any
     // more. While the record is unreadable or damaged nobody knows whether
     // such records exist, so the facts are kept for the moment it is read.
     if !journalUnread, damagedJournalPath == nil {
-      ranBeside = ranBeside.filter { gone, _ in journal.entries.contains { $0.pid == gone && $0.state == .record } }
+      ranBeside = ranBeside.filter { gone, _ in
+        journal.entries.contains { $0.pid == gone.pid && $0.bundleID == gone.bundleID && $0.state == .record }
+      }
     }
     apps[pid] = nil
     // A step whose picture was held back for further key presses: nobody
@@ -2514,7 +2521,7 @@ public final class ZoomEngine {
     // Lent to this process once already.
     if lent[key]?.contains(app.pid) == true { return false }
     // Not running at that end: launched since. Running then: only one that had just been launched.
-    return ranBeside[entry.pid]?[app.pid] ?? true
+    return ranBeside[EndedProcess(pid: entry.pid, bundleID: entry.bundleID)]?[app.pid] ?? true
   }
 
   /// Whether a record is only lent to a process: the process was running
@@ -2527,7 +2534,7 @@ public final class ZoomEngine {
   /// (``correct(_:of:placing:)``): the app that really comes back would find
   /// nothing, and keep its shrunken window for good.
   private func isOnlyLent(_ entry: JournalEntry, to app: AppIdentity) -> Bool {
-    entry.pid != app.pid && ranBeside[entry.pid]?[app.pid] != nil
+    entry.pid != app.pid && ranBeside[EndedProcess(pid: entry.pid, bundleID: entry.bundleID)]?[app.pid] != nil
   }
 
   /// Whether a process may drop a record that none of its windows claimed:
@@ -2937,9 +2944,10 @@ public final class ZoomEngine {
           // which is which, so they are lent the records but cannot spend them.
           // Only an end nobody saw leaves this unknown. An observed map —
           // even an empty one — already says which copies ran beside it.
-          if candidates.count > 1, ranBeside[pid] == nil {
+          let end = EndedProcess(pid: pid, bundleID: bundleID)
+          if candidates.count > 1, ranBeside[end] == nil {
             for other in candidates {
-              ranBeside[pid, default: [:]][other.pid] = true
+              ranBeside[end, default: [:]][other.pid] = true
             }
           }
         }
