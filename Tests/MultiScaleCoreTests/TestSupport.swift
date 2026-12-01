@@ -55,6 +55,12 @@ final class FakeWindows: WindowPort {
   /// answer. Lets a test close the window, or silence its app, once it has
   /// moved and before the step looks at what it did.
   var afterMove: (() -> Void)?
+  /// Runs after each move that the window refused (``stuckWindows``,
+  /// ``refuseOnce``), before the caller gets its answer, which is the frame the
+  /// window kept. Lets a test close the window, or silence its app, as an app
+  /// that is quitting does: it refuses a move, and is gone before the step
+  /// looks at what the window did.
+  var afterRefusedMove: (() -> Void)?
   /// Runs before each listing of an app's windows. Lets a test open a
   /// window between two looks of one check.
   var beforeListing: (() -> Void)?
@@ -88,9 +94,13 @@ final class FakeWindows: WindowPort {
     let old = windowsByPID[pid]![index]
     moves.append((window, frame))
     if answersNonsense.contains(window) { return CGRect(x: CGFloat.nan, y: old.frame.minY, width: old.frame.width, height: old.frame.height) }
-    if stuckWindows.contains(window) { return old.frame }
+    if stuckWindows.contains(window) {
+      afterRefusedMove?()
+      return old.frame
+    }
     if let refused = refuseOnce.firstIndex(of: frame) {
       refuseOnce.remove(at: refused)
+      afterRefusedMove?()
       return old.frame
     }
     var taken = frame
