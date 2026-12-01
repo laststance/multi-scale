@@ -429,7 +429,7 @@ final class DisplayAdapter: DisplayPort {
     return keeperDisplayIDs.contains(displayID) ? .ownDisplay : .foreignDisplay
   }
 
-  func evacuateForeignWindows(from level: LevelRecord) -> Int? {
+  func evacuateForeignWindows(from level: LevelRecord) -> (moved: Int, left: Int)? {
     lock.lock()
     let slotIDs = Set(slots.map(\.id))
     lock.unlock()
@@ -443,7 +443,7 @@ final class DisplayAdapter: DisplayPort {
     case .foreignDisplay:
       // The original display is gone and its number is somebody else's now.
       // Nothing on that display is this record's to move.
-      return 0
+      return (moved: 0, left: 0)
     case .unknown:
       return nil
     }
@@ -462,7 +462,7 @@ final class DisplayAdapter: DisplayPort {
     }
     // Windows on another Space are not in the on-screen list. The all-desktop
     // evacuation used at quit moves what it can reach and counts what remains.
-    return Self.evacuate([level.virtualDisplayID])?.left
+    return Self.evacuate([level.virtualDisplayID])
   }
 
   // MARK: Slots

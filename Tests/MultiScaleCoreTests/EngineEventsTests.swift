@@ -6495,6 +6495,31 @@ struct EngineHeldRevealTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
+  @Test("A foreign window evacuated during a restore counts as restored")
+  func aForeignWindowEvacuatedDuringARestoreCountsAsRestored() {
+    // Arrange: a foreign window first keeps the level's display, then becomes reachable.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    let engine = world.makeEngine()
+    let key = LevelKey(realDisplayID: 1, percent: 125)
+    world.displays.evacuationLeft[key] = 1
+    world.journal.loadError = nil
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Act: the next user-requested restore can move that foreign window back and remove the empty level.
+    world.displays.evacuationLeft[key] = 0
+    world.displays.evacuationMoved[key] = 1
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the restore did not move a window only to answer that nothing was restored.
+    #expect(report.restored == 1)
+    #expect(engine.currentJournal.levels.isEmpty)
+  }
+
   @Test("A repaired record is not spent by a copy that was already running when it was taken over")
   func aRepairedRecordIsNotSpentByARunningCopy() {
     // Arrange: as above, but another Homebrew process is already running with only a minimized window.

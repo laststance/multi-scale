@@ -1902,7 +1902,7 @@ public final class ZoomEngine {
       // back for new ones and move them away again.
       if !journal.entries.contains(where: { $0.pid == pid && $0.state == .active }) { apps[pid] = nil }
     }
-    removeEmptyLevels()
+    report.restored += removeEmptyLevels()
     saveJournal()
     return report
   }
@@ -1923,13 +1923,17 @@ public final class ZoomEngine {
   ///
   /// A display is removed only when it is empty (decision R20): the pointer
   /// leaves first, and windows of other apps that sit there are moved back.
-  private func removeEmptyLevels() {
+  @discardableResult
+  private func removeEmptyLevels() -> Int {
+    var moved = 0
     for (key, record) in levels {
       if levelIsInUse(key) { continue }
       // Unknown or occupied is not empty: the display is the only thing that
       // still lets somebody reach the window, and the level keeps its record.
       // Its live picture is not needed for that: the last zoomed member is gone.
-      guard ports.displays.evacuateForeignWindows(from: record) == 0 else {
+      let evacuation = ports.displays.evacuateForeignWindows(from: record)
+      moved += evacuation?.moved ?? 0
+      guard evacuation?.left == 0 else {
         ports.presentation.dismiss(level: key)
         continue
       }
@@ -1939,6 +1943,7 @@ public final class ZoomEngine {
       levels[key] = nil
       journal.levels.removeAll { $0.key == key }
     }
+    return moved
   }
 
   /// Whether windows on record can still belong to a level of this display.

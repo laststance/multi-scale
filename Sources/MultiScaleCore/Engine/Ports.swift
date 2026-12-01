@@ -96,10 +96,10 @@ public protocol DisplayPort: AnyObject {
   /// Moves windows of other apps that still sit on a level's display to the
   /// matching place on the real display.
   ///
-  /// - Returns: How many windows are still on it, or `nil` when nobody can say.
-  ///   The caller keeps the display in both cases: removing it would strand a
-  ///   window where nobody can see it.
-  func evacuateForeignWindows(from level: LevelRecord) -> Int?
+  /// - Returns: How many windows were moved back and how many are still on
+  ///   it, or `nil` when nobody can say. The caller keeps the display in the
+  ///   last two cases: removing it would strand a window where nobody can see it.
+  func evacuateForeignWindows(from level: LevelRecord) -> (moved: Int, left: Int)?
 }
 
 /// A window to cover with a still before it moves.

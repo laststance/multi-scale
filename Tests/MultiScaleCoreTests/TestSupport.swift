@@ -169,7 +169,8 @@ final class FakeDisplays: DisplayPort {
   var created: [LevelKey] = []
   var removed: [UInt32] = []
   var evacuated: [LevelKey] = []
-  /// Windows a test leaves on a level although evacuation was asked.
+  /// Windows a test moves off a level, or leaves on it, when evacuation is asked.
+  var evacuationMoved: [LevelKey: Int] = [:]
   var evacuationLeft: [LevelKey: Int] = [:]
   private var nextID: UInt32 = 1000
 
@@ -192,9 +193,9 @@ final class FakeDisplays: DisplayPort {
 
   func removeLevel(virtualDisplayID: UInt32) { removed.append(virtualDisplayID) }
   func levelCapacity(on display: RealDisplay) -> Int { capacity }
-  func evacuateForeignWindows(from level: LevelRecord) -> Int? {
+  func evacuateForeignWindows(from level: LevelRecord) -> (moved: Int, left: Int)? {
     evacuated.append(level.key)
-    return evacuationLeft[level.key] ?? 0
+    return (moved: evacuationMoved[level.key] ?? 0, left: evacuationLeft[level.key] ?? 0)
   }
 }
 
