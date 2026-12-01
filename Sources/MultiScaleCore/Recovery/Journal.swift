@@ -355,10 +355,27 @@ public final class FileJournalStore: JournalStore {
   /// The exact unreadable file a pinned load found, so only that evidence can be quarantined.
   private var unreadableEvidence: UnreadableEvidence?
 
-  /// Bytes that failed to decode, tied to the directory that held them.
+  /// Evidence that failed to decode, tied to the directory that held it.
   private struct UnreadableEvidence {
+    /// How the exact file is recognized again. Bytes are compared for ordinary
+    /// damage; a file too large to read is compared by its filesystem identity.
+    enum Content {
+      case bytes(Data)
+      case oversizedFile(AtomicFile.FileIdentity)
+    }
+
     let identity: DirectoryIdentity
-    let data: Data
+    let content: Content
+
+    init(identity: DirectoryIdentity, data: Data) {
+      self.identity = identity
+      content = .bytes(data)
+    }
+
+    init(identity: DirectoryIdentity, oversizedFile: AtomicFile.FileIdentity) {
+      self.identity = identity
+      content = .oversizedFile(oversizedFile)
+    }
   }
 
   /// A state directory as the filesystem knows it, not as its public path spells it.
@@ -501,7 +518,19 @@ public final class FileJournalStore: JournalStore {
                 // Versions before the writer ceiling could leave a valid journal
                 // just beyond the normal input ceiling. Recovery reads it with a
                 // larger hard bound; damage beyond that is still refused.
-                return try AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+                do {
+                  return try AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+                } catch {
+                  // Even a file beyond recovery's hard bound can be moved aside,
+                  // but only when the exact inode seen here is the one renamed.
+                  if let recoveryError = error as? POSIXError, recoveryError.code == .EFBIG,
+                    let directoryIdentity = seenIdentity,
+                    let file = try? AtomicFile.regularFileIdentityIfPresent(named: url.lastPathComponent, inDirectory: directory)
+                  {
+                    unreadableEvidence = UnreadableEvidence(identity: directoryIdentity, oversizedFile: file)
+                  }
+                  throw error
+                }
               }
             })
           else {
@@ -550,15 +579,25 @@ public final class FileJournalStore: JournalStore {
       let name = "journal.unreadable-\(stamp)-\(UUID().uuidString.prefix(8)).json"
       let moved =
         (try? pinnedDirectory.withUsableFileDescriptor { directory in
-          guard let identity = Self.identity(of: directory),
-            let currentData = try AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory)
-          else { return false }
+          guard let identity = Self.identity(of: directory) else { return false }
           if let evidence = unreadableEvidence {
-            // Only the file whose bytes failed decoding may be moved aside.
-            guard evidence.identity == identity, evidence.data == currentData else { return false }
+            // Only the exact file that failed decoding may be moved aside.
+            guard evidence.identity == identity else { return false }
+            switch evidence.content {
+            case .bytes(let data):
+              guard let currentData = try AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory),
+                data == currentData
+              else { return false }
+            case .oversizedFile(let file):
+              guard let currentFile = try AtomicFile.regularFileIdentityIfPresent(named: url.lastPathComponent, inDirectory: directory),
+                file == currentFile
+              else { return false }
+            }
           } else {
             // A direct quarantine still protects evidence: never move a readable journal.
-            guard (try? Self.decode(currentData, path: url.path)) == nil else { return false }
+            guard let currentData = try AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory),
+              (try? Self.decode(currentData, path: url.path)) == nil
+            else { return false }
           }
           guard renameat(directory, url.lastPathComponent, directory, name) == 0 else { return false }
           guard pinnedDirectory.namesPublicDirectory(directory) else {

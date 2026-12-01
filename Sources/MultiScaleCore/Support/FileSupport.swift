@@ -438,6 +438,36 @@ extension AtomicFile {
   /// writer enforced the ceiling. This is not the normal input ceiling.
   static let maximumRecoverableStateFileBytes = 16 * 1_048_576
 
+  /// A regular state file as the filesystem knows it, compact enough to keep
+  /// when the file itself is too large to read.
+  struct FileIdentity: Hashable {
+    let device: UInt64
+    let inode: UInt64
+    let size: Int64
+  }
+
+  /// Identifies one regular state file inside a pinned directory without reading it.
+  ///
+  /// The same ownership checks as a read apply: a file another account can
+  /// choose is not recovery input, however large or small it is.
+  static func regularFileIdentityIfPresent(named name: String, inDirectory directory: Int32) throws -> FileIdentity? {
+    let descriptor = openat(directory, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+    guard descriptor >= 0 else {
+      if errno == ENOENT { return nil }
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    defer { close(descriptor) }
+    var information = stat()
+    guard fstat(descriptor, &information) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    guard information.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
+    guard information.st_uid == getuid(), (information.st_mode & 0o022) == 0,
+      !accessListMayLetOthersWrite(descriptor: descriptor)
+    else { throw POSIXError(.EPERM) }
+    return FileIdentity(device: UInt64(bitPattern: Int64(information.st_dev)), inode: information.st_ino, size: information.st_size)
+  }
+
   /// Reads one small state file inside a pinned directory, or answers `nil` when no such file is there.
   public static func dataIfPresent(named name: String, inDirectory directory: Int32) throws -> Data? {
     try dataIfPresent(named: name, inDirectory: directory, maximumBytes: maximumStateFileBytes)

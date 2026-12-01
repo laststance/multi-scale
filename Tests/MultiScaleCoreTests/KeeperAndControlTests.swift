@@ -2158,6 +2158,30 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
   }
 
+  @Test("An oversized unreadable journal is moved aside without being read into memory")
+  func anOversizedUnreadableJournalIsMovedAside() throws {
+    // Arrange: damage just beyond recovery's hard input ceiling in the pinned folder.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let oversizedCount = 16 * 1_048_576 + 1
+    try Data(repeating: UInt8(ascii: "x"), count: oversizedCount).write(to: journalURL)
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    #expect(throws: (any Error).self) { try store.load() }
+
+    // Act
+    let keptAt = store.quarantine()
+
+    // Assert: the file too large to decode is still evidence, moved aside rather than read forever.
+    let kept = try #require(keptAt)
+    #expect(FileManager.default.fileExists(atPath: journalURL.path) == false)
+    let attributes = try FileManager.default.attributesOfItem(atPath: kept)
+    #expect(attributes[.size] as? Int == oversizedCount)
+  }
+
   @Test("Pinned settings move to the replacement folder when that folder's lock is free")
   func pinnedSettingsMoveIntoAFreeReplacementFolder() throws {
     // Arrange: as with the journal, one state folder is locked and then replaced at its path.
