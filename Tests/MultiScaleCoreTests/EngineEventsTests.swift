@@ -3744,6 +3744,56 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 41) == CGRect(x: 300, y: 200, width: 640, height: 480))
   }
 
+  // Value: protects=of two windows of an owed zoom that closed at the try, the one that moved keeps its real size on record and the one that moved nowhere keeps none;
+  // fails_when=the try's commit of windows that all closed decides for all at once: the window on the level is kept as closed, or the window that moved is dropped;
+  // why_new=the closing tests of a retry have one window, or windows that all moved; none closes a window that moved beside one that did not; seam=none;
+  // no_claim=how a real app places a window on a virtual display (FakeWindows stands in; unit only)
+  @Test("Of two windows of an owed zoom that closed at the try, the one that moved keeps its real size on record and the one that sat on the level keeps none")
+  func ofTwoWindowsThatClosedAtTheTryOnlyTheOneThatMovedKeepsItsRealSizeOnRecord() {
+    // Arrange: Homebrew is at 125%. Notes, for which 125% is remembered, has a window of 600 by 400 on Homebrew's level and
+    // one of 800 by 600 on the display, and is refused at the start while the event tap is off. With the tap on, at the next
+    // check, the try moves the first window to where it is and the second onto the level, and both close. Notes quits within
+    // the grace and is launched again with a window of the second one's size on the level, which its user has put at
+    // (350, 200), and one of the first one's size at (300, 600).
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    engine.updateSettings { $0.update("com.example.notes", name: "Notes") { $0.step = 125 } }
+    world.launch(notes, window: 21, frame: CGRect(x: 10500, y: 2300, width: 600, height: 400))
+    world.launch(notes, window: 22, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.afterMove = {
+      // The try's move of the second window is done: both windows close.
+      guard world.windows.moves.last?.0 == 22 else { return }
+      world.windows.afterMove = nil
+      world.windows.windowsByPID[200] = []
+    }
+    world.clock.advance(2)
+    let atTheTry = engine.handle(.tick)
+    let notesAfterTheTry = engine.currentJournal.entries.filter { $0.pid == 200 }.map(\.windowNumber)
+    world.apps.running.removeAll { $0 == notes }
+    _ = engine.handle(.appTerminated(pid: 200))
+    let relaunched = AppIdentity(pid: 201, bundleID: "com.example.notes", name: "Notes")
+    world.launch(relaunched, window: 41, frame: CGRect(x: 350, y: 200, width: 640, height: 480))
+    world.launch(relaunched, window: 42, frame: CGRect(x: 300, y: 600, width: 600, height: 400))
+
+    // Act: the relaunch, the check after it, at which the remembered zoom comes back, and a reset.
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: nothing is told, and only the window that moved is on record. The relaunched window of its size got its real
+    // size back, and the one of the other's size keeps its size and place.
+    #expect(atTheTry.isEmpty)
+    #expect(notesAfterTheTry == [22])
+    #expect(world.windows.frame(of: 41)?.size == CGSize(width: 800, height: 600))
+    #expect(world.windows.frame(of: 42) == CGRect(x: 300, y: 600, width: 600, height: 400))
+  }
+
   // Value: protects=a window of an owed zoom that took its move and closed during a slow step keeps its real size on record when its app quits within the grace after the commit;
   // fails_when=the grace of a window kept as closed is counted from the step's record written ahead of the moves, and the first check after a slow step drops it before the app ends;
   // why_new=the closing tests keep the clock still inside a step; none lets the step take longer than the grace; seam=none;
