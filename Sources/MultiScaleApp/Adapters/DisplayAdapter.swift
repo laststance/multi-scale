@@ -413,7 +413,40 @@ final class DisplayAdapter: DisplayPort {
     return (result.moved, result.left, removed)
   }
 
+  /// Whose display an evacuation would touch. A virtual-display number can be
+  /// reused by another copy of the tool after the display it first named went.
+  enum EvacuationOwnership: Equatable {
+    case ownDisplay
+    case foreignDisplay
+    case unknown
+  }
+
+  /// Decides whose display a journal entry names, without trusting the number
+  /// alone: this run's slots and this keeper's held displays are this instance's.
+  static func evacuationOwnership(displayID: UInt32, slotIDs: Set<UInt32>, keeperDisplayIDs: [UInt32]?) -> EvacuationOwnership {
+    if slotIDs.contains(displayID) { return .ownDisplay }
+    guard let keeperDisplayIDs else { return .unknown }
+    return keeperDisplayIDs.contains(displayID) ? .ownDisplay : .foreignDisplay
+  }
+
   func evacuateForeignWindows(from level: LevelRecord) -> Int? {
+    lock.lock()
+    let slotIDs = Set(slots.map(\.id))
+    lock.unlock()
+    let ownership =
+      slotIDs.contains(level.virtualDisplayID)
+      ? .ownDisplay
+      : Self.evacuationOwnership(displayID: level.virtualDisplayID, slotIDs: slotIDs, keeperDisplayIDs: Self.displays(heldBy: keeper))
+    switch ownership {
+    case .ownDisplay:
+      break
+    case .foreignDisplay:
+      // The original display is gone and its number is somebody else's now.
+      // Nothing on that display is this record's to move.
+      return 0
+    case .unknown:
+      return nil
+    }
     let bounds = level.geometry.virtualBounds
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     for entry in list {
