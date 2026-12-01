@@ -179,10 +179,18 @@ public final class ZoomEngine {
   /// the next change and at every periodic check until that works: what the
   /// user chose must not be gone at the next start.
   private var settingsUnsaved = false
-  /// Remembered zooms the user chose while the settings on disk were not read
-  /// yet. The latest choice for each app wins; they are applied once the file
-  /// can be read without replacing what it holds with defaults.
-  private var pendingRememberedSteps: [String: (name: String, step: Int)] = [:]
+  /// A settings change made before the settings on disk were read.
+  private enum PendingSettingsEdit {
+    /// A remembered zoom, kept by bundle id so that only the latest choice is replayed.
+    case rememberedStep(bundleID: String, name: String, step: Int)
+    /// Any other edit, replayed in the order the user made it.
+    case edit((inout Settings) -> Void)
+  }
+
+  /// Changes the user chose while the settings on disk were not read yet.
+  /// They are applied in order once the file can be read without replacing
+  /// what it holds with defaults.
+  private var pendingSettingsEdits: [PendingSettingsEdit] = []
   /// Whether the user was told that the journal could not be written.
   private var journalFailureTold = false
   /// Why the last write of the journal failed, in the system's words ("No
@@ -781,11 +789,17 @@ public final class ZoomEngine {
   /// Changes the settings and saves them.
   ///
   /// - Parameter change: The edit to make.
-  public func updateSettings(_ change: (inout Settings) -> Void) {
+  public func updateSettings(_ change: @escaping (inout Settings) -> Void) {
     // The settings in memory are the defaults then, not what the disk holds:
-    // writing them would erase every remembered zoom. Once the folder is back
-    // they can be read again, and the edit is made to what was really there.
-    guard readUnreadSettingsAgain() else { return }
+    // writing them would erase every remembered zoom. The edit waits for the
+    // read that can hold it; applying it to the defaults as well would run a
+    // change such as a toggle twice.
+    guard readUnreadSettingsAgain() else {
+      pendingSettingsEdits.append(.edit(change))
+      settingsUnsaved = true
+      publish()
+      return
+    }
     change(&settings)
     saveSettings()
     publish()
@@ -815,11 +829,16 @@ public final class ZoomEngine {
       settingsUnsaved = true
       return
     }
-    if !pendingRememberedSteps.isEmpty {
-      for (bundleID, remembered) in pendingRememberedSteps {
-        settings.update(bundleID, name: remembered.name) { $0.step = remembered.step }
+    if !pendingSettingsEdits.isEmpty {
+      for pending in pendingSettingsEdits {
+        switch pending {
+        case .rememberedStep(let bundleID, let name, let step):
+          settings.update(bundleID, name: name) { $0.step = step }
+        case .edit(let change):
+          change(&settings)
+        }
       }
-      pendingRememberedSteps.removeAll()
+      pendingSettingsEdits.removeAll()
     }
     do {
       try ports.settings.save(settings)
@@ -2999,8 +3018,13 @@ public final class ZoomEngine {
 
   private func remember(_ app: AppIdentity, step: Int) {
     // The choice is the user's even while its file cannot be read: keep it
-    // until it can be applied to what the file really holds.
-    pendingRememberedSteps[app.bundleID] = (name: app.name, step: step)
+    // until it can be applied to what the file really holds. Only the latest
+    // step of one app is replayed; every earlier one is superseded.
+    pendingSettingsEdits.removeAll {
+      if case .rememberedStep(let bundleID, _, _) = $0 { return bundleID == app.bundleID }
+      return false
+    }
+    pendingSettingsEdits.append(.rememberedStep(bundleID: app.bundleID, name: app.name, step: step))
     saveSettings()
   }
 

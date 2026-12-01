@@ -3845,6 +3845,39 @@ struct EngineRestoreTests {
     #expect(world.settings.settings.step(for: "sh.brew.app") == 100)
   }
 
+  @Test("A settings edit made while unread settings are away is replayed when they return")
+  func aSettingsEditMadeWhileUnreadSettingsAreAwayIsReplayed() {
+    // Arrange: the journal is read, but the volume goes away before the settings read and stays away through the edit.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.afterLoad = {
+      world.journal.folderGone = true
+      world.settings.folderGone = true
+      world.journal.afterLoad = nil
+    }
+    let engine = world.makeEngine()
+
+    // Act: the user finishes Setup and turns the HUD off while the file is still away. It comes back before the checks.
+    engine.updateSettings {
+      $0.setupCompleted = true
+      $0.showHUD = false
+    }
+    world.journal.folderGone = false
+    world.settings.folderGone = false
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: both choices are applied to the settings that were really on disk, including the remembered zoom.
+    #expect(engine.currentSettings.setupCompleted == true)
+    #expect(engine.currentSettings.showHUD == false)
+    #expect(world.settings.settings.setupCompleted == true)
+    #expect(world.settings.settings.showHUD == false)
+    #expect(world.settings.settings.step(for: "sh.brew.app") == 125)
+  }
+
   @Test("Settings that could not be read at the start are read again before the first edit once the folder is back")
   func settingsUnreadAtTheStartAreReadAgainBeforeTheFirstEdit() {
     // Arrange: the journal is read while the folder is there. The folder goes away only for the settings
