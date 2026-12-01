@@ -3428,6 +3428,193 @@ struct EngineSystemEventsTests {
     #expect(world.windows.frame(of: 31) == CGRect(x: 350, y: 200, width: 900, height: 632))
   }
 
+  // Value: protects=a window whose move back gets no answer and that then closes leaves no record of an earlier frame, so another window of that size is not resized;
+  // fails_when=a move that went out without an answer keeps the frame of the move before it, and the window is kept as closed with a size it no longer had;
+  // why_new=the closing tests read back every move of the closed window, or lose the answer to its only move; none loses the answer to a later move; seam=none;
+  // no_claim=what a real app does as it quits during a move (FakeWindows.afterMove and movesThenFails stand in; unit only)
+  @Test("A window whose move back gets no answer and that then closes leaves no record that would resize another window at the next launch")
+  func aWindowWhoseMoveBackIsNotAnsweredLeavesNoRecordOfItsEarlierFrame() {
+    // Arrange: 150% is remembered for Homebrew, whose window will not be smaller than 1152 by 732, so the pass at 150% is
+    // moved back. The tool starts while the event tap is off. With the tap on, at the next check, the window takes 1152 by
+    // 732 on the level; its move back reaches 1200 by 800, and then the answer never comes, as Homebrew quits.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 150 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.beforeMove = {
+      // The move onto the level is done: this is the move back, and its answer will not come.
+      guard world.windows.moves.count == 1 else { return }
+      world.windows.beforeMove = nil
+      world.windows.movesThenFails = [11]
+      world.windows.afterMove = {
+        world.windows.afterMove = nil
+        world.windows.windowsByPID[100] = []
+      }
+    }
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    let entriesAfterTheTry = engine.currentJournal.entries.count
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let recordsAtTheEnd = engine.currentJournal.entries.filter { $0.state == .record }.count
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 350, y: 200, width: 1152, height: 732))
+
+    // Act: the relaunch, the check after it, at which the remembered zoom comes back, and a reset.
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the window whose last move had no answer is not kept, its app leaves no record, and the relaunched window
+    // of 1152 by 732 keeps its size.
+    #expect(entriesAfterTheTry == 0)
+    #expect(recordsAtTheEnd == 0)
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 1152, height: 732))
+  }
+
+  // Value: protects=a window that answered the probe of a size hint and closed while its next move had no answer leaves no record of the probe's frame;
+  // fails_when=a move of the pass that went out without an answer keeps the probe's frame, and the window is kept as closed with a size it may no longer have;
+  // why_new=the probe tests let the window refuse the probe or take it as its only move; none loses the answer to the move that follows the probe; seam=none;
+  // no_claim=what a real app does as it quits during a move (FakeWindows hooks stand in; unit only)
+  @Test("A window that answered the probe of a size hint and closed while its next move had no answer leaves no record of the probe's frame")
+  func aWindowWhoseMoveAfterTheProbeIsNotAnsweredLeavesNoRecordOfTheProbe() {
+    // Arrange: a window over the whole usable area, 1728 by 1084, that would not be smaller than 1152 by 732: 148% for
+    // 150%, then a reset. 150% is remembered again, and the tool starts while the event tap is off. With the tap on, at
+    // the next check, the pass at 148% asks the window for less than that height first, and it answers with 1168 by 732; the
+    // level's own size is the next move, which reaches the window, and then the answer never comes, as Homebrew quits.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 0, y: 33, width: 1728, height: 1084))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    engine.updateSettings { $0.update("sh.brew.app", name: "Homebrew") { $0.step = 150 } }
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    let movesBeforeTheTry = world.windows.moves.count
+    var probeAnswer: CGSize?
+    world.windows.beforeMove = {
+      // The probe is done: this is the move to the level's size, and its answer will not come.
+      guard world.windows.moves.count == movesBeforeTheTry + 1 else { return }
+      world.windows.beforeMove = nil
+      probeAnswer = world.windows.frame(of: 11)?.size
+      world.windows.movesThenFails = [11]
+      world.windows.afterMove = {
+        world.windows.afterMove = nil
+        world.windows.windowsByPID[100] = []
+      }
+    }
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    let entriesAfterTheTry = engine.currentJournal.entries.count
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let recordsAtTheEnd = engine.currentJournal.entries.filter { $0.state == .record }.count
+
+    // Act: Homebrew is launched again with one window of the probe's size, and the next check comes.
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 350, y: 200, width: 1168, height: 732))
+    _ = engine.handle(.appLaunched(relaunched))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: the probe answered with 1168 by 732; the window whose next move had no answer is not kept, its app leaves no
+    // record, and the relaunched window keeps its size and place.
+    #expect(probeAnswer == CGSize(width: 1168, height: 732))
+    #expect(entriesAfterTheTry == 0)
+    #expect(recordsAtTheEnd == 0)
+    #expect(world.windows.frame(of: 31) == CGRect(x: 350, y: 200, width: 1168, height: 732))
+  }
+
+  // Value: protects=a window whose shift onto the screen got no answer and that closed leaves no record of the frame its move onto the level gave it;
+  // fails_when=the shift that went out without an answer keeps the frame of the move before it, and the window is kept as closed with a frame it may not have had;
+  // why_new=the shift tests let the shift answer, or refuse it; none loses the answer to the shift of a window that then closes; seam=none;
+  // no_claim=what a real app does as it closes a window during a move (FakeWindows hooks stand in; unit only)
+  @Test("A window whose shift onto the screen gets no answer and that closes leaves no record of the frame its move onto the level gave it")
+  func aWindowWhoseShiftIsNotAnsweredLeavesNoRecordOfItsPlacement() {
+    // Arrange: 125% is remembered for Homebrew, whose two windows reach over the right edge of the screen, so that each is
+    // shifted back onto it after its move onto the level. The tool starts while the event tap is off. With the tap on, at
+    // the next check, the first window's shift reaches it, and then the answer never comes, as the window closes.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 1400, y: 225, width: 800, height: 600))
+    world.launch(homebrew, window: 12, frame: CGRect(x: 1500, y: 300, width: 600, height: 400))
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.beforeMove = {
+      // The two moves onto the level are done: this is the shift of the first window, and its answer will not come.
+      guard world.windows.moves.count == 2 else { return }
+      world.windows.beforeMove = nil
+      world.windows.movesThenFails = [11]
+      world.windows.afterMove = {
+        world.windows.afterMove = nil
+        world.windows.windowsByPID[100]?.removeAll { $0.id == 11 }
+      }
+    }
+
+    // Act: the check at which the zoom is tried.
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the first window was shifted, and nothing is kept for it: where it was when it closed is not known.
+    #expect(world.windows.moves.prefix(3).map(\.window) == [11, 12, 11])
+    #expect(engine.currentJournal.entries.filter { $0.windowNumber == 11 }.isEmpty)
+  }
+
+  // Value: protects=a window whose move back after an out-of-date hint lands elsewhere and that then closes is on record at the hinted percentage and the frame it holds;
+  // fails_when=the failed step of a hint that no longer held is told another percentage, or the move back does not keep where a window that did not get back is;
+  // why_new=the hint test of a retry loses the answer to the move back and keeps nothing; none lets that move back answer from elsewhere and close; seam=none;
+  // no_claim=what a real app does as it changes the smallest size of a window and closes it (FakeWindows hooks stand in; unit only)
+  @Test("A window whose move back after an out-of-date size hint lands elsewhere and that then closes is on record at the hinted percentage")
+  func aWindowWhoseMoveBackAfterAnOutOfDateHintLandsElsewhereIsOnRecordAtTheHintedPercentage() {
+    // Arrange: a window of 1200 by 800 that would not be smaller than 1152 by 732: 148% for 150%, then a reset. Since then
+    // it can be as small as 900 by 600, so the hint no longer holds. 150% is remembered again, and the tool starts while the
+    // event tap is off. With the tap on, at the next check, the window takes its move onto the level at 148%, to 900 by 600,
+    // and is moved back; as it is, it will no longer be smaller than 1300 by 900, and once it has taken that size it closes.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    world.windows.minimumSizes[11] = CGSize(width: 900, height: 600)
+    engine.updateSettings { $0.update("sh.brew.app", name: "Homebrew") { $0.step = 150 } }
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    let movesBeforeTheTry = world.windows.moves.count
+    world.windows.beforeMove = {
+      // The move onto the level is done: this is the move back.
+      guard world.windows.moves.count == movesBeforeTheTry + 1 else { return }
+      world.windows.beforeMove = nil
+      world.windows.minimumSizes[11] = CGSize(width: 1300, height: 900)
+      world.windows.afterMove = {
+        world.windows.afterMove = nil
+        world.windows.windowsByPID[100] = []
+      }
+    }
+
+    // Act: the check at which the zoom is tried.
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the window is on record as one that closed, at the hinted 148%, not the 100% before the step, and with the
+    // frame it holds after the move back (1300 by 900 at its old corner): the size its app saves as it quits.
+    let entries = engine.currentJournal.entries
+    #expect(entries.map(\.state) == [.closing])
+    #expect(entries.map(\.percent) == [148])
+    #expect(entries.compactMap(\.zoomedFrame) == [CGRect(x: 100, y: 100, width: 1300, height: 900)])
+  }
+
   @Test("The only window of an owed zoom that closes while its app stops answering is not left on record as away")
   func anOwedZoomLeavesNoWindowAwayWhenItsWindowClosesWhileTheAppIsSilent() {
     // Arrange: 125% is remembered for Homebrew, which has one window. The tool starts while the event tap is off. With
@@ -3513,8 +3700,8 @@ struct EngineSystemEventsTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
-  // Value: protects=an owed zoom whose refused first pass cannot go back keeps its closed window on record at that pass's percentage and size, never away, until the grace ends;
-  // fails_when=the move back after a refused size is not told it is a retry, or the next pass's percentage goes on record, or the size asked for, not the size read back;
+  // Value: protects=an owed zoom whose refused first pass cannot go back, its window closed and its app silent, keeps nothing on record and names no window as away;
+  // fails_when=the move back is not told it is a retry and names a closed window as away, or a move with no answer keeps the frame of the move before it;
   // why_new=the test of a zoom by hand whose first pass cannot go back keeps its window open; no retry meets a window that closed before the move back; seam=none;
   // no_claim=what a real app does as it quits (FakeWindows.afterMove stands in; unit only)
   @Test("An owed zoom whose first pass is refused and whose window closes before it is moved back, its app silent, leaves no window on record as away")
@@ -3549,22 +3736,21 @@ struct EngineSystemEventsTests {
       _ = engine.handle(.tick)
     }
 
-    // Assert: the failure ends what is owed, names no window that is gone and leaves none on record as away: the window
-    // that took its move is on record as one that closed, at the percentage of the pass it moved in (150, not the 148 of
-    // the pass that was to follow) and with the size it took, the one it would not go below; once the grace has passed
-    // nothing is on record, no display is kept for it, and nothing is checked any more.
+    // Assert: the failure ends what is owed, names no window that is gone and leaves none on record as away. The move
+    // back got no answer, so where the window was when it closed is not known: nothing is kept for it (a frame of the
+    // move before could name a size it no longer had), no display is kept for it, and nothing is checked any more.
     #expect(atTheTry.isEmpty)
     #expect(awayAfterTheTry == false)
-    #expect(statesAfterTheTry == [.closing])
-    #expect(percentsAfterTheTry == [150])
-    #expect(sizesAfterTheTry == [CGSize(width: 1152, height: 732)])
+    #expect(statesAfterTheTry == [])
+    #expect(percentsAfterTheTry == [])
+    #expect(sizesAfterTheTry == [])
     #expect(engine.currentJournal.entries.isEmpty)
     #expect(engine.snapshot.levels.isEmpty)
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
-  // Value: protects=an owed zoom from an out-of-date hint whose pass cannot go back keeps its closed window on record at the hinted percentage and size it took, never away;
-  // fails_when=the move back after an out-of-date hint is not told it is a retry, or the percentage asked for goes on record, or the size asked for, not the size read back;
+  // Value: protects=an owed zoom from an out-of-date hint whose pass cannot go back, its window closed and its app silent, keeps nothing on record and names no window away;
+  // fails_when=the move back after an out-of-date hint is not told it is a retry and names a closed window as away, or a move with no answer keeps an earlier frame;
   // why_new=the hint test of a zoom by hand keeps its window open and answering; no retry meets a window that closed before the move back; seam=none;
   // no_claim=what a real app does as it quits (FakeWindows.afterMove stands in; unit only)
   @Test("An owed zoom from a size hint that no longer holds, whose window closes before its pass is moved back and whose app is silent, leaves no window away")
@@ -3606,15 +3792,14 @@ struct EngineSystemEventsTests {
       _ = engine.handle(.tick)
     }
 
-    // Assert: the failure ends what is owed, names no window that is gone and leaves none on record as away: the window
-    // that took its move is on record as one that closed, at the percentage of the pass it moved in (148, not the 150 that
-    // was asked for) and with the size it took (900 by 600, not what the level asked for); once the grace has passed
-    // nothing is on record, no display is kept for it, and nothing is checked any more.
+    // Assert: the failure ends what is owed, names no window that is gone and leaves none on record as away. The move
+    // back got no answer, so where the window was when it closed is not known: nothing is kept for it (a frame of the
+    // move before could name a size it no longer had), no display is kept for it, and nothing is checked any more.
     #expect(atTheTry.isEmpty)
     #expect(awayAfterTheTry == false)
-    #expect(statesAfterTheTry == [.closing])
-    #expect(percentsAfterTheTry == [148])
-    #expect(sizesAfterTheTry == [CGSize(width: 900, height: 600)])
+    #expect(statesAfterTheTry == [])
+    #expect(percentsAfterTheTry == [])
+    #expect(sizesAfterTheTry == [])
     #expect(engine.currentJournal.entries.isEmpty)
     #expect(engine.snapshot.levels.isEmpty)
     #expect(engine.snapshot.needsPeriodicCheck == false)

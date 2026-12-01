@@ -263,8 +263,9 @@ public final class ZoomEngine {
   /// Where each window of the step in progress is after its last move, as
   /// read back, while that is not where it was before the step. Every move of
   /// the step keeps it (``noteFrame(_:of:)``), so a window that refused its
-  /// move, or is back where it was, has none. A retry's failed step keeps a
-  /// window that took its move and then closed on record with it
+  /// move, or is back where it was, has none, and neither has one whose last
+  /// move got no answer: where that window is, is not known. A retry's failed
+  /// step keeps a window that took its move and then closed on record with it
   /// (``finishFailedStep(_:app:failure:percent:retrying:)``).
   private var framesTaken: [WindowID: CGRect] = [:]
 
@@ -1292,7 +1293,9 @@ public final class ZoomEngine {
       } catch {
         // No answer, or "gone" for a window the window server still has
         // (its Accessibility element went stale): the step fails, and the
-        // way back keeps the window on record.
+        // way back keeps the window on record. Where the window is now is not
+        // known: nothing of an earlier move is kept for it.
+        framesTaken[member.info.id] = nil
         return .failed(windowFailure(error, app: app, percent: percent, leftChanged: nil))
       }
     }
@@ -1327,6 +1330,8 @@ public final class ZoomEngine {
             members.removeAll { $0.info.id == window }
             journal.entries.removeAll { $0.pid == app.pid && $0.windowNumber == window }
           } catch {
+            // No answer to the shift: where the window is now is not known.
+            framesTaken[window] = nil
             return .failed(windowFailure(error, app: app, percent: percent, leftChanged: nil))
           }
         }
@@ -1519,8 +1524,10 @@ public final class ZoomEngine {
         // No answer, or "gone" for a window the window server still has: its
         // Accessibility element went stale between two moves of this step.
         // It may sit on the level's display, so it stays on record as owed
-        // (as in ``restore(bringForward:where:)``).
+        // (as in ``restore(bringForward:where:)``). Where it is now is not
+        // known: nothing of an earlier move is kept for it.
         stuck += 1
+        framesTaken[member.info.id] = nil
         journal.entries[index].state = .unresolved
         journal.entries[index].stateSince = ports.clock.now
       }
