@@ -1418,7 +1418,11 @@ struct EngineRestoreTests {
     // Assert
     #expect(World.outcome(zoomed)?.appliedPercent == 125)
     #expect(world.journal.journal.entries.map(\.state) == [.active])
+    #expect(world.journal.journal.entries.map(\.percent) == [125])
+    #expect(world.journal.journal.entries.map(\.realFrame) == [fixtureFrame])
+    #expect(world.journal.journal.entries.map(\.zoomedFrame) == [CGRect(x: 10176, y: 2184, width: 720, height: 505)])
     #expect(world.journal.journal.levels.map(\.virtualDisplayID) == [1001])
+    #expect(world.journal.journal.levels.map(\.percent) == [125])
     #expect(engine.snapshot.hasUnresolvedWindows == false)
   }
 
@@ -1650,6 +1654,54 @@ struct EngineRestoreTests {
     #expect(written == false)
     #expect(world.journal.saves == 0)
     #expect(engine.journalWriteFailure == "a record that cannot be read is in its place, and is not written over")
+  }
+
+  // Value: protects=a window that was relaunched with the size its app saved does not shrink again when a repaired record is taken over;
+  // fails_when=the retry zooms it before the process that the record names is found ended; why_new=the repaired-record tests zoom the process the record names;
+  // seam=none; no_claim=the order of Accessibility answers on a real Mac
+  @Test("A remembered zoom retried after its record is repaired does not shrink a relaunched window from the size it saved")
+  func aRetriedZoomBesideARepairedRecordKeepsTheRealSize() {
+    // Arrange: Homebrew is zoomed to 125%, quits, and is launched again while no tool runs. Its window has the shrunken
+    // size it saved. The next tool cannot read the record or move it aside; during a pause somebody repairs it, and
+    // Homebrew does not answer when the remembered zoom is applied again.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    let second = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(second, window: 31, frame: CGRect(x: 350, y: 200, width: 720, height: 505))
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    _ = engine.handle(.sessionWillPause)
+    world.journal.loadError = nil
+    world.windows.silentPIDs = [101]
+    _ = engine.handle(.sessionResumed)
+    world.windows.silentPIDs = []
+
+    // Act: the retry comes at the next check. Homebrew quits zoomed, the tool quits, and the next start corrects
+    // what the app saved. A reset then has to bring back the size the window really had.
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    let saved = world.windows.frame(of: 31)!.size
+    world.windows.windowsByPID[101] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 101))
+    _ = engine.restoreAll(reason: .quit)
+    _ = engine.writeJournalNow(tries: 1) {}
+    let third = AppIdentity(pid: 102, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(third, window: 41, frame: CGRect(x: 350, y: 200, width: saved.width, height: saved.height))
+    let next = world.makeEngine()
+    if !next.currentJournal.outstanding.isEmpty { _ = next.restoreAll(reason: .afterCrash) }
+    _ = next.reapplyRemembered()
+    world.clock.advance(2)
+    _ = next.handle(.tick)
+    _ = next.restoreAll(reason: .userRequest)
+
+    // Assert
+    #expect(saved == CGSize(width: 720, height: 505))
+    #expect(world.windows.frame(of: 41)?.size == CGSize(width: 900, height: 632))
   }
 
   @Test("A journal that somebody repaired is taken over where it is: its windows are not put out of reach by moving the file aside")

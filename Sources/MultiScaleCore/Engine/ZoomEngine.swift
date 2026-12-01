@@ -490,6 +490,10 @@ public final class ZoomEngine {
   /// until the user zooms the app by hand.
   public func reapplyRemembered() -> [EngineNotice] {
     guard !paused, !closed else { return [] }
+    // A record that somebody repaired since the start decides what the apps
+    // below owe. Looked at only inside the first zoom, it would turn up after
+    // the look that waits for an app whose windows are still opening.
+    _ = damagedJournalIsAside()
     var notices: [EngineNotice] = []
     var owedChanged = false
     for app in ports.apps.runningApps() where apps[app.pid] == nil {
@@ -2209,14 +2213,7 @@ public final class ZoomEngine {
     // one that the process left behind, like the ones made below.
     bound = bound.filter { $0.pid != pid }
     for other in ranBeside.keys { ranBeside[other]?[pid] = nil }
-    for index in journal.entries.indices where journal.entries[index].pid == pid && journal.entries[index].state != .record {
-      if journal.entries[index].percent > ZoomSteps.base && journal.entries[index].zoomedFrame != nil {
-        journal.entries[index].state = .record
-        journal.entries[index].stateSince = now
-        journal.entries[index].preStep = nil
-      }
-    }
-    journal.entries.removeAll { $0.pid == pid && $0.state != .record }
+    makeRecords(ofEndedProcess: pid, at: now)
     if seen, let ended, journal.entries.contains(where: { $0.pid == pid && $0.state == .record && $0.bundleID == ended }) {
       var beside: [Int32: Bool] = [:]
       for (other, running) in alive where running.bundleID == ended {
@@ -2242,6 +2239,23 @@ public final class ZoomEngine {
     removeEmptyLevels()
     saveJournal()
     publish()
+  }
+
+  /// Turns what a process that ended leaves zoomed into records of the sizes
+  /// its windows had. Every entry that is not such a record is spent: its
+  /// window went with the process.
+  ///
+  /// Called when the process's end is told, and when a repaired journal is
+  /// taken over whose writer ended without a word (``damagedJournalIsAside()``).
+  private func makeRecords(ofEndedProcess pid: Int32, at now: Date) {
+    for index in journal.entries.indices where journal.entries[index].pid == pid && journal.entries[index].state != .record {
+      if journal.entries[index].percent > ZoomSteps.base && journal.entries[index].zoomedFrame != nil {
+        journal.entries[index].state = .record
+        journal.entries[index].stateSince = now
+        journal.entries[index].preStep = nil
+      }
+    }
+    journal.entries.removeAll { $0.pid == pid && $0.state != .record }
   }
 
   /// Zooms launched apps once they have a window, and ends the wait for
@@ -2716,6 +2730,18 @@ public final class ZoomEngine {
       journal = readable
       journalOnFile = readable
       for record in journal.levels { levels[record.key] = record }
+      // The record comes from a run that ended without a word. A process it
+      // still names as zoomed, and that is not running as that app any more,
+      // ended meanwhile: what it leaves is a saved size, not a window to put
+      // back. Made records here, the entries can correct the app's next
+      // launch; left active, a retry would take the shrunken size the app
+      // saved for the real one.
+      let running = ports.apps.runningApps()
+      let ended = Set(journal.entries.filter { $0.state != .record }.map(\.pid)).filter { pid in
+        guard let bundleID = journal.entries.first(where: { $0.pid == pid && $0.state != .record })?.bundleID else { return false }
+        return !running.contains { $0.pid == pid && $0.bundleID == bundleID }
+      }
+      for pid in ended { makeRecords(ofEndedProcess: pid, at: ports.clock.now) }
       damagedJournalPath = nil
       return true
     }
