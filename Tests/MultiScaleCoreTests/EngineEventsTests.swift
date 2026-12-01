@@ -604,7 +604,9 @@ struct EngineReconcileTests {
     _ = engine.handle(.appLaunched(relaunched))
     _ = engine.handle(.tick)
 
-    // Assert: the copy's window was taken in after its one try, and the record was still there for the app that quit.
+    // Assert: the copy's window got the real size on loan, and was taken in after that one try, with that size as its
+    // real one. The record was still there for the app that quit.
+    #expect(world.journal.journal.entries.first { $0.windowNumber == 22 }?.realFrame.size == CGSize(width: 900, height: 632))
     #expect(world.journal.journal.entries.contains { $0.windowNumber == 22 && $0.state == .active })
     #expect(world.journal.journal.entries.first { $0.windowNumber == 31 }?.realFrame == fixtureFrame)
   }
