@@ -2441,6 +2441,70 @@ struct FilesAndSocketsTests {
     #expect(loaded.apps["sh.brew.app"]?.takeoverNoticeShown == true)
   }
 
+  @Test("A failed oversized edit keeps valid legacy settings in place")
+  func aFailedOversizedEditKeepsValidLegacySettingsInPlace() throws {
+    // Arrange: an affected writer left valid oversized settings that recovery can still read.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    var settings = Settings()
+    for index in 0..<9000 {
+      settings.apps["example.item-\(index)"] = AppSettings(name: "An application with a fairly long visible name \(index)", step: 150)
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let bytes = try encoder.encode(settings)
+    #expect(bytes.count > 1_048_576)
+    try bytes.write(to: settingsURL)
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+    var edited = store.load()
+    #expect(edited.apps.count == 9000)
+    edited.showHUD = false
+
+    // Act: the edit is still too large for the normal reader, so the save must refuse it.
+    let result = Result { try store.save(edited) }
+
+    // Assert: the valid active file was not moved away before the refusal.
+    #expect(throws: (any Error).self) { try result.get() }
+    #expect(FileManager.default.fileExists(atPath: settingsURL.path))
+    #expect(store.load().apps.count == 9000)
+  }
+
+  @Test("An edit after a transient settings read failure keeps the recovered preferences")
+  func anEditAfterATransientSettingsReadFailureKeepsTheRecoveredPreferences() throws {
+    // Arrange: the caller saw defaults while the file was unreadable; the file is readable by the save.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    var restored = Settings()
+    restored.apps["sh.brew.app"] = AppSettings(name: "Homebrew", step: 150, keyOwner: .tool)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try encoder.encode(restored).write(to: settingsURL)
+    #expect(chmod(settingsURL.path, 0o000) == 0)
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+    let shown = store.load()
+    #expect(shown.apps.isEmpty)
+    #expect(chmod(settingsURL.path, 0o600) == 0)
+    var edited = shown
+    edited.showHUD = false
+
+    // Act: the caller changes only the HUD preference in the settings it actually saw.
+    try store.save(edited)
+    let loaded = store.load()
+
+    // Assert: the recovered app choices are not mistaken for intentional deletions.
+    #expect(loaded.showHUD == false)
+    #expect(loaded.apps["sh.brew.app"]?.step == 150)
+    #expect(loaded.apps["sh.brew.app"]?.keyOwner == .tool)
+  }
+
   @Test("Settings too large to read back are not written")
   func settingsTooLargeToReadBackAreNotWritten() throws {
     // Arrange: enough per-app settings cross the state-file ceiling.

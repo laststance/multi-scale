@@ -180,11 +180,11 @@ public final class FileSettingsStore: SettingsStore {
       }
       guard let decoded else {
         answeredWithDefaults = fileIsThere
+        // This is the snapshot the caller actually received, even when it is
+        // only the defaults because the file could not be read.
+        lastSubmittedSettings = Settings()
         // A file known to be absent is an understandable empty baseline.
-        if !fileIsThere {
-          lastReadableSettings = Settings()
-          lastSubmittedSettings = Settings()
-        }
+        if !fileIsThere { lastReadableSettings = Settings() }
         return Settings()
       }
       answeredWithDefaults = false
@@ -201,6 +201,7 @@ public final class FileSettingsStore: SettingsStore {
     else {
       let fileIsThere = FileManager.default.fileExists(atPath: url.path)
       answeredWithDefaults = fileIsThere || !wasThere || !FileManager.default.fileExists(atPath: folder)
+      lastSubmittedSettings = Settings()
       return Settings()
     }
     answeredWithDefaults = false
@@ -344,7 +345,13 @@ public final class FileSettingsStore: SettingsStore {
       let onDiskBytes: Data?
       var readable = true
       do {
-        onDiskBytes = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+        do {
+          onDiskBytes = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+        } catch let error as POSIXError where error.code == .EFBIG {
+          // Affected versions could leave valid settings beyond the normal
+          // input ceiling. Inspect them with the same recovery bound as load.
+          onDiskBytes = try AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+        }
       } catch {
         onDiskBytes = nil
         readable = false
@@ -363,7 +370,16 @@ public final class FileSettingsStore: SettingsStore {
           sourceExists = false
         }
       }
-      if answeredWithDefaults { understood = false }
+      var settingsToWrite = requested
+      if let onDiskSettings, onDiskSettings.schema <= Settings.currentSchema {
+        // The file itself is the safest base when this store never read one.
+        settingsToWrite = Self.merging(base: lastSubmittedSettings ?? lastReadableSettings ?? onDiskSettings, edit: requested, disk: onDiskSettings)
+      }
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+      let bytes = try encoder.encode(settingsToWrite)
+      // Settings too large for this reader must never replace readable ones.
+      guard bytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
 
       // A missing source means preservation already finished (or there was never
       // anything to preserve). Repeating it would delete the only backup.
@@ -379,16 +395,6 @@ public final class FileSettingsStore: SettingsStore {
         }
       }
 
-      var settingsToWrite = requested
-      if let onDiskSettings, onDiskSettings.schema <= Settings.currentSchema {
-        // The file itself is the safest base when this store never read one.
-        settingsToWrite = Self.merging(base: lastSubmittedSettings ?? lastReadableSettings ?? onDiskSettings, edit: requested, disk: onDiskSettings)
-      }
-      let encoder = JSONEncoder()
-      encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-      let bytes = try encoder.encode(settingsToWrite)
-      // Settings too large for this reader must never replace readable ones.
-      guard bytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
       try AtomicFile.writeCapturingDisplaced(
         bytes, named: url.lastPathComponent, inDirectory: directory,
         ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory
