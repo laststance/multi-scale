@@ -122,6 +122,34 @@ struct DisplayAdapterTests {
     #expect(targets == [])
   }
 
+  @Test("A failed keeper query leaves historical display ownership unknown")
+  func aFailedKeeperQueryLeavesHistoricalDisplayOwnershipUnknown() {
+    // Arrange: the keeper gave no list, while macOS still has the display.
+    let size = CGSize(width: 1382, height: 897)
+
+    // Act
+    let ownership = DisplayAdapter.historicalLevelOwnership(
+      displayID: 1001, size: size, keeperDisplays: nil, onlineDisplayIDs: [1001], liveBounds: size)
+
+    // Assert: a failed query is not proof that another copy owns the display.
+    #expect(ownership == .unknown)
+  }
+
+  @Test("A failed online-display query leaves historical display ownership unknown")
+  func aFailedOnlineDisplayQueryLeavesHistoricalDisplayOwnershipUnknown() {
+    // Arrange: the keeper confirms the display and its size, but macOS gave no online list.
+    let size = CGSize(width: 1382, height: 897)
+
+    // Act
+    let ownership = DisplayAdapter.historicalLevelOwnership(
+      displayID: 1001, size: size,
+      keeperDisplays: [HeldDisplay(id: 1001, serial: 1, width: 1382, height: 897)],
+      onlineDisplayIDs: nil, liveBounds: size)
+
+    // Assert: retaining the display is safer than removing it without evacuation evidence.
+    #expect(ownership == .unknown)
+  }
+
   @Test("A window moved home before the final evacuation pass counts as restored")
   func aWindowMovedHomeBeforeTheFinalEvacuationPassCountsAsRestored() {
     // Arrange: one visible stray sits on the level. Its move succeeds, and the later all-desktop pass finds nothing else.

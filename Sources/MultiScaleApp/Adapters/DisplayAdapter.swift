@@ -245,21 +245,21 @@ final class DisplayAdapter: DisplayPort {
     }
     // Not a slot of this process: a display left by an earlier run. The
     // keeper that answers now, the online list, and the recorded size all have
-    // to agree before the number may be removed.
-    guard ownsHistoricalLevel(level) else { return }
+    // to agree before the number may be removed. Unknown is not agreement.
+    guard ownsHistoricalLevel(level) == .own else { return }
     _ = try? keeper.request(.removeDisplay(id: id))
   }
 
   /// Whether the keeper that answers now still holds the display a journal
-  /// names, and whether it is the size that level had.
-  private func ownsHistoricalLevel(_ level: LevelRecord) -> Bool {
-    guard case .displays(let all) = try? keeper.request(.listDisplays), let held = all.first(where: { $0.id == level.virtualDisplayID })
-    else { return false }
-    guard Self.onlineDisplayIDs()?.contains(level.virtualDisplayID) == true else { return false }
+  /// names, and whether it is the size that level had. A failed query is
+  /// unknown, never proof that the display is somebody else's.
+  private func ownsHistoricalLevel(_ level: LevelRecord) -> HistoricalLevelOwnership {
+    let heldByKeeper: [HeldDisplay]?
+    if case .displays(let all) = try? keeper.request(.listDisplays) { heldByKeeper = all } else { heldByKeeper = nil }
     let size = level.geometry.virtualBounds.size
-    let bounds = CGDisplayBounds(level.virtualDisplayID)
-    return abs(Double(held.width) - size.width) < 1 && abs(Double(held.height) - size.height) < 1
-      && abs(bounds.width - size.width) < 1 && abs(bounds.height - size.height) < 1
+    return Self.historicalLevelOwnership(
+      displayID: level.virtualDisplayID, size: size, keeperDisplays: heldByKeeper,
+      onlineDisplayIDs: Self.onlineDisplayIDs().map(Set.init), liveBounds: CGDisplayBounds(level.virtualDisplayID).size)
   }
 
   /// Stops the timer for the idle removal, also one that has fired and
@@ -445,6 +445,30 @@ final class DisplayAdapter: DisplayPort {
     return (result.moved, result.left, removed)
   }
 
+  /// Whether a historical level's display is confirmed as this copy's.
+  enum HistoricalLevelOwnership: Equatable {
+    case own
+    case foreign
+    case unknown
+  }
+
+  /// Combines the keeper's answer, the online-display list, the journal's size
+  /// and the live size without turning a failed query into foreign ownership.
+  static func historicalLevelOwnership(
+    displayID: UInt32, size: CGSize, keeperDisplays: [HeldDisplay]?, onlineDisplayIDs: Set<UInt32>?, liveBounds: CGSize
+  ) -> HistoricalLevelOwnership {
+    // Confirmed offline is not this copy's live display. A missing list, however,
+    // says nothing and is handled below as unknown.
+    if let onlineDisplayIDs, !onlineDisplayIDs.contains(displayID) { return .foreign }
+    guard let keeperDisplays else { return .unknown }
+    guard let held = keeperDisplays.first(where: { $0.id == displayID }),
+      abs(Double(held.width) - size.width) < 1 && abs(Double(held.height) - size.height) < 1
+    else { return .foreign }
+    guard onlineDisplayIDs != nil else { return .unknown }
+    guard abs(liveBounds.width - size.width) < 1 && abs(liveBounds.height - size.height) < 1 else { return .foreign }
+    return .own
+  }
+
   /// Whose display an evacuation would touch. A virtual-display number can be
   /// reused by another copy of the tool after the display it first named went.
   enum EvacuationOwnership: Equatable {
@@ -505,7 +529,16 @@ final class DisplayAdapter: DisplayPort {
     case .unknown:
       return nil
     }
-    if cachedOwner == nil, !ownsHistoricalLevel(level) { return (moved: 0, left: 0) }
+    if cachedOwner == nil {
+      switch ownsHistoricalLevel(level) {
+      case .own:
+        break
+      case .foreign:
+        return (moved: 0, left: 0)
+      case .unknown:
+        return nil
+      }
+    }
     // Windows on another Space are not in the on-screen list. The all-desktop
     // evacuation used at quit moves what it can reach and counts what remains.
     return Self.foreignEvacuationResult(
