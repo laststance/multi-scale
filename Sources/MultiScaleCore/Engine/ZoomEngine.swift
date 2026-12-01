@@ -2613,7 +2613,7 @@ public final class ZoomEngine {
           let keepsUnclaimed =
             listed == nil
             || journal.entries.contains { entry in
-              guard entry.pid == relaunch.app.pid else { return false }
+              guard entry.state == .record, entry.pid == relaunch.app.pid else { return false }
               // A restart loses the in-memory binding, but the record itself was
               // rewritten to this process and window when the binding was made.
               let key = WindowKey(pid: entry.pid, window: entry.windowNumber)
