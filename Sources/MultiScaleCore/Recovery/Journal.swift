@@ -338,6 +338,15 @@ public final class FileJournalStore: JournalStore {
     return DirectoryIdentity(device: UInt64(bitPattern: Int64(info.st_dev)), inode: info.st_ino)
   }
 
+  /// Reads recovery evidence, including a valid oversized file left by an affected writer.
+  private static func evidenceDataIfPresent(named name: String, inDirectory directory: Int32) throws -> Data? {
+    do {
+      return try AtomicFile.dataIfPresent(named: name, inDirectory: directory)
+    } catch let error as POSIXError where error.code == .EFBIG {
+      return try AtomicFile.recoveryDataIfPresent(named: name, inDirectory: directory)
+    }
+  }
+
   private static func decode(_ data: Data, path: String) throws -> Journal {
     if data.isEmpty { throw JournalError.unreadable(path: path) }
     let decoder = JSONDecoder()
@@ -503,7 +512,7 @@ public final class FileJournalStore: JournalStore {
       let identity = Self.identity(of: directory)
       let isUnseenDirectory = identity.map { !knownPinnedIdentities.contains($0) } ?? true
       guard isUnseenDirectory else { return current }
-      guard let replacementData = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory) else {
+      guard let replacementData = try Self.evidenceDataIfPresent(named: url.lastPathComponent, inDirectory: directory) else {
         // No evidence yet is not evidence that none will arrive before the write.
         return current
       }
@@ -538,7 +547,7 @@ public final class FileJournalStore: JournalStore {
           if isUnseenDirectory {
             let replacementData: Data?
             do {
-              replacementData = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+              replacementData = try Self.evidenceDataIfPresent(named: url.lastPathComponent, inDirectory: directory)
               replacementEvidenceProtected = replacementData != nil
             } catch {
               // Anything but a plain missing file may still be recovery evidence.

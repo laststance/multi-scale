@@ -154,7 +154,13 @@ public final class FileSettingsStore: SettingsStore {
       var decoded: Settings?
       do {
         if let data = try pinnedDirectory.withUsableFileDescriptor({ directory in
-          try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+          do {
+            return try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+          } catch let error as POSIXError where error.code == .EFBIG {
+            // Affected versions could write valid settings just beyond the
+            // normal input ceiling. Recovery reads them with a larger hard bound.
+            return try AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+          }
         }) {
           fileIsThere = true
           decoded = try? JSONDecoder().decode(Settings.self, from: data)
@@ -235,7 +241,9 @@ public final class FileSettingsStore: SettingsStore {
     written.schema = Settings.currentSchema
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try AtomicFile.write(try encoder.encode(written), to: url)
+    let bytes = try encoder.encode(written)
+    guard bytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
+    try AtomicFile.write(bytes, to: url)
     // The file is this process's own from here on.
     answeredWithDefaults = false
   }
@@ -251,6 +259,8 @@ public final class FileSettingsStore: SettingsStore {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     let bytes = try encoder.encode(written)
+    // Settings too large for this reader must never replace readable ones.
+    guard bytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
     try pinnedDirectory.withUsableFileDescriptor { directory in
       let onDiskBytes: Data?
       var readable = true

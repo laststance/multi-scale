@@ -1594,6 +1594,36 @@ struct FilesAndSocketsTests {
     #expect(recovered.entries.first?.windowNumber == 1000)
   }
 
+  @Test("A valid oversized replacement journal is reconciled")
+  func aValidOversizedReplacementJournalIsReconciled() throws {
+    // Arrange: an unseen pinned folder holds valid recovery evidence beyond the normal input ceiling.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    func entry(window: WindowID) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+        stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    let entries = (0..<3000).map { entry(window: WindowID($0 + 1000)) }
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let data = try encoder.encode(Journal(entries: entries))
+    try data.write(to: state.appendingPathComponent("journal.json"))
+    let store = FileJournalStore(url: state.appendingPathComponent("journal.json"), pinnedDirectory: pinned)
+
+    // Act
+    let reconciled = try store.reconciled(with: Journal())
+
+    // Assert
+    #expect(data.count > 1_048_576)
+    #expect(reconciled.entries.count == 3000)
+  }
+
   @Test("An unreadable oversized journal can still be moved aside")
   func anUnreadableOversizedJournalCanStillBeMovedAside() throws {
     // Arrange: a pinned journal is damaged and already beyond the normal input ceiling.
@@ -1957,6 +1987,54 @@ struct FilesAndSocketsTests {
     #expect(loaded.showHUD == false)
     #expect(FileManager.default.fileExists(atPath: settingsURL.path))
     #expect(FileManager.default.fileExists(atPath: movedAside.appendingPathComponent("settings.json").path) == false)
+  }
+
+  @Test("Settings too large to read back are not written")
+  func settingsTooLargeToReadBackAreNotWritten() throws {
+    // Arrange: enough per-app settings cross the state-file ceiling.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+    var settings = Settings()
+    for index in 0..<9000 {
+      settings.apps["example.item-\(index)"] = AppSettings(name: "An application with a fairly long visible name \(index)", step: 150)
+    }
+
+    // Act
+    let result = Result { try store.save(settings) }
+
+    // Assert: a write its own reader would reject is refused before it replaces valid settings.
+    #expect(throws: (any Error).self) { try result.get() }
+    #expect(FileManager.default.fileExists(atPath: settingsURL.path) == false)
+  }
+
+  @Test("Valid oversized settings written by an affected version are recovered")
+  func validOversizedSettingsWrittenByAnAffectedVersionAreRecovered() throws {
+    // Arrange: an affected writer left valid settings beyond the normal input ceiling.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    var settings = Settings()
+    for index in 0..<9000 {
+      settings.apps["example.item-\(index)"] = AppSettings(name: "An application with a fairly long visible name \(index)", step: 150)
+    }
+    let bytes = try JSONEncoder().encode(settings)
+    try bytes.write(to: settingsURL)
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+
+    // Act
+    let loaded = store.load()
+
+    // Assert
+    #expect(bytes.count > 1_048_576)
+    #expect(loaded.step(for: "example.item-8999") == 150)
   }
 
   @Test("A settings file replaced during inspection is not overwritten from a stale answer")
