@@ -547,6 +547,33 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.map(\.percent) == [125, 125])
   }
 
+  @Test("A window that a zoomed app opens on its level while the keys and the pointer do not reach the tool comes onto the real display at once")
+  func aWindowBornOnTheLevelComesBackWhileTheTapIsOff() {
+    // Arrange: Homebrew is zoomed to 125%. Then the event tap goes off, and Homebrew opens a panel on the level's display.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.pointer.running = false
+    world.launch(homebrew, window: 12, title: "Panel", frame: CGRect(x: 10500, y: 2300, width: 400, height: 300))
+
+    // Act: the check that sees the panel; then the tap is on again, and the check after the pause.
+    _ = engine.handle(.windowsChanged(pid: 100))
+    let whileTheTapIsOff = world.windows.frame(of: 12)
+    let onRecordWhileTheTapIsOff = world.journal.journal.entries.map(\.windowNumber)
+    world.pointer.running = true
+    world.clock.advance(11)
+    _ = engine.handle(.tick)
+
+    // Assert: on the level it could have been seen and not clicked on. It came to where its picture was, with the size
+    // its picture had, and Homebrew stays zoomed. Once input follows, it is zoomed with its app.
+    #expect(whileTheTapIsOff == CGRect(x: 625, y: 371, width: 500, height: 375))
+    #expect(onRecordWhileTheTapIsOff == [11])
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [125])
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11, 12])
+    #expect(world.journal.journal.entries.map(\.percent) == [125, 125])
+  }
+
   @Test("A copy that was opened a few seconds before the other one quit does not spend that one's records either")
   func aCopyOpenedAMomentEarlierSpendsNothing() {
     // Arrange: Homebrew is zoomed to 125%. A second copy of it is opened, and four seconds later the first quits.

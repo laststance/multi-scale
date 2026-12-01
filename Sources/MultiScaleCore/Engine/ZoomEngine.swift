@@ -2297,19 +2297,25 @@ public final class ZoomEngine {
     if place.pre.percent == state.appliedPercent, levels[key] != nil {
       let beforeUpsert = journal
       upsertEntry(window, app: state.app, place: place, percent: state.appliedPercent, zoomedFrame: window.frame, at: now)
-      do {
-        try write(journal, matching: measurementVersion)
-      } catch {
-        // The measurement was never committed. Do not let a later unversioned
-        // write make it win over recovery evidence that arrived meanwhile.
-        journal = beforeUpsert
-        leave(window, behind: state, until: now.addingTimeInterval(Self.followRetryPause))
-        return false
+      // Input must reach the tool before the window can be left in a picture.
+      // When it cannot, the measurement is not committed: the in-memory entry
+      // only guides the safe move back onto the real display.
+      if ports.pointer.isRunning {
+        do {
+          try write(journal, matching: measurementVersion)
+        } catch {
+          // The measurement was never committed. Do not let a later unversioned
+          // write make it win over recovery evidence that arrived meanwhile.
+          journal = beforeUpsert
+          leave(window, behind: state, until: now.addingTimeInterval(Self.followRetryPause))
+          return false
+        }
       }
-      guard refreshPicture(of: key) else {
-        // The level's picture cannot be shown. The window comes onto the
-        // real display, where it can be seen, and is tried again later. Its
-        // app stays zoomed: nobody asked for anything else.
+      guard ports.pointer.isRunning, refreshPicture(of: key) else {
+        // The level's picture cannot be shown, or the keys and the pointer do
+        // not reach the tool (see below). The window comes onto the real
+        // display, where it can be seen and clicked on, and is tried again
+        // later. Its app stays zoomed: nobody asked for anything else.
         _ = restore(bringForward: false) { $0.pid == window.pid && $0.windowNumber == window.id }
         apps[window.pid] = state
         leftBehind[window.id] = LeftBehind(
