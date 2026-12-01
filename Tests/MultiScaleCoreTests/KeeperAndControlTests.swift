@@ -520,6 +520,38 @@ struct KeeperProtocolTests {
     #expect(taken == [nil, nil, nil, nil, nil, "own", nil, nil, nil, nil, "own"])
   }
 
+  @Test("A state folder whose access list names only its owner can still be locked")
+  func aStateFolderWhoseAccessListNamesOnlyItsOwnerCanBeLocked() throws {
+    // Arrange: a private folder carries an explicit allow entry for the same user, as a restored backup can.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: state.path)
+    try addAccessEntry("\(NSUserName()) allow list,search,add_file", to: state)
+
+    // Act
+    let lock = try FileLock.take(url: state.appendingPathComponent("agent.lock"))
+
+    // Assert: the entry grants this owner nothing another principal can use.
+    #expect(lock != nil)
+  }
+
+  @Test("A state folder whose access list lets everyone write cannot be locked")
+  func aStateFolderWhoseAccessListLetsEveryoneWriteCannotBeLocked() throws {
+    // Arrange: the mode is private, but the access list opens mutation to every local account.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: state.path)
+    try addAccessEntry("everyone allow list,search,add_file", to: state)
+
+    // Act
+    let result = Result { try FileLock.take(url: state.appendingPathComponent("agent.lock")) }
+
+    // Assert
+    #expect(throws: (any Error).self) { try result.get() }
+  }
+
   // Value (row guarded-then-opened): protects=a folder whose list denies one thing, then lets everybody add files, is not taken
   // for the user's own; fails_when=the check judges the first entry alone, or stops at an entry that denies, and never reads the
   // entry after it that allows; why_new=every folder of this test had one entry, and a check of the first entry alone passed both
