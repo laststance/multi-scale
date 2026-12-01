@@ -821,18 +821,11 @@ public final class FileJournalStore: JournalStore {
             // the exact commit point. It is never an ordinary write failure that
             // may fall through to the empty-journal removal shortcut.
             if let posix = error as? POSIXError, posix.code == .EEXIST { throw JournalError.changedWhileMeasuring }
-            // The removal shortcut belongs to the same directory as the write.
-            // Rebinding here could unlink a replacement's recovery evidence.
-            guard journalToWrite.entries.isEmpty, journalToWrite.levels.isEmpty,
-              !replacementEvidenceProtected,
-              (ownershipValidation ?? pinnedDirectory.namesSafePublicDirectory)(directory)
-            else { throw error }
-            let removed = unlinkat(directory, url.lastPathComponent, 0)
-            let removalError = errno
-            guard removed == 0 || removalError == ENOENT else { throw error }
-            writtenJournal = journalToWrite
-            writtenIdentity = identity
-            noteEvidenceWritten(nil, in: identity)
+            // A failed pinned write cannot prove which file now occupies the
+            // public name. Empty journals remain meaningful as no file in the
+            // unpinned path, but here deleting by name can erase evidence that
+            // arrived after inspection; the original write failure is safer.
+            throw error
           }
         }
         if let writtenIdentity { knownPinnedIdentities.insert(writtenIdentity) }

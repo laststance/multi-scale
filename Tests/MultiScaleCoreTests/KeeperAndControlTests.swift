@@ -1825,6 +1825,42 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
   }
 
+  @Test("An empty write that fails after evidence arrives does not erase that evidence")
+  func anEmptyWriteThatFailsAfterEvidenceArrivesDoesNotEraseThatEvidence() throws {
+    // Arrange: no journal is measured; a backup arrives before the commit, and the commit then fails.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    var restored = false
+    var ownershipChecks = 0
+    let store = FileJournalStore(
+      url: journalURL, pinnedDirectory: pinned,
+      ownershipValidation: { _ in
+        ownershipChecks += 1
+        // The first check is inside the atomic write. Refusing it makes the
+        // staged write fail after the backup has arrived in the same directory.
+        if ownershipChecks == 1, !restored {
+          restored = true
+          _ = try? FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+          return false
+        }
+        return true
+      })
+
+    // Act
+    #expect(throws: (any Error).self) { try store.save(Journal()) }
+
+    // Assert: the write failure is reported, never converted into deletion of the evidence.
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
+  }
+
   @Test("A journal conflict preserves evidence written during its resolution")
   func aJournalConflictPreservesEvidenceWrittenDuringItsResolution() throws {
     // Arrange: a backup arrives before the first swap, and a third writer arrives while it is resolved.
