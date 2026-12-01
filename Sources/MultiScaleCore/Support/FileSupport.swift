@@ -345,7 +345,7 @@ extension AtomicFile {
     // Nonblocking first: a pipe with no writer must never suspend the agent
     // while it holds the state lock. The descriptor itself is then checked:
     // whatever the name does later cannot turn this input into another file.
-    let descriptor = openat(directory, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+    let descriptor = openat(directory, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
     guard descriptor >= 0 else {
       if errno == ENOENT { return nil }
       throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -356,6 +356,11 @@ extension AtomicFile {
       throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
     guard information.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
+    // Recovery input is acted on with this user's Accessibility grant. Its owner,
+    // mode, and access list must not let another account choose those bytes.
+    guard information.st_uid == getuid(), (information.st_mode & 0o022) == 0,
+      !accessListMayLetOthersIn(descriptor: descriptor)
+    else { throw POSIXError(.EPERM) }
     var data = Data()
     var buffer = [UInt8](repeating: 0, count: 16_384)
     // A disconnected volume can make FileHandle raise an Objective-C exception that Swift cannot catch.

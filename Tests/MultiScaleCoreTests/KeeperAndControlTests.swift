@@ -1426,6 +1426,47 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: movedAside.appendingPathComponent("journal.json")).load().entries.isEmpty)
   }
 
+  @Test("A symlinked pinned journal is not used as recovery evidence")
+  func aSymlinkedPinnedJournalIsNotUsedAsRecoveryEvidence() throws {
+    // Arrange: a valid journal outside the state folder is exposed through a symlink inside it.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let external = root.appendingPathComponent("external.json")
+    try #"{"entries":[{"pid":100,"windowNumber":11,"realFrame":[[220,225],[900,632]]}]}"#.write(to: external, atomically: true, encoding: .utf8)
+    let journalURL = state.appendingPathComponent("journal.json")
+    try FileManager.default.createSymbolicLink(at: journalURL, withDestinationURL: external)
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+
+    // Act
+    let result = Result { try store.load() }
+
+    // Assert: a name in the state folder must be the state file itself, not a doorway to another file.
+    #expect(throws: (any Error).self) { try result.get() }
+  }
+
+  @Test("A group-writable pinned journal is not used as recovery evidence")
+  func aGroupWritablePinnedJournalIsNotUsedAsRecoveryEvidence() throws {
+    // Arrange: the journal is valid, but another account in the group could change it.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    try #"{"entries":[{"pid":100,"windowNumber":11,"realFrame":[[220,225],[900,632]]}]}"#.write(to: journalURL, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o620], ofItemAtPath: journalURL.path)
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+
+    // Act
+    let result = Result { try store.load() }
+
+    // Assert
+    #expect(throws: (any Error).self) { try result.get() }
+  }
+
   @Test("A pinned journal does not hang when a pipe replaces the state folder")
   func aPinnedJournalDoesNotHangWhenAPipeReplacesTheStateFolder() throws {
     // Arrange: the locked state folder is renamed away, and a pipe with no writer takes its public path.
