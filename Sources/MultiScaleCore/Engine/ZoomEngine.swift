@@ -2564,6 +2564,10 @@ public final class ZoomEngine {
             guard maySpend(entry, for: relaunch.app) else { return false }
             let isBound = entry.pid == relaunch.app.pid && bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber))
             if isBound { return !ports.windows.exists(window: entry.windowNumber) }
+            // A window absent from the fresh listing can be on another desktop.
+            // One that is listed but claims no record is spent as before.
+            let isListed = listed?.contains(where: { $0.id == entry.windowNumber }) == true
+            if !isListed, ports.windows.exists(window: entry.windowNumber) { return false }
             return !keepsUnclaimed
           }
           saveJournal()
@@ -2780,6 +2784,9 @@ public final class ZoomEngine {
     guard pendingRezoom[app.pid] == nil else { return .done }
     journal.entries.removeAll { entry in
       guard maySpend(entry, for: app) else { return false }
+      // A window absent from this listing can be on another desktop. One that
+      // is listed but claims no record is spent as before.
+      if !windows.contains(where: { $0.id == entry.windowNumber }), ports.windows.exists(window: entry.windowNumber) { return false }
       // A bound window that is listed but cannot be corrected, as one in full
       // screen, is no evidence that its record is spent. Leaving full screen
       // would otherwise expose the shrunken size with no real size on record.

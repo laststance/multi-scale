@@ -5886,6 +5886,35 @@ struct EngineSystemEventsTests {
     #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
+  @Test("A bound window that is still on another desktop keeps its record when the tool restarts")
+  func aBoundWindowOnAnotherDesktopKeepsItsRecordWhenTheToolRestarts() {
+    // Arrange: the relaunched window refuses its real size, so its record is bound;
+    // the user moves it to another desktop, and the tool starts again before the wait ends.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.stuckWindows = [31]
+    _ = first.handle(.appLaunched(relaunched))
+    _ = first.handle(.tick)
+    world.windows.windowsByPID[101] = []
+    world.windows.elsewhere = [31]
+    let restarted = world.makeEngine()
+    _ = restarted.reapplyRemembered()
+
+    // Act: the launch wait ends in the new run, where the in-memory binding is gone.
+    world.clock.advance(31)
+    _ = restarted.handle(.tick)
+
+    // Assert: the window server still has the window, so its real size is not thrown away.
+    #expect(world.journal.journal.entries.contains { $0.state == .record && $0.realFrame.size == CGSize(width: 900, height: 632) })
+  }
+
   @Test("A window listed for the first time at the launch deadline gets its real size back")
   func aWindowListedAtTheLaunchDeadlineGetsItsRealSize() {
     // Arrange: two windows are zoomed and quit. One comes back first and refuses its real size, so its record is bound;
