@@ -418,13 +418,17 @@ final class DisplayAdapter: DisplayPort {
   enum EvacuationOwnership: Equatable {
     case ownDisplay
     case foreignDisplay
+    case displayGone
     case unknown
   }
 
   /// Decides whose display a journal entry names, without trusting the number
-  /// alone: this run's slots and this keeper's held displays are this instance's.
-  static func evacuationOwnership(displayID: UInt32, slotIDs: Set<UInt32>, keeperDisplayIDs: [UInt32]?) -> EvacuationOwnership {
-    if slotIDs.contains(displayID) { return .ownDisplay }
+  /// alone. A slot cache only remembers what this process once made: after its
+  /// keeper dies another copy can receive the same number, so the keeper that
+  /// is answering now has to confirm ownership. A display confirmed offline is
+  /// gone whatever the keeper can say.
+  static func evacuationOwnership(displayID: UInt32, slotIDs: Set<UInt32>, keeperDisplayIDs: [UInt32]?, onlineDisplayIDs: Set<UInt32>?) -> EvacuationOwnership {
+    if let onlineDisplayIDs, !onlineDisplayIDs.contains(displayID) { return .displayGone }
     guard let keeperDisplayIDs else { return .unknown }
     return keeperDisplayIDs.contains(displayID) ? .ownDisplay : .foreignDisplay
   }
@@ -433,14 +437,13 @@ final class DisplayAdapter: DisplayPort {
     lock.lock()
     let slotIDs = Set(slots.map(\.id))
     lock.unlock()
-    let ownership =
-      slotIDs.contains(level.virtualDisplayID)
-      ? .ownDisplay
-      : Self.evacuationOwnership(displayID: level.virtualDisplayID, slotIDs: slotIDs, keeperDisplayIDs: Self.displays(heldBy: keeper))
+    let ownership = Self.evacuationOwnership(
+      displayID: level.virtualDisplayID, slotIDs: slotIDs, keeperDisplayIDs: Self.displays(heldBy: keeper),
+      onlineDisplayIDs: Self.onlineDisplayIDs().map(Set.init))
     switch ownership {
     case .ownDisplay:
       break
-    case .foreignDisplay:
+    case .foreignDisplay, .displayGone:
       // The original display is gone and its number is somebody else's now.
       // Nothing on that display is this record's to move.
       return (moved: 0, left: 0)
