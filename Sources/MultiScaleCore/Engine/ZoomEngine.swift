@@ -178,6 +178,10 @@ public final class ZoomEngine {
   /// folder could not be reached. Tracked apart from the journal: the volume
   /// can return between the two reads, and the files are independent.
   private var settingsUnread = false
+  /// Whether settings recovered after an unread start still owe one pass of
+  /// their remembered zooms. Kept apart from the unread state: any caller may
+  /// be the first to read the returning file, while the reapplication is owed once.
+  private var rememberedReapplicationPending = false
   /// Set when the settings could not be written. They are written again at
   /// the next change and at every periodic check until that works: what the
   /// user chose must not be gone at the next start.
@@ -374,6 +378,7 @@ public final class ZoomEngine {
     settings = ports.settings.load()
     let settingsReadHeld = settingsFolderWasReachable && ports.journal.folderIsReachable
     settingsUnread = !settingsReadHeld && settings == Settings()
+    rememberedReapplicationPending = settingsUnread
     // Levels of a previous run: restore needs their geometry.
     for record in journal.levels { levels[record.key] = record }
     // Who runs now: a copy of an app that is here from the start is not the
@@ -690,8 +695,10 @@ public final class ZoomEngine {
       var notices = expireClosingEntries()
       notices += retryUnsavedJournal()
       // A volume that was away at the start can make the remembered zooms look
-      // like defaults. When it returns, apply the settings that really came back.
-      if settingsUnread, readUnreadSettingsAgain() {
+      // like defaults. Once they are read, apply them even when an unrelated
+      // edit was the caller that first saw the volume return.
+      if rememberedReapplicationPending, readUnreadSettingsAgain() {
+        rememberedReapplicationPending = false
         publish()
         notices += reapplyRemembered()
       }
@@ -828,6 +835,8 @@ public final class ZoomEngine {
       }
       pendingSettingsEdits.removeAll()
       settingsUnread = false
+      // The first successful read owes the remembered zooms one pass, whoever made it.
+      rememberedReapplicationPending = true
     }
     return !settingsUnread
   }
@@ -3378,8 +3387,8 @@ public final class ZoomEngine {
       // An entry that waits to be known as closed is ended by the check
       // alone (``expireClosingEntries()``), also when its app is no longer
       // zoomed: without it the window would count as away for good.
-      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || !owedRezooms.isEmpty || journalUnsaved || settingsUnread || settingsUnsaved
-        || journal.entries.contains { $0.state == .closing } || hasRetainedEmptyLevels,
+      needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || !owedRezooms.isEmpty || journalUnsaved || settingsUnread
+        || rememberedReapplicationPending || settingsUnsaved || journal.entries.contains { $0.state == .closing } || hasRetainedEmptyLevels,
       pidsNeedingWindowObservation: Set(apps.keys).union(pendingRezoom.keys))
     onSnapshot?(snapshot)
   }

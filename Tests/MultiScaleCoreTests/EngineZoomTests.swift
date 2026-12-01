@@ -3979,6 +3979,30 @@ struct EngineRestoreTests {
     #expect(world.windows.windowsByPID[100]?.first?.frame.size == CGSize(width: 720, height: 505))
   }
 
+  @Test("A settings edit that first reads returning settings does not cancel their remembered zoom")
+  func aSettingsEditThatFirstReadsReturningSettingsDoesNotCancelTheirRememberedZoom() {
+    // Arrange: Homebrew remembers 125%, but the volume is away through the settings read.
+    let world = World()
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.settings.beforeLoad = {
+      world.journal.folderGone = true
+      world.settings.folderGone = true
+      world.settings.beforeLoad = nil
+    }
+    let engine = world.makeEngine()
+    _ = engine.reapplyRemembered()
+
+    // Act: the volume comes back, and an unrelated edit is the first caller that reads the settings.
+    world.journal.folderGone = false
+    world.settings.folderGone = false
+    engine.updateSettings { $0.showHUD = false }
+    _ = engine.handle(.tick)
+
+    // Assert: whichever caller first reads the file, the recovered remembered zoom is still applied once.
+    #expect(world.windows.windowsByPID[100]?.first?.frame.size == CGSize(width: 720, height: 505))
+  }
+
   @Test("Settings that were loaded when the volume came back can be edited although the journal stayed unread")
   func settingsLoadedAsTheVolumeReturnedCanBeEdited() {
     // Arrange: the journal's read starts while the volume is away, and the volume returns before the
