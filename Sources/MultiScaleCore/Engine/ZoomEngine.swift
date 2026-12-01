@@ -2717,8 +2717,15 @@ public final class ZoomEngine {
       // The system can put the window back with its shrunken size. A different
       // size is the user's own resize and replaces the frame the record knew.
       let kept = RestorePlanner.sizesMatch(window.frame.size, zoomed.size)
-      let onScreen = kept ? entry.realFrame : window.frame
-      let display = displays.first { $0.id == entry.realDisplayID } ?? self.display(for: onScreen, in: displays)
+      let target = RestorePlanner.target(for: entry, currentFrame: window.frame, geometry: nil, displays: displays)
+      let onScreen = kept ? target.frame : window.frame
+      let home =
+        displays.first { !entry.realDisplayUUID.isEmpty && $0.uuid == entry.realDisplayUUID }
+        ?? displays.first { entry.realDisplayUUID.isEmpty && $0.id == entry.realDisplayID }
+      // A size the user chose belongs where the window is now. A size the
+      // system kept belongs on its own display while that display exists;
+      // with the display gone, RestorePlanner has moved it onto a survivor.
+      let display = kept ? (home ?? self.display(for: onScreen, in: displays)) : self.display(for: onScreen, in: displays)
       return (onScreen, display, Placement(percent: entry.percent, frame: window.frame))
     }
     // Not tracked, but the app opened it on a level's display.

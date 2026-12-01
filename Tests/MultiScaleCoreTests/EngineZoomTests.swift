@@ -3656,4 +3656,34 @@ struct EngineRestoreTests {
     #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame.size == CGSize(width: 900, height: 632))
   }
 
+  @Test("A window relocated from a disconnected display is not reset back off screen after a repaired record")
+  func aWindowFromADisconnectedDisplayIsNotResetOffScreen() {
+    // Arrange: Homebrew was zoomed on an external display. The display is gone, macOS put the
+    // shrunken window on the built-in display, and the next tool found the record damaged.
+    let builtIn = testDisplay
+    let external = RealDisplay(
+      id: 2, uuid: "DISPLAY-2", bounds: CGRect(x: 2000, y: 0, width: 1920, height: 1080),
+      usable: CGRect(x: 2000, y: 25, width: 1920, height: 1055))
+    let world = World()
+    world.displays.displays = [builtIn, external]
+    world.launch(homebrew, window: 11, frame: CGRect(x: 2100, y: 100, width: 900, height: 632))
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.displays.displays = [builtIn]
+    let shrunken = world.windows.frame(of: 11)!.size
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(origin: CGPoint(x: 100, y: 100), size: shrunken)))
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    world.journal.loadError = nil
+
+    // Act: the record is repaired, and the user zooms the window to another percentage and resets it.
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+
+    // Assert: reset targets a place on the display that exists, not the disconnected display's coordinates.
+    let frame = world.windows.frame(of: 11)
+    #expect(frame?.size == CGSize(width: 900, height: 632))
+    #expect(frame.map { builtIn.bounds.contains(RestorePlanner.center(of: $0)) } == true)
+  }
+
 }
