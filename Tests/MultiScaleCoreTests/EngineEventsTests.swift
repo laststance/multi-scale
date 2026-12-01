@@ -5683,6 +5683,45 @@ struct EngineSystemEventsTests {
     #expect(world.journal.journal.entries.contains { $0.windowNumber == 31 && $0.realFrame.size == CGSize(width: 900, height: 632) })
   }
 
+  @Test("A window that owes its size on another desktop keeps its record when another window is zoomed")
+  func aWindowThatOwesItsSizeOnAnotherDesktopKeepsItsRecordWhenAnotherWindowIsZoomed() {
+    // Arrange: Homebrew quit at 125% and comes back with the shrunken size. Its window refuses the real
+    // size, so its record is bound to it; the user then moves it to another desktop and the launch wait ends.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let shrunken = CGRect(x: 220, y: 225, width: 720, height: 505)
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: shrunken)
+    world.windows.stuckWindows = [31]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    world.windows.windowsByPID[101] = []
+    world.windows.elsewhere = [31]
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+    world.launch(relaunched, window: 32, title: "Casks", frame: CGRect(x: 300, y: 225, width: 640, height: 480))
+
+    // Act: the user zooms the visible window while the one on another desktop still owes its size.
+    let firstReply = engine.apply(.pid(101), .percent(125))
+    let recordsAfterTheZoom = world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size)
+    world.windows.stuckWindows = []
+    world.windows.elsewhere = []
+    world.launch(relaunched, window: 31, frame: shrunken)
+    let secondReply = engine.apply(.pid(101), .percent(125))
+
+    // Assert: the first zoom is refused until the owed size is safe; once the window is back,
+    // its real size is the one the zoom starts from.
+    #expect(World.failure(firstReply)?.code == .sizeStillOwed)
+    #expect(recordsAfterTheZoom == [CGSize(width: 900, height: 632)])
+    #expect(World.outcome(secondReply)?.appliedPercent == 125)
+    #expect(world.journal.journal.entries.contains { $0.windowNumber == 31 && $0.realFrame.size == CGSize(width: 900, height: 632) })
+  }
+
   @Test("A minimized window that owes its size keeps its record when the tool restarts before the wait ends")
   func aMinimizedWindowThatOwesItsSizeKeepsItsRecordAfterARestart() {
     // Arrange: the first engine binds the relaunched window's record to it. The user minimizes the

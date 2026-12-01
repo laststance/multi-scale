@@ -2652,6 +2652,16 @@ public final class ZoomEngine {
       return .noAnswer(error)
     }
     let correction = correct(windows, of: app, placing: true)
+    // A bound window on another desktop is absent from this listing although
+    // the window server still has it. It is not corrected, and its record is
+    // not evidence of a closed window.
+    let boundOutOfReach = journal.entries.contains { entry in
+      guard entry.state == .record, entry.pid == app.pid, bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber))
+      else { return false }
+      if windows.contains(where: { $0.id == entry.windowNumber }) { return false }
+      return ports.windows.exists(window: entry.windowNumber)
+    }
+    guard !boundOutOfReach else { return .sizeOwed }
     // A window that is there and refused its real size keeps its record.
     guard correction.everySizeTaken else { return .sizeOwed }
     guard pendingRezoom[app.pid] == nil else { return .done }
