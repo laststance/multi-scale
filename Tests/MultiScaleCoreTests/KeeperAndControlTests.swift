@@ -1820,6 +1820,31 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
   }
 
+  @Test("A journal restored into an already adopted folder is reconciled by its contents")
+  func aJournalRestoredIntoAnAlreadyAdoptedFolderIsReconciledByItsContents() throws {
+    // Arrange: the directory stays the same; only the recovery file is replaced.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try store.load()
+    store.noteLastReadAsAdopted()
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+
+    // Act
+    let reconciled = try store.reconciled(with: Journal())
+
+    // Assert: adoption belongs to the file contents, not merely to the directory inode.
+    #expect(reconciled.entries.map(\.windowNumber) == [11])
+  }
+
   @Test("A journal that appears after an empty replacement is first seen is still reconciled")
   func aJournalThatAppearsAfterAnEmptyReplacementIsFirstSeenIsStillReconciled() throws {
     // Arrange: the first read-only reconciliation sees the replacement before its backup file arrives.

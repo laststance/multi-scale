@@ -346,12 +346,15 @@ public final class FileJournalStore: JournalStore {
   /// State directories whose journals this store has written or whose records
   /// the engine has adopted. A return to one of them is not a restored backup.
   private var knownPinnedIdentities: Set<DirectoryIdentity> = []
+  /// Exact journal bytes whose records this run has adopted or written, by directory.
+  /// Directory identity alone cannot say this: a backup can replace only the file.
+  private var adoptedEvidenceDigests: [DirectoryIdentity: Set<String>] = [:]
   /// The recovery evidence observed in each pinned directory. A generation
   /// changes only for bytes this store did not write or observe before.
   private var evidenceStates: [DirectoryIdentity: EvidenceState] = [:]
-  /// The pinned directory of the last successful read, held only until the
-  /// caller says whether its records were adopted or merely compared.
-  private var lastReadIdentity: DirectoryIdentity?
+  /// The pinned directory and exact bytes of the last successful read, held only
+  /// until the caller says whether its records were adopted or merely compared.
+  private var lastReadEvidence: (identity: DirectoryIdentity, digest: String)?
   /// The exact unreadable file a pinned load found, so only that evidence can be quarantined.
   private var unreadableEvidence: UnreadableEvidence?
 
@@ -434,6 +437,18 @@ public final class FileJournalStore: JournalStore {
     state.initialized = true
     state.digest = Self.digest(of: data)
     evidenceStates[identity] = state
+    if data != nil { noteEvidenceAdopted(data, in: identity) }
+  }
+
+  /// Marks exact recovery bytes as understood. The same bytes returning later
+  /// are stale evidence, not a new backup to apply over what this run knows.
+  private func noteEvidenceAdopted(_ data: Data?, in identity: DirectoryIdentity) {
+    guard let data else { return }
+    adoptedEvidenceDigests[identity, default: []].insert(Self.digest(of: data))
+  }
+
+  private func evidenceIsAdopted(_ data: Data, in identity: DirectoryIdentity) -> Bool {
+    adoptedEvidenceDigests[identity]?.contains(Self.digest(of: data)) == true
   }
 
   /// Reads recovery evidence, including a valid oversized file left by an affected writer.
@@ -502,7 +517,7 @@ public final class FileJournalStore: JournalStore {
   }
 
   public func load() throws -> Journal {
-    lastReadIdentity = nil
+    lastReadEvidence = nil
     do {
       let data: Data
       var readIdentity: DirectoryIdentity?
@@ -534,7 +549,7 @@ public final class FileJournalStore: JournalStore {
               }
             })
           else {
-            lastReadIdentity = seenIdentity
+            if let seenIdentity { lastReadEvidence = (seenIdentity, Self.digest(of: nil)) }
             if let seenIdentity, unreadableEvidence?.identity == seenIdentity { unreadableEvidence = nil }
             // No file in the pinned directory: nothing was ever moved. A
             // vanished volume or replacement path cannot make this answer.
@@ -560,7 +575,7 @@ public final class FileJournalStore: JournalStore {
       }
       // Bytes are not evidence that this directory was understood until they
       // decode, and not adopted until the caller puts their records into use.
-      lastReadIdentity = readIdentity
+      if let readIdentity { lastReadEvidence = (readIdentity, Self.digest(of: data)) }
       if let readIdentity, unreadableEvidence?.identity == readIdentity { unreadableEvidence = nil }
       return journal
     } catch {
@@ -569,8 +584,14 @@ public final class FileJournalStore: JournalStore {
   }
 
   public func noteLastReadAsAdopted() {
-    if let lastReadIdentity { knownPinnedIdentities.insert(lastReadIdentity) }
-    lastReadIdentity = nil
+    if let lastReadEvidence {
+      knownPinnedIdentities.insert(lastReadEvidence.identity)
+      // Missing bytes are not evidence; exact file bytes are.
+      if lastReadEvidence.digest != Self.digest(of: nil) {
+        adoptedEvidenceDigests[lastReadEvidence.identity, default: []].insert(lastReadEvidence.digest)
+      }
+    }
+    lastReadEvidence = nil
   }
 
   public func quarantine() -> String? {
@@ -646,16 +667,18 @@ public final class FileJournalStore: JournalStore {
     guard let pinnedDirectory else { return current }
     return try pinnedDirectory.withUsableFileDescriptor { directory in
       guard let identity = Self.identity(of: directory) else { throw POSIXError(.EIO) }
-      let isUnseenDirectory = !knownPinnedIdentities.contains(identity)
-      guard isUnseenDirectory else { return current }
       let observed = try observeEvidence(named: url.lastPathComponent, inDirectory: directory, identity: identity)
       guard let replacementData = observed.data else {
         // No evidence yet is not evidence that none will arrive before the write.
         return current
       }
+      // The same directory can receive a different journal while its inode is
+      // already known. Only exact bytes already adopted are understood.
+      guard !evidenceIsAdopted(replacementData, in: identity) else { return current }
       let replacement = try Self.decode(replacementData, path: url.path)
       guard replacement.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: url.path) }
       knownPinnedIdentities.insert(identity)
+      noteEvidenceAdopted(replacementData, in: identity)
       return Self.reconciling(current: current, replacement: replacement)
     }
   }
@@ -690,15 +713,13 @@ public final class FileJournalStore: JournalStore {
           // backup. Its journal is evidence too: read and reconcile it before
           // the first write. A return to a known folder is not such a backup:
           // what this run knows is newer than what was left there.
-          let isUnseenDirectory = !knownPinnedIdentities.contains(identity)
-          if isUnseenDirectory {
-            let replacementData = observed.data
-            replacementEvidenceProtected = replacementData != nil
-            if let replacementData {
-              let replacement = try Self.decode(replacementData, path: url.path)
-              guard replacement.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: url.path) }
-              journalToWrite = Self.reconciling(current: journal, replacement: replacement)
-            }
+          var replacementDataToAdopt: Data?
+          if let replacementData = observed.data, !evidenceIsAdopted(replacementData, in: identity) {
+            replacementEvidenceProtected = true
+            let replacement = try Self.decode(replacementData, path: url.path)
+            guard replacement.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: url.path) }
+            journalToWrite = Self.reconciling(current: journal, replacement: replacement)
+            replacementDataToAdopt = replacementData
           }
           let dataToWrite: Data
           if journalToWrite == journal {
@@ -718,6 +739,7 @@ public final class FileJournalStore: JournalStore {
             writtenJournal = journalToWrite
             writtenIdentity = identity
             noteEvidenceWritten(dataToWrite, in: identity)
+            noteEvidenceAdopted(replacementDataToAdopt, in: identity)
           } catch {
             // The removal shortcut belongs to the same directory as the write.
             // Rebinding here could unlink a replacement's recovery evidence.
