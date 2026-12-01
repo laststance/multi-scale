@@ -3690,6 +3690,31 @@ struct EngineRestoreTests {
     #expect(corrections.map(\.size) == [CGSize(width: 1200, height: 825)])
   }
 
+  @Test("An older uncertain record cannot take a window the newest termination claimed ambiguously")
+  func anOlderUncertainRecordCannotTakeANewlyAmbiguousWindow() {
+    // Arrange: two overlapping unanswered moves from the newest termination both fit the one returning window,
+    // so neither may choose it. An older unanswered move fits it too, but is weaker evidence.
+    func record(real: CGSize, stateSince: Date) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "",
+        realFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+        relativeFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), percent: 125,
+        zoomedFrame: CGRect(x: 10176, y: 2184, width: 700, height: 500),
+        zoomedFrameUncertaintyLimit: CGSize(width: 800, height: 600),
+        state: .record, stateSince: stateSince)
+    }
+    let older = record(real: CGSize(width: 800, height: 600), stateSince: Date(timeIntervalSince1970: 10))
+    let newerOne = record(real: CGSize(width: 900, height: 632), stateSince: Date(timeIntervalSince1970: 20))
+    let newerTwo = record(real: CGSize(width: 1000, height: 700), stateSince: Date(timeIntervalSince1970: 20))
+    let windows = [WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 50, y: 60, width: 720, height: 505))]
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: [older, newerOne, newerTwo], windows: windows)
+
+    // Assert: uncertainty in the newest end keeps the window unavailable to the obsolete size.
+    #expect(corrections.isEmpty)
+  }
+
   @Test("A record whose window took only a part of its size is tried again on that window, not on a look-alike that has that size by now")
   func aBoundRecordIsTriedOnItsOwnWindow() {
     // Arrange: two windows called "Untitled" came back. Window 32 got its real size, 800 by 562, and its record is

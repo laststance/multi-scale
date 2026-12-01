@@ -202,6 +202,9 @@ public enum RestorePlanner {
   ) -> [Correction] {
     var corrections: [Correction] = []
     var used: Set<Int> = []
+    /// Windows a newer end of the app could not choose between two uncertain
+    /// records. They are unavailable to older, weaker records too.
+    var ambiguouslyClaimed: Set<Int> = []
 
     // Records that are bound to a window of this run come first, each on its
     // own window. The others name a window of the run before, by a process
@@ -253,7 +256,8 @@ public enum RestorePlanner {
         }
       }
       let possible = windows.indices.filter {
-        !used.contains($0) && !exactRecordCouldClaim($0) && isPossibleSize(windows[$0].frame.size, ofUnansweredMoveTo: zoomed.size, limit: limit)
+        !used.contains($0) && !ambiguouslyClaimed.contains($0) && !exactRecordCouldClaim($0)
+          && isPossibleSize(windows[$0].frame.size, ofUnansweredMoveTo: zoomed.size, limit: limit)
       }
       // The asked size is only one end of what the unanswered move may have produced: it is not stronger than an interior match.
       let chosen = possible.count == 1 ? possible.first : nil
@@ -266,7 +270,12 @@ public enum RestorePlanner {
           else { return false }
           return isPossibleSize(windows[chosen].frame.size, ofUnansweredMoveTo: candidateZoomed.size, limit: candidateLimit)
         }
-        guard rivals.count == 1 else { continue }
+        guard rivals.count == 1 else {
+          // The newest end that knows this window cannot tell which of its
+          // records owns it. An older end must not decide in their place.
+          ambiguouslyClaimed.insert(chosen)
+          continue
+        }
         used.insert(chosen)
         corrections.append(Correction(window: windows[chosen], record: record, size: record.realFrame.size, origin: nil))
       }
