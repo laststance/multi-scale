@@ -1002,6 +1002,21 @@ public final class ZoomEngine {
     // built from are on their way out. A reset is still allowed: it only moves back.
     guard !paused else { return .failure(MSFailure(.displaysChanging, what: Strings.Failures.displaysChanging(app))) }
 
+    // Recovery evidence in a replacement state folder has to join this run
+    // before sizes are corrected or measured. Waiting for the write-ahead
+    // would make the window's current, possibly shrunken frame the conflicting
+    // record that wins.
+    do {
+      let reconciled = try ports.journal.reconciled(with: journal)
+      if reconciled != journal {
+        journal = reconciled
+        for record in reconciled.levels { levels[record.key] = record }
+        publish()
+      }
+    } catch {
+      return .failure(
+        MSFailure(.unexpected, what: Strings.Failures.unexpected("the journal could not be read: \(error)"), leftChanged: Strings.Failures.noWindowMoved))
+    }
     // An app that quit while it was zoomed and is running again has its
     // windows at the shrunken sizes it saved. They get their real sizes
     // before anything is measured: zoomed from a shrunken size, a window

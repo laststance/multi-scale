@@ -1558,6 +1558,35 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
   }
 
+  @Test("A journal that appears after an empty replacement is first seen is still reconciled")
+  func aJournalThatAppearsAfterAnEmptyReplacementIsFirstSeenIsStillReconciled() throws {
+    // Arrange: the first read-only reconciliation sees the replacement before its backup file arrives.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try store.load()
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    #expect(try store.reconciled(with: Journal()).entries.isEmpty)
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+
+    // Act: the write-ahead happens after the backup file arrived.
+    let written = try store.save(Journal())
+
+    // Assert: the late-arriving evidence is not overwritten unseen.
+    #expect(written.entries.map(\.windowNumber) == [11])
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
+  }
+
   @Test("A running journal wins conflicts while a replacement keeps its other windows")
   func aRunningJournalWinsConflictsWhileAReplacementKeepsItsOtherWindows() throws {
     // Arrange: a restored backup has an older record of one window and evidence of another.

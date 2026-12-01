@@ -240,6 +240,17 @@ public protocol JournalStore: AnyObject {
   /// - Throws: ``JournalError/unreadable(path:)`` when the file is damaged.
   func load() throws -> Journal
 
+  /// Reads recovery evidence a replacement state folder may hold, without writing.
+  ///
+  /// The running journal is newer and wins every conflict; entries and levels
+  /// only the replacement knows are returned with it. A store with no pinned
+  /// replacement semantics returns the journal it was given.
+  ///
+  /// - Parameter current: The journal the running engine knows.
+  /// - Returns: `current`, reconciled with any newly discovered replacement evidence.
+  /// - Throws: What reading the replacement journal said. An unreadable one stays protected.
+  func reconciled(with current: Journal) throws -> Journal
+
   /// Moves a damaged journal aside, so that a new one can be written, and
   /// keeps it for a person to look at.
   ///
@@ -264,6 +275,11 @@ public protocol JournalStore: AnyObject {
   /// back with it. Asked before a journal that was read is taken for what the
   /// disk holds (the engine, at its start and after a write that failed).
   var folderIsReachable: Bool { get }
+}
+
+extension JournalStore {
+  /// Stores that have no replaceable state directory have no replacement evidence to reconcile.
+  public func reconciled(with current: Journal) throws -> Journal { current }
 }
 
 /// The journal as a JSON file with mode 0600.
@@ -454,6 +470,23 @@ public final class FileJournalStore: JournalStore {
       return kept.path
     } catch {
       return nil
+    }
+  }
+
+  public func reconciled(with current: Journal) throws -> Journal {
+    guard let pinnedDirectory else { return current }
+    return try pinnedDirectory.withUsableFileDescriptor { directory in
+      let identity = Self.identity(of: directory)
+      let isUnseenDirectory = identity.map { !knownPinnedIdentities.contains($0) } ?? true
+      guard isUnseenDirectory else { return current }
+      guard let replacementData = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory) else {
+        // No evidence yet is not evidence that none will arrive before the write.
+        return current
+      }
+      let replacement = try Self.decode(replacementData, path: url.path)
+      guard replacement.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: url.path) }
+      if let identity { knownPinnedIdentities.insert(identity) }
+      return Self.reconciling(current: current, replacement: replacement)
     }
   }
 

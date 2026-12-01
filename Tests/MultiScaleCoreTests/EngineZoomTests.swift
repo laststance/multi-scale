@@ -4015,4 +4015,42 @@ struct EngineRestoreTests {
     #expect(frame.map { builtIn.bounds.contains(RestorePlanner.center(of: $0)) } == true)
   }
 
+  @Test("A replacement journal's record is used before a shrunken window is measured")
+  func aReplacementRecordIsUsedBeforeAShrunkenWindowIsMeasured() throws {
+    // Arrange: the agent starts with an empty folder. A backup then takes the public state path,
+    // while Homebrew is already back on the real display with its shrunken size.
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("multi-scale-engine-test-\(UUID().uuidString)")
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 720, height: 505))
+    let engine = ZoomEngine(
+      ports: EnginePorts(
+        apps: world.apps, windows: world.windows, displays: world.displays, presentation: world.presentation, pointer: world.pointer,
+        permissions: world.permissions, journal: store, settings: world.settings, clock: world.clock))
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try #require(chmod(state.path, 0o700) == 0)
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: fixtureFrame,
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632), percent: 125,
+      zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), state: .record,
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000), realDisplayBounds: testDisplay.bounds)
+    _ = try FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+
+    // Act: the first zoom after the replacement measures the window.
+    let reply = engine.apply(.frontmost, .percent(125))
+
+    // Assert: the backup's real size was restored before the zoom moved the window again.
+    #expect(World.outcome(reply)?.appliedPercent == 125)
+    #expect(world.windows.moves.first?.frame.size == CGSize(width: 900, height: 632))
+    #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame.size == CGSize(width: 900, height: 632))
+  }
+
 }
