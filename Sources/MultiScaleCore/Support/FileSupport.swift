@@ -289,14 +289,26 @@ extension AtomicFile {
     return data
   }
 
+  /// The most a journal or settings file may hold. These files name windows,
+  /// displays and a handful of preferences; a larger file is damage, not state.
+  private static let maximumStateFileBytes = 1_048_576
+
   /// Reads one small state file inside a pinned directory, or answers `nil` when no such file is there.
   public static func dataIfPresent(named name: String, inDirectory directory: Int32) throws -> Data? {
-    let descriptor = openat(directory, name, O_RDONLY | O_CLOEXEC)
+    // Nonblocking first: a pipe with no writer must never suspend the agent
+    // while it holds the state lock. The descriptor itself is then checked:
+    // whatever the name does later cannot turn this input into another file.
+    let descriptor = openat(directory, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
     guard descriptor >= 0 else {
       if errno == ENOENT { return nil }
       throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
     defer { close(descriptor) }
+    var information = stat()
+    guard fstat(descriptor, &information) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    guard information.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
     var data = Data()
     var buffer = [UInt8](repeating: 0, count: 16_384)
     // A disconnected volume can make FileHandle raise an Objective-C exception that Swift cannot catch.
@@ -304,6 +316,8 @@ extension AtomicFile {
       let count = Darwin.read(descriptor, &buffer, buffer.count)
       if count > 0 {
         data.append(contentsOf: buffer.prefix(count))
+        // Even a regular file can be endless damage: state input has a hard ceiling.
+        if data.count > maximumStateFileBytes { throw POSIXError(.EFBIG) }
       } else if count == 0 {
         return data
       } else if errno != EINTR {

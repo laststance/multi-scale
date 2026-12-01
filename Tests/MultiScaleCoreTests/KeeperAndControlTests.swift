@@ -1448,6 +1448,56 @@ struct FilesAndSocketsTests {
     #expect(answered.wait(timeout: .now() + 1) == .success)
   }
 
+  @Test("A pinned state file that is a pipe does not hang a read")
+  func aPinnedStateFileThatIsAPipeDoesNotHangARead() throws {
+    // Arrange: the locked state folder holds a pipe with no writer where the journal should be.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let directory = try #require(pinned.duplicateUsableFileDescriptor())
+    defer { close(directory) }
+    #expect(mkfifo(state.appendingPathComponent("journal.json").path, 0o600) == 0)
+
+    // Act: the read runs in the background because the broken implementation never answers.
+    let answered = DispatchSemaphore(value: 0)
+    var threw = false
+    var returned = false
+    DispatchQueue.global().async {
+      do {
+        _ = try AtomicFile.dataIfPresent(named: "journal.json", inDirectory: directory)
+        returned = true
+      } catch {
+        threw = true
+      }
+      answered.signal()
+    }
+
+    // Assert: a special file is refused at once, not read as the journal.
+    #expect(answered.wait(timeout: .now() + 1) == .success)
+    #expect(threw)
+    #expect(!returned)
+  }
+
+  @Test("A state file beyond the size ceiling is not read without end")
+  func aStateFileBeyondTheSizeCeilingIsNotReadWithoutEnd() throws {
+    // Arrange: a regular file where the journal should be is larger than any state file can legitimately be.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let directory = try #require(pinned.duplicateUsableFileDescriptor())
+    defer { close(directory) }
+    try Data(repeating: 120, count: 1_048_577).write(to: state.appendingPathComponent("journal.json"))
+
+    // Act / Assert: the read stops at the ceiling instead of trusting endless damage.
+    #expect(throws: (any Error).self) {
+      _ = try AtomicFile.dataIfPresent(named: "journal.json", inDirectory: directory)
+    }
+  }
+
   @Test("An atomic write is not accepted after its folder leaves the public path")
   func anAtomicWriteIsNotAcceptedAfterItsFolderLeavesThePublicPath() throws {
     // Arrange: a write is in progress in the folder that was public when it began.
