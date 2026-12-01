@@ -2404,7 +2404,9 @@ struct FilesAndSocketsTests {
   @Test("A journal write does not recreate a state folder that went away")
   func aJournalWriteDoesNotRecreateItsFolder() {
     // Arrange: a state folder that is not there, as after its volume went away.
-    let folder = temporaryFolder().appendingPathComponent("gone")
+    let parent = temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let folder = parent.appendingPathComponent("gone")
     let store = FileJournalStore(url: folder.appendingPathComponent("journal.json"))
 
     // Act

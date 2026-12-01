@@ -3087,6 +3087,26 @@ struct EngineRestoreTests {
     #expect(written == true)
   }
 
+  @Test("A quit is not held up when the volume goes away during an unchanged empty write")
+  func aQuitWithNothingAwaySurvivesAFolderGoneDuringTheUnchangedWrite() {
+    // Arrange: nothing was ever zoomed, so the confirmed empty file already says what the engine knows.
+    // The volume goes away after the write checked the folder and before the file was opened.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    world.journal.beforeSave = {
+      world.journal.folderGone = true
+      world.journal.beforeSave = nil
+    }
+
+    // Act
+    _ = engine.restoreAll(reason: .quit)
+    let written = engine.writeJournalNow(tries: 1) {}
+
+    // Assert: whether that write reached the disk or not, the empty file says the same either way.
+    #expect(written == true)
+  }
+
   @Test("A zoom is refused while macOS does not hand the keys and the pointer to the tool, and no window moves")
   func aZoomNeedsTheKeysAndThePointer() {
     // Arrange: both permissions are granted, and the event tap is off.
@@ -3594,6 +3614,56 @@ struct EngineRestoreTests {
     #expect(world.settings.settings.step(for: "sh.brew.app") == 125)
     #expect(world.settings.settings.setupCompleted == true)
     #expect(engine.currentSettings.setupCompleted == false)
+  }
+
+  @Test("Settings that were loaded when the volume came back can be edited although the journal stayed unread")
+  func settingsLoadedAsTheVolumeReturnedCanBeEdited() {
+    // Arrange: the journal's read starts while the volume is away, and the volume returns before the
+    // settings are read, so the engine has the user's real settings but must not touch the journal.
+    let world = World()
+    world.settings.settings.setupCompleted = true
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    world.settings.folderGone = true
+    world.journal.afterLoad = {
+      world.journal.folderGone = false
+      world.settings.folderGone = false
+      world.journal.afterLoad = nil
+    }
+    let engine = world.makeEngine()
+
+    // Act
+    engine.updateSettings { $0.showHUD = false }
+
+    // Assert: the edit applies and is saved; the journal's own lockout does not block unrelated settings.
+    #expect(engine.currentSettings.showHUD == false)
+    #expect(world.settings.settings.showHUD == false)
+  }
+
+  @Test("A windowless launch is not watched while the unread journal makes every zoom impossible")
+  func aWindowlessLaunchIsNotWatchedWhileTheJournalIsUnread() {
+    // Arrange: the journal stayed unread, but the volume returned in time for the settings, so
+    // Homebrew's remembered 125% is known. Homebrew starts without a window.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    world.settings.folderGone = true
+    world.journal.afterLoad = {
+      world.journal.folderGone = false
+      world.settings.folderGone = false
+      world.journal.afterLoad = nil
+    }
+    let engine = world.makeEngine()
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.apps.running = [relaunched]
+
+    // Act
+    _ = engine.handle(.appLaunched(relaunched))
+
+    // Assert: no thirty-second watch is started for a zoom this run must always refuse.
+    #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
   @Test("A window put back on screen with its shrunken size does not lose its real size at the next zoom")

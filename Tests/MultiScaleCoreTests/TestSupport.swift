@@ -252,6 +252,8 @@ final class MemoryJournal: JournalStore {
   var beforeLoad: (() -> Void)?
   /// Runs at the end of each read, when what it found is known. Lets a test bring the folder back in the middle of one.
   var afterLoad: (() -> Void)?
+  /// Runs at the beginning of each write. Lets a test take the folder away after the writer checked it.
+  var beforeSave: (() -> Void)?
 
   func load() throws -> Journal {
     beforeLoad?()
@@ -279,6 +281,7 @@ final class MemoryJournal: JournalStore {
     return quarantinedTo
   }
   func save(_ journal: Journal) throws {
+    beforeSave?()
     if folderGone { throw CocoaError(.fileNoSuchFile) }
     if failSaves { throw CocoaError(.fileWriteNoPermission) }
     if failNextSaves > 0 {

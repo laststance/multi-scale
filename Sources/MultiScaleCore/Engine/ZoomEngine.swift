@@ -167,6 +167,10 @@ public final class ZoomEngine {
   /// goes over the file: the next start reads it, and does with it what a
   /// start does.
   private var journalUnread = false
+  /// Whether the settings in memory may be the defaults only because their
+  /// folder could not be reached. Tracked apart from the journal: the volume
+  /// can return between the two reads, and the files are independent.
+  private var settingsUnread = false
   /// Set when the settings could not be written. They are written again at
   /// the next change and at every periodic check until that works: what the
   /// user chose must not be gone at the next start.
@@ -333,7 +337,10 @@ public final class ZoomEngine {
       journalUnread = true
       startupFailure = Self.recordOutOfReach
     }
+    let settingsFolderWasReachable = ports.journal.folderIsReachable
     settings = ports.settings.load()
+    let settingsReadHeld = settingsFolderWasReachable && ports.journal.folderIsReachable
+    settingsUnread = !settingsReadHeld && settings == Settings()
     // Levels of a previous run: restore needs their geometry.
     for record in journal.levels { levels[record.key] = record }
     // Who runs now: a copy of an app that is here from the start is not the
@@ -674,7 +681,9 @@ public final class ZoomEngine {
       let remembered = settings.step(for: app.bundleID) > ZoomSteps.base
       let hasRecords = hasRecords(of: app)
       // The app has no window yet. Wait for one before touching it.
-      if remembered || hasRecords {
+      // A run that cannot read the journal refuses every zoom and has no
+      // records to correct: watching the app for half a minute only polls.
+      if !journalUnread, remembered || hasRecords {
         pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now)
         // The periodic check has to run while the app's windows are awaited.
         publish()
@@ -735,7 +744,7 @@ public final class ZoomEngine {
   public func updateSettings(_ change: (inout Settings) -> Void) {
     // The settings in memory are the defaults then, not what the disk holds:
     // writing them would erase every remembered zoom.
-    guard !journalUnread else { return }
+    guard !settingsUnread else { return }
     change(&settings)
     saveSettings()
     publish()
@@ -746,7 +755,7 @@ public final class ZoomEngine {
     // Nothing is written in a run whose start could not reach the state
     // folder: the file there was never read, so the defaults in memory are
     // not a safe replacement for it.
-    guard !journalUnread else { return }
+    guard !settingsUnread else { return }
     do {
       try ports.settings.save(settings)
       settingsUnsaved = false
@@ -2872,7 +2881,9 @@ public final class ZoomEngine {
       // already away the write reached nothing, and the earlier word on the
       // file still holds; otherwise the cache says nothing until the file is
       // read again.
-      if folderWasReachable { journalOnFile = nil }
+      // An unchanged write leaves the file as the cache knows it whether it
+      // reached the disk or not, so that word survives its failure too.
+      if folderWasReachable, journalOnFile != journal { journalOnFile = nil }
       throw error
     }
   }
