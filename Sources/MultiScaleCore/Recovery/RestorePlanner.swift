@@ -233,6 +233,7 @@ public enum RestorePlanner {
     // exact-size group. It may match one window inside its possible size
     // range; with two plausible windows there is no safe choice.
     let exactEnd = newestEndFirst.filter { $0.zoomedFrameUncertaintyLimit == nil }
+    let uncertainEnd = newestEndFirst.filter { $0.zoomedFrameUncertaintyLimit != nil }
     for record in newestEndFirst where record.zoomedFrameUncertaintyLimit != nil {
       guard let zoomed = record.zoomedFrame, let limit = record.zoomedFrameUncertaintyLimit else { continue }
       // An exact record of the same end of the app is stronger evidence: a
@@ -250,6 +251,15 @@ public enum RestorePlanner {
       // The asked size is only one end of what the unanswered move may have produced: it is not stronger than an interior match.
       let chosen = possible.count == 1 ? possible.first : nil
       if let chosen {
+        // One window in two overlapping ranges does not belong to either record:
+        // journal order must not decide which original size it gets back.
+        let rivals = uncertainEnd.filter { candidate in
+          guard candidate.stateSince == record.stateSince, let candidateZoomed = candidate.zoomedFrame,
+            let candidateLimit = candidate.zoomedFrameUncertaintyLimit
+          else { return false }
+          return isPossibleSize(windows[chosen].frame.size, ofUnansweredMoveTo: candidateZoomed.size, limit: candidateLimit)
+        }
+        guard rivals.count == 1 else { continue }
         used.insert(chosen)
         corrections.append(Correction(window: windows[chosen], record: record, size: record.realFrame.size, origin: nil))
       }

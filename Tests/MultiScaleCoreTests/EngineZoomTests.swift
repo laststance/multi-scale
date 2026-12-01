@@ -3489,6 +3489,28 @@ struct EngineRestoreTests {
     #expect(ambiguous.isEmpty)
   }
 
+  @Test("One window is never resized when two uncertain records of the same termination can both mean it")
+  func oneWindowIsNeverResizedWhenTwoUncertainRecordsCanMeanIt() {
+    // Arrange: one returning 850×600 window lies in both unanswered moves' possible ranges.
+    func record(window: WindowID, real: CGSize, zoomed: CGSize, limit: CGSize) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "",
+        realFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+        relativeFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), percent: 125,
+        zoomedFrame: CGRect(origin: CGPoint(x: 10176, y: 2184), size: zoomed), zoomedFrameUncertaintyLimit: limit,
+        state: .record, stateSince: Date(timeIntervalSince1970: 0))
+    }
+    let first = record(window: 11, real: CGSize(width: 900, height: 632), zoomed: CGSize(width: 720, height: 505), limit: CGSize(width: 900, height: 632))
+    let second = record(window: 12, real: CGSize(width: 950, height: 650), zoomed: CGSize(width: 800, height: 550), limit: CGSize(width: 950, height: 650))
+    let back = WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 50, y: 60, width: 850, height: 600))
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: [first, second], windows: [back])
+
+    // Assert: uniqueness has to hold in both directions. Journal order must not choose an original size.
+    #expect(corrections.isEmpty)
+  }
+
   @Test("A nonfinite size in one uncertain record does not stop another record's correction")
   func aNonfiniteUncertainSizeDoesNotStopRecovery() {
     // Arrange: a damaged journal can decode nan. The valid record and its window come after the damaged one.
