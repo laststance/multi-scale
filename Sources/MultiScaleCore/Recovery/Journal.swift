@@ -714,7 +714,7 @@ public final class FileJournalStore: JournalStore {
           do {
             try AtomicFile.write(
               dataToWrite, named: url.lastPathComponent, inDirectory: directory,
-              ownershipIsCurrent: ownershipValidation ?? pinnedDirectory.namesPublicDirectory)
+              ownershipIsCurrent: ownershipValidation ?? pinnedDirectory.namesSafePublicDirectory)
             writtenJournal = journalToWrite
             writtenIdentity = identity
             noteEvidenceWritten(dataToWrite, in: identity)
@@ -723,7 +723,7 @@ public final class FileJournalStore: JournalStore {
             // Rebinding here could unlink a replacement's recovery evidence.
             guard journalToWrite.entries.isEmpty, journalToWrite.levels.isEmpty,
               !replacementEvidenceProtected,
-              (ownershipValidation ?? pinnedDirectory.namesPublicDirectory)(directory)
+              (ownershipValidation ?? pinnedDirectory.namesSafePublicDirectory)(directory)
             else { throw error }
             let removed = unlinkat(directory, url.lastPathComponent, 0)
             let removalError = errno

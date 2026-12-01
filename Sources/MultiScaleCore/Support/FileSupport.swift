@@ -139,6 +139,9 @@ public final class PinnedStateDirectory {
       pinned.st_dev == named.st_dev, pinned.st_ino == named.st_ino,
       (named.st_mode & S_IFMT) == S_IFDIR
     {
+      // Permissions can change in place without changing either inode. A
+      // descriptor issued before that point must stop being usable at once.
+      guard stateDirectoryIsSafe(descriptor: descriptor) else { return nil }
       let lockIsCurrent: Bool
       if let reboundLockDescriptor {
         lockIsCurrent = lockFileIsCurrent(lockDescriptor: reboundLockDescriptor, named: lockFileName, inDirectory: descriptor)
@@ -239,6 +242,16 @@ public final class PinnedStateDirectory {
     var named = stat()
     return fstat(directory, &opened) == 0 && stat(url.path, &named) == 0 && opened.st_dev == named.st_dev && opened.st_ino == named.st_ino
       && (named.st_mode & S_IFMT) == S_IFDIR
+  }
+
+  /// Whether a descriptor still names the public state directory and that
+  /// directory remains private enough for recovery evidence.
+  ///
+  /// Mode and ACL changes keep both directory and lock inodes unchanged, so
+  /// identity alone cannot confirm a write whose input the agent will trust
+  /// with its Accessibility power.
+  public func namesSafePublicDirectory(_ directory: Int32) -> Bool {
+    namesPublicDirectory(directory) && stateDirectoryIsSafe(descriptor: directory)
   }
 
   /// Runs one file operation with an owned copy of the currently usable descriptor.

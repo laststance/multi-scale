@@ -2129,6 +2129,24 @@ struct FilesAndSocketsTests {
     #expect(FileManager.default.fileExists(atPath: journalURL.path) == false)
   }
 
+  @Test("A pinned folder whose permissions open is no longer usable")
+  func aPinnedFolderWhosePermissionsOpenIsNoLongerUsable() throws {
+    // Arrange: the same directory inode becomes writable by others after ownership was established.
+    let state = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: state.path)
+
+    // Act
+    let descriptor = pinned.duplicateUsableFileDescriptor()
+
+    // Assert: unchanged inodes are not enough once another account may change recovery files.
+    #expect(descriptor == nil)
+    if let descriptor { close(descriptor) }
+    _ = lock
+  }
+
   @Test("A healthy replacement journal is not quarantined for another folder's damaged file")
   func aHealthyReplacementJournalIsNotQuarantinedForAnotherFoldersDamagedFile() throws {
     // Arrange: the damaged file is read in the original folder, then a healthy backup takes the public path.

@@ -308,14 +308,14 @@ public final class FileSettingsStore: SettingsStore {
         if readable, let onDiskBytes {
           try AtomicFile.write(
             onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: directory,
-            ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
+            ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory)
         } else if renameat(directory, url.lastPathComponent, directory, unreadableURL.lastPathComponent) != 0 {
           throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
       }
       try AtomicFile.writeCapturingDisplaced(
         bytes, named: url.lastPathComponent, inDirectory: directory,
-        ownershipIsCurrent: pinnedDirectory.namesPublicDirectory
+        ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory
       ) { displacedName in
         let captured = try? AtomicFile.dataIfPresent(named: displacedName, inDirectory: directory)
         // The file seen during inspection is already accounted for. Anything
