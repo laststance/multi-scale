@@ -146,8 +146,10 @@ final class AccessibilityWindows: WindowPort {
     // "Could not look" is not "gone": an entry whose window is taken for
     // closed is dropped, and a window that is in fact away would be left
     // without a record. So a list that could not be read counts as "exists".
-    guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], window) as? [[String: Any]] else { return true }
-    return !list.isEmpty
+    // `optionIncludingWindow` omits a hidden or minimized window although the
+    // window server still has it, so the whole list is scanned instead.
+    guard let list = CGWindowListCopyWindowInfo([.optionAll], 0) as? [[String: Any]] else { return true }
+    return list.contains { ($0[kCGWindowNumber as String] as? CGWindowID) == window }
   }
 
   func leaveFullScreen(window: WindowID, pid: Int32) throws {

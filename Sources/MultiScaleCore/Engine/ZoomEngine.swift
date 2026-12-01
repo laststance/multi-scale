@@ -730,6 +730,9 @@ public final class ZoomEngine {
   ///
   /// - Parameter change: The edit to make.
   public func updateSettings(_ change: (inout Settings) -> Void) {
+    // The settings in memory are the defaults then, not what the disk holds:
+    // writing them would erase every remembered zoom.
+    guard !journalUnread else { return }
     change(&settings)
     saveSettings()
     publish()
@@ -737,6 +740,10 @@ public final class ZoomEngine {
 
   /// Writes the settings, and notes it when that fails.
   private func saveSettings() {
+    // Nothing is written in a run whose start could not reach the state
+    // folder: the file there was never read, so the defaults in memory are
+    // not a safe replacement for it.
+    guard !journalUnread else { return }
     do {
       try ports.settings.save(settings)
       settingsUnsaved = false
@@ -1648,6 +1655,7 @@ public final class ZoomEngine {
 
   /// Resets one app to 100%.
   private func reset(_ app: AppIdentity, previous: Int) -> Result<ZoomOutcome, MSFailure> {
+    guard !journalUnread else { return .failure(Self.recordOutOfReach) }
     heldReveals[app.pid] = nil
     // The user wants this copy at 100%: the zoom that it is owed goes with
     // the reset, also when another copy is given that percentage before the
@@ -2328,12 +2336,17 @@ public final class ZoomEngine {
           notices.append(.rezoomed(outcome))
           // What the app was owed is over (see below).
           owedRezooms[pid] = nil
-        case .failure(let failure) where Self.isPassing(failure):
-          // The launch stays unserved, and the next check tries again, until
-          // the wait for the launch ends. Counted as served, the remembered
-          // zoom would be lost for this run of the app.
-          continue
-        case .failure:
+        case .failure(let failure):
+          // A try that left a window away ends the wait, as a retry that left
+          // one away ends what is owed: the window comes first, not the zoom.
+          if let report = failure.restore, !report.isComplete {
+            notices.append(.failure(failure))
+          } else if Self.isPassing(failure) {
+            // The launch stays unserved, and the next check tries again, until
+            // the wait for the launch ends. Counted as served, the remembered
+            // zoom would be lost for this run of the app.
+            continue
+          }
           // A reason that the next check would meet again. So would a retry
           // of the zoom refused at the tool's start: it ends too, rather than
           // move the windows out and back once more for nothing.
@@ -2761,8 +2774,18 @@ public final class ZoomEngine {
   ///
   /// - Throws: What the file system said; what the engine kept is unchanged.
   private func write(_ journal: Journal) throws {
-    try ports.journal.save(journal)
-    journalOnFile = journal
+    let folderWasReachable = ports.journal.folderIsReachable
+    do {
+      try ports.journal.save(journal)
+      journalOnFile = journal
+    } catch {
+      // A write can reach the disk and still report failure. With the folder
+      // already away the write reached nothing, and the earlier word on the
+      // file still holds; otherwise the cache says nothing until the file is
+      // read again.
+      if folderWasReachable { journalOnFile = nil }
+      throw error
+    }
   }
 
   /// Writes the journal. A write that fails is noted and tried again at the

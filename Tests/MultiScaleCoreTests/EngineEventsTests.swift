@@ -5695,4 +5695,54 @@ struct EngineHeldRevealTests {
     // Assert: `.percent(150)` would be taken for a repeat of what the app has, and nothing would be tried.
     #expect(merged == .zoomIn)
   }
+
+  @Test("A launch whose zoom left a window away is not tried again after the user resized that window")
+  func aLaunchsZoomStopsWhenItLeavesAWindowOwed() {
+    // Arrange: Homebrew quit at 125%, which is remembered. The tool starts again while Homebrew runs without a
+    // window. Its window opens with the shrunken size and gets its real size back. At the next check the launch's
+    // zoom moves it out, no live picture comes, and the window stops answering right after its move back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.apps.running = [relaunched]
+    world.apps.front = relaunched
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.pointer.running = true
+    world.presentation.presentError = PresentationError.captureFailed("no live frame")
+    var movesSeen = 0
+    world.windows.beforeMove = {
+      movesSeen += 1
+      if movesSeen == 2 { world.windows.movesThenFails = [31] }
+    }
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.windows.beforeMove = nil
+    world.presentation.presentError = nil
+    let usersFrame = CGRect(x: 240, y: 220, width: 1050, height: 704)
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: usersFrame))
+    let movesBefore = world.windows.moves.count
+    let windowOwedBefore = engine.snapshot.hasUnresolvedWindows
+
+    // Act: the next check.
+    world.clock.advance(2)
+    let notices = engine.handle(.tick)
+
+    // Assert: the window owed its frame before the check. Nothing moves it against the user's hand.
+    #expect(windowOwedBefore == true)
+    #expect(world.windows.moves.count == movesBefore)
+    #expect(world.windows.frame(of: 31) == usersFrame)
+    #expect(engine.snapshot.apps.isEmpty)
+    #expect(notices.isEmpty)
+  }
+
 }

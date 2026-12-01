@@ -2400,4 +2400,27 @@ struct FilesAndSocketsTests {
     // Assert
     #expect([first, second, third, afterOneEnded] == [true, true, false, true])
   }
+
+  @Test("A journal write does not recreate a state folder that went away")
+  func aJournalWriteDoesNotRecreateItsFolder() {
+    // Arrange: a state folder that is not there, as after its volume went away.
+    let folder = temporaryFolder().appendingPathComponent("gone")
+    let store = FileJournalStore(url: folder.appendingPathComponent("journal.json"))
+
+    // Act
+    let result = Result {
+      try store.save(
+        Journal(entries: [
+          JournalEntry(
+            pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 100, y: 100, width: 900, height: 632),
+            realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 100, y: 100, width: 900, height: 632),
+            state: .active, stateSince: Date(timeIntervalSince1970: 0))
+        ]))
+    }
+
+    // Assert: the write fails instead of putting the record into a replacement folder.
+    #expect(throws: (any Error).self) { try result.get() }
+    #expect(!FileManager.default.fileExists(atPath: folder.path))
+  }
+
 }

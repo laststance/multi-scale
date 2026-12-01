@@ -21,14 +21,17 @@ public enum AtomicFile {
   /// where nobody can reach it: what can be lost is a record that gives a
   /// window of a relaunched app its size back.
   ///
+  /// The folder is not made here: the journal's folder is created when its
+  /// lock is taken. Making it again in the write would put the record into a
+  /// replacement folder after the locked one was renamed away, while the lock
+  /// and the record stayed behind.
+  ///
   /// - Parameters:
   ///   - data: The new content.
   ///   - url: The file to replace.
   /// - Throws: `CocoaError` or `POSIXError` when the write or the rename fails.
   public static func write(_ data: Data, to url: URL) throws {
     let directory = url.deletingLastPathComponent()
-    try FileManager.default.createDirectory(
-      at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let temporary = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
 
     let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)

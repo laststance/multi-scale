@@ -3525,4 +3525,71 @@ struct EngineRestoreTests {
     #expect(corrections.map(\.window.id) == [41, 42])
     #expect(corrections.map(\.size) == [CGSize(width: 900, height: 632), CGSize(width: 1080, height: 757)])
   }
+
+  @Test("A write-ahead record that reached the disk but was told as failed stays owed while the folder is gone")
+  func anAmbiguousWriteAheadFailureStaysOwedWhileItsFolderIsGone() {
+    // Arrange: the first write of a zoom reaches the disk and is reported as failed. The engine undoes its
+    // in-memory edit, so what it knows and what the file says differ. Then the folder goes away with its volume.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    world.journal.tellsTheNextSaveAsFailed = true
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+
+    // Act
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the file still names the window although the engine does not, so the empty write is owed.
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11])
+    #expect(engine.currentJournal.entries.isEmpty)
+    #expect(engine.unwrittenRecordFailure() != nil)
+  }
+
+  @Test("A reset is refused while the record could not be read at the start")
+  func aResetIsRefusedWhileTheRecordIsUnread() {
+    // Arrange: Homebrew is zoomed to 125%, and the next start cannot reach the record. Then the folder is back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+
+    // Act
+    let reply = engine.apply(.frontmost, .reset)
+
+    // Assert: no successful 100% is reported while nobody knows which windows the record names.
+    #expect(World.failure(reply)?.what == "the record of moved windows could not be read when multi-scale started: its folder was not there")
+    #expect(world.settings.settings.step(for: "sh.brew.app") == 125)
+  }
+
+  @Test("A start that could not reach the record writes no default settings over the remembered ones")
+  func anUnreadStartWritesNoSettings() {
+    // Arrange: 125% is remembered for Homebrew, which is zoomed. The next start cannot reach the state folder,
+    // so both files read as missing. Then the folder comes back.
+    let world = World()
+    world.settings.settings.setupCompleted = true
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    world.settings.folderGone = true
+    let engine = world.makeEngine()
+    world.journal.folderGone = false
+    world.settings.folderGone = false
+
+    // Act: the first-run settings are answered, a reset is tried, and checks pass.
+    engine.updateSettings { $0.setupCompleted = true }
+    _ = engine.apply(.frontmost, .reset)
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the file still says what it said before the start.
+    #expect(world.settings.settings.step(for: "sh.brew.app") == 125)
+    #expect(world.settings.settings.setupCompleted == true)
+    #expect(engine.currentSettings.setupCompleted == false)
+  }
+
 }

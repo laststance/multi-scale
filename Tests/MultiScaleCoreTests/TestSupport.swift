@@ -300,10 +300,13 @@ final class MemoryJournal: JournalStore {
 
 final class MemorySettings: SettingsStore {
   var settings = Settings()
+  /// Whether the folder that holds the settings is away with its volume.
+  var folderGone = false
   /// How many of the next saves fail; counted down.
   var failNextSaves = 0
-  func load() -> Settings { settings }
+  func load() -> Settings { folderGone ? Settings() : settings }
   func save(_ settings: Settings) throws {
+    if folderGone { throw CocoaError(.fileWriteNoPermission) }
     if failNextSaves > 0 {
       failNextSaves -= 1
       throw CocoaError(.fileWriteOutOfSpace)

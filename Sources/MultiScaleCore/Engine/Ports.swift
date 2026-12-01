@@ -42,6 +42,8 @@ public protocol WindowPort: AnyObject {
   func setFrame(_ frame: CGRect, window: WindowID, pid: Int32) throws -> CGRect
 
   /// Whether the window server still has this window, on any desktop.
+  /// Hidden and minimized windows count: they still exist, and moving them
+  /// without a record would strand them where nobody can see them.
   func exists(window: WindowID) -> Bool
 
   /// Takes a window out of native full screen.
