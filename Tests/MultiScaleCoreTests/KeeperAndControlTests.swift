@@ -1498,6 +1498,125 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
   }
 
+  @Test("A replacement folder's journal is reconciled before a pinned write")
+  func aReplacementJournalIsReconciledBeforeAPinnedWrite() throws {
+    // Arrange: the owner starts in one folder, and a restored backup takes the public path.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try store.load()
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+
+    // Act: the first pinned write adopts the replacement folder.
+    let written = try store.save(Journal())
+
+    // Assert: the backup's recovery entry is reconciled into what is written.
+    #expect(written.entries.map(\.windowNumber) == [11])
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("A running journal wins conflicts while a replacement keeps its other windows")
+  func aRunningJournalWinsConflictsWhileAReplacementKeepsItsOtherWindows() throws {
+    // Arrange: a restored backup has an older record of one window and evidence of another.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try store.load()
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let older = JournalEntry(
+      pid: 100, bundleID: "", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let other = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 12, title: "", realFrame: CGRect(x: 20, y: 25, width: 700, height: 500),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 20, y: 2, width: 700, height: 500),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_001))
+    try FileJournalStore(url: journalURL).save(Journal(entries: [older, other]))
+    let current = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 1100, height: 700),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 1100, height: 700),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_100))
+
+    // Act
+    let written = try store.save(Journal(entries: [current]))
+
+    // Assert: no duplicate is made for the legacy record, and the unrelated backup window survives.
+    #expect(written.entries.count == 2)
+    #expect(written.entries.first { $0.windowNumber == 11 }?.realFrame.width == 1100)
+    #expect(written.entries.contains { $0.windowNumber == 12 && $0.realFrame.width == 700 })
+  }
+
+  @Test("A returning original folder does not resurrect its stale journal")
+  func aReturningOriginalFolderDoesNotResurrectItsStaleJournal() throws {
+    // Arrange: the original folder's journal was read at start, but resolution was written only to the replacement.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let originalAside = root.appendingPathComponent("state-original")
+    let replacementAside = root.appendingPathComponent("state-replacement")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let stale = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: journalURL).save(Journal(entries: [stale]))
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try store.load()
+    try FileManager.default.moveItem(at: state, to: originalAside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try store.save(Journal())
+
+    // Act: the original folder, whose file was never updated meanwhile, returns.
+    try FileManager.default.moveItem(at: state, to: replacementAside)
+    try FileManager.default.moveItem(at: originalAside, to: state)
+    try store.save(Journal())
+
+    // Assert: the stale pre-resolution entry is not resurrected.
+    #expect(try FileJournalStore(url: journalURL).load().entries.isEmpty)
+  }
+
+  @Test("An unreadable replacement journal is never erased by an empty write")
+  func anUnreadableReplacementJournalIsNeverErasedByAnEmptyWrite() throws {
+    // Arrange: a restored backup whose journal is damaged takes the public path.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try store.load()
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try Data("not a journal".utf8).write(to: journalURL)
+
+    // Act: the running agent tries to write its empty journal.
+    #expect(throws: (any Error).self) { try store.save(Journal()) }
+
+    // Assert: the damaged evidence is still there for repair or inspection.
+    #expect(try Data(contentsOf: journalURL) == Data("not a journal".utf8))
+  }
+
   @Test("Pinned settings move to the replacement folder when that folder's lock is free")
   func pinnedSettingsMoveIntoAFreeReplacementFolder() throws {
     // Arrange: as with the journal, one state folder is locked and then replaced at its path.

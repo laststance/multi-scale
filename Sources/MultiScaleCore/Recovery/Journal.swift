@@ -250,7 +250,11 @@ public protocol JournalStore: AnyObject {
   func quarantine() -> String?
 
   /// Replaces the journal on disk and flushes it.
-  func save(_ journal: Journal) throws
+  ///
+  /// Returns what was actually written. That is the journal it was given,
+  /// except when an adopted replacement folder held recovery evidence that had
+  /// to be reconciled into the write first.
+  @discardableResult func save(_ journal: Journal) throws -> Journal
 
   /// Whether the folder that holds the journal is there.
   ///
@@ -271,6 +275,58 @@ public final class FileJournalStore: JournalStore {
   /// Puts the new content in place of the file. ``AtomicFile/write(_:to:)``,
   /// except in a test of a disk that takes no write.
   private let write: (Data, URL) throws -> Void
+  /// State directories this store has read or written through its pinned descriptor.
+  /// A return to one of them is not a restored backup: what this run knows is newer.
+  private var knownPinnedIdentities: Set<DirectoryIdentity> = []
+
+  /// A state directory as the filesystem knows it, not as its public path spells it.
+  private struct DirectoryIdentity: Hashable {
+    let device: UInt64
+    let inode: UInt64
+  }
+
+  /// Whether two entries can mean the same window. A missing bundle in an old
+  /// journal must not duplicate the window it describes; two different bundle
+  /// identifiers are kept apart, because the process number may have been reused.
+  private static func sameWindow(_ left: JournalEntry, _ right: JournalEntry) -> Bool {
+    left.pid == right.pid && left.windowNumber == right.windowNumber && (left.bundleID == right.bundleID || left.bundleID.isEmpty || right.bundleID.isEmpty)
+  }
+
+  private static func identity(of directory: Int32) -> DirectoryIdentity? {
+    var info = stat()
+    guard fstat(directory, &info) == 0 else { return nil }
+    return DirectoryIdentity(device: UInt64(bitPattern: Int64(info.st_dev)), inode: info.st_ino)
+  }
+
+  private static func decode(_ data: Data, path: String) throws -> Journal {
+    if data.isEmpty { throw JournalError.unreadable(path: path) }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    decoder.nonConformingFloatDecodingStrategy = numbersThatAreNone.decoding
+    do {
+      return try decoder.decode(Journal.self, from: data)
+    } catch {
+      throw JournalError.unreadable(path: path)
+    }
+  }
+
+  /// Reconciles the running engine's journal with one found in an adopted
+  /// replacement folder. The running journal is newer and wins every conflict;
+  /// entries and levels only the replacement knows are recovery evidence and
+  /// are kept rather than overwritten.
+  private static func reconciling(current: Journal, replacement: Journal) -> Journal {
+    var merged = current
+    for entry in replacement.entries {
+      // Entries already known to the running engine are newer than a restored backup.
+      guard !merged.entries.contains(where: { sameWindow($0, entry) }) else { continue }
+      merged.entries.append(entry)
+    }
+    var levels = Set(current.levels.map(\.key))
+    for level in replacement.levels where levels.insert(level.key).inserted {
+      merged.levels.append(level)
+    }
+    return merged
+  }
 
   /// - Parameters:
   ///   - url: The journal file, normally ``PathLayout/journalURL``.
@@ -293,16 +349,20 @@ public final class FileJournalStore: JournalStore {
       let data: Data
       do {
         if let pinnedDirectory {
+          var seenIdentity: DirectoryIdentity?
           guard
             let pinned = try pinnedDirectory.withUsableFileDescriptor({ directory in
-              try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+              seenIdentity = Self.identity(of: directory)
+              return try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
             })
           else {
+            if let seenIdentity { knownPinnedIdentities.insert(seenIdentity) }
             // No file in the pinned directory: nothing was ever moved. A
             // vanished volume or replacement path cannot make this answer.
             return Journal()
           }
           data = pinned
+          if let seenIdentity { knownPinnedIdentities.insert(seenIdentity) }
         } else {
           data = try Data(contentsOf: url)
         }
@@ -312,14 +372,7 @@ public final class FileJournalStore: JournalStore {
         // be entered, a file without the right to read it) is not.
         return Journal()
       }
-      // The writer renames a complete file into place, so it never leaves an
-      // empty one: a file of zero bytes is damage, and "nothing is away"
-      // would be a guess that lets the displays go with windows on them.
-      if data.isEmpty { throw JournalError.unreadable(path: url.path) }
-      let decoder = JSONDecoder()
-      decoder.dateDecodingStrategy = .iso8601
-      decoder.nonConformingFloatDecodingStrategy = Self.numbersThatAreNone.decoding
-      return try decoder.decode(Journal.self, from: data)
+      return try Self.decode(data, path: url.path)
     } catch {
       throw JournalError.unreadable(path: url.path)
     }
@@ -350,23 +403,65 @@ public final class FileJournalStore: JournalStore {
     }
   }
 
-  public func save(_ journal: Journal) throws {
+  @discardableResult public func save(_ journal: Journal) throws -> Journal {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     encoder.nonConformingFloatEncodingStrategy = Self.numbersThatAreNone.encoding
     let data = try encoder.encode(journal)
+    var replacementEvidenceProtected = false
+    var writtenJournal = journal
     do {
       if let pinnedDirectory {
+        var writtenIdentity: DirectoryIdentity?
         try pinnedDirectory.withUsableFileDescriptor { directory in
+          let identity = Self.identity(of: directory)
+          var journalToWrite = journal
+          // A directory this store has never read or written can be a restored
+          // backup. Its journal is evidence too: read and reconcile it before
+          // the first write. A return to a known folder is not such a backup:
+          // what this run knows is newer than what was left there.
+          let isUnseenDirectory = identity.map { !knownPinnedIdentities.contains($0) } ?? true
+          if isUnseenDirectory {
+            let replacementData: Data?
+            do {
+              replacementData = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+              replacementEvidenceProtected = replacementData != nil
+            } catch {
+              // Anything but a plain missing file may still be recovery evidence.
+              replacementEvidenceProtected = true
+              throw error
+            }
+            if let replacementData {
+              let replacement = try Self.decode(replacementData, path: url.path)
+              guard replacement.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: url.path) }
+              journalToWrite = Self.reconciling(current: journal, replacement: replacement)
+            }
+          }
+          let dataToWrite: Data
+          if journalToWrite == journal {
+            dataToWrite = data
+          } else {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.nonConformingFloatEncodingStrategy = Self.numbersThatAreNone.encoding
+            dataToWrite = try encoder.encode(journalToWrite)
+          }
           try AtomicFile.write(
-            data, named: url.lastPathComponent, inDirectory: directory,
+            dataToWrite, named: url.lastPathComponent, inDirectory: directory,
             ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
+          writtenJournal = journalToWrite
+          writtenIdentity = identity
         }
+        if let writtenIdentity { knownPinnedIdentities.insert(writtenIdentity) }
       } else {
         try write(data, url)
       }
     } catch {
+      // A replacement's journal is recovery evidence even when it cannot be
+      // understood: the empty-journal removal shortcut must never erase it.
+      if replacementEvidenceProtected { throw error }
       // A journal without an entry and without a level is also what no file
       // at all says (``load()``). On a disk that is full a new file cannot be
       // written, and the old one can still be removed: that needs no space,
@@ -386,7 +481,7 @@ public final class FileJournalStore: JournalStore {
       } else {
         removal = (unlink(url.path), errno)
       }
-      guard removal.result != 0 else { return }
+      guard removal.result != 0 else { return writtenJournal }
       // It did not take the file away. Only "there is no such file", in a
       // folder that is there to be looked into, says the same as a removal.
       // Every other answer (no way into the folder, a volume that is gone, a
@@ -400,6 +495,7 @@ public final class FileJournalStore: JournalStore {
         guard reason == ENOENT, stat(url.deletingLastPathComponent().path, &folder) == 0 else { throw error }
       }
     }
+    return writtenJournal
   }
 
   public var folderIsReachable: Bool {

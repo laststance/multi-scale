@@ -3046,8 +3046,15 @@ public final class ZoomEngine {
   private func write(_ journal: Journal) throws {
     let folderWasReachable = ports.journal.folderIsReachable
     do {
-      try ports.journal.save(journal)
-      journalOnFile = journal
+      let written = try ports.journal.save(journal)
+      if written != journal {
+        // A replacement folder can contribute recovery evidence to the write.
+        // What is on disk is then the journal this engine must know as well.
+        self.journal = written
+        for record in written.levels { levels[record.key] = record }
+        publish()
+      }
+      journalOnFile = written
     } catch {
       // A write can reach the disk and still report failure. With the folder
       // already away the write reached nothing, and the earlier word on the

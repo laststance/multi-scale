@@ -292,7 +292,7 @@ final class MemoryJournal: JournalStore {
     }
     return quarantinedTo
   }
-  func save(_ journal: Journal) throws {
+  @discardableResult func save(_ journal: Journal) throws -> Journal {
     beforeSave?()
     if folderGone { throw CocoaError(.fileNoSuchFile) }
     if failSaves { throw CocoaError(.fileWriteNoPermission) }
@@ -310,6 +310,7 @@ final class MemoryJournal: JournalStore {
       tellsTheNextSaveAsFailed = false
       throw CocoaError(.fileWriteUnknown)
     }
+    return journal
   }
 }
 
