@@ -3489,6 +3489,32 @@ struct EngineRestoreTests {
     #expect(ambiguous.isEmpty)
   }
 
+  @Test("A nonfinite size in one uncertain record does not stop another record's correction")
+  func aNonfiniteUncertainSizeDoesNotStopRecovery() {
+    // Arrange: a damaged journal can decode nan. The valid record and its window come after the damaged one.
+    func record(window: WindowID, real: CGSize, zoomed: CGSize, uncertaintyLimit: CGSize? = nil) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "", realFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), percent: 125,
+        zoomedFrame: CGRect(origin: CGPoint(x: 10176, y: 2184), size: zoomed), zoomedFrameUncertaintyLimit: uncertaintyLimit,
+        state: .record, stateSince: Date(timeIntervalSince1970: 0))
+    }
+    let damaged = record(
+      window: 11, real: CGSize(width: 900, height: 632), zoomed: CGSize(width: CGFloat.nan, height: 505), uncertaintyLimit: CGSize(width: 900, height: 632))
+    let valid = record(window: 12, real: CGSize(width: 800, height: 600), zoomed: CGSize(width: 640, height: 480))
+    let windows = [
+      WindowInfo(id: 31, pid: 101, title: "Other", frame: CGRect(x: 50, y: 60, width: 700, height: 500)),
+      WindowInfo(id: 32, pid: 101, title: "Main", frame: CGRect(x: 90, y: 100, width: 640, height: 480)),
+    ]
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: [damaged, valid], windows: windows)
+
+    // Assert: the damaged entry matches nothing, and the valid entry still corrects its window.
+    #expect(corrections.map(\.window.id) == [32])
+    #expect(corrections.map(\.size) == [CGSize(width: 800, height: 600)])
+  }
+
   @Test("A record whose window took only a part of its size is tried again on that window, not on a look-alike that has that size by now")
   func aBoundRecordIsTriedOnItsOwnWindow() {
     // Arrange: two windows called "Untitled" came back. Window 32 got its real size, 800 by 562, and its record is

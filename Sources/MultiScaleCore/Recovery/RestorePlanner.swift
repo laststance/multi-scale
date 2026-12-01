@@ -26,6 +26,10 @@ public enum RestorePlanner {
   /// lost. The asked size is one end on each axis; the size before the move is
   /// the other.
   private static func isPossibleSize(_ actual: CGSize, ofUnansweredMoveTo requested: CGSize, limit: CGSize) -> Bool {
+    // A damaged journal may decode a nonfinite number; it must not trap the range check or stop the other records.
+    guard actual.width.isFinite, actual.height.isFinite, requested.width.isFinite, requested.height.isFinite, limit.width.isFinite, limit.height.isFinite else {
+      return false
+    }
     let width = min(requested.width, limit.width) - tolerance...max(requested.width, limit.width) + tolerance
     let height = min(requested.height, limit.height) - tolerance...max(requested.height, limit.height) + tolerance
     return width.contains(actual.width) && height.contains(actual.height)
