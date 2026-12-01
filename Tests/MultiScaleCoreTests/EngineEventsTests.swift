@@ -6703,6 +6703,37 @@ struct EngineHeldRevealTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
+  @Test("A restore includes recovery evidence imported while an ended process is cleaned up")
+  func aRestoreIncludesEvidenceImportedDuringCleanup() {
+    // Arrange: one active entry belongs to a process that is gone. Cleaning it up writes the journal,
+    // and that write imports an active entry for another app that is still running.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running.removeAll { $0.pid == 100 }
+    let running = AppIdentity(pid: 101, bundleID: "com.example.notes", name: "Notes")
+    let zoomedFrame = CGRect(x: 10176, y: 2184, width: 720, height: 505)
+    let realFrame = CGRect(x: 500, y: 300, width: 900, height: 632)
+    world.launch(running, window: 21, title: "Imported", frame: zoomedFrame)
+    let imported = JournalEntry(
+      pid: 101, bundleID: running.bundleID, appName: running.name, windowNumber: 21, title: "",
+      realFrame: realFrame, realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: realFrame,
+      percent: 125, zoomedFrame: zoomedFrame, state: .active, stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    world.journal.replacementEvidence = Journal(entries: [imported])
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the imported window is part of this restore, not invisible to its success report.
+    #expect(report.restored == 1)
+    #expect(report.missing.isEmpty)
+    #expect(world.windows.moves.dropFirst(movesBefore).map(\.window) == [21])
+    #expect(world.windows.frame(of: 21) == realFrame)
+  }
+
   @Test("A restore does not apply an older record for a window it already put back")
   func aRestoreDoesNotApplyAnOlderRecordForAWindowItAlreadyPutBack() {
     // Arrange: the live journal names the window's current real frame. A replacement

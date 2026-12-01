@@ -1888,6 +1888,9 @@ public final class ZoomEngine {
     // A journal that was found damaged and that somebody repaired since is
     // taken over before the windows to bring back are chosen: they are in it.
     _ = damagedJournalIsAside()
+    // Recovery evidence must be visible before the work is chosen. A write in
+    // the middle of the loop cannot make a window that was never selected arrive.
+    try? reconcileReplacementEvidence()
     var alreadyRestored = alreadyRestored
     // A write can import an older copy of a window this very restore already
     // put back. That copy is stale evidence, not another window to move.
@@ -1998,7 +2001,12 @@ public final class ZoomEngine {
     report.restored += removeEmptyLevels()
     let beforeWrite = journal
     saveJournal()
-    if journal != beforeWrite {
+    let unserved = journal.entries.contains { entry in
+      entry.state != .record && selected(entry)
+        && !chosen.contains { sameWindowIdentity($0, entry) }
+        && !alreadyRestored.contains { sameWindowIdentity($0, entry) }
+    }
+    if journal != beforeWrite || unserved {
       // The write can reconcile a replacement folder's evidence into this run.
       // Those entries were not there when the windows above were chosen, so
       // they still have to be restored before the answer is made.
