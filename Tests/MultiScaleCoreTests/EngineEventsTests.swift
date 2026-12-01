@@ -5252,12 +5252,10 @@ struct EngineSystemEventsTests {
     _ = engine.apply(.pid(101), .percent(125))
 
     // Assert
-    // The zoom by hand goes through either way: only the size it starts from is the known issue.
+    // The record was still there, so the zoom starts from the real size.
     #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
-    withKnownIssue("Spent when the wait ends, as on main: issue #43") {
-      #expect(realSizesOnRecord == [CGSize(width: 900, height: 632)])
-      #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
-    }
+    #expect(realSizesOnRecord == [CGSize(width: 900, height: 632)])
+    #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
   @Test("A relaunched window that refused its real size and is on another desktop when the wait ends keeps its record, and gets the size back")
@@ -5292,12 +5290,9 @@ struct EngineSystemEventsTests {
     _ = engine.apply(.pid(101), .percent(125))
 
     // Assert: the window server still had the window, so its record stayed. Zoomed, it has its real size on record.
-    // The zoom by hand goes through either way: only the size it starts from is the known issue.
     #expect(engine.snapshot.zoom(ofPID: 101)?.appliedPercent == 125)
-    withKnownIssue("Spent when the wait ends, as on main: issue #43") {
-      #expect(realSizesOnRecord == [CGSize(width: 900, height: 632)])
-      #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
-    }
+    #expect(realSizesOnRecord == [CGSize(width: 900, height: 632)])
+    #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
   @Test("The record of a relaunched window that refused its real size is dropped when the window closed before the wait ends")
@@ -5355,9 +5350,7 @@ struct EngineSystemEventsTests {
     _ = engine.handle(.tick)
 
     // Assert: nobody knows whether the window is still there, so the size it is owed stays on record.
-    withKnownIssue("Spent when the wait ends, as on main: issue #43") {
-      #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
-    }
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
   // Value: protects=the record of a window that did not come back is spent when the wait for the launch ends, also when the app does not answer at that moment;

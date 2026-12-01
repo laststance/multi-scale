@@ -2449,10 +2449,27 @@ public final class ZoomEngine {
       // Only the first look gives a place back: later, one window and one
       // record can be what is left of a pair of look-alikes, and would only
       // seem to belong together (decision R28).
-      let everySizeTaken = correct(windows, of: relaunch.app, placing: !relaunch.served)
+      let correction = correct(windows, of: relaunch.app, placing: !relaunch.served)
       // A window that is there and did not take its real size is not zoomed
       // yet: zoomed from its shrunken size, it would keep that size for good.
-      pendingRezoom[pid]?.sizeOwed = !everySizeTaken
+      // An empty match is not "the size is taken": minimized and otherwise
+      // hidden windows cannot be asked, and a window on another desktop is
+      // not listed at all. Only a window the window server no longer has is
+      // closed; one that is listed and simply matches no record is no longer
+      // owed its size.
+      if correction.matched {
+        pendingRezoom[pid]?.sizeOwed = !correction.everySizeTaken
+      } else if relaunch.sizeOwed {
+        let records = journal.entries.filter { isRecord($0, for: relaunch.app) }
+        let outOfReach = records.contains { record in
+          guard record.pid == pid, record.windowNumber != 0 else { return false }
+          if let listed = windows.first(where: { $0.id == record.windowNumber }) {
+            return !listed.isZoomable
+          }
+          return ports.windows.exists(window: record.windowNumber)
+        }
+        pendingRezoom[pid]?.sizeOwed = outOfReach
+      }
     }
   }
 
@@ -2476,9 +2493,9 @@ public final class ZoomEngine {
     } catch {
       return .noAnswer(error)
     }
-    let everySizeTaken = correct(windows, of: app, placing: true)
+    let correction = correct(windows, of: app, placing: true)
     // A window that is there and refused its real size keeps its record.
-    guard everySizeTaken else { return .sizeOwed }
+    guard correction.everySizeTaken else { return .sizeOwed }
     guard pendingRezoom[app.pid] == nil else { return .done }
     journal.entries.removeAll { maySpend($0, for: app) }
     saveJournal()
@@ -2503,17 +2520,17 @@ public final class ZoomEngine {
   ///   - app: The relaunched app.
   ///   - placing: Whether a window that matches exactly one record also gets
   ///     its real place back.
-  /// - Returns: Whether every window that matched a record took its real
-  ///   size. A record is spent only then; one whose window refused stays for
-  ///   the next look.
-  private func correct(_ windows: [WindowInfo], of app: AppIdentity, placing: Bool) -> Bool {
+  /// - Returns: Whether a window matched a record, and whether every such
+  ///   window took its real size. A record is spent only then; one whose
+  ///   window refused stays for the next look.
+  private func correct(_ windows: [WindowInfo], of app: AppIdentity, placing: Bool) -> (matched: Bool, everySizeTaken: Bool) {
     let records = journal.entries.filter { isRecord($0, for: app) }
     // A window the tool tracks has its size from the tool, not from what the app saved.
     let untracked = windows.filter { window in
       window.isZoomable && !journal.entries.contains { $0.pid == window.pid && $0.windowNumber == window.id && $0.state != .record }
     }
     let corrections = RestorePlanner.relaunchCorrections(records: records, windows: untracked)
-    guard !corrections.isEmpty else { return true }
+    guard !corrections.isEmpty else { return (matched: false, everySizeTaken: true) }
     var everySizeTaken = true
     let screens = ports.displays.realDisplays().map(\.bounds)
     // Whether a frame can be reached on a display that is connected now: a
@@ -2588,7 +2605,7 @@ public final class ZoomEngine {
       }
     }
     saveJournal()
-    return everySizeTaken
+    return (matched: true, everySizeTaken: everySizeTaken)
   }
 
   // MARK: Helpers
