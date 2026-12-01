@@ -2241,10 +2241,12 @@ public final class ZoomEngine {
     // nothing about an earlier process whose number it reused.
     let leavesEntries = journal.entries.contains { $0.pid == pid && $0.state != .record }
     makeRecords(ofEndedProcess: pid, at: now)
-    // Only entries this process leaves, or entries a damaged journal may
-    // still hide, make its end worth remembering. In particular a run whose
+    // Records this process leaves, or entries a damaged journal may still
+    // hide, make its end worth remembering. In particular a run whose
     // journal stayed unreachable can never adopt hidden entries later.
-    if seen, let ended, leavesEntries || damagedJournalPath != nil {
+    let leavesRecords = journal.entries.contains { $0.pid == pid }
+    let firstObservedEnd = ranBeside[pid] == nil
+    if seen, let ended, leavesEntries || (firstObservedEnd && leavesRecords) || damagedJournalPath != nil {
       var beside: [Int32: Bool] = [:]
       for (other, running) in alive where running.bundleID == ended {
         // Launched a moment ago: it may be the app coming back. Here from

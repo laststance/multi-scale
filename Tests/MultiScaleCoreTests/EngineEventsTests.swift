@@ -313,6 +313,37 @@ struct EngineReconcileTests {
     #expect(entry?.realFrame.size.height == 632)
   }
 
+  @Test("A process that leaves a bound record still records which copies ran beside it")
+  func aProcessLeavingABoundRecordRecordsWhoRanBesideIt() {
+    // Arrange: a relaunched window refuses its real size, so its record is bound to its new
+    // process. A second copy was already running when that process ends.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let copy = AppIdentity(pid: 102, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 12, title: "Second", frame: CGRect(x: 300, y: 225, width: 800, height: 600))
+    _ = engine.handle(.appLaunched(copy))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.stuckWindows = [31]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Act: the copy has been running for longer than a successor would be when the process ends.
+    world.clock.advance(11)
+    world.windows.windowsByPID[101] = []
+    world.apps.running.removeAll { $0.pid == 101 }
+    _ = engine.handle(.appTerminated(pid: 101))
+
+    // Assert: the copy is remembered as a borrower, not as the launch the record waits for.
+    let ownership = Mirror(reflecting: engine).children.first { $0.label == "ranBeside" }?.value as? [Int32: [Int32: Bool]]
+    #expect(ownership?[101]?[102] == false)
+  }
+
   @Test("An end that can leave no recoverable record is not kept in memory forever")
   func anEndThatCanLeaveNoRecoverableRecordIsNotKept() {
     // Arrange: the tool starts while the record's folder is away, so this run can never adopt the
@@ -2894,6 +2925,31 @@ struct EngineSystemEventsTests {
     // Assert: nothing moves the window against the user's hand. Its next zoom by hand puts it back first, as before.
     #expect(world.windows.moves.count == movesBefore)
     #expect(world.windows.frame(of: 11) == usersFrame)
+    #expect(engine.snapshot.apps.isEmpty)
+  }
+
+  @Test("A remembered zoom is not retried while a closing entry's window is still there")
+  func anOwedZoomIsNotRetriedWhileAClosingWindowIsStillThere() {
+    // Arrange: a earlier zoom left a valid level, and the journal says the window disappeared.
+    // The window server still has it, so nobody may zoom it again as though it were closed.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.journal.entries[0].state = .closing
+    world.journal.journal.entries[0].stateSince = world.clock.now
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 125 }
+    let engine = world.makeEngine()
+    world.pointer.running = false
+    _ = engine.reapplyRemembered()
+    world.pointer.running = true
+    world.windows.moves = []
+
+    // Act: the first check at which an owed retry would run.
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the retry is held back while the window on record is still there.
+    #expect(world.windows.moves.isEmpty)
     #expect(engine.snapshot.apps.isEmpty)
   }
 
