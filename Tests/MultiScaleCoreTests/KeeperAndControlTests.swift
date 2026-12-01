@@ -3295,8 +3295,8 @@ struct FilesAndSocketsTests {
     #expect(rightReply.status?.agentRunning == true)
   }
 
-  @Test("A hashed legacy agent endpoint is trusted only when its peer holds this installation's lock")
-  func aHashedLegacyAgentEndpointNeedsTheInstallationsLock() throws {
+  @Test("A hashed legacy agent endpoint is not trusted even when its peer holds the lock file")
+  func aHashedLegacyAgentEndpointIsNotTrustedEvenWhenItsPeerHoldsTheLockFile() throws {
     // Arrange: a state path too long for the old in-folder socket endpoint.
     let root = temporaryFolder()
     let nested = root.appendingPathComponent(String(repeating: "very-long-state-folder-name-", count: 4)).appendingPathComponent("state")
@@ -3318,9 +3318,9 @@ struct FilesAndSocketsTests {
       verified = CommandLineClient.connectToAgent(layout: layout)
     }
 
-    // Assert
+    // Assert: macOS cannot attribute a `flock` to the peer, so this fallback fails closed.
     #expect(unverified == nil)
-    #expect(verified != nil)
+    #expect(verified == nil)
     if let verified { close(verified) }
   }
 
@@ -3351,8 +3351,8 @@ struct FilesAndSocketsTests {
     if let connection { close(connection) }
   }
 
-  @Test("A hashed legacy keeper endpoint is trusted only when its peer holds this installation's lock")
-  func aHashedLegacyKeeperEndpointNeedsTheInstallationsLock() throws {
+  @Test("A hashed legacy keeper endpoint is not trusted even when its peer holds the lock file")
+  func aHashedLegacyKeeperEndpointIsNotTrustedEvenWhenItsPeerHoldsTheLockFile() throws {
     // Arrange: a state path too long for the old in-folder socket endpoint.
     let root = temporaryFolder()
     let nested = root.appendingPathComponent(String(repeating: "very-long-state-folder-name-", count: 4)).appendingPathComponent("state")
@@ -3374,9 +3374,9 @@ struct FilesAndSocketsTests {
       verified = KeeperClient.connectToKeeper(layout: layout)
     }
 
-    // Assert
+    // Assert: macOS cannot attribute a `flock` to the peer, so this fallback fails closed.
     #expect(unverified == nil)
-    #expect(verified != nil)
+    #expect(verified == nil)
     if let verified { close(verified) }
   }
 

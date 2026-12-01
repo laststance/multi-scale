@@ -75,14 +75,6 @@ enum CommandLineClient {
   static func connectToAgent(layout: PathLayout) -> Int32? {
     for path in layout.agentSocketPaths {
       guard let connection = try? UnixSocket.connect(to: path, timeout: 5) else { continue }
-      // A hashed legacy endpoint does not say which colliding state folder its
-      // old peer owns. Only the lock held by that peer is independent evidence.
-      if path == layout.legacyAgentSocketPath, layout.legacySocketUsesHashedFallback(named: "agent.sock"),
-        !ProcessFileVerification.connection(connection, ownsLockAt: layout.agentLockURL)
-      {
-        close(connection)
-        continue
-      }
       return connection
     }
     return nil

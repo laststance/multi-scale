@@ -86,14 +86,6 @@ final class KeeperClient {
   static func connectToKeeper(layout: PathLayout) -> Int32? {
     for path in layout.keeperSocketPaths {
       guard let descriptor = try? UnixSocket.connect(to: path, timeout: 5) else { continue }
-      // The same collision rule as the agent endpoint: display-removal requests
-      // may cross only after the old peer proves which installation's lock it holds.
-      if path == layout.legacyKeeperSocketPath, layout.legacySocketUsesHashedFallback(named: "keeper.sock"),
-        !ProcessFileVerification.connection(descriptor, ownsLockAt: layout.keeperLockURL)
-      {
-        close(descriptor)
-        continue
-      }
       return descriptor
     }
     return nil

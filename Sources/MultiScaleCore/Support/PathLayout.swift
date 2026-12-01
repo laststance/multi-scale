@@ -278,16 +278,20 @@ public struct PathLayout: Equatable, Sendable {
   /// Whether the legacy endpoint is the collision-prone fallback under `/tmp`.
   ///
   /// Only the endpoint inside the state directory is installation-specific by
-  /// its location. The hash fallback needs independent proof of its peer's
-  /// state folder before it may carry a command.
+  /// its location. The hash fallback cannot prove which installation its peer
+  /// owns on macOS, so it is never a command endpoint.
   public func legacySocketUsesHashedFallback(named name: String) -> Bool {
     let preferred = stateDirectory.appendingPathComponent(name).path
     return preferred.utf8.count > Self.maximumSocketPathLength
   }
 
-  /// The modern endpoint first and the transition endpoint second.
+  /// The modern endpoint first and the verifiable transition endpoint second.
   private func socketPaths(named name: String) -> [String] {
     let modern = socketPath(named: name)
+    // A hashed legacy path can collide for two long state paths. macOS cannot
+    // attribute a `flock` to the peer, so there is no independent proof that
+    // the listener is this installation; fail closed by not using it at all.
+    guard !legacySocketUsesHashedFallback(named: name) else { return [modern] }
     let legacy = legacySocketPath(named: name)
     return modern == legacy ? [modern] : [modern, legacy]
   }
