@@ -64,7 +64,9 @@ final class ControlServer {
   func start() throws {
     // The descriptor belongs to the thread below, which waits on it and
     // closes it (see ``stop()``).
-    let listener = try UnixSocket.listen(at: path)
+    let socket = try UnixSocket.listen(at: path)
+    let listener = socket.descriptor
+    let ownership = socket.ownership
     let handler = self.handler
     let stopped = self.stopped
     let working = self.working
@@ -120,6 +122,8 @@ final class ControlServer {
       }
       // Stopped: the thread that waited on the listener is the one that closes it.
       close(listener)
+      // No other listener may take this path until the old descriptor is closed.
+      withExtendedLifetime(ownership) {}
     }
   }
 

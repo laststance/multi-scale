@@ -8,6 +8,8 @@ public enum SocketError: Error, Equatable {
   case foreignPeer
   /// The folder for the socket is not a folder of this user's.
   case foreignFolder(String)
+  /// Another live listener owns this socket path.
+  case busy(String)
   /// A message was longer than the limit.
   case messageTooLong
   case timedOut
@@ -41,6 +43,16 @@ public enum SocketFolderRule {
   }
 }
 
+/// A listening socket and the ownership lock that protects its path.
+///
+/// The ownership lock must stay alive until the descriptor is closed. Its file
+/// sits beside the socket, outside the replaceable state folder, so a second
+/// listener cannot unlink and bind the same public control path.
+public struct SocketListener {
+  public let descriptor: Int32
+  public let ownership: FileLock
+}
+
 /// Small helpers for the two local sockets: command line to agent, and agent
 /// to keeper.
 ///
@@ -58,9 +70,40 @@ public enum UnixSocket {
   ///
   /// - Returns: The listening descriptor.
   /// - Throws: ``SocketError``.
-  public static func listen(at path: String) throws -> Int32 {
+  public static func listen(at path: String) throws -> SocketListener {
     var address = try makeAddress(path)
     let folder = (path as NSString).deletingLastPathComponent
+    try prepareFolder(folder)
+    // The ownership lock is beside the socket and outside the replaceable
+    // state folder. It is taken before the path is unlinked, so a live
+    // listener's socket cannot be replaced underneath it.
+    guard let ownership = try FileLock.take(url: URL(fileURLWithPath: path + ".lock")) else {
+      throw SocketError.busy(path)
+    }
+    unlink(path)
+    let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard descriptor >= 0 else { throw SocketError.system("socket", errno) }
+    _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+    let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+    let bound = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, size) }
+    }
+    guard bound == 0 else {
+      let code = errno
+      close(descriptor)
+      throw SocketError.system("bind", code)
+    }
+    chmod(path, 0o600)
+    guard Darwin.listen(descriptor, 8) == 0 else {
+      let code = errno
+      close(descriptor)
+      throw SocketError.system("listen", code)
+    }
+    return SocketListener(descriptor: descriptor, ownership: ownership)
+  }
+
+  /// Creates or repairs the private folder that may hold a socket.
+  private static func prepareFolder(_ folder: String) throws {
     try? FileManager.default.createDirectory(
       atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     // The folder must be this user's own. Under /tmp anybody can make a
@@ -82,26 +125,6 @@ public enum UnixSocket {
     if SocketFolderRule.isOpenToOthers(mode: target.st_mode) {
       guard chmod(folder, 0o700) == 0 else { throw SocketError.foreignFolder(folder) }
     }
-    unlink(path)
-    let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-    guard descriptor >= 0 else { throw SocketError.system("socket", errno) }
-    _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
-    let size = socklen_t(MemoryLayout<sockaddr_un>.size)
-    let bound = withUnsafePointer(to: &address) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, size) }
-    }
-    guard bound == 0 else {
-      let code = errno
-      close(descriptor)
-      throw SocketError.system("bind", code)
-    }
-    chmod(path, 0o600)
-    guard Darwin.listen(descriptor, 8) == 0 else {
-      let code = errno
-      close(descriptor)
-      throw SocketError.system("listen", code)
-    }
-    return descriptor
   }
 
   /// Connects to a listening socket.

@@ -480,9 +480,9 @@ do {
   exit(1)
 }
 
-let listener: Int32
+let listenerSocket: SocketListener
 do {
-  listener = try UnixSocket.listen(at: layout.keeperSocketPath)
+  listenerSocket = try UnixSocket.listen(at: layout.keeperSocketPath)
 } catch {
   log("could not listen: \(error)")
   exit(1)
@@ -494,6 +494,7 @@ let ownSocket: ino_t? = {
   var info = stat()
   return stat(layout.keeperSocketPath, &info) == 0 ? info.st_ino : nil
 }()
+let listener = listenerSocket.descriptor
 log("started")
 
 // Accept connections off the main thread; display work happens on the main queue.
@@ -527,6 +528,7 @@ timer.setEventHandler {
     var info = stat()
     if stat(layout.keeperSocketPath, &info) == 0, info.st_ino == ownSocket { unlink(layout.keeperSocketPath) }
     _ = lock
+    _ = listenerSocket.ownership
     exit(0)
   }
 }

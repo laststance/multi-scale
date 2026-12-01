@@ -2167,9 +2167,12 @@ struct FilesAndSocketsTests {
     defer { try? FileManager.default.removeItem(atPath: folder) }
     let path = folder + "/agent.sock"
     let listener = try UnixSocket.listen(at: path)
-    defer { close(listener) }
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+    }
     let server = Thread {
-      guard let connection = UnixSocket.accept(on: listener) else { return }
+      guard let connection = UnixSocket.accept(on: listener.descriptor) else { return }
       defer { close(connection) }
       if let request = try? UnixSocket.receive(ControlRequest.self, from: connection), request.command == .status {
         try? UnixSocket.send(ControlReply(status: StatusReport(agentRunning: true, version: "0.1.0", pid: 7)), on: connection)
@@ -2191,6 +2194,36 @@ struct FilesAndSocketsTests {
     #expect(peer == getpid())
   }
 
+  @Test("A running listener keeps another listener from taking its socket")
+  func aRunningListenerKeepsAnotherListenerFromTakingItsSocket() throws {
+    // Arrange: one listener owns the socket path.
+    let folder = "/tmp/ms-test-\(UUID().uuidString.prefix(8))"
+    defer { try? FileManager.default.removeItem(atPath: folder) }
+    let path = folder + "/agent.sock"
+    let listener = try UnixSocket.listen(at: path)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+    }
+    var before = stat()
+    try #require(stat(path, &before) == 0)
+    var second: SocketListener?
+
+    // Act: a second owner tries to bind the same public control path.
+    #expect(throws: (any Error).self) {
+      second = try UnixSocket.listen(at: path)
+    }
+    if let second {
+      close(second.descriptor)
+      withExtendedLifetime(second.ownership) {}
+    }
+    var after = stat()
+    try #require(stat(path, &after) == 0)
+
+    // Assert: the incumbent's socket file was neither unlinked nor replaced.
+    #expect(after.st_ino == before.st_ino)
+  }
+
   @Test("The control socket stays reachable when the state folder is replaced")
   func theControlSocketStaysReachableWhenTheStateFolderIsReplaced() throws {
     // Arrange: an agent owns a socket for a short state path.
@@ -2205,7 +2238,8 @@ struct FilesAndSocketsTests {
     let layout = PathLayout(stateDirectory: state)
     let listener = try UnixSocket.listen(at: layout.agentSocketPath)
     defer {
-      close(listener)
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
       unlink(layout.agentSocketPath)
     }
 
@@ -2645,7 +2679,10 @@ struct FilesAndSocketsTests {
 
     // Act
     let listener = try UnixSocket.listen(at: folder + "/agent.sock")
-    defer { close(listener) }
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+    }
     var after = stat()
     try #require(stat(folder, &after) == 0)
 
