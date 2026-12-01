@@ -2778,7 +2778,24 @@ public final class ZoomEngine {
         guard let bundleID = journal.entries.first(where: { $0.pid == pid && $0.state != .record })?.bundleID else { return false }
         return !running.contains { $0.pid == pid && $0.bundleID == bundleID }
       }
-      for pid in ended { makeRecords(ofEndedProcess: pid, at: ports.clock.now) }
+      for pid in ended {
+        // Nobody saw this process end, so nobody knows whether a running
+        // process of its app is the relaunch or a copy that was there all
+        // along. Lend the records to it once, but never let it spend them.
+        if let bundleID = journal.entries.first(where: { $0.pid == pid })?.bundleID {
+          for other in running where other.bundleID == bundleID && other.pid != pid {
+            if ranBeside[pid]?[other.pid] == nil {
+              ranBeside[pid, default: [:]][other.pid] = true
+            }
+          }
+        }
+        makeRecords(ofEndedProcess: pid, at: ports.clock.now)
+      }
+      // Levels of the run whose journal was repaired are not this run's
+      // levels. Once their entries are records nobody uses them, and keeping
+      // one until the next zoom would move windows out of it at the worst
+      // moment.
+      removeEmptyLevels()
       damagedJournalPath = nil
       return true
     }

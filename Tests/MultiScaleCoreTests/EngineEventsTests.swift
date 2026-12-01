@@ -5766,4 +5766,49 @@ struct EngineHeldRevealTests {
     #expect(engine.currentJournal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
+  @Test("A repaired record does not keep a level nobody uses")
+  func aRepairedRecordKeepsNoEmptyLevel() {
+    // Arrange: Homebrew quit while zoomed, but its end was never told. The journal is damaged at the next start.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    let engine = world.makeEngine()
+
+    // Act: the journal is repaired and taken over.
+    world.journal.loadError = nil
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the zoomed process is a record, and the virtual display of the run that ended is gone.
+    #expect(engine.currentJournal.entries.map(\.state) == [.record])
+    #expect(engine.currentJournal.levels.isEmpty)
+    #expect(world.displays.removed == [1001])
+  }
+
+  @Test("A repaired record is not spent by a copy that was already running when it was taken over")
+  func aRepairedRecordIsNotSpentByARunningCopy() {
+    // Arrange: as above, but another Homebrew process is already running with only a minimized window.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running.removeAll { $0.pid == 100 }
+    let runningCopy = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(runningCopy, window: 31, frame: CGRect(x: 220, y: 225, width: 560, height: 400))
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 220, y: 225, width: 560, height: 400), isMinimized: true))
+    world.settings.settings.update("sh.brew.app", name: "Homebrew") { $0.step = 100 }
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    let engine = world.makeEngine()
+
+    // Act: the journal is repaired, and the running copy is zoomed by hand.
+    world.journal.loadError = nil
+    _ = engine.restoreAll(reason: .userRequest)
+    _ = engine.apply(.pid(101), .percent(125))
+
+    // Assert: nobody saw the minimized window claim the record, so the copy cannot spend it.
+    #expect(engine.currentJournal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+  }
+
 }
