@@ -5688,6 +5688,43 @@ struct EngineSystemEventsTests {
     #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
+  @Test("A window listed for the first time at the launch deadline gets its real size back")
+  func aWindowListedAtTheLaunchDeadlineGetsItsRealSize() {
+    // Arrange: two windows are zoomed and quit. One comes back first and refuses its real size, so its record is bound;
+    // the second appears only in the fresh listing made as the launch wait expires.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(homebrew, window: 12, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.stuckWindows = [31]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+    world.windows.replace(
+      WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 220, y: 225, width: 720, height: 505), isMinimized: true))
+    var listingsAtTheDeadline = 0
+    world.windows.beforeListing = {
+      listingsAtTheDeadline += 1
+      if listingsAtTheDeadline == 2 {
+        world.windows.windowsByPID[101, default: []].append(
+          WindowInfo(id: 32, pid: 101, title: "Second", frame: CGRect(x: 350, y: 250, width: 640, height: 480)))
+      }
+    }
+
+    // Act: the first look at this check sees only the bound window; the expiry look sees the second one too.
+    world.clock.advance(31)
+    _ = engine.handle(.tick)
+
+    // Assert: the second window is evidence that it came back, not a reason to spend its record untouched.
+    #expect(world.windows.frame(of: 32)?.size == CGSize(width: 800, height: 600))
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+  }
+
   @Test("The record of a relaunched window that refused its real size is dropped when the window closed before the wait ends")
   func aClosedWindowThatRefusedItsSizeLosesItsRecord() {
     // Arrange: as above, but the window closes before the wait ends.

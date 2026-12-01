@@ -2394,6 +2394,8 @@ public final class ZoomEngine {
           if let answer {
             pendingRezoom[pid]?.listedWindows = answer
             pendingRezoom[pid]?.listingMayBeStale = false
+            // This fresh look can be the first one to hold a returning window. Spend its record only after it was offered back.
+            _ = correct(answer, of: relaunch.app, placing: false)
           }
           // A silent look may use the last successful one only while nothing
           // can have changed since it. Otherwise nobody knows which records are unclaimed.
