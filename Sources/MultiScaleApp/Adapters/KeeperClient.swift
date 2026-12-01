@@ -60,11 +60,11 @@ final class KeeperClient {
   /// lives: the lock decides then. A lock that cannot be asked counts as
   /// held, because "no keeper" lets displays go.
   static func isRunning(layout: PathLayout) -> Bool {
-    for path in layout.keeperSocketPaths {
-      if let descriptor = try? UnixSocket.connect(to: path, timeout: 1) {
-        close(descriptor)
-        return true
-      }
+    // A socket answer counts only through the same installation check a real
+    // connection uses; a colliding legacy endpoint is not this keeper.
+    if let descriptor = Self.connectToKeeper(layout: layout) {
+      close(descriptor)
+      return true
     }
     return FileLock.isHeld(url: layout.keeperLockURL) ?? true
   }

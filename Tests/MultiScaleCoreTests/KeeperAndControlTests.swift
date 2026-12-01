@@ -3097,6 +3097,28 @@ struct FilesAndSocketsTests {
     if let verified { close(verified) }
   }
 
+  @Test("A colliding legacy keeper endpoint does not count as this installation's keeper running")
+  func aCollidingLegacyKeeperEndpointDoesNotCountAsRunning() throws {
+    // Arrange: a state path too long for the old in-folder socket endpoint, with a foreign listener there.
+    let root = temporaryFolder()
+    let nested = root.appendingPathComponent(String(repeating: "very-long-state-folder-name-", count: 4)).appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    let layout = PathLayout(stateDirectory: nested)
+    try #require(layout.legacySocketUsesHashedFallback(named: "keeper.sock"))
+    let listener = try UnixSocket.listen(at: layout.legacyKeeperSocketPath)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+      unlink(layout.legacyKeeperSocketPath)
+    }
+
+    // Act
+    let running = KeeperClient.isRunning(layout: layout)
+
+    // Assert: answering on a colliding endpoint is not proof that this installation's keeper runs.
+    #expect(running == false)
+  }
+
   @Test("A new command line reaches a surviving agent on its legacy endpoint")
   func aNewCommandLineReachesASurvivingAgentOnItsLegacyEndpoint() throws {
     // Arrange: only the endpoint of a previous-version agent listens.
