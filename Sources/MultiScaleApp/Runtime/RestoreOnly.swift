@@ -25,6 +25,15 @@ enum RestoreOnly {
   nonisolated(unsafe) private static var journalLock: FileLock?
   nonisolated(unsafe) private static var pinnedStateDirectory: PinnedStateDirectory?
 
+  /// The engine and the keeper's connection of the first try, for the second
+  /// one ("Try again" in its notice).
+  ///
+  /// A record that could not be written still names, on disk, the windows
+  /// that the first try put back. A second engine that read it again would
+  /// put them back once more, from wherever the user has moved them while the
+  /// notice was up. The engine of the first try knows which are still away.
+  nonisolated(unsafe) private static var firstTry: (engine: ZoomEngine, keeper: KeeperClient)?
+
   /// What one try of the restore did, with what the notice needs to say it
   /// as it was.
   private struct Outcome {
@@ -132,6 +141,7 @@ enum RestoreOnly {
       return Outcome(result: .failure(failure))
     }
     let outcome = engine.restoreAll(reason: reason)
+    firstTry = (engine, keeper)
     Log.info("restore-only: restored \(outcome.restored) of \(outcome.total) windows")
     // With every window of the record back, the displays are looked at
     // before they go. A window without a record can still sit on one: the
@@ -298,29 +308,18 @@ enum RestoreOnly {
 
   /// Brings each app with a stranded window forward and restores again.
   ///
-  /// - Returns: What the second try did, or the failure when the record of
-  ///   moved windows could not be read this time: then nobody knows what is
-  ///   away, and "nothing left" must not be the answer.
+  /// By the engine of the first try (``firstTry``), which knows which windows
+  /// are still away, whatever the record on disk says.
+  ///
+  /// - Returns: What the second try did.
   private static func retryStranded() -> Outcome {
     let layout = PathLayout.current
-    let keeper = KeeperClient(layout: layout)
+    // "Try again" is offered only after a first try that read the record.
+    guard let (engine, keeper) = firstTry else {
+      return Outcome(result: .failure(MSFailure(.partialRestore, what: Strings.Failures.displaysNotLookedAt)))
+    }
     try? keeper.connect(role: .restore, startIfNeeded: false)
     defer { keeper.disconnect() }
-    let engine = ZoomEngine(
-      ports: EnginePorts(
-        apps: WorkspaceApps(), windows: AccessibilityWindows(), displays: DisplayAdapter(keeper: keeper),
-        presentation: NullPresentation(), pointer: RestoringPointer(levels: []), permissions: SystemPermissions(),
-        journal: FileJournalStore(url: layout.journalURL, pinnedDirectory: pinnedStateDirectory),
-        settings: FileSettingsStore(url: layout.settingsURL, pinnedDirectory: pinnedStateDirectory)))
-    if let failure = engine.startupFailure {
-      // As at the first try: bring back what is on the displays, and let the
-      // displays go only when nothing is left on them.
-      let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper)
-      Log.info(
-        "restore-only: second try without a record: brought \(result?.moved ?? 0) windows back; "
-          + "\(result.map { String($0.left) } ?? "an unknown number") are still there")
-      return Outcome(result: .failure(failure))
-    }
     // In this mode no app is zoomed and every entry is owed, also one whose
     // "waiting" mark the first try could not write.
     let outcome = engine.retryUnresolved(includingActive: true)

@@ -2032,6 +2032,33 @@ struct EngineRestoreTests {
     #expect(afterTheWrite == nil)
   }
 
+  @Test("A second try of a restore leaves alone a window that the first try put back, also when the record of that could not be written")
+  func aSecondTryLeavesAWindowThatIsBackAlone() {
+    // Arrange: two windows of Homebrew are at 125%, and the agent ends without a word. The disk takes no write from then
+    // on. A restore-only run puts the first window back; the second one refuses to move. The user moves the first one.
+    let world = World()
+    world.launch(homebrew, window: 11, title: "Formulae", frame: CGRect(x: 100, y: 100, width: 900, height: 632))
+    world.launch(homebrew, window: 12, title: "Casks", frame: CGRect(x: 300, y: 200, width: 600, height: 400))
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.failSaves = true
+    world.windows.stuckWindows = [12]
+    let run = world.makeEngine()
+    let first = run.restoreAll(reason: .afterCrash)
+    let movedByTheUser = CGRect(x: 500, y: 300, width: 900, height: 632)
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Formulae", frame: movedByTheUser))
+    world.windows.stuckWindows = []
+
+    // Act: "Try again".
+    let second = run.retryUnresolved(includingActive: true)
+
+    // Assert: the record on disk still names both windows; the run knows that only the second one was still away.
+    #expect(first.restored == 1)
+    #expect(second == RestoreReport(restored: 1, missing: []))
+    #expect(world.windows.frame(of: 11) == movedByTheUser)
+    #expect(world.windows.frame(of: 12) == CGRect(x: 300, y: 200, width: 600, height: 400))
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [11, 12])
+  }
+
   @Test("A restore that changed nothing has no unwritten record to report, and no notice follows, while the disk takes no write")
   func aRestoreThatChangedNothingOwesNoRecord() {
     // Arrange: Homebrew quit while it was zoomed to 125%, a quarter of a second past the full second, and its
