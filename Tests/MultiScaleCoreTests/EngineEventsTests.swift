@@ -313,6 +313,26 @@ struct EngineReconcileTests {
     #expect(entry?.realFrame.size.height == 632)
   }
 
+  @Test("An end that can leave no recoverable record is not kept in memory forever")
+  func anEndThatCanLeaveNoRecoverableRecordIsNotKept() {
+    // Arrange: the tool starts while the record's folder is away, so this run can never adopt the
+    // journal. The process that was zoomed in the earlier run then ends without entries in memory.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    let engine = world.makeEngine()
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+
+    // Act
+    _ = engine.handle(.appTerminated(pid: 100))
+
+    // Assert: nothing is retained for an end whose hidden records this run can never read.
+    let ownership = Mirror(reflecting: engine).children.first { $0.label == "ranBeside" }?.value as? [Int32: [Int32: Bool]]
+    #expect(ownership?[100] == nil)
+  }
+
   @Test("An app that starts its successor a moment before it is gone still gets its window's real frame back")
   func aSuccessorThatStartsBeforeTheEndIsNotACopy() {
     // Arrange: Homebrew is zoomed to 125%. It starts a new process of itself, which opens the window with

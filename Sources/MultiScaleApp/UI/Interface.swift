@@ -824,6 +824,16 @@ final class Interface {
       DispatchQueue.main.async {
         var back = false
         if case .success(let outcome) = result { back = outcome.appliedPercent == ZoomSteps.base }
+        // A run whose journal stayed unread cannot have zoomed this window:
+        // the window did not exist before that run started, and every zoom
+        // is refused. This refusal therefore proves that there is nothing to
+        // put back, and must not keep Setup open forever.
+        if case .failure(let failure) = result,
+          failure.code == .partialRestore,
+          failure.what == Strings.Failures.recordOutOfReach
+        {
+          back = true
+        }
         if back || attemptsLeft == 0 { return done(back) }
         guard let self else { return done(false) }
         self.resetDemoWindow(attemptsLeft: attemptsLeft - 1, done)
