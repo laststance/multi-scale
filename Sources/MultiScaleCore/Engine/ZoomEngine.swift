@@ -1956,7 +1956,7 @@ public final class ZoomEngine {
         // is not zoomed (see the end of this loop): an app that stayed zoomed
         // would have its next window moved onto a level that may be the one
         // whose picture just failed.
-        for entry in entries { markUnresolved(entry, at: now, in: &report) }
+        for entry in entries { markUnresolved(entry, at: now) }
         apps[pid] = nil
         continue
       }
@@ -1983,7 +1983,7 @@ public final class ZoomEngine {
         guard let window = RestorePlanner.match(entry, in: windows, claimed: claimed) else {
           if ports.windows.exists(window: entry.windowNumber) {
             // It exists but Accessibility does not list it: another desktop.
-            markUnresolved(entry, at: now, in: &report)
+            markUnresolved(entry, at: now)
           } else {
             // The window was closed. Nothing to put back.
             removeEntry(entry)
@@ -2001,7 +2001,7 @@ public final class ZoomEngine {
             alreadyRestored.append(entry)
             report.restored += 1
           } else {
-            markUnresolved(entry, at: now, in: &report)
+            markUnresolved(entry, at: now)
           }
         } catch WindowPortError.windowGone {
           // "Gone" can also mean that the window could not be addressed: one
@@ -2010,12 +2010,12 @@ public final class ZoomEngine {
           // the move. As long as the window server still has the window the
           // entry names, it is owed, not closed.
           if ports.windows.exists(window: entry.windowNumber) {
-            markUnresolved(entry, at: now, in: &report)
+            markUnresolved(entry, at: now)
           } else {
             removeEntry(entry)
           }
         } catch {
-          markUnresolved(entry, at: now, in: &report)
+          markUnresolved(entry, at: now)
         }
       }
       // An app is zoomed as long as one of its windows is. A window that
@@ -2038,19 +2038,23 @@ public final class ZoomEngine {
       // they still have to be restored before the answer is made.
       let imported = restore(bringForward: bringForward, where: selected, alreadyRestored: alreadyRestored)
       report.restored += imported.restored
-      for window in imported.missing where !report.missing.contains(window) {
-        report.missing.append(window)
-      }
     }
+    // The recursive pass can repair what the first pass could not. Report the
+    // final state once per window rather than the path by which it got there.
+    var unresolved: [JournalEntry] = []
+    for entry in journal.entries where entry.state == .unresolved && selected(entry) {
+      guard !unresolved.contains(where: { sameWindowIdentity($0, entry) }) else { continue }
+      unresolved.append(entry)
+    }
+    report.missing = unresolved.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: $0.title) }
     return report
   }
 
-  private func markUnresolved(_ entry: JournalEntry, at now: Date, in report: inout RestoreReport) {
+  private func markUnresolved(_ entry: JournalEntry, at now: Date) {
     if let index = entryIndex(of: entry) {
       journal.entries[index].state = .unresolved
       journal.entries[index].stateSince = now
     }
-    report.missing.append(RestoreReport.Missing(appName: entry.appName, bundleID: entry.bundleID, title: entry.title))
   }
 
   /// Whether two entries can mean the same window, with the reconciliation rule:

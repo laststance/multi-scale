@@ -1720,6 +1720,36 @@ struct EngineReconcileTests {
     #expect(real == [[900, 632], [800, 560]])
   }
 
+  @Test("A restore retry that succeeds does not leave its first failure in the report")
+  func aSuccessfulRestoreRetryClearsTheFirstFailureFromTheReport() {
+    // Arrange: Homebrew is zoomed. A second window exists only in a backup that arrives during the final write.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.replace(WindowInfo(id: 12, pid: 100, title: "Settings", frame: CGRect(x: 300, y: 300, width: 480, height: 320)))
+    let imported = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 12, title: "Settings",
+      realFrame: CGRect(x: 300, y: 300, width: 600, height: 400), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+      relativeFrame: CGRect(x: 300, y: 267, width: 600, height: 400), percent: 125,
+      zoomedFrame: CGRect(x: 300, y: 300, width: 480, height: 320), state: .active,
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000), realDisplayBounds: testDisplay.bounds)
+    world.windows.failNextListings = 1
+    world.journal.beforeSave = {
+      world.journal.replacementEvidence = Journal(entries: [imported])
+      world.journal.beforeSave = nil
+    }
+
+    // Act: the first pass cannot list Homebrew; the write imports window 12, and the retry restores both.
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: both windows are back, so the report is complete instead of keeping the first pass's failure.
+    #expect(world.windows.frame(of: 11) == fixtureFrame)
+    #expect(world.windows.frame(of: 12)?.size == CGSize(width: 600, height: 400))
+    #expect(report.restored == 2)
+    #expect(report.missing.isEmpty)
+  }
+
   @Test("A setting that could not be saved is saved at the next periodic check")
   func settingsAreSavedAgain() {
     // Arrange: the disk is full for one write.
