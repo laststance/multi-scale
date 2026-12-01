@@ -144,8 +144,9 @@ public final class FileSettingsStore: SettingsStore {
     self.afterPinnedInspection = afterPinnedInspection
   }
 
-  /// Whether ``load()`` answered with the defaults although a file is there.
-  /// What that file holds is then not in the settings a save would write.
+  /// Whether ``load()`` answered with the defaults although a file is there,
+  /// or may be: its folder was gone, with the volume that holds it. What that
+  /// file holds is then not in the settings a save would write.
   private var answeredWithDefaults = false
 
   public func load() -> Settings {
@@ -177,9 +178,15 @@ public final class FileSettingsStore: SettingsStore {
       answeredWithDefaults = false
       return decoded
     }
+    // "No file" says nothing in a folder that is gone. Asked before and after
+    // the read: a volume that goes away, or comes back, in between must not
+    // pass for a folder without a file.
+    let folder = url.deletingLastPathComponent().path
+    let wasThere = FileManager.default.fileExists(atPath: folder)
     guard let data = try? Data(contentsOf: url), let settings = try? JSONDecoder().decode(Settings.self, from: data)
     else {
-      answeredWithDefaults = FileManager.default.fileExists(atPath: url.path)
+      let fileIsThere = FileManager.default.fileExists(atPath: url.path)
+      answeredWithDefaults = fileIsThere || !wasThere || !FileManager.default.fileExists(atPath: folder)
       return Settings()
     }
     answeredWithDefaults = false
@@ -204,6 +211,14 @@ public final class FileSettingsStore: SettingsStore {
     // Only a file that is not there is free to be made. One that is there
     // and cannot be read at all (no right to read it) is kept like one that
     // cannot be understood: writing over it would lose it just the same.
+    //
+    // Two more files are kept the same way although they can be read. One
+    // comes from a newer version (a higher schema): it decodes, because
+    // only known keys are read, and written back it would have lost what
+    // the newer version added. The other is a file that could not be read
+    // when the settings were loaded, or whose folder was gone then, and can be
+    // read now: the settings in memory are the defaults then, not what the
+    // file holds.
     var understood: Bool
     // Whether the file's bytes can be read at all, and whether a source exists to preserve.
     var readable = true

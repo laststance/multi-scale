@@ -3557,6 +3557,34 @@ struct FilesAndSocketsTests {
     #expect(missing.entries.isEmpty)
   }
 
+  // Value: protects=settings in a folder that the start could not reach are not lost at the first change once the folder is back: they stay, or are kept beside;
+  // fails_when=a settings file whose folder was gone at the load counts as "no file", and the next save writes the defaults over it;
+  // why_new=the kept-settings tests have a file that is there and cannot be read; none has its folder gone at the load; seam=none;
+  // no_claim=a real volume (a folder that is moved away and back stands in), and the engine, whose fake settings store has no folder
+  @Test("Settings whose folder was gone with its volume when the tool started are not lost at the first change once the folder is back")
+  func settingsWhoseFolderWasGoneAtTheStartAreNotLost() throws {
+    // Arrange: 150% is remembered for Homebrew. The state folder is gone when the tool loads its settings, and then it is back.
+    let volume = temporaryFolder()
+    let folder = volume.appendingPathComponent("state")
+    let elsewhere = volume.appendingPathComponent("elsewhere")
+    let url = folder.appendingPathComponent("settings.json")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data(#"{"schema":1,"apps":{"sh.brew.app":{"name":"Homebrew","step":150}}}"#.utf8).write(to: url)
+    try FileManager.default.moveItem(at: folder, to: elsewhere)
+    let store = FileSettingsStore(url: url)
+    var settings = store.load()
+    try FileManager.default.moveItem(at: elsewhere, to: folder)
+
+    // Act: the user zooms Notes.
+    settings.update("com.example.notes", name: "Notes") { $0.step = 125 }
+    try store.save(settings)
+
+    // Assert: what was remembered for Homebrew is in the file, or in the file that is kept beside it.
+    let inTheFile = store.load().step(for: "sh.brew.app")
+    let keptBeside = FileSettingsStore(url: store.unreadableURL).load().step(for: "sh.brew.app")
+    #expect([inTheFile, keptBeside].contains(150))
+  }
+
   @Test("Settings that cannot be read at all are kept beside the new file, not written over")
   func settingsWithoutTheRightToReadAreKept() throws {
     // Arrange: a settings file that this user may not read.
