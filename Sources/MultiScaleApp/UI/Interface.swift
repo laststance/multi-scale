@@ -308,12 +308,16 @@ final class Interface {
       // Without a report there is nothing to name: the journal could not be
       // read. There is nothing to try again from either, so the notice says
       // what happened and what is left to do by hand.
+      let outOfReach = failure.fix == Strings.Failures.recordOutOfReachFix
       let content = NoticeContent(
-        text: Strings.Notices.recordUnreadable, detail: Strings.Notices.recordUnreadableDetail, action: nil, isSticky: true)
+        text: Strings.Notices.recordUnreadable,
+        detail: outOfReach ? Strings.Notices.recordOutOfReachDetail : Strings.Notices.recordUnreadableDetail, action: nil, isSticky: true)
       NoticePresenter.shared.show(content)
       return
     case .unexpected:
-      line = Strings.HUD.unexpected
+      // "Your windows are back" is not known beside a record that was out of
+      // reach at the start, and the next start is the way out.
+      line = failure.fix == Strings.Failures.recordOutOfReachFix ? Strings.HUD.recordOutOfReach : Strings.HUD.unexpected
       percent = nil
     case .usage, .noSuchApp, .notAZoomStep, .agentNotRunning, .buildToolTooOld:
       // Mistakes of a command line: the terminal has said it.

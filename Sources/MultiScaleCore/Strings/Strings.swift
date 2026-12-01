@@ -72,6 +72,10 @@ public enum Strings {
       "\(app) went full screen. Its zoom is off."
     }
     public static let unexpected = "Something went wrong. Your windows are back."
+    /// The record of moved windows was out of reach when the tool started, so
+    /// nothing is zoomed until the next start. It may name windows that are
+    /// not back.
+    public static let recordOutOfReach = "Zoom can't start right now. Quit multi-scale and open it again."
     public static func tooManyLevels(_ room: Int) -> String {
       room == 1
         ? "Only one zoom size fits at once here. Reset another app first."
@@ -292,6 +296,11 @@ public enum Strings {
     public static let recordUnreadableDetail =
       "It brought back the windows it found on its displays, and cannot tell whether that is all of them. "
       + "Resize one that is too small by hand; one that is missing may be on your first desktop."
+    /// The same when its folder was gone at the start, with its disk: the
+    /// record is whole, and the next start puts back the windows it names.
+    public static let recordOutOfReachDetail =
+      "Its folder was not there when multi-scale started. Connect the disk that holds it, then quit multi-scale and open it again. "
+      + "Nothing is zoomed until then."
     public static let dismiss = "Dismiss"
   }
 
@@ -436,6 +445,11 @@ public enum Strings {
     public static func journalUnreadableInPlace(_ path: String) -> String {
       "the record of moved windows at \(path) could not be read"
     }
+    /// The state folder went away with its volume in the moment between the
+    /// agent's lock, which lies in it, and the read of the record.
+    public static let recordOutOfReach = "the record of moved windows could not be read when multi-scale started: its folder was not there"
+    public static let recordOutOfReachFix =
+      "connect the disk that holds the state folder (`multi-scale doctor` shows where the folder is), then quit multi-scale and open it again"
     public static let couldNotStart = "multi-scale could not start"
     // What a failure left changed, where the code's own statement says too little.
     public static let nothingChanged = "nothing"

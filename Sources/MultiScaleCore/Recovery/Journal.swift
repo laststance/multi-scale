@@ -237,8 +237,8 @@ public protocol JournalStore: AnyObject {
   /// Moves a damaged journal aside, so that a new one can be written, and
   /// keeps it for a person to look at.
   ///
-  /// Only the owner of the journal calls it, once: the engine at its start,
-  /// which holds the agent's lock.
+  /// Only the owner of the journal calls it: the engine, which holds the
+  /// agent's lock, at its start, and again while the file is still in the way.
   ///
   /// - Returns: Where the file is now, or `nil` when it could not be moved.
   func quarantine() -> String?
@@ -252,7 +252,7 @@ public protocol JournalStore: AnyObject {
   /// file that is not in its folder, and says nothing when the folder itself
   /// went away with its volume: the file may still stand there, and come
   /// back with it. Asked before a journal that was read is taken for what the
-  /// disk holds (the engine, at each read and after a write that failed).
+  /// disk holds (the engine, at its start and after a write that failed).
   var folderIsReachable: Bool { get }
 }
 

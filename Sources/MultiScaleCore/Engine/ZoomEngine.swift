@@ -159,13 +159,14 @@ public final class ZoomEngine {
   /// word on the file while its folder is out of reach
   /// (``journalFileIsCurrent()``). `nil` while the file could not be read.
   private var journalOnFile: Journal?
-  /// Set until the journal was read in a folder that was there for the whole
-  /// read (``readUnreadJournal(atStart:)``). The start's read leaves it set
-  /// when the folder is gone with its volume: the file there may name windows
-  /// of the run before. Until it is read nothing is zoomed and nothing is
-  /// written, so this engine holds nothing that the file could take away, and
-  /// does nothing that could take the file away.
-  private var journalUnread = true
+  /// Whether the start's read found no record, or failed, while the folder
+  /// was out of reach: the file on the volume was not read, and may name
+  /// windows of the run before. The volume went away in the moment between
+  /// the lock, which lies in that folder, and the read. Nothing is zoomed and
+  /// nothing is written in this run, also when the folder is back, so nothing
+  /// goes over the file: the next start reads it, and does with it what a
+  /// start does.
+  private var journalUnread = false
   /// Set when the settings could not be written. They are written again at
   /// the next change and at every periodic check until that works: what the
   /// user chose must not be gone at the next start.
@@ -292,9 +293,6 @@ public final class ZoomEngine {
 
   /// A problem found while loading the journal, for the interface to show.
   public private(set) var startupFailure: MSFailure?
-  /// Whether ``startupFailure`` was found by a read after the start, and the
-  /// user has not heard of it. The next event tells it (``untoldStartupFailure()``).
-  private var startupFailureUntold = false
 
   /// How long an entry waits after its window disappeared (decision R28).
   public static let closingGrace: TimeInterval = 3
@@ -307,9 +305,37 @@ public final class ZoomEngine {
   /// - Parameter ports: The system, or fakes of it.
   public init(ports: EnginePorts) {
     self.ports = ports
-    journal = Journal()
+    let reachable = ports.journal.folderIsReachable
+    let read = Result { try ports.journal.load() }
+    // Whether the folder was there through the read. A folder that is gone
+    // reads as an empty record, which says nothing of the file on its volume,
+    // and a read that failed as the folder went away says as little.
+    let held = reachable && ports.journal.folderIsReachable
+    journal = (try? read.get()) ?? Journal()
+    switch read {
+    case .success where held || journal != Journal():
+      // A read that found a record did read the file, before the volume went
+      // away or as it came back.
+      journalOnFile = journal
+    case .failure(JournalError.unreadable(let path)) where held:
+      // This engine owns the journal: it moves the damaged file aside, so
+      // that the next record can be written, and says where it is.
+      let moved = ports.journal.quarantine()
+      // Not moved: the file stays where it is, and nothing is written over it.
+      if moved == nil { damagedJournalPath = path } else { journalOnFile = Journal() }
+      let kept = moved ?? path
+      startupFailure = MSFailure(
+        .partialRestore, what: Strings.Failures.journalUnreadable(kept), leftChanged: Strings.Failures.journalUnreadableLeft,
+        fix: Strings.Failures.journalUnreadableFix)
+    case .failure(let error) where held:
+      startupFailure = MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)"))
+    case .success, .failure:
+      journalUnread = true
+      startupFailure = Self.recordOutOfReach
+    }
     settings = ports.settings.load()
-    readUnreadJournal(atStart: true)
+    // Levels of a previous run: restore needs their geometry.
+    for record in journal.levels { levels[record.key] = record }
     // Who runs now: a copy of an app that is here from the start is not the
     // launch that a record of this run waits for.
     for app in ports.apps.runningApps() { alive[app.pid] = Running(bundleID: app.bundleID, since: nil) }
@@ -332,7 +358,6 @@ public final class ZoomEngine {
     // The agent is quitting, and the windows are back: a zoom that was still
     // waiting behind the quit must not move one away again.
     guard !closed else { return .failure(MSFailure(.agentNotRunning, what: Strings.Failures.agentQuitting)) }
-    readUnreadJournal()
     let app: AppIdentity
     switch resolve(target) {
     case .success(let resolved): app = resolved
@@ -402,7 +427,6 @@ public final class ZoomEngine {
   /// - Returns: How many windows are back and which are not.
   @discardableResult
   public func restoreAll(reason: RestoreReason) -> RestoreReport {
-    readUnreadJournal()
     if reason == .quit {
       closed = true
       pendingRezoom = [:]
@@ -450,7 +474,6 @@ public final class ZoomEngine {
   ///   nothing is left.
   @discardableResult
   public func retryUnresolved(includingActive: Bool = false) -> RestoreReport {
-    readUnreadJournal()
     // Every entry the restore takes is one whose window may be away (see
     // ``restore(bringForward:where:)``): with `includingActive`, all of them.
     let report = restore(bringForward: true) { entry in includingActive || entry.state == .unresolved }
@@ -467,9 +490,6 @@ public final class ZoomEngine {
   /// until the user zooms the app by hand.
   public func reapplyRemembered() -> [EngineNotice] {
     guard !paused, !closed else { return [] }
-    // A record that is read only now can name windows that are away, or be
-    // damaged. As at the start, nothing new is zoomed beside either.
-    if readUnreadJournal(), startupFailure != nil || !journal.outstanding.isEmpty { return untoldStartupFailure() }
     var notices: [EngineNotice] = []
     var owedChanged = false
     for app in ports.apps.runningApps() where apps[app.pid] == nil {
@@ -581,14 +601,20 @@ public final class ZoomEngine {
   /// or the frame of a window that a reset or a restore could not put back.
   /// A retry of its zoom would do that by itself, against what the user did
   /// with the window meanwhile. A record that cannot be read may name the
-  /// app's windows: until it is read, nobody knows what they owe.
+  /// app's windows: until it is read, nobody knows what they owe. One that
+  /// somebody repaired names them as zoomed, or as just disappeared, although
+  /// the app is not zoomed: a try would take the size they have for the real
+  /// one. A window that closed at a try of this run is not there any more.
   ///
   /// Asked when a remembered zoom is refused at the tool's start or after
   /// the displays or the session settled (``reapplyRemembered()``), and before
   /// each try of an owed zoom (``serveOwedRezooms()``).
   private func owesWindows(_ app: AppIdentity) -> Bool {
-    damagedJournalPath != nil || hasRecords(of: app)
-      || journal.entries.contains { $0.pid == app.pid && ($0.state == .unresolved || !$0.state.isKnown) }
+    journalUnread || damagedJournalPath != nil || hasRecords(of: app)
+      || journal.entries.contains {
+        $0.pid == app.pid && $0.state != .record
+          && ($0.state == .unresolved || !$0.state.isKnown || ports.windows.exists(window: $0.windowNumber))
+      }
   }
 
   /// Whether a remembered zoom that failed may succeed at a later check: the
@@ -612,13 +638,6 @@ public final class ZoomEngine {
   public func handle(_ event: SystemEvent) -> [EngineNotice] {
     // After the restore of a quit nothing is acted on any more.
     guard !closed else { return [] }
-    // The two that apply the remembered zooms again look for it as they do.
-    if event != .displaysSettled, event != .sessionResumed { readUnreadJournal() }
-    return untoldStartupFailure() + react(to: event)
-  }
-
-  /// What ``handle(_:)`` does about an event, once the journal was looked for.
-  private func react(to event: SystemEvent) -> [EngineNotice] {
     switch event {
     case .tick:
       var notices = expireClosingEntries()
@@ -754,7 +773,7 @@ public final class ZoomEngine {
   /// - Returns: Whether the file holds what the engine knows.
   public func writeJournalNow() -> Bool {
     if journalUnsaved { saveJournal() }
-    return !journalUnsaved
+    return !journalUnsaved && !journalUnread
   }
 
   /// Writes the journal now, when a write is still owed, and tries again
@@ -809,7 +828,7 @@ public final class ZoomEngine {
   ///     (``writeJournalNow(tries:pause:)``).
   public func displaysGoAtQuit(after report: RestoreReport, recordWritten: Bool) -> Bool {
     guard report.isComplete, journal.outstanding.isEmpty else { return false }
-    return recordWritten || (damagedJournalPath == nil && !ports.journal.folderIsReachable)
+    return recordWritten || (damagedJournalPath == nil && !journalUnread && !ports.journal.folderIsReachable)
   }
 
   /// Whether the journal file says what the engine knows although the last
@@ -873,7 +892,14 @@ public final class ZoomEngine {
   private func zoom(_ app: AppIdentity, to requested: Int, repeatIsNoOp: Bool = true, retrying: Bool = false) -> Result<ZoomOutcome, MSFailure> {
     let previous = apps[app.pid]?.appliedPercent ?? ZoomSteps.base
     if let failure = permissionFailure() { return .failure(failure) }
-    // A zoom needs a record, and the place of the record is taken.
+    // A zoom needs a record, and the place of the record is taken: by one that
+    // the start could not reach, or by a damaged one.
+    guard !journalUnread else {
+      return .failure(
+        MSFailure(
+          .unexpected, what: Strings.Failures.recordOutOfReach, leftChanged: Strings.Failures.noWindowMoved,
+          fix: Strings.Failures.recordOutOfReachFix))
+    }
     if let path = damagedJournalPath, !damagedJournalIsAside() {
       return .failure(
         MSFailure(
@@ -883,15 +909,6 @@ public final class ZoomEngine {
     // While the displays or the session change, the sizes a level would be
     // built from are on their way out. A reset is still allowed: it only moves back.
     guard !paused else { return .failure(MSFailure(.displaysChanging, what: Strings.Failures.displaysChanging(app))) }
-    // Nor is there a place for the record while the folder is out of reach
-    // since the start. The record there may name this app's windows: until it
-    // is read, nobody knows what they are owed.
-    guard !journalUnread else {
-      return .failure(
-        MSFailure(
-          .unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(Strings.Failures.journalFolderGone)"),
-          leftChanged: Strings.Failures.noWindowMoved))
-    }
 
     // An app that quit while it was zoomed and is running again has its
     // windows at the shrunken sizes it saved. They get their real sizes
@@ -1216,11 +1233,19 @@ public final class ZoomEngine {
   /// for; the file is read once more first, because somebody may have
   /// repaired or removed it.
   public func unreadableRecordFailure() -> MSFailure? {
+    if journalUnread { return Self.recordOutOfReach }
     guard let path = damagedJournalPath, !damagedJournalIsAside() else { return nil }
     return MSFailure(
       .partialRestore, what: Strings.Failures.journalUnreadableInPlace(path), leftChanged: Strings.Failures.recordUnreadableLeft,
       fix: Strings.Failures.journalInTheWayRestoreFix(path))
   }
+
+  /// What is told of a record that the start could not reach (``journalUnread``):
+  /// at the start, and by every restore and quit of this run. Nobody knows
+  /// which windows it names.
+  private static let recordOutOfReach = MSFailure(
+    .partialRestore, what: Strings.Failures.recordOutOfReach, leftChanged: Strings.Failures.recordUnreadableLeft,
+    fix: Strings.Failures.recordOutOfReachFix)
 
   /// Places every member on the level for `percent` and judges the frames
   /// they took. A window that closed in the meantime is dropped from `members`.
@@ -2184,7 +2209,14 @@ public final class ZoomEngine {
     // one that the process left behind, like the ones made below.
     bound = bound.filter { $0.pid != pid }
     for other in ranBeside.keys { ranBeside[other]?[pid] = nil }
-    leaveRecords(of: pid, at: now)
+    for index in journal.entries.indices where journal.entries[index].pid == pid && journal.entries[index].state != .record {
+      if journal.entries[index].percent > ZoomSteps.base && journal.entries[index].zoomedFrame != nil {
+        journal.entries[index].state = .record
+        journal.entries[index].stateSince = now
+        journal.entries[index].preStep = nil
+      }
+    }
+    journal.entries.removeAll { $0.pid == pid && $0.state != .record }
     if seen, let ended, journal.entries.contains(where: { $0.pid == pid && $0.state == .record && $0.bundleID == ended }) {
       var beside: [Int32: Bool] = [:]
       for (other, running) in alive where running.bundleID == ended {
@@ -2210,23 +2242,6 @@ public final class ZoomEngine {
     removeEmptyLevels()
     saveJournal()
     publish()
-  }
-
-  /// Turns the entries of a process that ended into the records its app's
-  /// next launch is matched against. An entry whose window had not left its
-  /// real frame has no size to give back, and goes.
-  ///
-  /// Called when an app ended (``appDidTerminate(pid:seen:)``), and for the
-  /// apps that ended before a record was taken over (``takeOver(_:)``).
-  private func leaveRecords(of pid: Int32, at now: Date) {
-    for index in journal.entries.indices where journal.entries[index].pid == pid && journal.entries[index].state != .record {
-      if journal.entries[index].percent > ZoomSteps.base && journal.entries[index].zoomedFrame != nil {
-        journal.entries[index].state = .record
-        journal.entries[index].stateSince = now
-        journal.entries[index].preStep = nil
-      }
-    }
-    journal.entries.removeAll { $0.pid == pid && $0.state != .record }
   }
 
   /// Zooms launched apps once they have a window, and ends the wait for
@@ -2672,105 +2687,6 @@ public final class ZoomEngine {
     saveSettings()
   }
 
-  /// Reads the journal as long as nobody has read it: at the start and, when
-  /// its folder was gone with its volume then, at the beginning of whatever
-  /// the engine is asked for, until the folder is there.
-  ///
-  /// "No file" in a folder that is gone says nothing of the file on the
-  /// volume, which may name windows of the run before. It is read only at the
-  /// beginning, before anything was looked at: a zoom that went on after it
-  /// would go by what it saw without the record.
-  ///
-  /// Called by the start (`init`), ``apply(_:_:)``, ``restoreAll(reason:)``,
-  /// ``retryUnresolved(includingActive:)``, ``reapplyRemembered()`` and
-  /// ``handle(_:)``.
-  ///
-  /// - Parameter atStart: Whether this is the start's read. The agent then
-  ///   puts back the windows the journal names before anything else; after
-  ///   the start nobody does (``takeOver(_:)``).
-  /// - Returns: Whether the journal was read now, or found to be damaged.
-  @discardableResult
-  private func readUnreadJournal(atStart: Bool = false) -> Bool {
-    guard journalUnread else { return false }
-    // Asked before and after the read, as in ``journalFileIsCurrent()``: a
-    // read during which the volume went away or came back says nothing.
-    let reachable = ports.journal.folderIsReachable
-    let read = Result { try ports.journal.load() }
-    guard reachable, ports.journal.folderIsReachable else { return false }
-    journalUnread = false
-    do {
-      let record = try read.get()
-      if atStart {
-        journal = record
-        journalOnFile = record
-        // Levels of a previous run: restore needs their geometry.
-        for level in record.levels { levels[level.key] = level }
-      } else {
-        takeOver(record)
-      }
-    } catch JournalError.unreadable(let path) {
-      // This engine owns the journal: it moves the damaged file aside, so
-      // that the next record can be written, and says where it is.
-      let moved = ports.journal.quarantine()
-      // Not moved: the file stays where it is, and nothing is written over it.
-      if moved == nil { damagedJournalPath = path } else { journalOnFile = Journal() }
-      let kept = moved ?? path
-      startupFailure = MSFailure(
-        .partialRestore, what: Strings.Failures.journalUnreadable(kept), leftChanged: Strings.Failures.journalUnreadableLeft,
-        fix: Strings.Failures.journalUnreadableFix)
-      startupFailureUntold = !atStart
-    } catch {
-      startupFailure = MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)"))
-      startupFailureUntold = !atStart
-    }
-    return true
-  }
-
-  /// What a read of the journal after the start has to tell, once.
-  ///
-  /// The agent tells of a damaged journal when it starts. One that was out of
-  /// reach then is told of by the next event (``handle(_:)``), whoever read it.
-  private func untoldStartupFailure() -> [EngineNotice] {
-    guard startupFailureUntold, let startupFailure else { return [] }
-    startupFailureUntold = false
-    return [.failure(startupFailure)]
-  }
-
-  /// Takes over a journal that is read after the start: one whose folder was
-  /// out of reach then (``readUnreadJournal(atStart:)``), or one that was
-  /// damaged and that somebody repaired (``damagedJournalIsAside()``).
-  ///
-  /// The start puts back the windows that a journal names. Later nobody does
-  /// so by itself: the user may have given a window another size meanwhile.
-  /// Such a window counts as one that could not be put back, and gets its
-  /// real frame at a restore or before the next zoom of its app. Counted as
-  /// zoomed, it would be zoomed from the frame it has by now, and that frame
-  /// would go on record as the real one. The windows of an app that has ended
-  /// are waited for at its next launch, as after a restore that finds it gone.
-  ///
-  /// The levels are not taken over. Their displays may have gone with the
-  /// earlier run, or at this one's start, which knew of no window on them: a
-  /// zoom that took such a level for its own would move its windows to where
-  /// no display is. Displays that a keeper still holds are let go of by a
-  /// restore, or before the next ones are made.
-  private func takeOver(_ record: Journal) {
-    journal = record
-    journal.levels = []
-    journalOnFile = record
-    damagedJournalPath = nil
-    let now = ports.clock.now
-    let running = ports.apps.runningApps()
-    for entry in record.outstanding where !running.contains(where: { $0.pid == entry.pid && $0.bundleID == entry.bundleID }) {
-      leaveRecords(of: entry.pid, at: now)
-    }
-    // A state that a later version wrote counts as away as it is.
-    for index in journal.entries.indices where journal.entries[index].state != .record && journal.entries[index].state.isKnown {
-      journal.entries[index].state = .unresolved
-      journal.entries[index].stateSince = now
-    }
-    publish()
-  }
-
   /// Whether nothing unreadable is at the journal's path any more.
   ///
   /// A damaged journal is moved aside when the engine starts. When that
@@ -2792,10 +2708,15 @@ public final class ZoomEngine {
     // "No file" says nothing of a folder that is gone: the damaged file is on
     // the volume, and comes back with it. Asked before and after the read, as
     // in ``journalFileIsCurrent()``: a read during which the volume came back
-    // found no file on the folder above it.
-    guard reachable, ports.journal.folderIsReachable else { return false }
+    // found no file on the folder above it. One that found a record did read
+    // the file, as at the start.
+    let held = reachable && ports.journal.folderIsReachable
+    guard held || (readable ?? Journal()) != Journal() else { return false }
     if let readable {
-      takeOver(readable)
+      journal = readable
+      journalOnFile = readable
+      for record in journal.levels { levels[record.key] = record }
+      damagedJournalPath = nil
       return true
     }
     guard ports.journal.quarantine() != nil else { return false }
@@ -2821,13 +2742,15 @@ public final class ZoomEngine {
   /// Writes the journal. A write that fails is noted and tried again at the
   /// next periodic check.
   private func saveJournal() {
-    // Nothing is written over a damaged journal that is still in place, nor
-    // over one that nobody has read yet, also when its folder is back by now:
-    // it is read first, at the beginning of the next check.
-    guard !journalUnread, damagedJournalIsAside() else {
+    // Nothing is written over a journal that the start could not reach. No
+    // write is owed for it either: nothing was moved in this run, and no check
+    // could ever make the write.
+    guard !journalUnread else { return }
+    // Nothing is written over a damaged journal that is still in place.
+    guard damagedJournalIsAside() else {
       journalUnsaved = true
       // Not the cause of an earlier failure: this is why nothing is written now.
-      journalWriteFailure = journalUnread ? Strings.Failures.journalFolderGone : Strings.Failures.journalInTheWayOfAWrite
+      journalWriteFailure = Strings.Failures.journalInTheWayOfAWrite
       return
     }
     do {
