@@ -239,8 +239,8 @@ public enum RestorePlanner {
       // window that has its size is never lent to an uncertain one first.
       func exactRecordCouldClaim(_ index: Int) -> Bool {
         exactEnd.contains { candidate in
-          // Only an exact record left by the same end of the app is stronger evidence.
-          guard candidate.stateSince == record.stateSince, let known = candidate.zoomedFrame else { return false }
+          // An exact record left by the same or a newer end of the app is stronger evidence.
+          guard candidate.stateSince >= record.stateSince, let known = candidate.zoomedFrame else { return false }
           return sizesMatch(windows[index].frame.size, known.size)
         }
       }

@@ -3565,6 +3565,34 @@ struct EngineRestoreTests {
     #expect(corrections.map(\.size) == [CGSize(width: 900, height: 632)])
   }
 
+  @Test("An older uncertain record never overrides the newest termination's exact record")
+  func anOlderUncertainRecordNeverOverridesTheNewestTermination() {
+    // Arrange: the returning window's 800×550 size is inside what the older unanswered move could have produced,
+    // and exactly what the newest termination recorded. The exact record says its real size is 1200×825.
+    func record(real: CGSize, zoomed: CGSize, uncertaintyLimit: CGSize?, stateSince: Date) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "",
+        realFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+        relativeFrame: CGRect(origin: CGPoint(x: 100, y: 100), size: real), percent: 125,
+        zoomedFrame: CGRect(origin: CGPoint(x: 10176, y: 2184), size: zoomed), zoomedFrameUncertaintyLimit: uncertaintyLimit,
+        state: .record, stateSince: stateSince)
+    }
+    let olderUncertain = record(
+      real: CGSize(width: 900, height: 632), zoomed: CGSize(width: 720, height: 505), uncertaintyLimit: CGSize(width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 10))
+    let newerExact = record(
+      real: CGSize(width: 1200, height: 825), zoomed: CGSize(width: 800, height: 550), uncertaintyLimit: nil,
+      stateSince: Date(timeIntervalSince1970: 20))
+    let windows = [WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 50, y: 60, width: 800, height: 550))]
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: [olderUncertain, newerExact], windows: windows)
+
+    // Assert: the newest end is matched first, so its exact size wins.
+    #expect(corrections.map(\.window.id) == [31])
+    #expect(corrections.map(\.size) == [CGSize(width: 1200, height: 825)])
+  }
+
   @Test("A record whose window took only a part of its size is tried again on that window, not on a look-alike that has that size by now")
   func aBoundRecordIsTriedOnItsOwnWindow() {
     // Arrange: two windows called "Untitled" came back. Window 32 got its real size, 800 by 562, and its record is
