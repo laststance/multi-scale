@@ -179,6 +179,10 @@ public final class ZoomEngine {
   /// the next change and at every periodic check until that works: what the
   /// user chose must not be gone at the next start.
   private var settingsUnsaved = false
+  /// Remembered zooms the user chose while the settings on disk were not read
+  /// yet. The latest choice for each app wins; they are applied once the file
+  /// can be read without replacing what it holds with defaults.
+  private var pendingRememberedSteps: [String: (name: String, step: Int)] = [:]
   /// Whether the user was told that the journal could not be written.
   private var journalFailureTold = false
   /// Why the last write of the journal failed, in the system's words ("No
@@ -804,10 +808,19 @@ public final class ZoomEngine {
 
   /// Writes the settings, and notes it when that fails.
   private func saveSettings() {
-    // Nothing is written in a run whose start could not reach the state
-    // folder: the file there was never read, so the defaults in memory are
-    // not a safe replacement for it.
-    guard !settingsUnread else { return }
+    // Nothing is written before the file was read: the defaults in memory are
+    // not a safe replacement for it. The choices made meanwhile wait for the
+    // read that can hold them.
+    guard readUnreadSettingsAgain() else {
+      settingsUnsaved = true
+      return
+    }
+    if !pendingRememberedSteps.isEmpty {
+      for (bundleID, remembered) in pendingRememberedSteps {
+        settings.update(bundleID, name: remembered.name) { $0.step = remembered.step }
+      }
+      pendingRememberedSteps.removeAll()
+    }
     do {
       try ports.settings.save(settings)
       settingsUnsaved = false
@@ -2930,9 +2943,9 @@ public final class ZoomEngine {
   }
 
   private func remember(_ app: AppIdentity, step: Int) {
-    // Defaults that were never read from the file are not a safe base for the edit.
-    guard readUnreadSettingsAgain() else { return }
-    settings.update(app.bundleID, name: app.name) { $0.step = step }
+    // The choice is the user's even while its file cannot be read: keep it
+    // until it can be applied to what the file really holds.
+    pendingRememberedSteps[app.bundleID] = (name: app.name, step: step)
     saveSettings()
   }
 

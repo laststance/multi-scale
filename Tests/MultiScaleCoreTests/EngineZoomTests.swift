@@ -3818,6 +3818,33 @@ struct EngineRestoreTests {
     #expect(world.settings.settings.step(for: "sh.brew.app") == 100)
   }
 
+  @Test("A reset made while unread settings are still away is remembered once the folder is back")
+  func aResetMadeWhileUnreadSettingsAreAwayIsRemembered() {
+    // Arrange: the journal is read, but the volume goes away before the settings read and stays away through the reset.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.afterLoad = {
+      world.journal.folderGone = true
+      world.settings.folderGone = true
+      world.journal.afterLoad = nil
+    }
+    let engine = world.makeEngine()
+
+    // Act: the reset succeeds from the journal in memory, and the volume comes back before the next checks.
+    let reply = engine.apply(.frontmost, .reset)
+    world.journal.folderGone = false
+    world.settings.folderGone = false
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the user's reset is not lost only because the settings file was away when it was made.
+    #expect(World.failure(reply) == nil)
+    #expect(world.settings.settings.step(for: "sh.brew.app") == 100)
+  }
+
   @Test("Settings that could not be read at the start are read again before the first edit once the folder is back")
   func settingsUnreadAtTheStartAreReadAgainBeforeTheFirstEdit() {
     // Arrange: the journal is read while the folder is there. The folder goes away only for the settings
