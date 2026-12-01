@@ -178,6 +178,25 @@ struct EngineReconcileTests {
     #expect(notices.count == 1)
   }
 
+  @Test("A launched app waiting for its windows is watched for windows that open in the background")
+  func aLaunchedAppWaitingForWindowsIsWatched() {
+    // Arrange: Homebrew quit while zoomed and is launched again before its first window appears.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+
+    // Act
+    _ = engine.handle(.appLaunched(relaunched))
+
+    // Assert: a second window opening before the correction is finished can invalidate the window listing.
+    #expect(engine.snapshot.pidsNeedingWindowObservation == [101])
+  }
+
   @Test("A window that answers its correction with a frame that is not a number keeps a record that can be written")
   func aCorrectionThatIsAnsweredWithNonsenseKeepsASoundRecord() {
     // Arrange: Homebrew quit at 125% and is back with the size it saved. Asked for its real size, the window

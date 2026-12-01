@@ -142,10 +142,15 @@ public struct ZoomSnapshot: Equatable, Sendable {
   /// waits to be restored, a launched app's windows are awaited, or the
   /// journal waits to be written.
   public var needsPeriodicCheck: Bool
+  /// Processes whose windows the agent has to observe. Besides zoomed apps this
+  /// includes a launched app whose returning windows are still being corrected:
+  /// a background window there can make the last listing obsolete.
+  public var pidsNeedingWindowObservation: Set<Int32>
 
   public init(
     revision: UInt64 = 0, levels: [LevelSnapshot] = [], apps: [AppZoomSnapshot] = [], covered: [CGRect] = [],
-    hasUnresolvedWindows: Bool = false, hasWindowsAway: Bool = false, needsPeriodicCheck: Bool = false
+    hasUnresolvedWindows: Bool = false, hasWindowsAway: Bool = false, needsPeriodicCheck: Bool = false,
+    pidsNeedingWindowObservation: Set<Int32> = []
   ) {
     self.revision = revision
     self.levels = levels
@@ -154,6 +159,7 @@ public struct ZoomSnapshot: Equatable, Sendable {
     self.hasUnresolvedWindows = hasUnresolvedWindows
     self.hasWindowsAway = hasWindowsAway
     self.needsPeriodicCheck = needsPeriodicCheck
+    self.pidsNeedingWindowObservation = pidsNeedingWindowObservation
   }
 
   /// The level an app is zoomed at on a display, if any.

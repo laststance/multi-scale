@@ -3156,7 +3156,8 @@ public final class ZoomEngine {
       // alone (``expireClosingEntries()``), also when its app is no longer
       // zoomed: without it the window would count as away for good.
       needsPeriodicCheck: !apps.isEmpty || unresolved || !pendingRezoom.isEmpty || !owedRezooms.isEmpty || journalUnsaved || settingsUnsaved
-        || journal.entries.contains { $0.state == .closing })
+        || journal.entries.contains { $0.state == .closing },
+      pidsNeedingWindowObservation: Set(apps.keys).union(pendingRezoom.keys))
     onSnapshot?(snapshot)
   }
 }
