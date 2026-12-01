@@ -114,6 +114,17 @@ public final class PinnedStateDirectory {
     return descriptor
   }
 
+  /// Whether a descriptor still names the directory at the public state path.
+  ///
+  /// This is a check, not a rebind: a write that is already inside one directory
+  /// must not move itself into a replacement halfway through.
+  public func namesPublicDirectory(_ directory: Int32) -> Bool {
+    var opened = stat()
+    var named = stat()
+    return fstat(directory, &opened) == 0 && stat(url.path, &named) == 0 && opened.st_dev == named.st_dev && opened.st_ino == named.st_ino
+      && (named.st_mode & S_IFMT) == S_IFDIR
+  }
+
   /// Runs one file operation with an owned copy of the currently usable descriptor.
   ///
   /// The copy keeps the operation in one directory even when a later use rebinds.
@@ -209,7 +220,10 @@ extension AtomicFile {
   ///
   /// The temporary file and the rename never leave the directory whose lock
   /// owns the journal, even when the directory's former path now names a replacement.
-  public static func write(_ data: Data, named name: String, inDirectory directory: Int32) throws {
+  public static func write(
+    _ data: Data, named name: String, inDirectory directory: Int32,
+    ownershipIsCurrent: ((Int32) -> Bool)? = nil
+  ) throws {
     let temporary = ".\(name).\(UUID().uuidString).tmp"
     let descriptor = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -238,6 +252,10 @@ extension AtomicFile {
     }
     // The pinned directory itself is flushed: its new name reaches the drive too.
     fsync(directory)
+    // The rename may have landed in a directory whose public name was moved
+    // away while the write was in progress. Those bytes are harmless there,
+    // but the write is not evidence a crash helper can find them.
+    if let ownershipIsCurrent, !ownershipIsCurrent(directory) { throw POSIXError(.ENOTDIR) }
   }
 
   /// Reads one small state file inside a pinned directory.

@@ -1448,6 +1448,27 @@ struct FilesAndSocketsTests {
     #expect(answered.wait(timeout: .now() + 1) == .success)
   }
 
+  @Test("An atomic write is not accepted after its folder leaves the public path")
+  func anAtomicWriteIsNotAcceptedAfterItsFolderLeavesThePublicPath() throws {
+    // Arrange: a write is in progress in the folder that was public when it began.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let directory = try #require(pinned.duplicateUsableFileDescriptor())
+    defer { close(directory) }
+
+    // Act: the public path is renamed away while the write is still being accepted.
+    try FileManager.default.moveItem(at: state, to: aside)
+
+    // Assert: bytes may reach the renamed folder, but the write must not authorize a window move.
+    #expect(throws: (any Error).self) {
+      try AtomicFile.write(Data("write-ahead".utf8), named: "journal.json", inDirectory: directory, ownershipIsCurrent: pinned.namesPublicDirectory)
+    }
+  }
+
   @Test("A pinned journal returns to its original folder without locking itself out")
   func aPinnedJournalReturnsToItsOriginalFolderWithoutLockingItselfOut() throws {
     // Arrange: the owner adopts a replacement folder, and the original folder then comes back to the public path.

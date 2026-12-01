@@ -241,7 +241,9 @@ public final class FileSettingsStore: SettingsStore {
       if let pinnedDirectory {
         try pinnedDirectory.withUsableFileDescriptor { directory in
           if readable, let onDiskBytes {
-            try AtomicFile.write(onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: directory)
+            try AtomicFile.write(
+              onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: directory,
+              ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
           } else if renameat(directory, url.lastPathComponent, directory, unreadableURL.lastPathComponent) != 0 {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
           }
@@ -261,7 +263,9 @@ public final class FileSettingsStore: SettingsStore {
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     if let pinnedDirectory {
       try pinnedDirectory.withUsableFileDescriptor { directory in
-        try AtomicFile.write(try encoder.encode(written), named: url.lastPathComponent, inDirectory: directory)
+        try AtomicFile.write(
+          try encoder.encode(written), named: url.lastPathComponent, inDirectory: directory,
+          ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
       }
     } else {
       try AtomicFile.write(try encoder.encode(written), to: url)

@@ -359,7 +359,9 @@ public final class FileJournalStore: JournalStore {
     do {
       if let pinnedDirectory {
         try pinnedDirectory.withUsableFileDescriptor { directory in
-          try AtomicFile.write(data, named: url.lastPathComponent, inDirectory: directory)
+          try AtomicFile.write(
+            data, named: url.lastPathComponent, inDirectory: directory,
+            ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
         }
       } else {
         try write(data, url)
