@@ -761,19 +761,25 @@ public final class ZoomEngine {
     // The settings in memory are the defaults then, not what the disk holds:
     // writing them would erase every remembered zoom. Once the folder is back
     // they can be read again, and the edit is made to what was really there.
-    if settingsUnread {
-      let reachable = ports.journal.folderIsReachable
-      let read = ports.settings.load()
-      let held = reachable && ports.journal.folderIsReachable
-      if held || read != Settings() {
-        settings = read
-        settingsUnread = false
-      }
-    }
-    guard !settingsUnread else { return }
+    guard readUnreadSettingsAgain() else { return }
     change(&settings)
     saveSettings()
     publish()
+  }
+
+  /// Reads the settings again when the start's read was taken while their folder was away.
+  ///
+  /// - Returns: Whether the settings in memory are safe to edit or write.
+  private func readUnreadSettingsAgain() -> Bool {
+    guard settingsUnread else { return true }
+    let reachable = ports.journal.folderIsReachable
+    let read = ports.settings.load()
+    let held = reachable && ports.journal.folderIsReachable
+    if held || read != Settings() {
+      settings = read
+      settingsUnread = false
+    }
+    return !settingsUnread
   }
 
   /// Writes the settings, and notes it when that fails.
@@ -2870,6 +2876,8 @@ public final class ZoomEngine {
   }
 
   private func remember(_ app: AppIdentity, step: Int) {
+    // Defaults that were never read from the file are not a safe base for the edit.
+    guard readUnreadSettingsAgain() else { return }
     settings.update(app.bundleID, name: app.name) { $0.step = step }
     saveSettings()
   }
