@@ -199,8 +199,9 @@ public final class FileSettingsStore: SettingsStore {
     // and cannot be read at all (no right to read it) is kept like one that
     // cannot be understood: writing over it would lose it just the same.
     var understood: Bool
-    // Whether the file's bytes can be read at all.
+    // Whether the file's bytes can be read at all, and whether a source exists to preserve.
     var readable = true
+    var sourceExists = true
     do {
       let data = try Data(contentsOf: url)
       let onDisk = try? JSONDecoder().decode(Settings.self, from: data)
@@ -208,11 +209,12 @@ public final class FileSettingsStore: SettingsStore {
       if answeredWithDefaults { understood = false }
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
       understood = true
+      sourceExists = false
     } catch {
       understood = false
       readable = false
     }
-    if !understood {
+    if !understood, sourceExists {
       // An older kept file makes room. If it cannot, the copy below fails.
       try? FileManager.default.removeItem(at: unreadableURL)
       // A copy, so that the file stays in its place until the new one
@@ -261,17 +263,21 @@ public final class FileSettingsStore: SettingsStore {
       afterPinnedInspection?()
 
       var understood = false
+      var sourceExists = true
       if readable {
         if let onDiskBytes {
           let onDisk = try? JSONDecoder().decode(Settings.self, from: onDiskBytes)
           understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
         } else {
           understood = true
+          sourceExists = false
         }
       }
       if answeredWithDefaults { understood = false }
 
-      if !understood {
+      // A missing source means preservation already finished (or there was never
+      // anything to preserve). Repeating it would delete the only backup.
+      if !understood, sourceExists {
         // An older kept file makes room. If it cannot, the copy below fails.
         _ = unlinkat(directory, unreadableURL.lastPathComponent, 0)
         if readable, let onDiskBytes {

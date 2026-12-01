@@ -1873,6 +1873,30 @@ struct FilesAndSocketsTests {
     #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == newer)
   }
 
+  @Test("A settings retry keeps the backup whose preservation already finished")
+  func aSettingsRetryKeepsTheBackupWhosePreservationAlreadyFinished() throws {
+    // Arrange: the first save moved the unreadable file aside, and its own write
+    // failed before a replacement existed. The retry starts in exactly that state.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    let damaged = "{ this is not settings"
+    try Data(damaged.utf8).write(to: settingsURL)
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+    _ = store.load()
+    try FileManager.default.moveItem(at: settingsURL, to: store.unreadableURL)
+
+    // Act
+    try store.save(Settings())
+
+    // Assert: the completed preservation step is not repeated by deleting its only result.
+    #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == damaged)
+    #expect(FileManager.default.fileExists(atPath: settingsURL.path))
+  }
+
   @Test("On a disk that takes no write, a journal that names nothing any more is removed, and reads as empty")
   func anEmptyJournalIsSaidByNoFile() throws {
     // Arrange: the journal file names one window. From now on the disk is full: no new file can be written.
