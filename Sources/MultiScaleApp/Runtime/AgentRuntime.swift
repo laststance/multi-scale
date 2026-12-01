@@ -39,6 +39,7 @@ final class AgentRuntime {
   var tapIsEnabled: () -> Bool = { false }
 
   private var lock: FileLock?
+  private var pinnedStateDirectory: PinnedStateDirectory?
   private var server: ControlServer?
   private let stateLock = NSLock()
   private var merger = IntentMerger()
@@ -80,12 +81,16 @@ final class AgentRuntime {
     try? layout.ensureStateDirectory()
     // One lock makes one process the owner of the journal and the socket (decision R25).
     guard let lock = try FileLock.take(url: layout.agentLockURL) else { return false }
+    guard let pinned = PinnedStateDirectory(lock: lock, url: layout.stateDirectory) else {
+      throw FileLockError.unavailable(path: layout.agentLockURL.path, reason: "the state directory could not be pinned")
+    }
     self.lock = lock
+    pinnedStateDirectory = pinned
 
     let ports = EnginePorts(
       apps: apps, windows: windows, displays: displays, presentation: presentation, pointer: pointer,
-      permissions: permissions, journal: FileJournalStore(url: layout.journalURL),
-      settings: FileSettingsStore(url: layout.settingsURL))
+      permissions: permissions, journal: FileJournalStore(url: layout.journalURL, pinnedDirectory: pinned),
+      settings: FileSettingsStore(url: layout.settingsURL, pinnedDirectory: pinned))
     engineQueue.sync {
       engine = ZoomEngine(ports: ports)
       engine.onSnapshot = { [weak self] snapshot in self?.onSnapshot?(snapshot) }

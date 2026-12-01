@@ -259,19 +259,26 @@ public protocol JournalStore: AnyObject {
 /// The journal as a JSON file with mode 0600.
 public final class FileJournalStore: JournalStore {
   private let url: URL
+  /// The locked state directory when this process owns it. Writes through it
+  /// cannot land in a replacement directory that later takes its path.
+  private let pinnedDirectory: PinnedStateDirectory?
   /// Puts the new content in place of the file. ``AtomicFile/write(_:to:)``,
   /// except in a test of a disk that takes no write.
   private let write: (Data, URL) throws -> Void
 
-  /// - Parameter url: The journal file, normally ``PathLayout/journalURL``.
-  public init(url: URL) {
+  /// - Parameters:
+  ///   - url: The journal file, normally ``PathLayout/journalURL``.
+  ///   - pinnedDirectory: The directory whose agent lock this process holds, when it holds one.
+  public init(url: URL, pinnedDirectory: PinnedStateDirectory? = nil) {
     self.url = url
+    self.pinnedDirectory = pinnedDirectory
     self.write = AtomicFile.write
   }
 
   /// A store whose writes go through `write`, for a test of a disk that is full.
   init(url: URL, write: @escaping (Data, URL) throws -> Void) {
     self.url = url
+    pinnedDirectory = nil
     self.write = write
   }
 
@@ -279,7 +286,16 @@ public final class FileJournalStore: JournalStore {
     do {
       let data: Data
       do {
-        data = try Data(contentsOf: url)
+        if let pinnedDirectory {
+          guard let pinned = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor) else {
+            // No file in the pinned directory: nothing was ever moved. A
+            // vanished volume or replacement path cannot make this answer.
+            return Journal()
+          }
+          data = pinned
+        } else {
+          data = try Data(contentsOf: url)
+        }
       } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
         // No file: nothing was ever moved. Only this is "nothing is away".
         // A file that is there and cannot be reached (a folder that may not
@@ -300,6 +316,12 @@ public final class FileJournalStore: JournalStore {
   }
 
   public func quarantine() -> String? {
+    if let pinnedDirectory {
+      let stamp = Int(Date().timeIntervalSince1970)
+      let name = "journal.unreadable-\(stamp)-\(UUID().uuidString.prefix(8)).json"
+      guard renameat(pinnedDirectory.fileDescriptor, url.lastPathComponent, pinnedDirectory.fileDescriptor, name) == 0 else { return nil }
+      return url.deletingLastPathComponent().appendingPathComponent(name).path
+    }
     guard FileManager.default.fileExists(atPath: url.path) else { return nil }
     // Never delete evidence. The name is unique, so two damaged journals in
     // the same second do not take each other's place.
@@ -321,7 +343,11 @@ public final class FileJournalStore: JournalStore {
     encoder.nonConformingFloatEncodingStrategy = Self.numbersThatAreNone.encoding
     let data = try encoder.encode(journal)
     do {
-      try write(data, url)
+      if let pinnedDirectory {
+        try AtomicFile.write(data, named: url.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor)
+      } else {
+        try write(data, url)
+      }
     } catch {
       // A journal without an entry and without a level is also what no file
       // at all says (``load()``). On a disk that is full a new file cannot be
@@ -332,7 +358,11 @@ public final class FileJournalStore: JournalStore {
       guard journal.entries.isEmpty, journal.levels.isEmpty else { throw error }
       // `unlink`: it takes one file away and refuses a folder that sits at
       // the path, where a removal that goes into folders would empty it.
-      guard unlink(url.path) != 0 else { return }
+      if let pinnedDirectory {
+        guard unlinkat(pinnedDirectory.fileDescriptor, url.lastPathComponent, 0) != 0 else { return }
+      } else {
+        guard unlink(url.path) != 0 else { return }
+      }
       // It did not take the file away. Only "there is no such file", in a
       // folder that is there to be looked into, says the same as a removal.
       // Every other answer (no way into the folder, a volume that is gone, a
@@ -340,12 +370,20 @@ public final class FileJournalStore: JournalStore {
       // which may still stand: the write's failure is the answer.
       let reason = errno
       var folder = stat()
-      guard reason == ENOENT, stat(url.deletingLastPathComponent().path, &folder) == 0 else { throw error }
+      if pinnedDirectory != nil {
+        guard reason == ENOENT else { throw error }
+      } else {
+        guard reason == ENOENT, stat(url.deletingLastPathComponent().path, &folder) == 0 else { throw error }
+      }
     }
   }
 
   public var folderIsReachable: Bool {
     var folder = stat()
+    if let pinnedDirectory {
+      // The descriptor is the directory itself; a replacement at its old path is not.
+      return fstat(pinnedDirectory.fileDescriptor, &folder) == 0 && (folder.st_mode & S_IFMT) == S_IFDIR
+    }
     // `stat`, which follows a link: a state folder may be reached through one.
     return stat(url.deletingLastPathComponent().path, &folder) == 0 && (folder.st_mode & S_IFMT) == S_IFDIR
   }

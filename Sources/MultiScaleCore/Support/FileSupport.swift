@@ -1,5 +1,31 @@
 import Foundation
 
+/// A state directory pinned to the one whose agent lock was taken.
+///
+/// Path resolution can be made to name a replacement directory later. This
+/// object owns a descriptor of the original directory, so files opened
+/// through it stay with the lock that owns them.
+public final class PinnedStateDirectory {
+  public let url: URL
+  /// Owned here; closed with this object.
+  private let descriptor: Int32
+
+  /// - Parameters:
+  ///   - lock: The lock whose directory is pinned. The descriptor is duplicated, so both owners close their own copy.
+  ///   - url: The state directory as it was named, for diagnostics only.
+  public init?(lock: FileLock, url: URL) {
+    let copy = lock.duplicateStateDirectory()
+    guard copy >= 0 else { return nil }
+    descriptor = copy
+    self.url = url
+  }
+
+  /// The pinned directory, for `openat`, `renameat` and `unlinkat` only.
+  public var fileDescriptor: Int32 { descriptor }
+
+  deinit { close(descriptor) }
+}
+
 /// Writes a file so that a reader sees either the old content or the new one,
 /// never a torn mix, even if the process dies in the middle.
 public enum AtomicFile {
@@ -69,6 +95,61 @@ public enum AtomicFile {
       fsync(folder)
       close(folder)
     }
+  }
+}
+
+extension AtomicFile {
+  /// ``AtomicFile/write(_:to:)`` inside an already pinned directory.
+  ///
+  /// The temporary file and the rename never leave the directory whose lock
+  /// owns the journal, even when the directory's former path now names a replacement.
+  public static func write(_ data: Data, named name: String, inDirectory directory: Int32) throws {
+    let temporary = ".\(name).\(UUID().uuidString).tmp"
+    let descriptor = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    do {
+      try data.withUnsafeBytes { buffer in
+        var offset = 0
+        // write() may accept fewer bytes than asked; loop until all are out.
+        while offset < buffer.count {
+          let written = Darwin.write(descriptor, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
+          if written < 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+          offset += written
+        }
+      }
+      // Without this the rename could survive a crash while the content does not.
+      if fsync(descriptor) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+      close(descriptor)
+    } catch {
+      close(descriptor)
+      unlinkat(directory, temporary, 0)
+      throw error
+    }
+    if renameat(directory, temporary, directory, name) != 0 {
+      let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+      unlinkat(directory, temporary, 0)
+      throw POSIXError(code)
+    }
+    // The pinned directory itself is flushed: its new name reaches the drive too.
+    fsync(directory)
+  }
+
+  /// Reads one small state file inside a pinned directory.
+  public static func data(named name: String, inDirectory directory: Int32) throws -> Data {
+    guard let data = try dataIfPresent(named: name, inDirectory: directory) else {
+      throw POSIXError(.ENOENT)
+    }
+    return data
+  }
+
+  /// Reads one small state file inside a pinned directory, or answers `nil` when no such file is there.
+  public static func dataIfPresent(named name: String, inDirectory directory: Int32) throws -> Data? {
+    let descriptor = openat(directory, name, O_RDONLY | O_CLOEXEC)
+    guard descriptor >= 0 else {
+      if errno == ENOENT { return nil }
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true).readDataToEndOfFile()
   }
 }
 

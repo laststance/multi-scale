@@ -23,6 +23,7 @@ enum RestoreOnly {
   /// after its last use, which is long before the notice with "Try again"
   /// closes, and the second try writes the journal too.
   nonisolated(unsafe) private static var journalLock: FileLock?
+  nonisolated(unsafe) private static var pinnedStateDirectory: PinnedStateDirectory?
 
   /// What one try of the restore did, with what the notice needs to say it
   /// as it was.
@@ -68,7 +69,11 @@ enum RestoreOnly {
         taken = try FileLock.take(url: layout.agentLockURL)
       }
       guard let taken else { exit(lockBusyExitCode) }
+      guard let pinned = PinnedStateDirectory(lock: taken, url: layout.stateDirectory) else {
+        throw FileLockError.unavailable(path: layout.agentLockURL.path, reason: "the state directory could not be pinned")
+      }
       journalLock = taken
+      pinnedStateDirectory = pinned
     } catch {
       // Not "an agent is at work": the lock cannot be taken by anybody, so
       // the journal cannot be owned and nothing can be restored from here.
@@ -102,7 +107,7 @@ enum RestoreOnly {
     }
     let keeper = KeeperClient(layout: layout)
     try? keeper.connect(role: .restore, startIfNeeded: false)
-    let journal = FileJournalStore(url: layout.journalURL)
+    let journal = FileJournalStore(url: layout.journalURL, pinnedDirectory: pinnedStateDirectory)
     let levels = (try? journal.load())?.levels ?? []
     let pointer = RestoringPointer(levels: levels)
     // The pointer first: on a virtual display nobody can see it.
@@ -112,7 +117,7 @@ enum RestoreOnly {
       ports: EnginePorts(
         apps: WorkspaceApps(), windows: AccessibilityWindows(), displays: DisplayAdapter(keeper: keeper),
         presentation: NullPresentation(), pointer: pointer, permissions: SystemPermissions(), journal: journal,
-        settings: FileSettingsStore(url: layout.settingsURL)))
+        settings: FileSettingsStore(url: layout.settingsURL, pinnedDirectory: pinnedStateDirectory)))
     if let failure = engine.startupFailure {
       // The record could not be read, so nobody knows which windows are
       // away. Those on this state folder's displays come back onto the
@@ -305,7 +310,8 @@ enum RestoreOnly {
       ports: EnginePorts(
         apps: WorkspaceApps(), windows: AccessibilityWindows(), displays: DisplayAdapter(keeper: keeper),
         presentation: NullPresentation(), pointer: RestoringPointer(levels: []), permissions: SystemPermissions(),
-        journal: FileJournalStore(url: layout.journalURL), settings: FileSettingsStore(url: layout.settingsURL)))
+        journal: FileJournalStore(url: layout.journalURL, pinnedDirectory: pinnedStateDirectory),
+        settings: FileSettingsStore(url: layout.settingsURL, pinnedDirectory: pinnedStateDirectory)))
     if let failure = engine.startupFailure {
       // As at the first try: bring back what is on the displays, and let the
       // displays go only when nothing is left on them.

@@ -123,10 +123,16 @@ public protocol SettingsStore: AnyObject {
 /// The settings as a JSON file with mode 0600.
 public final class FileSettingsStore: SettingsStore {
   private let url: URL
+  /// The locked state directory when this process owns it. Writes through it
+  /// cannot land in a replacement directory that later takes its path.
+  private let pinnedDirectory: PinnedStateDirectory?
 
-  /// - Parameter url: The settings file, normally ``PathLayout/settingsURL``.
-  public init(url: URL) {
+  /// - Parameters:
+  ///   - url: The settings file, normally ``PathLayout/settingsURL``.
+  ///   - pinnedDirectory: The directory whose agent lock this process holds, when it holds one.
+  public init(url: URL, pinnedDirectory: PinnedStateDirectory? = nil) {
     self.url = url
+    self.pinnedDirectory = pinnedDirectory
   }
 
   /// Whether ``load()`` answered with the defaults although a file is there.
@@ -134,6 +140,26 @@ public final class FileSettingsStore: SettingsStore {
   private var answeredWithDefaults = false
 
   public func load() -> Settings {
+    if let pinnedDirectory {
+      var fileIsThere = false
+      var decoded: Settings?
+      do {
+        if let data = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor) {
+          fileIsThere = true
+          decoded = try? JSONDecoder().decode(Settings.self, from: data)
+        }
+      } catch {
+        // An existing but unreadable file, and an answer the volume cannot
+        // give, both mean the defaults in memory are not authoritative.
+        fileIsThere = true
+      }
+      guard let decoded else {
+        answeredWithDefaults = fileIsThere
+        return Settings()
+      }
+      answeredWithDefaults = false
+      return decoded
+    }
     guard let data = try? Data(contentsOf: url), let settings = try? JSONDecoder().decode(Settings.self, from: data)
     else {
       answeredWithDefaults = FileManager.default.fileExists(atPath: url.path)
@@ -165,26 +191,54 @@ public final class FileSettingsStore: SettingsStore {
     var understood: Bool
     // Whether the file's bytes can be read at all.
     var readable = true
-    do {
-      let data = try Data(contentsOf: url)
-      let onDisk = try? JSONDecoder().decode(Settings.self, from: data)
-      understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
-      if answeredWithDefaults { understood = false }
-    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-      understood = true
-    } catch {
-      understood = false
-      readable = false
+    var onDiskBytes: Data?
+    if let pinnedDirectory {
+      do {
+        if let data = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor) {
+          onDiskBytes = data
+          let onDisk = try? JSONDecoder().decode(Settings.self, from: data)
+          understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
+          if answeredWithDefaults { understood = false }
+        } else {
+          understood = true
+        }
+      } catch {
+        understood = false
+        readable = false
+      }
+    } else {
+      do {
+        let data = try Data(contentsOf: url)
+        onDiskBytes = data
+        let onDisk = try? JSONDecoder().decode(Settings.self, from: data)
+        understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
+        if answeredWithDefaults { understood = false }
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        understood = true
+      } catch {
+        understood = false
+        readable = false
+      }
     }
     if !understood {
       // An older kept file makes room. If it cannot, the copy below fails.
-      try? FileManager.default.removeItem(at: unreadableURL)
+      if let pinnedDirectory {
+        unlinkat(pinnedDirectory.fileDescriptor, unreadableURL.lastPathComponent, 0)
+      } else {
+        try? FileManager.default.removeItem(at: unreadableURL)
+      }
       // A copy, so that the file stays in its place until the new one
       // replaces it: with the file moved away and the write failing, a
       // restart would find no settings at all. When the copy fails, nothing
       // is written. Only a file that cannot be read is moved: it cannot be
       // copied, and a restart would read nothing from it either way.
-      if readable {
+      if let pinnedDirectory {
+        if readable, let onDiskBytes {
+          try AtomicFile.write(onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor)
+        } else if renameat(pinnedDirectory.fileDescriptor, url.lastPathComponent, pinnedDirectory.fileDescriptor, unreadableURL.lastPathComponent) != 0 {
+          throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+      } else if readable {
         try FileManager.default.copyItem(at: url, to: unreadableURL)
       } else {
         try FileManager.default.moveItem(at: url, to: unreadableURL)
@@ -197,7 +251,11 @@ public final class FileSettingsStore: SettingsStore {
     written.schema = Settings.currentSchema
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try AtomicFile.write(try encoder.encode(written), to: url)
+    if let pinnedDirectory {
+      try AtomicFile.write(try encoder.encode(written), named: url.lastPathComponent, inDirectory: pinnedDirectory.fileDescriptor)
+    } else {
+      try AtomicFile.write(try encoder.encode(written), to: url)
+    }
     // The file is this process's own from here on.
     answeredWithDefaults = false
   }

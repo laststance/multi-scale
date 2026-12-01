@@ -1365,6 +1365,73 @@ struct FilesAndSocketsTests {
     #expect(journal.entries.map(\.windowNumber) == [11])
   }
 
+  @Test("A pinned journal still belongs to the locked folder after that folder's path is given to a replacement")
+  func aPinnedJournalDoesNotMoveIntoAReplacementFolder() throws {
+    // Arrange: the agent's lock and journal are in one state folder. The folder is then renamed,
+    // and a replacement folder is made at the path clients still use.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let movedAside = root.appendingPathComponent("state-old")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileManager.default.moveItem(at: state, to: movedAside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+
+    // Act: the first owner writes again, and a second agent starts in the replacement and writes its own record.
+    try store.save(Journal(entries: [entry]))
+    let replacementLock = try #require(try FileLock.take(url: journalURL.deletingLastPathComponent().appendingPathComponent("agent.lock")))
+    let replacementPinned = try #require(PinnedStateDirectory(lock: replacementLock, url: state))
+    let replacementStore = FileJournalStore(url: journalURL, pinnedDirectory: replacementPinned)
+    let replacementEntry = JournalEntry(
+      pid: 200, bundleID: "com.example.notes", appName: "Notes", windowNumber: 22, title: "", realFrame: CGRect(x: 20, y: 25, width: 800, height: 600),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 20, y: -8, width: 800, height: 600),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try replacementStore.save(Journal(entries: [replacementEntry]))
+    let loaded = try store.load()
+    let replacementLoaded = try replacementStore.load()
+
+    // Assert: each owner writes the folder whose lock it holds; neither replaces the other's record.
+    #expect(loaded.entries.map(\.windowNumber) == [11])
+    #expect(replacementLoaded.entries.map(\.windowNumber) == [22])
+    #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [22])
+    #expect(try FileJournalStore(url: movedAside.appendingPathComponent("journal.json")).load().entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("Pinned settings still belong to the locked folder after that folder's path is given to a replacement")
+  func pinnedSettingsDoNotMoveIntoAReplacementFolder() throws {
+    // Arrange: as with the journal, one state folder is locked and then replaced at its path.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let movedAside = root.appendingPathComponent("state-old")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+    var settings = Settings()
+    settings.setupCompleted = true
+    settings.showHUD = false
+    try FileManager.default.moveItem(at: state, to: movedAside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+
+    // Act
+    try store.save(settings)
+    let loaded = store.load()
+
+    // Assert
+    #expect(loaded.setupCompleted == true)
+    #expect(loaded.showHUD == false)
+    #expect(FileManager.default.fileExists(atPath: settingsURL.path) == false)
+    #expect(FileManager.default.fileExists(atPath: movedAside.appendingPathComponent("settings.json").path))
+  }
+
   @Test("On a disk that takes no write, a journal that names nothing any more is removed, and reads as empty")
   func anEmptyJournalIsSaidByNoFile() throws {
     // Arrange: the journal file names one window. From now on the disk is full: no new file can be written.
