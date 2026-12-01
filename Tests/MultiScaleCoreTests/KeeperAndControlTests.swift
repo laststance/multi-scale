@@ -1759,6 +1759,38 @@ struct FilesAndSocketsTests {
     #expect(FileManager.default.fileExists(atPath: movedAside.appendingPathComponent("settings.json").path) == false)
   }
 
+  @Test("A settings file replaced during inspection is not overwritten from a stale answer")
+  func aSettingsFileReplacedDuringInspectionIsNotOverwrittenFromAStaleAnswer() throws {
+    // Arrange: inspection reads this version's file in the original folder. Before
+    // the write, a backup with a newer schema takes the public state path.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    let older = #"{"schema":1,"showHUD":true}"#
+    let newer = #"{"schema":2,"showHUD":false,"somethingNew":"kept"}"#
+    try Data(older.utf8).write(to: settingsURL)
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned) {
+      try? FileManager.default.moveItem(at: state, to: aside)
+      try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+      try? Data(newer.utf8).write(to: settingsURL)
+    }
+
+    // Act: the write starts with the stale inspection answer.
+    let first = Result { try store.save(Settings()) }
+
+    // Assert: the newer replacement is not overwritten on the strength of that answer.
+    #expect(throws: (any Error).self) { try first.get() }
+    #expect(try String(contentsOf: settingsURL, encoding: .utf8) == newer)
+
+    // A stable retry inspects the replacement itself and preserves what it cannot write back.
+    try store.save(Settings())
+    #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == newer)
+  }
+
   @Test("On a disk that takes no write, a journal that names nothing any more is removed, and reads as empty")
   func anEmptyJournalIsSaidByNoFile() throws {
     // Arrange: the journal file names one window. From now on the disk is full: no new file can be written.

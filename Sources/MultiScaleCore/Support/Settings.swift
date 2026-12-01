@@ -126,6 +126,8 @@ public final class FileSettingsStore: SettingsStore {
   /// The locked state directory when this process owns it. Writes through it
   /// cannot land in a replacement directory that later takes its path.
   private let pinnedDirectory: PinnedStateDirectory?
+  /// Test seam: a replacement can arrive deterministically after inspection.
+  private let afterPinnedInspection: (() -> Void)?
 
   /// - Parameters:
   ///   - url: The settings file, normally ``PathLayout/settingsURL``.
@@ -133,6 +135,13 @@ public final class FileSettingsStore: SettingsStore {
   public init(url: URL, pinnedDirectory: PinnedStateDirectory? = nil) {
     self.url = url
     self.pinnedDirectory = pinnedDirectory
+    afterPinnedInspection = nil
+  }
+
+  init(url: URL, pinnedDirectory: PinnedStateDirectory, afterPinnedInspection: @escaping () -> Void) {
+    self.url = url
+    self.pinnedDirectory = pinnedDirectory
+    self.afterPinnedInspection = afterPinnedInspection
   }
 
   /// Whether ``load()`` answered with the defaults although a file is there.
@@ -175,6 +184,12 @@ public final class FileSettingsStore: SettingsStore {
   public var unreadableURL: URL { url.deletingPathExtension().appendingPathExtension("unreadable.json") }
 
   public func save(_ settings: Settings) throws {
+    if let pinnedDirectory {
+      try savePinned(settings, pinnedDirectory: pinnedDirectory)
+      answeredWithDefaults = false
+      return
+    }
+
     // A file that is there and cannot be read holds somebody's settings: a
     // hand edit gone wrong, or a newer version's format. ``load()`` answered
     // with the defaults, and writing them over the file would destroy the
@@ -183,72 +198,29 @@ public final class FileSettingsStore: SettingsStore {
     // Only a file that is not there is free to be made. One that is there
     // and cannot be read at all (no right to read it) is kept like one that
     // cannot be understood: writing over it would lose it just the same.
-    //
-    // Two more files are kept the same way although they can be read. One
-    // comes from a newer version (a higher schema): it decodes, because
-    // only known keys are read, and written back it would have lost what
-    // the newer version added. The other is a file that could not be read
-    // when the settings were loaded and can be read now: the settings in
-    // memory are the defaults then, not what the file holds.
     var understood: Bool
     // Whether the file's bytes can be read at all.
     var readable = true
-    var onDiskBytes: Data?
-    if let pinnedDirectory {
-      do {
-        if let data = try pinnedDirectory.withUsableFileDescriptor({ directory in
-          try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
-        }) {
-          onDiskBytes = data
-          let onDisk = try? JSONDecoder().decode(Settings.self, from: data)
-          understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
-          if answeredWithDefaults { understood = false }
-        } else {
-          understood = true
-        }
-      } catch {
-        understood = false
-        readable = false
-      }
-    } else {
-      do {
-        let data = try Data(contentsOf: url)
-        onDiskBytes = data
-        let onDisk = try? JSONDecoder().decode(Settings.self, from: data)
-        understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
-        if answeredWithDefaults { understood = false }
-      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-        understood = true
-      } catch {
-        understood = false
-        readable = false
-      }
+    do {
+      let data = try Data(contentsOf: url)
+      let onDisk = try? JSONDecoder().decode(Settings.self, from: data)
+      understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
+      if answeredWithDefaults { understood = false }
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      understood = true
+    } catch {
+      understood = false
+      readable = false
     }
     if !understood {
       // An older kept file makes room. If it cannot, the copy below fails.
-      if let pinnedDirectory {
-        _ = try? pinnedDirectory.withUsableFileDescriptor { directory in
-          unlinkat(directory, unreadableURL.lastPathComponent, 0)
-        }
-      } else {
-        try? FileManager.default.removeItem(at: unreadableURL)
-      }
+      try? FileManager.default.removeItem(at: unreadableURL)
       // A copy, so that the file stays in its place until the new one
       // replaces it: with the file moved away and the write failing, a
       // restart would find no settings at all. When the copy fails, nothing
       // is written. Only a file that cannot be read is moved: it cannot be
       // copied, and a restart would read nothing from it either way.
-      if let pinnedDirectory {
-        try pinnedDirectory.withUsableFileDescriptor { directory in
-          if readable, let onDiskBytes {
-            try AtomicFile.write(
-              onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: directory,
-              ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
-          } else if renameat(directory, url.lastPathComponent, directory, unreadableURL.lastPathComponent) != 0 {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-          }
-        }
-      } else if readable {
+      if readable {
         try FileManager.default.copyItem(at: url, to: unreadableURL)
       } else {
         try FileManager.default.moveItem(at: url, to: unreadableURL)
@@ -261,16 +233,59 @@ public final class FileSettingsStore: SettingsStore {
     written.schema = Settings.currentSchema
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    if let pinnedDirectory {
-      try pinnedDirectory.withUsableFileDescriptor { directory in
-        try AtomicFile.write(
-          try encoder.encode(written), named: url.lastPathComponent, inDirectory: directory,
-          ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
-      }
-    } else {
-      try AtomicFile.write(try encoder.encode(written), to: url)
-    }
+    try AtomicFile.write(try encoder.encode(written), to: url)
     // The file is this process's own from here on.
     answeredWithDefaults = false
   }
+
+  /// Saves through the one directory descriptor whose lock this process owns.
+  ///
+  /// Inspection, preservation and replacement have to stay in that one
+  /// directory: a replacement that takes the public path between them would
+  /// otherwise be written on the strength of another directory's contents.
+  private func savePinned(_ settings: Settings, pinnedDirectory: PinnedStateDirectory) throws {
+    var written = settings
+    written.schema = Settings.currentSchema
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let bytes = try encoder.encode(written)
+    try pinnedDirectory.withUsableFileDescriptor { directory in
+      let onDiskBytes: Data?
+      var readable = true
+      do {
+        onDiskBytes = try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+      } catch {
+        onDiskBytes = nil
+        readable = false
+      }
+      afterPinnedInspection?()
+
+      var understood = false
+      if readable {
+        if let onDiskBytes {
+          let onDisk = try? JSONDecoder().decode(Settings.self, from: onDiskBytes)
+          understood = onDisk.map { $0.schema <= Settings.currentSchema } ?? false
+        } else {
+          understood = true
+        }
+      }
+      if answeredWithDefaults { understood = false }
+
+      if !understood {
+        // An older kept file makes room. If it cannot, the copy below fails.
+        _ = unlinkat(directory, unreadableURL.lastPathComponent, 0)
+        if readable, let onDiskBytes {
+          try AtomicFile.write(
+            onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: directory,
+            ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
+        } else if renameat(directory, url.lastPathComponent, directory, unreadableURL.lastPathComponent) != 0 {
+          throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+      }
+      try AtomicFile.write(
+        bytes, named: url.lastPathComponent, inDirectory: directory,
+        ownershipIsCurrent: pinnedDirectory.namesPublicDirectory)
+    }
+  }
+
 }
