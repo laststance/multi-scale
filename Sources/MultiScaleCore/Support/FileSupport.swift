@@ -79,9 +79,14 @@ public enum AtomicFile {
 /// when the process dies, so a crash never leaves a stale lock behind.
 public final class FileLock {
   private let descriptor: Int32
+  /// The directory this lock file was opened in. Keeping it open keeps the
+  /// lock, the journal and the settings tied to the same directory even when
+  /// its name is later given to a replacement.
+  private let directoryDescriptor: Int32
 
-  private init(descriptor: Int32) {
+  private init(descriptor: Int32, directoryDescriptor: Int32) {
     self.descriptor = descriptor
+    self.directoryDescriptor = directoryDescriptor
   }
 
   /// Tries to take the lock without waiting.
@@ -106,9 +111,18 @@ public final class FileLock {
     // Close-on-exec matters: a lock is shared with every process that inherits
     // its descriptor, so a child (the keeper) would keep the agent's lock held
     // after the agent died, and restore-only mode could never take it.
-    let descriptor = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    let directory = url.deletingLastPathComponent()
+    let directoryDescriptor = open(directory.path, O_RDONLY | O_CLOEXEC)
+    guard directoryDescriptor >= 0 else {
+      let code = errno
+      throw FileLockError.unavailable(path: url.path, reason: String(cString: strerror(code)))
+    }
+    // openat, not the full path: the lock is in this very directory also when
+    // the path is made to name another directory a moment later.
+    let descriptor = openat(directoryDescriptor, url.lastPathComponent, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else {
       let code = errno
+      close(directoryDescriptor)
       throw FileLockError.unavailable(path: url.path, reason: String(cString: strerror(code)))
     }
     var locked = flock(descriptor, LOCK_EX | LOCK_NB)
@@ -117,16 +131,28 @@ public final class FileLock {
     guard locked == 0 else {
       let code = errno
       close(descriptor)
+      close(directoryDescriptor)
       // Only "would block" says that somebody holds it.
       if code == EWOULDBLOCK { return nil }
       throw FileLockError.unavailable(path: url.path, reason: String(cString: strerror(code)))
     }
-    return FileLock(descriptor: descriptor)
+    return FileLock(descriptor: descriptor, directoryDescriptor: directoryDescriptor)
+  }
+
+  /// A close-on-exec copy of the pinned state directory's descriptor.
+  ///
+  /// The caller owns the copy and must close it. The lock keeps its own copy
+  /// for as long as it is held.
+  public func duplicateStateDirectory() -> Int32 {
+    let copy = dup(directoryDescriptor)
+    if copy >= 0 { _ = fcntl(copy, F_SETFD, FD_CLOEXEC) }
+    return copy
   }
 
   deinit {
     flock(descriptor, LOCK_UN)
     close(descriptor)
+    close(directoryDescriptor)
   }
 
   /// Whether some process holds a lock, without keeping it.
