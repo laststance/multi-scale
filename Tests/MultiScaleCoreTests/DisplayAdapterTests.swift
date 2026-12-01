@@ -150,6 +150,35 @@ struct DisplayAdapterTests {
     #expect(ownership == .unknown)
   }
 
+  @Test("A rearranged display does not evacuate windows from the old coordinates")
+  func aRearrangedDisplayDoesNotEvacuateWindowsFromTheOldCoordinates() {
+    // Arrange: the journal's virtual display was at x=10000, but the live display
+    // of the same size is now at x=20000. A physical monitor can occupy the old place.
+    let geometry = LevelGeometry(
+      percent: 125, realBounds: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+      realUsable: CGRect(x: 0, y: 32, width: 1728, height: 1047),
+      virtualBounds: CGRect(x: 10000, y: 2000, width: 1382, height: 897),
+      virtualUsable: CGRect(x: 10000, y: 2030, width: 1382, height: 867))
+    let level = LevelRecord(realDisplayID: 1, percent: 125, virtualDisplayID: 1001, geometry: geometry)
+    let physicalStray = ServerWindow(id: 10, layer: 0, owner: 100, frame: CGRect(x: 10100, y: 2100, width: 300, height: 200))
+    let virtualStray = ServerWindow(id: 11, layer: 0, owner: 100, frame: CGRect(x: 20100, y: 2100, width: 300, height: 200))
+    var moved: [UInt32] = []
+
+    // Act
+    let result = DisplayAdapter.foreignEvacuationResult(
+      visibleWindows: [physicalStray, virtualStray], level: level,
+      liveBounds: CGRect(x: 20000, y: 2000, width: 1382, height: 897),
+      moveBack: { window, _, _ in
+        moved.append(window)
+        return true
+      },
+      evacuate: { (moved: [], left: 0) })
+
+    // Assert: membership follows the live display, not the historical origin.
+    #expect(result?.moved == 1)
+    #expect(moved == [11])
+  }
+
   @Test("A window moved home before the final evacuation pass counts as restored")
   func aWindowMovedHomeBeforeTheFinalEvacuationPassCountsAsRestored() {
     // Arrange: one visible stray sits on the level. Its move succeeds, and the later all-desktop pass finds nothing else.
@@ -163,8 +192,8 @@ struct DisplayAdapterTests {
 
     // Act
     let result = DisplayAdapter.foreignEvacuationResult(
-      visibleWindows: [stray], level: level,
-      moveBack: { window, pid in window == 11 && pid == 100 },
+      visibleWindows: [stray], level: level, liveBounds: geometry.virtualBounds,
+      moveBack: { window, pid, _ in window == 11 && pid == 100 },
       evacuate: { (moved: [], left: 0) })
 
     // Assert: the restore did move one window even though the second pass had nothing left to move.
@@ -185,8 +214,8 @@ struct DisplayAdapterTests {
 
     // Act
     let result = DisplayAdapter.foreignEvacuationResult(
-      visibleWindows: [stray], level: level,
-      moveBack: { _, _ in true },
+      visibleWindows: [stray], level: level, liveBounds: geometry.virtualBounds,
+      moveBack: { _, _, _ in true },
       evacuate: { (moved: [11], left: 0) })
 
     // Assert: both passes agree about one window; they do not make it two.

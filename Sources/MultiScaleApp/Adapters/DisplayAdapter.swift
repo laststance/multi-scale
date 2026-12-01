@@ -543,7 +543,8 @@ final class DisplayAdapter: DisplayPort {
     // evacuation used at quit moves what it can reach and counts what remains.
     return Self.foreignEvacuationResult(
       visibleWindows: WindowServer.onScreenWindows(), level: level,
-      moveBack: { window, pid in Self.moveBack(window: window, pid: pid, level: level) },
+      liveBounds: CGDisplayBounds(level.virtualDisplayID),
+      moveBack: { window, pid, geometry in Self.moveBack(window: window, pid: pid, geometry: geometry) },
       evacuate: { Self.evacuateDetailed([level.virtualDisplayID]) })
   }
 
@@ -553,21 +554,38 @@ final class DisplayAdapter: DisplayPort {
   /// all-desktop evacuation used at quit, whose answer also says how many
   /// windows are left.
   static func foreignEvacuationResult(
-    visibleWindows: [ServerWindow], level: LevelRecord,
-    moveBack: (CGWindowID, pid_t) -> Bool,
+    visibleWindows: [ServerWindow], level: LevelRecord, liveBounds: CGRect?,
+    moveBack: (CGWindowID, pid_t, LevelGeometry) -> Bool,
     evacuate: () -> (moved: Set<CGWindowID>, left: Int)?
   ) -> (moved: Int, left: Int)? {
-    let bounds = level.geometry.virtualBounds
+    guard let liveBounds, let geometry = liveLevelGeometry(recorded: level.geometry, liveBounds: liveBounds) else { return nil }
+    let bounds = geometry.virtualBounds
     var moved: Set<CGWindowID> = []
     for window in visibleWindows {
-      // Only windows that sit on this display, and not ones that cover all of it.
+      // Only windows that sit on this display now, and not ones that cover all of it.
       guard window.layer == 0, bounds.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)), !window.frame.contains(bounds)
       else { continue }
-      if moveBack(window.id, window.owner) { moved.insert(window.id) }
+      if moveBack(window.id, window.owner, geometry) { moved.insert(window.id) }
     }
     guard let rest = evacuate() else { return nil }
     moved.formUnion(rest.moved)
     return (moved.count, rest.left)
+  }
+
+  /// The journal's coordinate mapping moved to where the display is now.
+  ///
+  /// The recorded origin is historical evidence only. A rearranged display of
+  /// the same size keeps its scale, but both membership and the way back to
+  /// the real display have to use its live origin.
+  static func liveLevelGeometry(recorded: LevelGeometry, liveBounds: CGRect) -> LevelGeometry? {
+    let size = recorded.virtualBounds.size
+    guard abs(liveBounds.width - size.width) < 1 && abs(liveBounds.height - size.height) < 1 else { return nil }
+    let deltaX = liveBounds.minX - recorded.virtualBounds.minX
+    let deltaY = liveBounds.minY - recorded.virtualBounds.minY
+    let usable = recorded.virtualUsable.offsetBy(dx: deltaX, dy: deltaY)
+    return LevelGeometry(
+      percent: recorded.percent, realBounds: recorded.realBounds, realUsable: recorded.realUsable,
+      virtualBounds: liveBounds, virtualUsable: usable)
   }
 
   // MARK: Slots
@@ -917,12 +935,12 @@ final class DisplayAdapter: DisplayPort {
   /// The window list can lag behind a move by a moment, so the window's
   /// position is read again from the app itself: a window that the engine has
   /// just restored is already on the real display and must not be touched.
-  private static func moveBack(window: CGWindowID, pid: pid_t, level: LevelRecord) -> Bool {
+  private static func moveBack(window: CGWindowID, pid: pid_t, geometry: LevelGeometry) -> Bool {
     // A window of the tool's own is moved on the main thread.
     (try? AccessibilityWindows.ownWindows(pid) {
       move(window: window, pid: pid) { frame in
         // Already off this display: nothing to do.
-        level.geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) ? level.geometry.toReal(frame).origin : nil
+        geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) ? geometry.toReal(frame).origin : nil
       }
     }) ?? false
   }
