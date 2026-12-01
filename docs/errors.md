@@ -41,7 +41,7 @@ The codes are defined once, in `Sources/MultiScaleCore/Errors/MSError.swift`. A 
 
 ## MS1003
 
-**Enabled in System Settings but refused for this build.** A build from source is signed ad hoc, and macOS ties a permission to the exact build. After `git pull && make install` the old switch still looks enabled, but it belongs to the previous build. multi-scale cannot tell an old grant from no grant, so it shows this path whenever a permission is refused.
+**Enabled in System Settings but still refused.** A build from source is signed ad hoc, and macOS ties a permission to the exact build. After `git pull && make install` the old switch still looks enabled, but it belongs to the previous build. multi-scale cannot tell an old grant from no grant, so it shows this path whenever a permission is refused.
 
 A zoom is also refused with this code when Accessibility is enabled and macOS still does not hand the zoom keys and the pointer to multi-scale: `multi-scale doctor` then shows the event tap as off. A window that was zoomed in that state could be seen and not clicked on, and no key would bring it back, so nothing is zoomed. `multi-scale restore` and a reset work without the event tap.
 

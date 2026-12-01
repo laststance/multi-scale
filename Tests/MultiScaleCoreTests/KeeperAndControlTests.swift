@@ -1276,6 +1276,23 @@ struct ErrorContractTests {
     }
   }
 
+  @Test("The title a notice shows for a code is the lead of its entry in docs/errors.md, and MS1003's fits both of its causes")
+  func everyTitleIsTheLeadOfItsEntry() throws {
+    // Arrange
+    let document = try String(contentsOf: repositoryRoot.appendingPathComponent("docs/errors.md"), encoding: .utf8)
+    let entries = document.components(separatedBy: "\n## ").dropFirst()
+
+    // Act: the code and the bold lead of each entry ("MS1001\n\n**Accessibility not granted.** multi-scale moves ...").
+    let leads = entries.map { entry in
+      let lines = entry.components(separatedBy: "\n")
+      return "\(lines[0]): \(lines.first { $0.hasPrefix("**") }?.components(separatedBy: "**")[1] ?? "")"
+    }
+
+    // Assert
+    #expect(leads == MSCode.allCases.map { "\($0.rawValue): \($0.title)." })
+    #expect(MSCode.grantRefusedForThisBuild.title == "Enabled in System Settings but still refused")
+  }
+
   @Test("No file of the pure core imports AppKit, Accessibility or ScreenCaptureKit")
   func theCoreStaysPure() throws {
     // Arrange

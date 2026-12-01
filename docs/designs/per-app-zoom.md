@@ -567,7 +567,7 @@ Every failure, in the HUD, on stderr and in `--json`, carries: what failed with 
 | MS0001 | Build tool too old | Install Xcode 16 or later, select it, rerun | nothing |
 | MS1001 | Accessibility not granted | Open the Accessibility pane (the command is printed), enable multi-scale, rerun | nothing |
 | MS1002 | Screen Recording not granted | Open the Screen Recording pane, enable multi-scale, restart it | nothing |
-| MS1003 | Enabled in System Settings but refused for this build | Reset the one service that was refused, `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`, then enable it again | nothing |
+| MS1003 | Enabled in System Settings but still refused | Reset the one service that was refused, `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`, then enable it again | nothing |
 | MS2001 | The app will not shrink enough for this step | Nothing at the largest zoom; otherwise the largest step that fits (named in the message) | nothing; the window is back at its size |
 | MS2002 | The window is in native full screen | Leave full screen, then zoom | nothing |
 | MS2003 | No running app matches the name | The closest running app is named; or use `frontmost` | nothing |

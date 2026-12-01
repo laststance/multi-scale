@@ -40,7 +40,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
     case .buildToolTooOld: return "Build tool missing or too old"
     case .accessibilityNotGranted: return "Accessibility not granted"
     case .screenRecordingNotGranted: return "Screen Recording not granted"
-    case .grantRefusedForThisBuild: return "Enabled in System Settings but refused for this build"
+    case .grantRefusedForThisBuild: return "Enabled in System Settings but still refused"
     case .usage: return "Not a command line multi-scale understands"
     case .appWillNotShrink: return "The app will not shrink enough for this step"
     case .windowInFullScreen: return "The window is in native full screen"
