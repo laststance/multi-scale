@@ -3515,6 +3515,29 @@ struct EngineRestoreTests {
     #expect(corrections.map(\.size) == [CGSize(width: 800, height: 600)])
   }
 
+  @Test("An unanswered move never chooses an exact-size window while another window is also plausible")
+  func anUnansweredMoveNeverChoosesBetweenAnEndpointAndAnInteriorMatch() {
+    // Arrange: the window was asked for 720×505, clamped it to 800×550, and closed before the answer.
+    // An unrelated relaunched window opens at exactly 720×505 beside the clamped one.
+    let record = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "",
+      realFrame: CGRect(x: 100, y: 100, width: 900, height: 632), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+      relativeFrame: CGRect(x: 100, y: 100, width: 900, height: 632), percent: 125,
+      zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505),
+      zoomedFrameUncertaintyLimit: CGSize(width: 900, height: 632),
+      state: .record, stateSince: Date(timeIntervalSince1970: 0))
+    let windows = [
+      WindowInfo(id: 31, pid: 101, title: "Unrelated", frame: CGRect(x: 40, y: 50, width: 720, height: 505)),
+      WindowInfo(id: 32, pid: 101, title: "Clamped", frame: CGRect(x: 90, y: 100, width: 800, height: 550)),
+    ]
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: [record], windows: windows)
+
+    // Assert: both windows could be the one the move reached, so neither is resized.
+    #expect(corrections.isEmpty)
+  }
+
   @Test("A record whose window took only a part of its size is tried again on that window, not on a look-alike that has that size by now")
   func aBoundRecordIsTriedOnItsOwnWindow() {
     // Arrange: two windows called "Untitled" came back. Window 32 got its real size, 800 by 562, and its record is

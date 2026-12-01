@@ -243,11 +243,11 @@ public enum RestorePlanner {
           return sizesMatch(windows[index].frame.size, known.size)
         }
       }
-      let exact = windows.indices.filter { !used.contains($0) && !exactRecordCouldClaim($0) && sizesMatch(windows[$0].frame.size, zoomed.size) }
       let possible = windows.indices.filter {
         !used.contains($0) && !exactRecordCouldClaim($0) && isPossibleSize(windows[$0].frame.size, ofUnansweredMoveTo: zoomed.size, limit: limit)
       }
-      let chosen = exact.count == 1 ? exact.first : (exact.isEmpty && possible.count == 1 ? possible.first : nil)
+      // The asked size is only one end of what the unanswered move may have produced: it is not stronger than an interior match.
+      let chosen = possible.count == 1 ? possible.first : nil
       if let chosen {
         used.insert(chosen)
         corrections.append(Correction(window: windows[chosen], record: record, size: record.realFrame.size, origin: nil))
