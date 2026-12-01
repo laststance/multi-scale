@@ -87,11 +87,17 @@ jobs:
             esac
           done
           per_shard=$((total / SHARDS))
+          remainder=$((total % SHARDS))
           if [ "$per_shard" -lt 1 ]; then
             echo "CI: $total sequences cannot be shared by $SHARDS shards"
             echo "  fix: ask for at least $SHARDS sequences for each property"
             exit 1
           fi
+          # Earlier shards take one extra sequence until the remainder is spent.
+          count=$per_shard
+          if [ "$SHARD" -lt "$remainder" ]; then count=$((count + 1)); fi
+          skipped=$((SHARD * per_shard))
+          if [ "$SHARD" -lt "$remainder" ]; then skipped=$((skipped + SHARD)); else skipped=$((skipped + remainder)); fi
           if [ -n "$SEED_INPUT" ]; then
             first="$SEED_INPUT"
           else
@@ -99,10 +105,10 @@ jobs:
             day=$(($(date -u +%s) / 86400))
             first=$((day * total))
           fi
-          seed=$((first + SHARD * per_shard))
+          seed=$((first + skipped))
           echo "FUZZ_SEED=$seed" >> "$GITHUB_ENV"
-          echo "FUZZ_RUNS=$per_shard" >> "$GITHUB_ENV"
-          echo "Shard $SHARD of $SHARDS plays $per_shard sequences of each property, seeds $seed to $((seed + per_shard - 1))" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "FUZZ_RUNS=$count" >> "$GITHUB_ENV"
+          echo "Shard $SHARD of $SHARDS plays $count sequences of each property, seeds $seed to $((seed + count - 1))" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build
         run: swift build --build-tests
