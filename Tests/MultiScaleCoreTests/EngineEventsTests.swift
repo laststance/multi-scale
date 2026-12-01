@@ -283,6 +283,36 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.contains { $0.state == .record && $0.windowNumber == 11 } == false)
   }
 
+  @Test("A record repaired during a remembered zoom is not spent before the relaunched app shows a window")
+  func aRecordRepairedDuringReapplyWaitsForWindows() {
+    // Arrange: Homebrew's old process is still active in the damaged record. Its new process runs
+    // without windows yet, and the record is repaired between the start's first and second looks.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.apps.running = [AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")]
+    world.windows.windowsByPID = [101: []]
+    world.journal.loadError = JournalError.unreadable(path: "/state/journal.json")
+    world.journal.quarantinedTo = nil
+    let engine = world.makeEngine()
+    world.journal.afterLoad = {
+      world.journal.loadError = nil
+      world.journal.afterLoad = nil
+    }
+
+    // Act: the first pass stops at the damaged record; the next one takes the repaired record over.
+    _ = engine.reapplyRemembered()
+    _ = engine.reapplyRemembered()
+
+    world.launch(AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew"), window: 31, frame: CGRect(x: 10176, y: 2184, width: 720, height: 505))
+    _ = engine.reapplyRemembered()
+
+    // Assert: the window was put back at its real size before the remembered zoom measured it.
+    let entry = world.journal.journal.entries.first { $0.pid == 101 && $0.windowNumber == 31 }
+    #expect(entry?.realFrame.size.width == 900)
+    #expect(entry?.realFrame.size.height == 632)
+  }
+
   @Test("An app that starts its successor a moment before it is gone still gets its window's real frame back")
   func aSuccessorThatStartsBeforeTheEndIsNotACopy() {
     // Arrange: Homebrew is zoomed to 125%. It starts a new process of itself, which opens the window with

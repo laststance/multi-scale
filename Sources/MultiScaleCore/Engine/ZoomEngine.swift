@@ -493,7 +493,10 @@ public final class ZoomEngine {
     // A record that somebody repaired since the start decides what the apps
     // below owe. Looked at only inside the first zoom, it would turn up after
     // the look that waits for an app whose windows are still opening.
-    _ = damagedJournalIsAside()
+    // If the damaged record is still in the way, stop here. Repairing it in
+    // the middle of the pass would make the window-less/relaunch decisions
+    // above with an empty journal and then spend records they never saw.
+    guard damagedJournalIsAside() else { return [] }
     var notices: [EngineNotice] = []
     var owedChanged = false
     for app in ports.apps.runningApps() where apps[app.pid] == nil {
