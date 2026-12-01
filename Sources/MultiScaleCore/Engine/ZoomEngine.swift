@@ -2757,7 +2757,12 @@ public final class ZoomEngine {
       // size is the user's own resize and replaces the frame the record knew.
       let kept = RestorePlanner.sizesMatch(window.frame.size, zoomed.size)
       let target = RestorePlanner.target(for: entry, currentFrame: window.frame, geometry: nil, displays: displays)
-      let onScreen = kept ? target.frame : window.frame
+      // A size somebody chose while the window sits on another level is still
+      // in that display's coordinates. Mapped as a real frame it would reset
+      // far off screen; its picture's place is the real frame it stands for.
+      let onAnotherLevel = levels.values.first { $0.geometry.virtualBounds.contains(center) }
+      let chosen = onAnotherLevel?.geometry.toReal(window.frame) ?? window.frame
+      let onScreen = kept ? target.frame : chosen
       let home =
         displays.first { !entry.realDisplayUUID.isEmpty && $0.uuid == entry.realDisplayUUID }
         ?? displays.first { entry.realDisplayUUID.isEmpty && $0.id == entry.realDisplayID }

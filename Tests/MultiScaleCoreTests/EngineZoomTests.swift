@@ -877,6 +877,29 @@ struct EngineRestoreTests {
     #expect(world.windows.frame(of: 11) == CGRect(x: 345, y: 288, width: 900, height: 631))
   }
 
+  @Test("A window resized on another level's display resets to the place its picture has, not to virtual coordinates")
+  func aWindowResizedOnAnotherLevelResetsToRealCoordinates() {
+    // Arrange: Homebrew is zoomed to 125%, Notes to 150%. Homebrew's window is then put on Notes' virtual
+    // display with a size of its own, as an app can do without the user dragging it there.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.launch(notes, window: 21, frame: CGRect(x: 200, y: 150, width: 800, height: 600))
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(125))
+    _ = engine.apply(.pid(200), .percent(150))
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(x: 20120, y: 2150, width: 640, height: 480)))
+
+    // Act: the user zooms Homebrew again, which writes what the engine believes its real frame is,
+    // and then resets it.
+    _ = engine.apply(.pid(100), .percent(110))
+    let reply = engine.apply(.pid(100), .reset)
+
+    // Assert: the reset succeeds, and the window comes back at the real place its picture had on the 150% level.
+    #expect(World.outcome(reply)?.appliedPercent == 100)
+    #expect(world.windows.frame(of: 11) == CGRect(x: 180, y: 213, width: 960, height: 720))
+    #expect(world.journal.journal.entries.contains { $0.pid == 100 } == false)
+  }
+
   @Test("After a crash, a new instance restores every window from the journal and removes the displays")
   func restoreAfterACrashUsesTheJournal() {
     // Arrange: one instance zooms and then disappears without restoring.
