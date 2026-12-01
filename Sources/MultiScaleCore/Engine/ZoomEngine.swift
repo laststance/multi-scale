@@ -1943,7 +1943,17 @@ public final class ZoomEngine {
       let runningBundleID = running.first(where: { $0.pid == pid })?.bundleID
       guard entries.contains(where: { $0.bundleID == runningBundleID }) else {
         // Found gone, not seen ending: nobody knows which copies ran beside it.
-        appDidTerminate(pid: pid, seen: false)
+        if runningBundleID != nil {
+          // The number is a live process of another app now. Only the apps
+          // the entries name ended; nothing of the live process is cleared.
+          var endedBundles: [String] = []
+          for entry in entries where !endedBundles.contains(entry.bundleID) { endedBundles.append(entry.bundleID) }
+          for bundleID in endedBundles {
+            appDidTerminate(pid: pid, bundleID: bundleID, seen: false, affectsRunningProcess: false)
+          }
+        } else {
+          appDidTerminate(pid: pid, seen: false)
+        }
         continue
       }
       if bringForward { ports.windows.bringForward(pid: pid) }
@@ -2556,33 +2566,40 @@ public final class ZoomEngine {
   /// An app ended. The entries of its zoomed windows become records for the
   /// correction at its next launch.
   ///
-  /// - Parameter seen: Whether the end itself was reported (the event), and
-  ///   not found out later by a restore. Only then is it known which other
-  ///   copies of the app ran beside the one that ended (``ranBeside``).
-  private func appDidTerminate(pid: Int32, seen: Bool = true) {
+  /// - Parameters:
+  ///   - endedBundle: Which bundle ended, when the caller knows it and the
+  ///     process number may already have been reused.
+  ///   - seen: Whether the end itself was reported (the event), and not found
+  ///     out later by a restore. Only then is it known which other copies of
+  ///     the app ran beside the one that ended (``ranBeside``).
+  ///   - affectsRunningProcess: Whether pid-keyed live state belongs to the
+  ///     ending process. It does not when the number is already reused.
+  private func appDidTerminate(pid: Int32, bundleID endedBundle: String? = nil, seen: Bool = true, affectsRunningProcess: Bool = true) {
     let now = ports.clock.now
     // Which app the process was, asked before it is forgotten. A record of
     // an earlier run can carry the same process number for another app, so
     // the records alone do not say it.
-    let ended = alive[pid]?.bundleID ?? journal.entries.first { $0.pid == pid && $0.state != .record }?.bundleID
-    alive[pid] = nil
-    // What was lent to this process is over with it, and the records it
-    // leaves now start without a loan, whatever an earlier process of the
-    // same number left behind.
-    lent = lent.filter { $0.key.pid != pid }
-    for key in lent.keys { lent[key]?.remove(pid) }
-    // A record that was bound to a window of this process is, from here on,
-    // one that the process left behind, like the ones made below.
-    bound = bound.filter { $0.pid != pid }
-    for other in ranBeside.keys { ranBeside[other]?[pid] = nil }
+    let ended = endedBundle ?? alive[pid]?.bundleID ?? journal.entries.first { $0.pid == pid && $0.state != .record }?.bundleID
+    if affectsRunningProcess {
+      alive[pid] = nil
+      // What was lent to this process is over with it, and the records it
+      // leaves now start without a loan, whatever an earlier process of the
+      // same number left behind.
+      lent = lent.filter { $0.key.pid != pid }
+      for key in lent.keys { lent[key]?.remove(pid) }
+      // A record that was bound to a window of this process is, from here on,
+      // one that the process left behind, like the ones made below.
+      bound = bound.filter { $0.pid != pid }
+      for other in ranBeside.keys { ranBeside[other]?[pid] = nil }
+    }
     // Whether this process itself leaves entries. Without one, its end says
     // nothing about an earlier process whose number it reused.
-    let leavesEntries = journal.entries.contains { $0.pid == pid && $0.state != .record }
-    makeRecords(ofEndedProcess: pid, at: now)
+    let leavesEntries = journal.entries.contains { entryBelongsToEndedProcess($0, pid: pid, bundleID: ended) && $0.state != .record }
+    makeRecords(ofEndedProcess: pid, bundleID: ended, at: now)
     // Records this process leaves, or entries a damaged journal may still
     // hide, make its end worth remembering. In particular a run whose
     // journal stayed unreachable can never adopt hidden entries later.
-    let leavesRecords = journal.entries.contains { $0.pid == pid }
+    let leavesRecords = journal.entries.contains { entryBelongsToEndedProcess($0, pid: pid, bundleID: ended) }
     let endKey = ended.map { EndedProcess(pid: pid, bundleID: $0) }
     let firstObservedEnd = endKey.map { ranBeside[$0] == nil } ?? true
     if seen, let ended, leavesEntries || (firstObservedEnd && leavesRecords) || damagedJournalPath != nil {
@@ -2605,17 +2622,19 @@ public final class ZoomEngine {
         journal.entries.contains { $0.pid == gone.pid && $0.bundleID == gone.bundleID && $0.state == .record }
       }
     }
-    apps[pid] = nil
-    // A step whose picture was held back for further key presses: nobody
-    // will show it now. Its stills go, and clicks where they were are no
-    // longer held back. Left in place, they would swallow every click there
-    // for the rest of the session.
-    if heldReveals.removeValue(forKey: pid) != nil { ports.presentation.uncover() }
-    covered[pid] = nil
-    pendingRezoom[pid] = nil
-    owedRezooms[pid] = nil
-    placeOwed = placeOwed.filter { $0.pid != pid }
-    leftBehind = leftBehind.filter { $0.value.pid != pid }
+    if affectsRunningProcess {
+      apps[pid] = nil
+      // A step whose picture was held back for further key presses: nobody
+      // will show it now. Its stills go, and clicks where they were are no
+      // longer held back. Left in place, they would swallow every click there
+      // for the rest of the session.
+      if heldReveals.removeValue(forKey: pid) != nil { ports.presentation.uncover() }
+      covered[pid] = nil
+      pendingRezoom[pid] = nil
+      owedRezooms[pid] = nil
+      placeOwed = placeOwed.filter { $0.pid != pid }
+      leftBehind = leftBehind.filter { $0.value.pid != pid }
+    }
     removeEmptyLevels()
     saveJournal()
     publish()
@@ -2671,15 +2690,26 @@ public final class ZoomEngine {
   ///
   /// Called when the process's end is told, and when a repaired journal is
   /// taken over whose writer ended without a word (``damagedJournalIsAside()``).
-  private func makeRecords(ofEndedProcess pid: Int32, at now: Date) {
-    for index in journal.entries.indices where journal.entries[index].pid == pid && journal.entries[index].state != .record {
+  private func makeRecords(ofEndedProcess pid: Int32, bundleID: String?, at now: Date) {
+    for index in journal.entries.indices
+    where entryBelongsToEndedProcess(journal.entries[index], pid: pid, bundleID: bundleID)
+      && journal.entries[index].state != .record
+    {
       if journal.entries[index].percent > ZoomSteps.base && journal.entries[index].zoomedFrame != nil {
         journal.entries[index].state = .record
         journal.entries[index].stateSince = now
         journal.entries[index].preStep = nil
       }
     }
-    journal.entries.removeAll { $0.pid == pid && $0.state != .record }
+    journal.entries.removeAll { entryBelongsToEndedProcess($0, pid: pid, bundleID: bundleID) && $0.state != .record }
+  }
+
+  /// Whether an entry can belong to the process that ended. A missing bundle
+  /// in an old entry cannot exclude it; a different known bundle always does.
+  private func entryBelongsToEndedProcess(_ entry: JournalEntry, pid: Int32, bundleID: String?) -> Bool {
+    guard entry.pid == pid else { return false }
+    guard let bundleID else { return true }
+    return entry.bundleID == bundleID || entry.bundleID.isEmpty
   }
 
   /// Zooms launched apps once they have a window, and ends the wait for
@@ -3295,31 +3325,34 @@ public final class ZoomEngine {
       // launch; left active, a retry would take the shrunken size the app
       // saved for the real one.
       let running = ports.apps.runningApps()
-      let ended = Set(journal.entries.filter { $0.state != .record }.map(\.pid)).filter { pid in
-        guard let bundleID = journal.entries.first(where: { $0.pid == pid && $0.state != .record })?.bundleID else { return false }
-        return !running.contains { $0.pid == pid && $0.bundleID == bundleID }
+      var distinctEnds: [EndedProcess] = []
+      for entry in journal.entries where entry.state != .record {
+        let end = EndedProcess(pid: entry.pid, bundleID: entry.bundleID)
+        if !distinctEnds.contains(end) { distinctEnds.append(end) }
       }
-      for pid in ended {
+      let endedProcesses = distinctEnds.filter { end in
+        !running.contains {
+          $0.pid == end.pid && ($0.bundleID == end.bundleID || end.bundleID.isEmpty)
+        }
+      }
+      for end in endedProcesses {
         // Nobody saw this process end, so nobody knows whether a running
         // process of its app is the relaunch or a copy that was there all
         // along. Lend the records to it once, but never let it spend them.
-        if let bundleID = journal.entries.first(where: { $0.pid == pid && $0.state != .record })?.bundleID {
-          let candidates = running.filter { $0.bundleID == bundleID && $0.pid != pid }
-          // One running process is taken for the relaunch, as unknown records
-          // always were: without a second copy there is no ownership conflict
-          // to protect against, and lending it only once would keep the common
-          // relaunch from its real size. With several copies nobody knows
-          // which is which, so they are lent the records but cannot spend them.
-          // Only an end nobody saw leaves this unknown. An observed map —
-          // even an empty one — already says which copies ran beside it.
-          let end = EndedProcess(pid: pid, bundleID: bundleID)
-          if candidates.count > 1, ranBeside[end] == nil {
-            for other in candidates {
-              ranBeside[end, default: [:]][other.pid] = true
-            }
+        let candidates = running.filter { $0.bundleID == end.bundleID && $0.pid != end.pid }
+        // One running process is taken for the relaunch, as unknown records
+        // always were: without a second copy there is no ownership conflict
+        // to protect against, and lending it only once would keep the common
+        // relaunch from its real size. With several copies nobody knows
+        // which is which, so they are lent the records but cannot spend them.
+        // Only an end nobody saw leaves this unknown. An observed map —
+        // even an empty one — already says which copies ran beside it.
+        if candidates.count > 1, ranBeside[end] == nil {
+          for other in candidates {
+            ranBeside[end, default: [:]][other.pid] = true
           }
         }
-        makeRecords(ofEndedProcess: pid, at: ports.clock.now)
+        makeRecords(ofEndedProcess: end.pid, bundleID: end.bundleID, at: ports.clock.now)
       }
       // Levels of the run whose journal was repaired are not this run's
       // levels. Once their entries are records nobody uses them, and keeping

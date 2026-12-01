@@ -6775,6 +6775,37 @@ struct EngineHeldRevealTests {
     #expect(world.journal.journal.entries.contains { $0.state == .record && $0.bundleID == "sh.brew.app" && $0.windowNumber == 11 })
   }
 
+  @Test("A reused process number does not retire a live app's active window with a stale entry")
+  func aReusedProcessNumberDoesNotRetireALiveAppsActiveWindow() {
+    // Arrange: process 100 is Homebrew now. The journal also holds an unresolved entry of Notes,
+    // whose older use of process 100 ended. Only the stale entry is selected for an unresolved retry.
+    let world = World()
+    let zoomed = CGRect(x: 10176, y: 2184, width: 720, height: 505)
+    world.launch(homebrew, window: 11, frame: zoomed)
+    let activeHomebrew = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Main",
+      realFrame: fixtureFrame, realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+      relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632), percent: 125,
+      zoomedFrame: zoomed, state: .active, stateSince: Date(timeIntervalSince1970: 1_800_000_000),
+      realDisplayBounds: testDisplay.bounds)
+    let staleNotes = JournalEntry(
+      pid: 100, bundleID: "com.example.notes", appName: "Notes", windowNumber: 99, title: "",
+      realFrame: CGRect(x: 500, y: 300, width: 800, height: 600), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+      relativeFrame: CGRect(x: 500, y: 267, width: 800, height: 600), percent: 125,
+      zoomedFrame: CGRect(x: 10176, y: 2184, width: 640, height: 480), state: .unresolved,
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000), realDisplayBounds: testDisplay.bounds)
+    world.journal.journal.entries = [staleNotes, activeHomebrew]
+    let engine = world.makeEngine()
+
+    // Act
+    _ = engine.retryUnresolved()
+
+    // Assert: the ended Notes process is retired, but the live Homebrew window stays active evidence.
+    #expect(!engine.currentJournal.entries.contains { $0.windowNumber == 99 && $0.state != .record })
+    #expect(engine.currentJournal.entries.contains { $0.windowNumber == 11 && $0.bundleID == "sh.brew.app" && $0.state == .active })
+    #expect(world.windows.frame(of: 11) == zoomed)
+  }
+
   @Test("A repaired record keeps a level whose display still holds a window evacuation cannot reach")
   func aRepairedRecordKeepsAnOccupiedLevel() {
     // Arrange: Homebrew quit while zoomed, but its end was never told. The journal is damaged at the next start,
