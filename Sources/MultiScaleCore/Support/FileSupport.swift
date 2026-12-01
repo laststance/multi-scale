@@ -11,6 +11,11 @@ import Foundation
 public final class PinnedStateDirectory {
   public let url: URL
   private let lockFileName: String
+  /// The lock taken in the directory the agent started with. Retaining it is
+  /// what lets that directory come back without flocking the same file twice.
+  private let originalLock: FileLock
+  /// The directory the agent started with, kept for identity comparisons.
+  private let originalDirectory: Int32
   private var descriptor: Int32
   /// The lock taken when a later public directory was adopted. The original
   /// ``FileLock`` owns its own descriptor; this one is only the rebind's.
@@ -21,8 +26,15 @@ public final class PinnedStateDirectory {
   ///   - lock: The lock whose directory is pinned first. The descriptor is duplicated, so both owners close their own copy.
   ///   - url: The state directory's public path.
   public init?(lock: FileLock, url: URL) {
+    let original = lock.duplicateStateDirectory()
+    guard original >= 0 else { return nil }
     let copy = lock.duplicateStateDirectory()
-    guard copy >= 0 else { return nil }
+    guard copy >= 0 else {
+      close(original)
+      return nil
+    }
+    originalLock = lock
+    originalDirectory = original
     descriptor = copy
     lockFileName = lock.fileName
     self.url = url
@@ -71,6 +83,18 @@ public final class PinnedStateDirectory {
       close(newDirectory)
       return nil
     }
+    var original = stat()
+    if fstat(originalDirectory, &original) == 0,
+      original.st_dev == folder.st_dev, original.st_ino == folder.st_ino
+    {
+      // This process already holds the lock in that very directory. Opening
+      // the same lock file again would contend with itself.
+      close(descriptor)
+      if let oldLock = reboundLockDescriptor { close(oldLock) }
+      descriptor = newDirectory
+      reboundLockDescriptor = nil
+      return descriptor
+    }
     let newLock = openat(newDirectory, lockFileName, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
     guard newLock >= 0 else {
       close(newDirectory)
@@ -103,6 +127,7 @@ public final class PinnedStateDirectory {
 
   deinit {
     close(descriptor)
+    close(originalDirectory)
     if let reboundLockDescriptor { close(reboundLockDescriptor) }
   }
 }
