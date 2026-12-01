@@ -5729,6 +5729,39 @@ struct EngineSystemEventsTests {
     #expect(world.journal.journal.entries.filter { $0.state != .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
+  @Test("A restart keeps the record of a full-screen window that refused its size")
+  func aRestartKeepsTheRecordOfAFullScreenWindowThatRefusedItsSize() {
+    // Arrange: the first run of the tool already bound the returning window to its
+    // record. The window then enters full screen, and the agent restarts.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+    let shrunken = CGRect(x: 220, y: 225, width: 720, height: 505)
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: shrunken)
+    world.windows.stuckWindows = [31]
+    _ = first.handle(.appLaunched(relaunched))
+    _ = first.handle(.tick)
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 0, y: 0, width: 1728, height: 1117), isFullScreen: true))
+    let restarted = world.makeEngine()
+    _ = restarted.reapplyRemembered()
+
+    // Act: the launch wait ends after the restart.
+    for _ in 1...20 {
+      world.clock.advance(2)
+      _ = restarted.handle(.tick)
+    }
+
+    // Assert: the record already names this very process and window, so losing the
+    // in-memory binding must not erase the only copy of its real size.
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber) == [31])
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+  }
+
   @Test("A minimized window that owes its size does not preserve another window's unclaimed record")
   func aMinimizedWindowDoesNotPreserveAnUnclaimedRecord() {
     // Arrange: Homebrew quit at 125% with two windows. Only the first comes back, refuses its real

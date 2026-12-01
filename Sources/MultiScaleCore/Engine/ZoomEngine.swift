@@ -2613,12 +2613,19 @@ public final class ZoomEngine {
           let keepsUnclaimed =
             listed == nil
             || journal.entries.contains { entry in
-              guard entry.pid == relaunch.app.pid, bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)) else { return false }
+              guard entry.pid == relaunch.app.pid else { return false }
+              // A restart loses the in-memory binding, but the record itself was
+              // rewritten to this process and window when the binding was made.
+              let key = WindowKey(pid: entry.pid, window: entry.windowNumber)
+              guard bound.contains(key) || listed?.contains(where: { $0.id == entry.windowNumber }) == true else { return false }
               return listed?.first(where: { $0.id == entry.windowNumber })?.isZoomable == true
             }
           journal.entries.removeAll { entry in
             guard maySpend(entry, for: relaunch.app) else { return false }
-            let isBound = entry.pid == relaunch.app.pid && bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber))
+            let key = WindowKey(pid: entry.pid, window: entry.windowNumber)
+            let isBound =
+              entry.pid == relaunch.app.pid
+              && (bound.contains(key) || listed?.contains(where: { $0.id == entry.windowNumber }) == true)
             if isBound { return !ports.windows.exists(window: entry.windowNumber) }
             // A window absent from the fresh listing can be on another desktop.
             // One that is listed but claims no record is spent as before.
@@ -2846,9 +2853,9 @@ public final class ZoomEngine {
       // A bound window that is listed but cannot be corrected, as one in full
       // screen, is no evidence that its record is spent. Leaving full screen
       // would otherwise expose the shrunken size with no real size on record.
-      if entry.pid == app.pid, bound.contains(WindowKey(pid: entry.pid, window: entry.windowNumber)),
-        let listed = windows.first(where: { $0.id == entry.windowNumber }), !listed.isCorrectable
-      {
+      // The same identity evidence survives a restart: a bound record was
+      // rewritten to the process and window it was bound to.
+      if entry.pid == app.pid, let listed = windows.first(where: { $0.id == entry.windowNumber }), !listed.isCorrectable {
         return false
       }
       return true
