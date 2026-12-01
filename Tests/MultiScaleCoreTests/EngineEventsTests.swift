@@ -6588,6 +6588,35 @@ struct EngineHeldRevealTests {
     #expect(world.windows.moves.dropFirst(movesBefore).map(\.frame) == [fixtureFrame])
   }
 
+  @Test("A restore does not use one process number's entries for another app's windows")
+  func aRestoreDoesNotUseOneProcessNumbersEntriesForAnotherAppsWindows() {
+    // Arrange: the process number was reused. One entry belongs to the running app;
+    // the other belongs to the older process and merely names a window number the new app also uses.
+    let world = World()
+    world.launch(homebrew, window: 10, title: "Current", frame: CGRect(x: 10176, y: 2184, width: 720, height: 505))
+    world.launch(homebrew, window: 11, title: "Other", frame: CGRect(x: 400, y: 300, width: 800, height: 600))
+    func entry(window: WindowID, bundleID: String, realFrame: CGRect) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: bundleID, appName: "Homebrew", windowNumber: window, title: "", realFrame: realFrame,
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: realFrame,
+        percent: 125, zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505),
+        state: .active, stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    let current = entry(window: 10, bundleID: "sh.brew.app", realFrame: fixtureFrame)
+    let older = entry(window: 11, bundleID: "sh.old.app", realFrame: CGRect(x: 500, y: 300, width: 900, height: 632))
+    world.journal.journal = Journal(entries: [current, older])
+    let engine = world.makeEngine()
+    let movesBefore = world.windows.moves.count
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the older process's entry must not move the reused process's window.
+    #expect(report.restored == 1)
+    #expect(world.windows.moves.dropFirst(movesBefore).map(\.window) == [10])
+    #expect(world.windows.windowsByPID[100]?.first { $0.id == 11 }?.frame == CGRect(x: 400, y: 300, width: 800, height: 600))
+  }
+
   @Test("A foreign window evacuated during a restore counts as restored")
   func aForeignWindowEvacuatedDuringARestoreCountsAsRestored() {
     // Arrange: a foreign window first keeps the level's display, then becomes reachable.

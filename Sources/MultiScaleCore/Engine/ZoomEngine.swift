@@ -1905,9 +1905,11 @@ public final class ZoomEngine {
 
     for pid in Set(chosen.map(\.pid)).sorted() {
       let entries = chosen.filter { $0.pid == pid }
-      guard let first = entries.first else { continue }
-      // A process ID can be reused: the app must still be the one in the journal.
-      guard running.contains(where: { $0.pid == pid && $0.bundleID == first.bundleID }) else {
+      guard !entries.isEmpty else { continue }
+      // A process ID can be reused. One matching entry must never lend the
+      // running app's windows to another app's entries with the same number.
+      let runningBundleID = running.first(where: { $0.pid == pid })?.bundleID
+      guard entries.contains(where: { $0.bundleID == runningBundleID }) else {
         // Found gone, not seen ending: nobody knows which copies ran beside it.
         appDidTerminate(pid: pid, seen: false)
         continue
@@ -1929,6 +1931,23 @@ public final class ZoomEngine {
 
       var claimed: Set<WindowID> = []
       for entry in entries {
+        // Entries keep the bundle of the process whose windows they name. A
+        // reused process number is not proof that an older app's entry belongs
+        // to the app running under that number now.
+        if entry.bundleID != runningBundleID {
+          if let index = journal.entries.firstIndex(where: {
+            $0.pid == entry.pid && $0.windowNumber == entry.windowNumber && $0.bundleID == entry.bundleID && $0.state != .record
+          }) {
+            if entry.percent > ZoomSteps.base, entry.zoomedFrame != nil {
+              journal.entries[index].state = .record
+              journal.entries[index].stateSince = now
+              journal.entries[index].preStep = nil
+            } else {
+              journal.entries.remove(at: index)
+            }
+          }
+          continue
+        }
         guard let window = RestorePlanner.match(entry, in: windows, claimed: claimed) else {
           if ports.windows.exists(window: entry.windowNumber) {
             // It exists but Accessibility does not list it: another desktop.
