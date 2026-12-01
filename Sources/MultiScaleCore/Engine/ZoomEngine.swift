@@ -355,6 +355,7 @@ public final class ZoomEngine {
       // A read that found a record did read the file, before the volume went
       // away or as it came back.
       journalOnFile = journal
+      ports.journal.noteLastReadAsAdopted()
     case .failure(JournalError.unreadable(let path)) where held:
       // This engine owns the journal: it moves the damaged file aside, so
       // that the next record can be written, and says where it is.
@@ -3056,6 +3057,7 @@ public final class ZoomEngine {
     if let readable {
       journal = readable
       journalOnFile = readable
+      ports.journal.noteLastReadAsAdopted()
       for record in journal.levels { levels[record.key] = record }
       // The record comes from a run that ended without a word. A process it
       // still names as zoomed, and that is not running as that app any more,

@@ -1592,6 +1592,7 @@ struct FilesAndSocketsTests {
     let journalURL = state.appendingPathComponent("journal.json")
     let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
     _ = try store.load()
+    store.noteLastReadAsAdopted()
     try FileManager.default.moveItem(at: state, to: aside)
     try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
     let backup = JournalEntry(
@@ -1620,6 +1621,7 @@ struct FilesAndSocketsTests {
     let journalURL = state.appendingPathComponent("journal.json")
     let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
     _ = try store.load()
+    store.noteLastReadAsAdopted()
     try FileManager.default.moveItem(at: state, to: aside)
     try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
     #expect(try store.reconciled(with: Journal()).entries.isEmpty)
@@ -1649,6 +1651,7 @@ struct FilesAndSocketsTests {
     let journalURL = state.appendingPathComponent("journal.json")
     let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
     _ = try store.load()
+    store.noteLastReadAsAdopted()
     try FileManager.default.moveItem(at: state, to: aside)
     try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
     let older = JournalEntry(
@@ -1692,6 +1695,7 @@ struct FilesAndSocketsTests {
     try FileJournalStore(url: journalURL).save(Journal(entries: [stale]))
     let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
     _ = try store.load()
+    store.noteLastReadAsAdopted()
     try FileManager.default.moveItem(at: state, to: originalAside)
     try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
     try store.save(Journal())
@@ -1717,6 +1721,7 @@ struct FilesAndSocketsTests {
     let journalURL = state.appendingPathComponent("journal.json")
     let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
     _ = try store.load()
+    store.noteLastReadAsAdopted()
     try FileManager.default.moveItem(at: state, to: aside)
     try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
     try Data("not a journal".utf8).write(to: journalURL)
@@ -1728,6 +1733,33 @@ struct FilesAndSocketsTests {
     // Assert: the failed comparison did not make the damaged replacement safe to overwrite.
     #expect(throws: (any Error).self) { try store.save(Journal()) }
     #expect(try Data(contentsOf: journalURL) == Data("not a journal".utf8))
+  }
+
+  @Test("A comparison read does not make a newer replacement journal safe to overwrite")
+  func aComparisonReadDoesNotMakeANewerReplacementJournalSafeToOverwrite() throws {
+    // Arrange: a write already refused the replacement because a future version wrote its journal.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    let aside = root.appendingPathComponent("state-aside")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try store.load()
+    store.noteLastReadAsAdopted()
+    try FileManager.default.moveItem(at: state, to: aside)
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let newer = #"{"schema":2,"writer":"future","entries":[],"levels":[]}"#
+    try Data(newer.utf8).write(to: journalURL)
+    #expect(throws: (any Error).self) { try store.save(Journal()) }
+
+    // Act: a failed write is followed by the engine's comparison read, then by its retry.
+    _ = try store.load()
+
+    // Assert: comparison is not adoption. The future journal still cannot be overwritten.
+    #expect(throws: (any Error).self) { try store.save(Journal()) }
+    #expect(String(decoding: try Data(contentsOf: journalURL), as: UTF8.self) == newer)
   }
 
   @Test("A writable replacement folder is not adopted as the state folder")

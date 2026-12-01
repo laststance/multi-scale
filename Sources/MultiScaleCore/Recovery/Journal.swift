@@ -240,6 +240,14 @@ public protocol JournalStore: AnyObject {
   /// - Throws: ``JournalError/unreadable(path:)`` when the file is damaged.
   func load() throws -> Journal
 
+  /// Marks the last journal this store read as adopted by the caller.
+  ///
+  /// Reading alone is never adoption: a caller may only compare the file with
+  /// what it knows. The engine calls this after the read records have entered
+  /// its state; a pinned store can then treat a return to that directory as
+  /// already understood rather than as a restored backup.
+  func noteLastReadAsAdopted()
+
   /// Reads recovery evidence a replacement state folder may hold, without writing.
   ///
   /// The running journal is newer and wins every conflict; entries and levels
@@ -278,6 +286,9 @@ public protocol JournalStore: AnyObject {
 }
 
 extension JournalStore {
+  /// Stores without pinned replacement semantics have no directory adoption to remember.
+  public func noteLastReadAsAdopted() {}
+
   /// Stores that have no replaceable state directory have no replacement evidence to reconcile.
   public func reconciled(with current: Journal) throws -> Journal { current }
 }
@@ -293,9 +304,12 @@ public final class FileJournalStore: JournalStore {
   private let write: (Data, URL) throws -> Void
   /// Test seam for the final ownership check of a pinned atomic write.
   private let ownershipValidation: ((Int32) -> Bool)?
-  /// State directories this store has read or written through its pinned descriptor.
-  /// A return to one of them is not a restored backup: what this run knows is newer.
+  /// State directories whose journals this store has written or whose records
+  /// the engine has adopted. A return to one of them is not a restored backup.
   private var knownPinnedIdentities: Set<DirectoryIdentity> = []
+  /// The pinned directory of the last successful read, held only until the
+  /// caller says whether its records were adopted or merely compared.
+  private var lastReadIdentity: DirectoryIdentity?
   /// The exact unreadable file a pinned load found, so only that evidence can be quarantined.
   private var unreadableEvidence: UnreadableEvidence?
 
@@ -381,6 +395,7 @@ public final class FileJournalStore: JournalStore {
   }
 
   public func load() throws -> Journal {
+    lastReadIdentity = nil
     do {
       let data: Data
       var readIdentity: DirectoryIdentity?
@@ -393,10 +408,8 @@ public final class FileJournalStore: JournalStore {
               return try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
             })
           else {
-            if let seenIdentity {
-              knownPinnedIdentities.insert(seenIdentity)
-              if unreadableEvidence?.identity == seenIdentity { unreadableEvidence = nil }
-            }
+            lastReadIdentity = seenIdentity
+            if let seenIdentity, unreadableEvidence?.identity == seenIdentity { unreadableEvidence = nil }
             // No file in the pinned directory: nothing was ever moved. A
             // vanished volume or replacement path cannot make this answer.
             return Journal()
@@ -419,15 +432,19 @@ public final class FileJournalStore: JournalStore {
         if let readIdentity { unreadableEvidence = UnreadableEvidence(identity: readIdentity, data: data) }
         throw error
       }
-      // Bytes are not evidence that this directory was understood until they decode.
-      if let readIdentity {
-        knownPinnedIdentities.insert(readIdentity)
-        if unreadableEvidence?.identity == readIdentity { unreadableEvidence = nil }
-      }
+      // Bytes are not evidence that this directory was understood until they
+      // decode, and not adopted until the caller puts their records into use.
+      lastReadIdentity = readIdentity
+      if let readIdentity, unreadableEvidence?.identity == readIdentity { unreadableEvidence = nil }
       return journal
     } catch {
       throw JournalError.unreadable(path: url.path)
     }
+  }
+
+  public func noteLastReadAsAdopted() {
+    if let lastReadIdentity { knownPinnedIdentities.insert(lastReadIdentity) }
+    lastReadIdentity = nil
   }
 
   public func quarantine() -> String? {
