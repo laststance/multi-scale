@@ -301,6 +301,7 @@ final class MemoryJournal: JournalStore {
     return quarantinedTo
   }
   func reconciled(with current: Journal) throws -> Journal {
+    if folderGone { throw CocoaError(.fileNoSuchFile) }
     guard let replacement = replacementEvidence else { return current }
     replacementEvidence = nil
     var merged = current

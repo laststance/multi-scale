@@ -2099,10 +2099,14 @@ public final class ZoomEngine {
     guard let state = apps[pid], !paused else { return [] }
     // A replacement folder's records must join before any window is measured:
     // a returning window's shrunken size is otherwise mistaken for its real one.
+    var evidenceIsCurrent = true
     do {
       try reconcileReplacementEvidence()
     } catch {
-      return []
+      // The windows already zoomed are still observable in memory. Only work
+      // that could measure or adopt a window without the replacement's evidence
+      // is deferred until the state folder answers again.
+      evidenceIsCurrent = false
     }
     guard let windows = try? ports.windows.windows(of: pid) else { return [] }
     var notices: [EngineNotice] = []
@@ -2127,7 +2131,7 @@ public final class ZoomEngine {
     }
 
     // A zoomed window that went into native full screen: zoom is turned off for it.
-    for window in windows where window.isFullScreen {
+    for window in windows where evidenceIsCurrent && window.isFullScreen {
       guard let entry = journal.entries.first(where: { $0.pid == pid && $0.windowNumber == window.id && $0.state == .active }) else { continue }
       try? ports.windows.leaveFullScreen(window: window.id, pid: pid)
       let back = try? setFrame(entry.realFrame, window: window.id, pid: pid)
@@ -2174,7 +2178,7 @@ public final class ZoomEngine {
     // time, a window that came back under another name could take, by its
     // size alone, the record that the next window's title names, and the
     // two would trade their real sizes.
-    if !awaited.isEmpty, pendingRezoom[pid] == nil { _ = correct(windows, of: state.app, placing: false) }
+    if evidenceIsCurrent, !awaited.isEmpty, pendingRezoom[pid] == nil { _ = correct(windows, of: state.app, placing: false) }
     for window in windows where window.isZoomable {
       let entry = journal.entries.first { $0.pid == pid && $0.windowNumber == window.id && $0.state != .record }
       if let entry, entry.percent == state.appliedPercent, entry.state == .active {
@@ -2183,6 +2187,9 @@ public final class ZoomEngine {
         continue
       }
       if entry?.state == .unresolved { continue }
+      // New or displaced windows are evidence-sensitive work: they wait for
+      // the state folder rather than being measured without replacement records.
+      guard evidenceIsCurrent else { continue }
       // Its size comes first (above, or at the next check): not taken in yet.
       if entry == nil, awaited.contains(window.id) { continue }
       // It could not follow a moment ago, and nothing about it has changed.

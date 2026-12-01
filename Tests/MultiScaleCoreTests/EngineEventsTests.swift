@@ -3337,6 +3337,28 @@ struct EngineSystemEventsTests {
     #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame == resized)
   }
 
+  @Test("A zoomed window resized while its state folder is away keeps the new size on record")
+  func aZoomedWindowResizedWhileItsStateFolderIsAwayKeepsTheNewSizeOnRecord() {
+    // Arrange: Homebrew is zoomed. The state volume goes away before the user resizes the window.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+    let resized = CGRect(x: 10176, y: 2184, width: 800, height: 552)
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: resized))
+
+    // Act: a check passes while the folder is away, and Homebrew quits before it returns.
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+
+    // Assert: the outage must not freeze the recovery record at the pre-resize size.
+    #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame.size == CGSize(width: 1000, height: 690))
+  }
+
   @Test("A remembered zoom that is owed ends when the wait of a launch that is told late meets a lasting refusal: the window goes out and back once")
   func aLastingRefusalAtALateLaunchEndsTheOwedZoom() {
     // Arrange: 125% is remembered for Homebrew, whose window is too large to shrink. The tool starts while the event tap
