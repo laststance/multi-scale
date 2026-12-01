@@ -1299,6 +1299,7 @@ struct EngineRestoreTests {
     let engine = world.makeEngine()
     _ = engine.apply(.frontmost, .percent(125))
     world.journal.failSaves = true
+    world.journal.saveError = POSIXError(.ENOSPC)
     _ = engine.apply(.frontmost, .reset)
 
     // Act
@@ -1310,12 +1311,33 @@ struct EngineRestoreTests {
       first == [
         .failure(
           MSFailure(
-            .unexpected, what: "the record of moved windows could not be written",
+            .unexpected, what: "the record of moved windows could not be written: No space left on device",
             leftChanged: "your windows are where they should be; the record on disk is older, and is written again every two seconds",
             fix: "free some disk space, or run `multi-scale doctor` to check the state folder; until then, quit multi-scale with its own Quit command"))
       ])
     #expect(second == [])
     #expect(world.windows.frame(of: 11) == fixtureFrame)
+  }
+
+  @Test("While the state folder is gone with its volume, what is told of the unwritten record names the disk, not its free space")
+  func anOwedRecordWhoseFolderIsGoneNamesTheDisk() {
+    // Arrange: Homebrew at 125%, its window on record. Then the volume that holds the state folder goes away.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.folderGone = true
+
+    // Act: the user restores every window, and the answer is asked for.
+    _ = engine.restoreAll(reason: .userRequest)
+    let owed = engine.unwrittenRecordFailure()
+
+    // Assert: free space does not bring a disk back.
+    #expect(owed?.what == "the record of moved windows could not be written: its folder is not there")
+    #expect(
+      owed?.fix
+        == "connect the disk that holds the state folder again (`multi-scale doctor` shows where the folder is); until then, quit multi-scale with its own Quit command"
+    )
   }
 
   @Test("After Restore all windows, a launched app whose first window was still awaited is not zoomed when the window comes")

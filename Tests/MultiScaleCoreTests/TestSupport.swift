@@ -249,6 +249,8 @@ final class MemoryJournal: JournalStore {
   var journal = Journal()
   var saves = 0
   var failSaves = false
+  /// What a save that fails for ``failSaves`` says.
+  var saveError: Error = CocoaError(.fileWriteNoPermission)
   /// How many of the next saves fail; counted down. For a disk that is full for a moment.
   var failNextSaves = 0
   /// This many more saves succeed, and the one after them fails, once.
@@ -341,7 +343,7 @@ final class MemoryJournal: JournalStore {
     beforeSave?()
     if let expectedVersion, try measurementVersion() != expectedVersion { throw JournalError.changedWhileMeasuring }
     if folderGone { throw CocoaError(.fileNoSuchFile) }
-    if failSaves { throw CocoaError(.fileWriteNoPermission) }
+    if failSaves { throw saveError }
     if failNextSaves > 0 {
       failNextSaves -= 1
       throw CocoaError(.fileWriteOutOfSpace)

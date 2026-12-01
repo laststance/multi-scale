@@ -3377,8 +3377,9 @@ public final class ZoomEngine {
   public func unwrittenRecordFailure() -> MSFailure? {
     guard journalUnsaved else { return nil }
     return MSFailure(
-      .unexpected, what: Strings.Failures.journalNotWritten, leftChanged: Strings.Failures.journalNotWrittenLeft,
-      fix: Strings.Failures.journalNotWrittenFix)
+      .unexpected, what: Strings.Failures.journalNotWritten(cause: journalWriteFailure), leftChanged: Strings.Failures.journalNotWrittenLeft,
+      fix: journalWriteFailure == Strings.Failures.journalFolderGone
+        ? Strings.Failures.journalNotWrittenWhileFolderGoneFix : Strings.Failures.journalNotWrittenFix)
   }
 
   private func outcome(_ app: AppIdentity, requested: Int, applied: Int, previous: Int) -> ZoomOutcome {

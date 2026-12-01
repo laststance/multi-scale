@@ -543,11 +543,18 @@ public enum Strings {
     public static func windowDidNotMoveIn(_ app: AppIdentity, percent: Int) -> String {
       "zoom \(named(app)) to \(percent)% stopped: a window did not move to where all of it can be shown"
     }
-    public static let journalNotWritten = "the record of moved windows could not be written"
+    /// - Parameter cause: What the system said about the write, when it said anything.
+    public static func journalNotWritten(cause: String?) -> String {
+      "the record of moved windows could not be written" + (cause.map { ": \($0)" } ?? "")
+    }
     public static let journalNotWrittenLeft =
       "your windows are where they should be; the record on disk is older, and is written again every two seconds"
     public static let journalNotWrittenFix =
       "free some disk space, or run `multi-scale doctor` to check the state folder; until then, quit multi-scale with its own Quit command"
+    /// The same when the state folder is gone, with its volume: free space does not bring it back.
+    public static let journalNotWrittenWhileFolderGoneFix =
+      "connect the disk that holds the state folder again (`multi-scale doctor` shows where the folder is); "
+      + "until then, quit multi-scale with its own Quit command"
     /// - Parameters:
     ///   - path: The journal file.
     ///   - cause: What the system said about the write, when it said anything.
