@@ -3592,4 +3592,22 @@ struct EngineRestoreTests {
     #expect(engine.currentSettings.setupCompleted == false)
   }
 
+  @Test("A window put back on screen with its shrunken size does not lose its real size at the next zoom")
+  func aWindowBackOnScreenKeepsItsRealSizeAtTheNextZoom() {
+    // Arrange: Homebrew is zoomed to 125%. Its virtual display goes away, so the window is back on the real
+    // display with the shrunken size it had there.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    let shrunken = world.windows.frame(of: 11)!.size
+    world.windows.replace(WindowInfo(id: 11, pid: 100, title: "Main", frame: CGRect(origin: CGPoint(x: 100, y: 100), size: shrunken)))
+
+    // Act: the user zooms Homebrew again.
+    _ = engine.apply(.frontmost, .percent(150))
+
+    // Assert: the frame it had before the first zoom is still the one a restore returns to.
+    #expect(engine.currentJournal.entries.first { $0.windowNumber == 11 }?.realFrame.size == CGSize(width: 900, height: 632))
+  }
+
 }
