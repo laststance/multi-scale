@@ -342,6 +342,17 @@ enum CommandLineClient {
         restored: 0, missing: before.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") })
       return reply
     }
+    let sideEvidenceConflicted = store.conflictedDisplacedEvidenceNames
+    if !sideEvidenceConflicted.isEmpty {
+      var reply = ControlReply.failed(
+        MSFailure(
+          .partialRestore,
+          what: Strings.Failures.displacedEvidenceConflicting(names: sideEvidenceConflicted, restored: 0),
+          leftChanged: Strings.Failures.restoreLeftNoResultLeft, fix: Strings.Failures.recordConflictedFix))
+      reply.restore = RestoreReport(
+        restored: 0, missing: before.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") })
+      return reply
+    }
     let missing = after.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") }
     let report = RestoreReport(restored: max(0, before.outstanding.count - missing.count), missing: missing)
     guard report.isComplete else {

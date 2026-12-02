@@ -500,6 +500,7 @@ extension AtomicFile {
     predecessorDigest: String? = nil,
     recoveryVisibleCaptures: Bool = false,
     beforeExclusiveCreate: (() -> Void)? = nil,
+    onExclusiveCreate: (() -> Void)? = nil,
     displaced: (String) throws -> Bool
   ) throws {
     let temporary = temporaryName ?? ".\(name).\(UUID().uuidString).tmp"
@@ -597,6 +598,9 @@ extension AtomicFile {
         unlinkat(directory, temporary, 0)
         throw POSIXError(code)
       }
+      // The swap found no target: a caller that read a file before writing
+      // needs to know the file meanwhile disappeared — a deletion is an edit.
+      onExclusiveCreate?()
     }
     if fsync(directory) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     if let ownershipIsCurrent, !ownershipIsCurrent(directory) { throw POSIXError(.ENOTDIR) }

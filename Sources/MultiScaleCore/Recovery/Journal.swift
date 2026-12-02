@@ -605,6 +605,15 @@ public final class FileJournalStore: JournalStore {
   /// replacement folder. The running journal is newer and wins every conflict;
   /// entries and levels only the replacement knows are recovery evidence and
   /// are kept rather than overwritten.
+  /// Whether the replacement disagrees with what is already merged about any
+  /// window's original frame — the merge keeps the first copy, so a silent
+  /// disagreement is a recovered frame nobody vouched for.
+  private static func conflictsOverFrames(current: Journal, replacement: Journal) -> Bool {
+    replacement.entries.contains { incoming in
+      current.entries.contains { held in sameWindow(held, incoming) && held.realFrame != incoming.realFrame }
+    }
+  }
+
   private static func reconciling(current: Journal, replacement: Journal) -> Journal {
     var merged = current
     for entry in replacement.entries {
@@ -670,9 +679,19 @@ public final class FileJournalStore: JournalStore {
   /// windows back must not report the recovery as certainly complete.
   public private(set) var unreadableDisplacedEvidenceNames: [String] = []
 
+  /// Recovery side files whose records conflicted with another copy's.
+  ///
+  /// Two valid copies that disagree on one window's original frame cannot both
+  /// be right, and file times cannot prove which one is — backups preserve and
+  /// duplicate them. The newer copy still wins the merge, but the disagreement
+  /// is reported here instead of passing silently, so a restore can tell the
+  /// user the recovered frame was contested.
+  public private(set) var conflictedDisplacedEvidenceNames: [String] = []
+
   public func load() throws -> Journal {
     lastReadEvidence = nil
     unreadableDisplacedEvidenceNames = []
+    conflictedDisplacedEvidenceNames = []
     do {
       let data: Data
       var readIdentity: DirectoryIdentity?
@@ -690,6 +709,11 @@ public final class FileJournalStore: JournalStore {
                 body: { displaced in
                   displacedDigests.append(displaced.digest)
                   guard !displaced.superseded else { return }
+                  if Self.conflictsOverFrames(current: displacedMerged, replacement: displaced.journal),
+                    !self.conflictedDisplacedEvidenceNames.contains(displaced.name)
+                  {
+                    self.conflictedDisplacedEvidenceNames.append(displaced.name)
+                  }
                   displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
                 }
               )
@@ -751,6 +775,11 @@ public final class FileJournalStore: JournalStore {
             body: { displaced in
               displacedDigests.append(displaced.digest)
               guard !displaced.superseded else { return }
+              if Self.conflictsOverFrames(current: displacedMerged, replacement: displaced.journal),
+                !self.conflictedDisplacedEvidenceNames.contains(displaced.name)
+              {
+                self.conflictedDisplacedEvidenceNames.append(displaced.name)
+              }
               displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
             }
           )

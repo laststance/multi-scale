@@ -2332,6 +2332,67 @@ struct FilesAndSocketsTests {
     #expect(journal.entries.isEmpty)
   }
 
+  @Test("Two displaced journals disagreeing on a window frame are surfaced as a conflict")
+  func twoDisplacedJournalsDisagreeingOnAWindowFrameAreSurfacedAsAConflict() throws {
+    // Arrange: two valid backup copies hold the same window at different
+    // original frames — the merge cannot prove which is right.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    func entry(frame: CGRect) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: frame,
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: frame,
+        stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    try encoder.encode(Journal(entries: [entry(frame: CGRect(x: 100, y: 100, width: 800, height: 600))]))
+      .write(to: state.appendingPathComponent("journal.displaced-older.json"))
+    try encoder.encode(Journal(entries: [entry(frame: CGRect(x: 400, y: 300, width: 800, height: 600))]))
+      .write(to: state.appendingPathComponent("journal.displaced-newer.json"))
+
+    // Act
+    let store = FileJournalStore(url: state.appendingPathComponent("journal.json"), pinnedDirectory: pinned)
+    let journal = try store.load()
+
+    // Assert: one frame is recovered, and neither copy passes silently — the
+    // contested copy is named for the partial-restore report.
+    #expect(journal.entries.count == 1)
+    #expect(
+      store.conflictedDisplacedEvidenceNames == ["journal.displaced-newer.json"] || store.conflictedDisplacedEvidenceNames == ["journal.displaced-older.json"])
+  }
+
+  @Test("Two displaced journals agreeing on a window frame surface no conflict")
+  func twoDisplacedJournalsAgreeingOnAWindowFrameSurfaceNoConflict() throws {
+    // Arrange: identical records in both copies — nothing is contested.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let frame = CGRect(x: 100, y: 100, width: 800, height: 600)
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: frame,
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: frame,
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let data = try encoder.encode(Journal(entries: [entry]))
+    try data.write(to: state.appendingPathComponent("journal.displaced-one.json"))
+    try data.write(to: state.appendingPathComponent("journal.displaced-two.json"))
+
+    // Act
+    let store = FileJournalStore(url: state.appendingPathComponent("journal.json"), pinnedDirectory: pinned)
+    let journal = try store.load()
+
+    // Assert
+    #expect(journal.entries.count == 1)
+    #expect(store.conflictedDisplacedEvidenceNames.isEmpty)
+  }
+
   @Test("A displaced journal the committed write names as its predecessor is not replayed after a crash")
   func aDisplacedJournalNamedAsThePredecessorIsNotReplayedAfterACrash() throws {
     // Arrange: the committed empty journal superseded the occupied one, but the process died before cleanup.
@@ -2982,6 +3043,92 @@ struct FilesAndSocketsTests {
     #expect(loaded.showHUD == false)
     #expect(FileManager.default.fileExists(atPath: settingsURL.path))
     #expect(FileManager.default.fileExists(atPath: movedAside.appendingPathComponent("settings.json").path) == false)
+  }
+
+  @Test("A settings file arriving during a first save keeps its independent choices")
+  func aSettingsFileArrivingDuringAFirstSaveKeepsItsIndependentChoices() throws {
+    // Arrange: the agent inspected no settings file at all; the caller's edit
+    // touches only the HUD. A backup restore lands its own choices mid-save.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    var foreign = Settings()
+    foreign.apps["sh.brew.app"] = AppSettings(name: "Homebrew", step: 150, keyOwner: .tool)
+    let foreignBytes = try JSONEncoder().encode(foreign)
+    let store = FileSettingsStore(
+      url: settingsURL, pinnedDirectory: pinned,
+      beforePinnedSaveWrite: { try? foreignBytes.write(to: settingsURL) })
+    var edit = Settings()
+    edit.showHUD = false
+
+    // Act
+    try store.save(edit)
+    let loaded = store.load()
+
+    // Assert: the caller never spoke about apps, so the restored shortcut
+    // survives beside the HUD choice.
+    #expect(loaded.showHUD == false)
+    #expect(loaded.apps["sh.brew.app"]?.step == 150)
+    #expect(loaded.apps["sh.brew.app"]?.keyOwner == .tool)
+  }
+
+  @Test("A foreign settings file displaced by a merge save is preserved beside the record")
+  func aForeignSettingsFileDisplacedByAMergeSaveIsPreservedBesideTheRecord() throws {
+    // Arrange: the same mid-save arrival; the merge can still fail after the
+    // displacement, so the foreign copy must outlive the first write.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    var foreign = Settings()
+    foreign.apps["sh.brew.app"] = AppSettings(name: "Homebrew", step: 150)
+    let foreignBytes = try JSONEncoder().encode(foreign)
+    let store = FileSettingsStore(
+      url: settingsURL, pinnedDirectory: pinned,
+      beforePinnedSaveWrite: { try? foreignBytes.write(to: settingsURL) })
+    var edit = Settings()
+    edit.showHUD = false
+
+    // Act
+    try store.save(edit)
+
+    // Assert: the displaced foreign edit is kept beside the record, not unlinked.
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: state.path)) ?? []
+    #expect(names.contains { $0.hasPrefix("settings.unreadable") })
+  }
+
+  @Test("A settings file deleted during a save is not resurrected by the edit")
+  func aSettingsFileDeletedDuringASaveIsNotResurrectedByTheEdit() throws {
+    // Arrange: the agent read settings holding an app shortcut; the caller
+    // edits only the HUD. The file is deleted — a reset — inside the save.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    var original = Settings()
+    original.apps["sh.brew.app"] = AppSettings(name: "Homebrew", step: 150, keyOwner: .tool)
+    try FileSettingsStore(url: settingsURL).save(original)
+    let store = FileSettingsStore(
+      url: settingsURL, pinnedDirectory: pinned,
+      beforePinnedSaveWrite: { try? FileManager.default.removeItem(at: settingsURL) })
+    var edit = original
+    edit.showHUD = false
+
+    // Act
+    try store.save(edit)
+    let loaded = store.load()
+
+    // Assert: the reset stands where the edit never spoke — the shortcut is
+    // not resurrected — while the HUD choice survives.
+    #expect(loaded.showHUD == false)
+    #expect(loaded.apps["sh.brew.app"] == nil)
   }
 
   @Test("A preference edit keeps valid settings restored from a backup")

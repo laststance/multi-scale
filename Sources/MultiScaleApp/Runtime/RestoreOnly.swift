@@ -172,6 +172,16 @@ enum RestoreOnly {
             leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordUnreadableFix,
             logPath: Log.fileURL.path)))
     }
+    // Contested frames won by nothing stronger than a file's time cannot be
+    // reported as a completed restore either: one of them may be wrong.
+    if !journal.conflictedDisplacedEvidenceNames.isEmpty {
+      return Outcome(
+        result: .failure(
+          MSFailure(
+            .partialRestore, what: Strings.Failures.displacedEvidenceConflicting(names: journal.conflictedDisplacedEvidenceNames, restored: report.restored),
+            leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordConflictedFix,
+            logPath: Log.fileURL.path)))
+    }
     if let unwritten, report.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
     // A window without a record that came back from a display was brought
     // back by this restore, and is counted: "nothing to restore" would not

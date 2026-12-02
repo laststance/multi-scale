@@ -452,6 +452,13 @@ public enum Strings {
     public static func displacedEvidenceUnreadable(names: [String], restored: Int) -> String {
       "recovery evidence that could not be read is preserved as \(names.joined(separator: ", ")); \(restored) windows came back, and whether more are still away is unknown"
     }
+    /// Two valid recovery copies that disagree on where a window belongs:
+    /// one frame won the merge, and nothing can prove it is the right one.
+    public static func displacedEvidenceConflicting(names: [String], restored: Int) -> String {
+      "recovery copies that disagree on a window's place are preserved as \(names.joined(separator: ", ")); \(restored) windows came back, and at least one contested frame may be wrong"
+    }
+    /// What the user does about conflicting recovery copies.
+    public static let recordConflictedFix = "check that every window sits where it belongs; the copies are kept beside the record and can be removed then"
     /// What the user does about preserved evidence that will not decode.
     public static let recordUnreadableFix = "the damaged copy is kept beside the record; if every window is back, it can be removed"
     /// The state folder went away with its volume in the moment between the
