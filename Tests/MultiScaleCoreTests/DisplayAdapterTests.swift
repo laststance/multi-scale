@@ -179,6 +179,65 @@ struct DisplayAdapterTests {
     #expect(moved == [11])
   }
 
+  @Test("A visible window covering the whole display is asked to move before the display is called empty")
+  func aVisibleWindowCoveringTheWholeDisplayIsAskedToMove() {
+    // Arrange: a borderless document window exactly covers the virtual display.
+    let geometry = LevelGeometry(
+      percent: 125, realBounds: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+      realUsable: CGRect(x: 0, y: 32, width: 1728, height: 1047),
+      virtualBounds: CGRect(x: 10000, y: 2000, width: 1382, height: 897),
+      virtualUsable: CGRect(x: 10000, y: 2030, width: 1382, height: 867))
+    let level = LevelRecord(realDisplayID: 1, percent: 125, virtualDisplayID: 1001, geometry: geometry)
+    let covering = ServerWindow(id: 11, layer: 0, owner: 100, frame: geometry.virtualBounds)
+    var asked: [UInt32] = []
+
+    // Act
+    let result = DisplayAdapter.foreignEvacuationResult(
+      visibleWindows: [covering], level: level, liveBounds: geometry.virtualBounds,
+      moveBack: { window, pid, _ in
+        asked.append(window)
+        return window == 11 && pid == 100
+      },
+      evacuate: { (moved: [], left: 0) })
+
+    // Assert: moveBack itself asks the app whether this is its window, so size is no reason to skip it.
+    #expect(asked == [11])
+    #expect(result?.moved == 1)
+  }
+
+  @Test("A window covering its whole display remains an evacuation candidate")
+  func aWindowCoveringItsWholeDisplayRemainsAnEvacuationCandidate() {
+    // Arrange: one borderless document exactly covers the virtual display.
+    let home = CGRect(x: 10000, y: 2000, width: 1382, height: 897)
+    let covering = ServerWindow(id: 11, layer: 0, owner: 100, frame: home)
+    let ordinary = ServerWindow(id: 12, layer: 0, owner: 100, frame: CGRect(x: 10100, y: 2100, width: 300, height: 200))
+    let menuStrip = ServerWindow(id: 13, layer: 0, owner: 100, frame: CGRect(x: 10000, y: 2000, width: 1382, height: 24))
+
+    // Act
+    let candidates = DisplayAdapter.evacuationCandidates(windows: [covering, ordinary, menuStrip], homes: [home], excludingOwner: 999)
+
+    // Assert: size does not discard the document; the menu-bar strip still stays out.
+    #expect(candidates.map { $0.window.id } == [11, 12])
+    #expect(candidates.first?.coversHome == true)
+  }
+
+  @Test("A full-display window counts as left only after its app confirms ownership")
+  func aFullDisplayWindowCountsAsLeftOnlyAfterItsAppConfirmsOwnership() {
+    // Arrange: the window server shows a display-sized window, but only the app's listing proves it is a user window.
+    let home = CGRect(x: 10000, y: 2000, width: 1382, height: 897)
+    let covering = DisplayAdapter.EvacuationCandidate(
+      window: ServerWindow(id: 11, layer: 0, owner: 100, frame: home), home: home, coversHome: true)
+    let ordinary = DisplayAdapter.EvacuationCandidate(
+      window: ServerWindow(id: 12, layer: 0, owner: 100, frame: CGRect(x: 10100, y: 2100, width: 300, height: 200)),
+      home: home, coversHome: false)
+
+    // Act / Assert
+    #expect(DisplayAdapter.evacuationWindowsLeft([covering], shown: [11], listed: []) == 0)
+    #expect(DisplayAdapter.evacuationWindowsLeft([covering], shown: [], listed: [11]) == 1)
+    #expect(DisplayAdapter.evacuationWindowsLeft([ordinary], shown: [12], listed: []) == 1)
+    #expect(DisplayAdapter.evacuationWindowsLeft([ordinary], shown: [], listed: []) == 0)
+  }
+
   @Test("A window moved home before the final evacuation pass counts as restored")
   func aWindowMovedHomeBeforeTheFinalEvacuationPassCountsAsRestored() {
     // Arrange: one visible stray sits on the level. Its move succeeds, and the later all-desktop pass finds nothing else.

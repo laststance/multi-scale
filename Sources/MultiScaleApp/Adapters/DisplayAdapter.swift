@@ -562,9 +562,9 @@ final class DisplayAdapter: DisplayPort {
     let bounds = geometry.virtualBounds
     var moved: Set<CGWindowID> = []
     for window in visibleWindows {
-      // Only windows that sit on this display now, and not ones that cover all of it.
-      guard window.layer == 0, bounds.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)), !window.frame.contains(bounds)
-      else { continue }
+      // Only windows that sit on this display now. Even one covering all of it
+      // is asked: moveBack verifies through its app whether this is a user window.
+      guard window.layer == 0, bounds.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) else { continue }
       if moveBack(window.id, window.owner, geometry) { moved.insert(window.id) }
     }
     guard let rest = evacuate() else { return nil }
@@ -994,6 +994,42 @@ final class DisplayAdapter: DisplayPort {
     return (listed, moved)
   }
 
+  /// A window considered by the all-desktop evacuation, with the display it
+  /// sits on and whether it covers that whole display.
+  struct EvacuationCandidate {
+    let window: ServerWindow
+    let home: CGRect
+    let coversHome: Bool
+  }
+
+  /// The ordinary windows on `homes` that may belong to a user app.
+  ///
+  /// Full-display windows stay in the answer: only the owning app can say
+  /// whether one is a borderless document window rather than a wallpaper or
+  /// dimming surface. Menu-bar strips stay out because every app holds one.
+  static func evacuationCandidates(windows: [ServerWindow], homes: [CGRect], excludingOwner: pid_t) -> [EvacuationCandidate] {
+    windows.compactMap { window in
+      guard window.layer == 0, window.owner != excludingOwner,
+        let home = homes.first(where: { $0.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) })
+      else { return nil }
+      let isMenuBarStrip = window.frame.minY == home.minY && window.frame.width >= home.width && window.frame.height <= 60
+      guard !isMenuBarStrip else { return nil }
+      return EvacuationCandidate(window: window, home: home, coversHome: window.frame.contains(home))
+    }
+  }
+
+  /// How many evacuation candidates are known user windows at this look.
+  ///
+  /// A full-display window counts only after its app lists it: being visible
+  /// is not enough for a surface that may belong to a display-wide overlay.
+  /// Every other candidate keeps the old evidence: shown on a desktop or
+  /// listed by its app.
+  static func evacuationWindowsLeft(_ candidates: [EvacuationCandidate], shown: Set<CGWindowID>, listed: Set<CGWindowID>) -> Int {
+    candidates.filter { candidate in
+      candidate.coversHome ? listed.contains(candidate.window.id) : shown.contains(candidate.window.id) || listed.contains(candidate.window.id)
+    }.count
+  }
+
   /// Brings every window that sits on one of the given displays onto the
   /// main real display, at the same place relative to its display's corner.
   ///
@@ -1037,20 +1073,11 @@ final class DisplayAdapter: DisplayPort {
     let real = CGDisplayBounds(CGMainDisplayID())
     func home(of frame: CGRect) -> CGRect? { homes.first { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) } }
     // The windows on those displays that can be somebody's, shown or not.
-    // Ordinary windows only, and none that covers a whole display: an app
-    // that puts one on every display (a dimmer, a wallpaper tool) does not
-    // lose a window when a display goes, and such a window would otherwise
-    // keep the displays for ever.
-    func candidates() -> [ServerWindow]? {
+    // A window that covers its whole display stays a candidate: whether it is
+    // a user window is decided by the app that owns it, not by its size.
+    func candidates() -> [EvacuationCandidate]? {
       guard let all = WindowServer.allWindows() else { return nil }
-      return all.filter { window in
-        guard window.layer == 0, window.owner != getpid(), let home = home(of: window.frame), !window.frame.contains(home) else { return false }
-        // Every app holds a strip as wide as the display at the top of each
-        // display, for its menu bar. Leaving these out here saves a
-        // question to every running app.
-        let isMenuBarStrip = window.frame.minY == home.minY && window.frame.width >= home.width && window.frame.height <= 60
-        return !isMenuBarStrip
-      }
+      return Self.evacuationCandidates(windows: all, homes: homes, excludingOwner: getpid())
     }
     // Each look starts from what is there now: the windows on the displays,
     // which of them are shown on a desktop, and which of them their apps
@@ -1074,9 +1101,9 @@ final class DisplayAdapter: DisplayPort {
       guard !found.isEmpty else { return (moved, 0) }
       guard let shown = WindowServer.windowsShownOnAnyDesktop() else { return nil }
       // One question to each app that owns such a window.
-      for (owner, windows) in Dictionary(grouping: found, by: \.owner) {
+      for (owner, windows) in Dictionary(grouping: found, by: { $0.window.owner }) {
         let result = try? AccessibilityWindows.ownWindows(owner) {
-          bringHome(Set(windows.map(\.id)), of: owner) { frame in
+          bringHome(Set(windows.map { $0.window.id }), of: owner) { frame in
             // The last look moves nothing.
             guard look < looksThatMove else { return nil }
             // Where the window is, its app says: one that is back on a real
@@ -1095,7 +1122,7 @@ final class DisplayAdapter: DisplayPort {
       // The windows that are there at this look and are somebody's. Those
       // that were moved just now are among them: the next look tells
       // whether they have left.
-      left = found.filter { shown.contains($0.id) || listed.contains($0.id) }.count
+      left = Self.evacuationWindowsLeft(found, shown: shown, listed: listed)
       if left == 0 { return (moved, 0) }
     }
     return (moved, left)
