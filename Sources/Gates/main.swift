@@ -192,6 +192,11 @@ final class Harness {
     (try? String(contentsOf: home.appendingPathComponent("logs/agent.log"), encoding: .utf8)) ?? ""
   }
 
+  /// What the keeper of this harness's state folder has written.
+  func keeperLog() -> String {
+    (try? String(contentsOf: home.appendingPathComponent("logs/keeper.log"), encoding: .utf8)) ?? ""
+  }
+
   /// Puts every window back, ends the agent, the keeper and the fixtures.
   func tearDown() {
     if let agent, agent.isRunning {
@@ -241,6 +246,19 @@ final class Harness {
     check.waitUntilExit()
     // pgrep: 0 a process matched, 1 none did, anything else an error.
     return check.terminationStatus != 1
+  }
+
+  /// The process numbers whose command lines match a pattern.
+  static func pids(matching pattern: String) -> [pid_t] {
+    let check = Process()
+    let pipe = Pipe()
+    check.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+    check.arguments = ["-f", pattern]
+    check.standardOutput = pipe
+    guard (try? check.run()) != nil else { return [] }
+    check.waitUntilExit()
+    let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    return text.split(whereSeparator: \.isNewline).compactMap { pid_t($0) }
   }
 }
 
@@ -998,7 +1016,38 @@ func gateCrash(_ harness: Harness) throws -> [String] {
     wait(upTo: 8) { toolDisplays().map { $0.isDisjoint(with: ownDisplays) } ?? false },
     "\(toolDisplays().map { String($0.intersection(ownDisplays).count) } ?? "an unknown number") of this gate's "
       + "\(ownDisplays.count) displays are still there after the restore")
-  return ["kill -9 of the agent at 125%: window back at its exact frame after \(took) ms; restore-only ended by itself; no virtual display left"]
+
+  // A crash of restore-only itself, after it put the window back: the keeper
+  // starts it again, and the second try ends with nothing left to do, the
+  // displays removed all the same.
+  try harness.startAgent()
+  let rezoom = harness.cli(["zoom", "multi-scale-fixture", "125"])
+  try expect(rezoom.code == 0, "the second zoom 125 failed: \(rezoom.output)")
+  try expect(wait(upTo: 2) { fixture.frame().map { !isOnMainDisplay($0) } ?? false }, "the window did not move to its level again")
+  nap(0.5)
+  guard let agentAgain = harness.agent else { throw GateFailure(message: "no agent for the second kill") }
+  guard let displaysSecond = toolDisplays().map({ $0.subtracting(displaysBefore) }), !displaysSecond.isEmpty else {
+    throw GateFailure(message: "none of the tool's displays appeared for the second zoom")
+  }
+  kill(agentAgain.processIdentifier, SIGKILL)
+  // The window back at its frame is the restore's own work: restore-only
+  // that far has put everything back and is killed before it can end itself.
+  try expect(wait(upTo: 5) { fixture.frame() == home }, "the window did not come back after the second kill")
+  let stranded = Harness.pids(matching: restoreOnly)
+  try expect(!stranded.isEmpty, "restore-only is not running after the second kill of the agent")
+  for pid in stranded { kill(pid, SIGKILL) }
+  // The keeper's retry: another restore-only comes, does nothing, and ends;
+  // then the keeper removes the displays. The retry waits two seconds first.
+  try expect(wait(upTo: 10) { harness.keeperLog().contains("restore-only was ended by signal") }, "the keeper did not try the restore again")
+  try expect(
+    wait(upTo: 15) { toolDisplays().map { $0.isDisjoint(with: displaysSecond) } ?? false },
+    "\(toolDisplays().map { String($0.intersection(displaysSecond).count) } ?? "an unknown number") of the second zoom's displays "
+      + "are still there after restore-only was killed")
+  try expect(fixture.frame() == home, "the window is not at its exact frame after restore-only was killed: \(String(describing: fixture.frame()))")
+  return [
+    "kill -9 of the agent at 125%: window back at its exact frame after \(took) ms; restore-only ended by itself; no virtual display left",
+    "restore-only killed after it put the window back: the keeper started it again, and the displays went with the second try",
+  ]
 }
 
 /// Three zoomed apps stop answering for half a minute.

@@ -368,6 +368,19 @@ func startRestore(attempt: Int = 1, agents: Int? = nil) {
     // restore of its own.
     let agentsAtStart = state.agents.newest
     process.terminationHandler = { finished in
+      // Ended by a signal — killed or crashed — nobody is left to bring the
+      // windows back, and nothing it said explains itself: the restore is
+      // tried again like a start that did not work. A restore that ends
+      // itself, even with a code other than 0, has told the user why, and a
+      // second try would say it again. The restore is written to end with
+      // nothing to do when there is nothing left, so the retry of a
+      // restore that had finished its work costs one pass and no more.
+      if finished.terminationReason == .uncaughtSignal {
+        DispatchQueue.main.async {
+          retryRestoreStart(after: attempt, agents: agents, because: "restore-only was ended by signal \(finished.terminationStatus)")
+        }
+        return
+      }
       guard finished.terminationStatus == 0 else { return }
       DispatchQueue.main.async {
         guard !state.agentConnected, !state.displays.isEmpty, state.agents.newest == agentsAtStart else { return }
