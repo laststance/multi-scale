@@ -183,7 +183,10 @@ public struct PopoverDecision: Equatable, Sendable {
         percent: zoom.appliedPercent, canZoomIn: !atLargest && !paused, canZoomOut: !paused,
         zoomInHelp: atLargest ? Strings.Popover.largestTooltip(zoom.app.name) : nil)
     }
+    // The restore key is named only when pressing it would do something:
+    // the tap takes it, and there is a zoomed app or a missing window.
+    let restoreKeyWorks = inputs.tapEnabled && (!snapshot.apps.isEmpty || snapshot.hasUnresolvedWindows)
     return PopoverDecision(
-      problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: inputs.tapEnabled && (!snapshot.apps.isEmpty || snapshot.hasUnresolvedWindows))
+      problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: restoreKeyWorks)
   }
 }
