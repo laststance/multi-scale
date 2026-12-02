@@ -404,6 +404,12 @@ A private call to move the window to the current desktop had no effect. So a win
 
 2026-11-29, development build under the terminal's grants. With the keeper holding the virtual displays, `kill -9` of the agent started restore-only mode, which put the zoomed window back at its exact frame in about 150 ms. This is the G5 result for the development build above. The same run for an installed bundle under its own grants is [issue #11](https://github.com/laststance/multi-scale/issues/11).
 
+## The eradication branch's final state
+
+2026-12-02, development build of `main` at 200352a (after the issue-eradication merges, including the two-panel takeover HUD), all six gates in one run in the virtual machine (macOS 26.5.2): **all 6 gates passed.** The bridge gate: 30 of 30 clicks reached the two zoomed windows across 5 crossings between levels. `kill -9` of the agent at 125%: the window was back at its exact frame after 174 ms, restore-only ended by itself, no virtual display left. Three zoomed apps stopped for 30 seconds: the agent kept running and `status` answered in 4.5 s.
+
+Note for whoever runs the gates after verification experiments: a leftover `multi-scale-keeper` from earlier scenes holds virtual displays, and a fresh run then fails its first zoom with "macOS refused to create any virtual display". `pkill -9 -f multi-scale` incl. the keeper, wait a few seconds, and the run passes.
+
 ## Other measurements
 
 | What | Command | Result | Date |
