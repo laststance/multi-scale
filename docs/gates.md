@@ -404,6 +404,18 @@ A private call to move the window to the current desktop had no effect. So a win
 
 2026-11-29, development build under the terminal's grants. With the keeper holding the virtual displays, `kill -9` of the agent started restore-only mode, which put the zoomed window back at its exact frame in about 150 ms. This is the G5 result for the development build above. The same run for an installed bundle under its own grants is [issue #11](https://github.com/laststance/multi-scale/issues/11).
 
+## The fence around the tool's idle displays, seen live
+
+2026-12-02, in the virtual machine (issue #22, item 1). A fixture window was zoomed to 125% and reset; the empty slots hung from the real display's corners for their spare minutes. `probe-fence` then posted the pointer in eight steps from inside the real display toward the middle of the idle slot at (-1745, 1080). The steps that landed inside the slot never came to rest there — the read-back positions froze at the crossing and never entered the slot:
+
+```
+step4 posted -186,965  read -186,965
+step5 posted -358,1106 read -186,965   (posted inside the slot)
+step8 posted -873,1531 read -186,965   (deep inside — no movement)
+```
+
+The fence kept the pointer out of the tool's idle display, as `BridgeLogicTests` cover it. Script: `verify-22-fence.sh` in the virtual machine, probe helper `~/bin/probe-fence`.
+
 ## After the bridge's press-judgment fixes
 
 2026-12-02, second run on `main` with the pointer bridge's press-judgment fixes (every press judged, however the buttons stand), the two-panel takeover HUD and the cursor schedule in: **all 6 gates passed** in the virtual machine. `kill -9` of the agent at 125%: window back at its exact frame after 143 ms. No regression in the bridge gate's crossings after the changes of how presses are judged.
