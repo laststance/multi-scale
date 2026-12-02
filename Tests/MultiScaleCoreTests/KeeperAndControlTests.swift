@@ -1959,6 +1959,78 @@ struct FilesAndSocketsTests {
     #expect(displacedWasVisible)
   }
 
+  @Test("An unreadable displaced journal keeps recovery incomplete")
+  func anUnreadableDisplacedJournalKeepsRecoveryIncomplete() throws {
+    // Arrange: a crash left preserved evidence that cannot be decoded.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    try Data("not a journal".utf8).write(to: state.appendingPathComponent("journal.displaced-crash.json"))
+
+    // Act / Assert: an empty public journal must not make that evidence disappear from recovery.
+    #expect(throws: JournalError.unreadable(path: "journal.displaced-crash.json")) {
+      try FileJournalStore(url: journalURL, pinnedDirectory: pinned).load()
+    }
+  }
+
+  @Test("A staged journal write is not mistaken for displaced evidence")
+  func aStagedJournalWriteIsNotMistakenForDisplacedEvidence() throws {
+    // Arrange: a crash before the swap left a fully staged but uncommitted write.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let stagedName = "journal.displaced-staged.json"
+    let stagedURL = state.appendingPathComponent(stagedName)
+    try FileJournalStore(url: stagedURL).save(Journal(entries: [entry]))
+    let descriptor = open(stagedURL.path, O_RDONLY)
+    #expect(descriptor >= 0)
+    let marked = stagedName.withCString { fsetxattr(descriptor, "com.multiscale.inflight", $0, strlen($0), 0, 0) }
+    close(descriptor)
+    #expect(marked == 0)
+
+    // Act
+    let loaded = try FileJournalStore(url: journalURL, pinnedDirectory: pinned).load()
+
+    // Assert: a write that never committed is not recovery evidence.
+    #expect(loaded.entries.isEmpty)
+  }
+
+  @Test("A displaced journal consumed by a restore is retired after the next write")
+  func aDisplacedJournalConsumedByARestoreIsRetiredAfterTheNextWrite() throws {
+    // Arrange: startup adopts the displaced evidence, then every window is back.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let displacedURL = state.appendingPathComponent("journal.displaced-crash.json")
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: displacedURL).save(Journal(entries: [entry]))
+    let store = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    #expect(try store.load().entries.map(\.windowNumber) == [11])
+    store.noteLastReadAsAdopted()
+
+    // Act: the successful empty write makes the adopted evidence redundant.
+    try store.save(Journal())
+
+    // Assert: a later launch cannot replay the already-consumed restore.
+    #expect(FileManager.default.fileExists(atPath: displacedURL.path) == false)
+  }
+
   @Test("A pinned journal returns to its original folder without locking itself out")
   func aPinnedJournalReturnsToItsOriginalFolderWithoutLockingItselfOut() throws {
     // Arrange: the owner adopts a replacement folder, and the original folder then comes back to the public path.

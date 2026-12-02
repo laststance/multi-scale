@@ -398,13 +398,19 @@ extension AtomicFile {
   static func writeCapturingDisplaced(
     _ data: Data, named name: String, inDirectory directory: Int32,
     ownershipIsCurrent: ((Int32) -> Bool)? = nil,
+    temporaryName: String? = nil,
     beforeExclusiveCreate: (() -> Void)? = nil,
     displaced: (String) throws -> Bool
   ) throws {
-    let temporary = ".\(name).\(UUID().uuidString).tmp"
+    let temporary = temporaryName ?? ".\(name).\(UUID().uuidString).tmp"
     let descriptor = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     do {
+      // The inode, not merely its current name, says that this write has not
+      // committed. RENAME_SWAP exchanges the name onto the displaced inode, so
+      // a matching value after a crash means a staged write rather than evidence.
+      let marked = temporary.withCString { fsetxattr(descriptor, Self.inflightXattrName, $0, strlen($0), 0, 0) }
+      guard marked == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
       try data.withUnsafeBytes { buffer in
         var offset = 0
         // write() may accept fewer bytes than asked; loop until all are out.
@@ -458,6 +464,9 @@ extension AtomicFile {
     }
     return data
   }
+
+  /// Extended attribute that marks an inode as a write that has not committed.
+  static let inflightXattrName = "com.multiscale.inflight"
 
   /// The most a journal or settings file may hold. These files name windows,
   /// displays and a handful of preferences; a larger file is damage, not state.
