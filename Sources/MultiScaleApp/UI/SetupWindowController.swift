@@ -60,6 +60,11 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
   /// the window may be zoomed, whatever the permissions are a moment later:
   /// closing it puts it back first.
   private var demoWasShown = false
+  /// The demo's last outcome, kept across a loss of a permission. The rows
+  /// replace the demo while a permission is missing, but the outcome is not
+  /// theirs to take: a failure's explanation, or the demo's end, is still what
+  /// the demo shows when the permission is back (the review's finding in #30).
+  private var lastDemoOutcome: DemoState?
 
   /// Whether the demo is showing, which is when Command-plus zooms this window.
   var isDemo: Bool {
@@ -96,9 +101,13 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     switch result {
     case .success(let outcome):
       // Zooming back to 100% returns to the instruction.
-      model.phase = .demo(outcome.appliedPercent > ZoomSteps.base ? .after : .before)
+      let demoState: DemoState = outcome.appliedPercent > ZoomSteps.base ? .after : .before
+      lastDemoOutcome = demoState
+      model.phase = .demo(demoState)
     case .failure(let failure):
-      model.phase = .demo(.failed(code: failure.code.rawValue))
+      let failureState = DemoState.failed(code: failure.code.rawValue)
+      lastDemoOutcome = failureState
+      model.phase = .demo(failureState)
     }
     render()
   }
@@ -138,6 +147,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
         close()
       } else {
         restoreOwed = true
+        lastDemoOutcome = .notPutBack
         model.phase = .demo(.notPutBack)
         render()
       }
@@ -186,7 +196,11 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
       // place would leave the window where it is, with no button to try again.
       // The same holds for a demo state already chosen: only the rows or the
       // tap-off line replace it, never a second beginning.
-      if model.phase == .permissions || model.phase == .tapOff { model.phase = restoreOwed ? .demo(.notPutBack) : .demo(.before) }
+      // The outcome a permission loss interrupted is still the demo's:
+      // a failure's explanation is not lost with the rows, and neither is the end.
+      if model.phase == .permissions || model.phase == .tapOff {
+        model.phase = restoreOwed ? .demo(.notPutBack) : .demo(lastDemoOutcome ?? .before)
+      }
       demoWasShown = true
     case .permissions:
       model.phase = .permissions
