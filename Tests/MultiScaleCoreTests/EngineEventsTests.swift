@@ -7250,4 +7250,31 @@ struct EngineHeldRevealTests {
     #expect(engine.currentJournal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
   }
 
+  @Test("A foreign window that cannot leave is tried again at every periodic check")
+  func aForeignWindowThatCannotLeaveIsRetriedAtEveryCheck() {
+    // Arrange: a zoomed app's window closes, and a foreign window on the level's
+    // display does not answer — the level can neither lose the window nor go away.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    let key = LevelKey(realDisplayID: 1, percent: 125)
+    world.displays.evacuationLeft[key] = 1
+    _ = engine.handle(.appTerminated(pid: 100))
+    #expect(engine.currentJournal.levels.map(\.key) == [key], "the stuck window keeps its level")
+    world.displays.evacuated = []
+
+    // Act: two periodic checks pass; the window answers at the second one.
+    _ = engine.handle(.tick)
+    world.displays.evacuationLeft[key] = 0
+    _ = engine.handle(.tick)
+
+    // Assert: both checks asked again, and once the window could leave, the level went away.
+    #expect(world.displays.evacuated == [key, key], "every periodic check retries the evacuation")
+    #expect(engine.currentJournal.levels.isEmpty)
+    #expect(world.displays.removed.count == 1)
+  }
+
 }
