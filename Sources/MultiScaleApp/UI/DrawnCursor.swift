@@ -67,6 +67,52 @@ final class DrawnCursor {
     return min(max(CGFloat(size), 1), 4)
   }
 
+  /// The pointer's fill and outline colours of the accessibility settings,
+  /// or `nil` when they are the ordinary black and white. Like the size,
+  /// the colours are the compositor's own: `NSCursor`'s image is always the
+  /// stock black and white, whatever the user sees (issue #10).
+  private static func pointerColors() -> (fill: NSColor, outline: NSColor)? {
+    func color(_ key: String) -> NSColor? {
+      guard let dict = CFPreferencesCopyAppValue(key as CFString, "com.apple.universalaccess" as CFString) as? [String: Double],
+        let red = dict["red"], let green = dict["green"], let blue = dict["blue"]
+      else { return nil }
+      return NSColor(srgbRed: red, green: green, blue: blue, alpha: dict["alpha"] ?? 1)
+    }
+    guard let fill = color("cursorFill"), let outline = color("cursorOutline") else { return nil }
+    return (fill, outline)
+  }
+
+  /// The cursor image in the user's pointer colours: the stock image is
+  /// black on white with every step between on the anti-aliased edge, so a
+  /// pixel's lightness says how much of it is outline — the same blend the
+  /// system itself composes. Uncoloured pixels keep their alpha.
+  private static func recolor(_ image: NSImage, fill: NSColor, outline: NSColor) -> NSImage? {
+    guard let rep = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: Int(image.size.width), pixelsHigh: Int(image.size.height),
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+    else { return nil }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    image.draw(at: .zero, from: NSRect(origin: .zero, size: image.size), operation: .sourceOver, fraction: 1)
+    NSGraphicsContext.restoreGraphicsState()
+    guard let f = fill.usingColorSpace(.deviceRGB), let o = outline.usingColorSpace(.deviceRGB), let pixels = rep.bitmapData
+    else { return nil }
+    for index in stride(from: 0, to: rep.bytesPerRow * rep.pixelsHigh, by: 4) {
+      // Rows may carry padding: skip what is outside the image's width.
+      let column = (index % rep.bytesPerRow) / 4
+      guard column < rep.pixelsWide else { continue }
+      let red = pixels[index], green = pixels[index + 1], blue = pixels[index + 2]
+      let light = (0.299 * Double(red) + 0.587 * Double(green) + 0.114 * Double(blue)) / 255
+      pixels[index] = UInt8((f.redComponent * (1 - light) + o.redComponent * light) * 255)
+      pixels[index + 1] = UInt8((f.greenComponent * (1 - light) + o.greenComponent * light) * 255)
+      pixels[index + 2] = UInt8((f.blueComponent * (1 - light) + o.blueComponent * light) * 255)
+    }
+    let colored = NSImage(size: image.size)
+    colored.addRepresentation(rep)
+    return colored
+  }
+
   /// Takes the system's current cursor image: an I-beam over text, a resize
   /// arrow at a window's edge. A read the throttle turns down is owed: the
   /// cursor can change with the last movement of a series, and no later event
@@ -98,6 +144,9 @@ final class DrawnCursor {
     guard let cursor = NSCursor.currentSystem else { return }
     let scale = Self.pointerScale()
     var image = cursor.image
+    if let colors = Self.pointerColors(), let recolored = Self.recolor(image, fill: colors.fill, outline: colors.outline) {
+      image = recolored
+    }
     var hot = cursor.hotSpot
     if scale != 1, let copy = image.copy() as? NSImage {
       copy.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
