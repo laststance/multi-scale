@@ -642,8 +642,23 @@ extension AtomicFile {
       // cannot see it. What proves to be debris is unlinked within a line of
       // the rename, and what proves nothing is never deleted either way.
       let quarantine = "journal.displaced-reclaim-\(UUID().uuidString).json"
-      guard renameat(directory, name, directory, quarantine) == 0 else { continue }
-      if interruptedWriteDebris(name, inDirectory: directory, capturedAs: quarantine) {
+      // Mark before the capture: no legitimate write is ever staged under a
+      // capture name, so this mark — written by this hand, onto this inode —
+      // is proof a later launch can still read after any crash, wherever the
+      // interrupted write sits by then. A foreign replacement at either name
+      // never carries it.
+      let descriptor = openat(directory, name, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+      guard descriptor >= 0 else { continue }
+      // The stamp rides on a second attribute so the inode's own birth mark —
+      // the proof this is the interrupted write the check read — survives for
+      // the verification after the capture.
+      let alreadyStamped = Self.reclaimXattrName.withCString { fgetxattr(descriptor, $0, nil, 0, 0, 0) } > 0
+      let stamped =
+        alreadyStamped
+        || quarantine.withCString { fsetxattr(descriptor, Self.reclaimXattrName, $0, strlen($0), 0, 0) } == 0
+      close(descriptor)
+      guard stamped, renameat(directory, name, directory, quarantine) == 0 else { continue }
+      if interruptedWriteDebris(name, inDirectory: directory, capturedAs: quarantine, reclaimStampedAs: quarantine) {
         unlinkat(directory, quarantine, 0)
         reclaimed = true
       } else {
@@ -664,7 +679,9 @@ extension AtomicFile {
   /// that still sits at exactly that name never finished its swap, and a
   /// hidden `.staged` file is the same write one rename earlier. Anything
   /// without the mark — a user's `.draft.tmp`, a backup's copy — is left alone.
-  private static func interruptedWriteDebris(_ name: String, inDirectory directory: Int32, capturedAs capture: String? = nil) -> Bool {
+  private static func interruptedWriteDebris(
+    _ name: String, inDirectory directory: Int32, capturedAs capture: String? = nil, reclaimStampedAs stamp: String? = nil
+  ) -> Bool {
     guard name != ".", name != ".." else { return false }
     // O_NONBLOCK: a FIFO at this name would otherwise hold the open — and
     // with it the whole startup — for a writer that never comes.
@@ -679,6 +696,23 @@ extension AtomicFile {
     let read = inflightXattrName.withCString { fgetxattr(descriptor, $0, &bytes, bytes.count, 0, 0) }
     guard read == count else { return false }
     let marked = String(cString: bytes + [0])
+    // A capture name is only ever written by the reclaim sweep itself, onto
+    // the inode it is about to remove: a reclaim stamp is the sweep's own
+    // signature, and debris once stamped stays debris however a crash left
+    // it — no legitimate write ever carries one.
+    let birthProven = marked == name || (name.hasPrefix(".") && name == "." + marked + ".staged")
+    if let stamp {
+      var stampBytes = [CChar](repeating: 0, count: 4096)
+      let stampCount = reclaimXattrName.withCString { fgetxattr(descriptor, $0, &stampBytes, stampBytes.count, 0, 0) }
+      guard stampCount > 0 else { return birthProven }
+      let stamped = String(cString: stampBytes.prefix(stampCount) + [0])
+      // A stamp this sweep just wrote can sit on a foreign replacement, so it
+      // is proof only together with the birth mark; one written by an earlier
+      // sweep — it names a capture this sweep never made — is proof by itself,
+      // because the sweep only ever stamps what already verified as debris.
+      return birthProven || stamped != stamp
+    }
+    if xattrPresent(named: reclaimXattrName, on: descriptor) { return true }
     // A visible file at its marked name never reached the swap; a hidden
     // `.staged` file is the same write before its recovery-visible rename.
     return marked == name || (name.hasPrefix(".") && name == "." + marked + ".staged")
@@ -694,6 +728,11 @@ extension AtomicFile {
 
   /// Extended attribute that marks an inode as a write that has not committed.
   static let inflightXattrName = "com.multiscale.inflight"
+  static let reclaimXattrName = "com.multiscale.reclaim"
+
+  private static func xattrPresent(named attribute: String, on descriptor: Int32) -> Bool {
+    attribute.withCString { fgetxattr(descriptor, $0, nil, 0, 0, 0) } > 0
+  }
   /// Extended attribute that records which exact predecessor bytes a committed write superseded.
   static let predecessorXattrName = "com.multiscale.replaces"
 

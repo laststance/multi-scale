@@ -2273,6 +2273,65 @@ struct FilesAndSocketsTests {
     #expect(FileManager.default.fileExists(atPath: state.appendingPathComponent("journal.displaced-crash.json").path))
   }
 
+  @Test("A capture orphaned by a crash mid-sweep is reclaimed, never adopted as evidence")
+  func aCaptureOrphanedByACrashMidSweepIsReclaimedNeverAdoptedAsEvidence() throws {
+    // Arrange: the sweep stamped the debris, renamed it onto its capture name,
+    // and died before the unlink. The inode still carries its birth mark — the
+    // interrupted write's own staging name — plus the sweep's reclaim stamp.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let capture = "journal.displaced-reclaim-orphan.json"
+    let url = state.appendingPathComponent(capture)
+    try Data("partial".utf8).write(to: url)
+    let descriptor = open(url.path, O_RDWR)
+    #expect(descriptor >= 0)
+    #expect("journal.displaced-visible.json".withCString { fsetxattr(descriptor, "com.multiscale.inflight", $0, strlen($0), 0, 0) } == 0)
+    #expect(capture.withCString { fsetxattr(descriptor, "com.multiscale.reclaim", $0, strlen($0), 0, 0) } == 0)
+    close(descriptor)
+    let directory = open(state.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    #expect(directory >= 0)
+    defer { close(directory) }
+
+    // Act
+    AtomicFile.reclaimInterruptedWrites(inDirectory: directory)
+
+    // Assert: the orphaned capture is reclaimed although its birth mark never
+    // matched its capture name — the sweep's own stamp is the proof.
+    #expect(!FileManager.default.fileExists(atPath: url.path))
+  }
+
+  @Test("A capture orphaned by a crash mid-sweep is never scanned as recovery evidence")
+  func aCaptureOrphanedByACrashMidSweepIsNeverScannedAsRecoveryEvidence() throws {
+    // Arrange: the same orphan, but this time the scan sees it before any
+    // sweep — a valid journal the interrupted write never committed must not
+    // become recovery evidence through the capture name.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let capture = "journal.displaced-reclaim-orphan.json"
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let url = state.appendingPathComponent(capture)
+    try encoder.encode(Journal(entries: [entry])).write(to: url)
+    let descriptor = open(url.path, O_RDWR)
+    #expect(descriptor >= 0)
+    #expect(capture.withCString { fsetxattr(descriptor, "com.multiscale.reclaim", $0, strlen($0), 0, 0) } == 0)
+    close(descriptor)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+
+    // Act
+    let journal = try FileJournalStore(url: state.appendingPathComponent("journal.json"), pinnedDirectory: pinned).load()
+
+    // Assert: the stamped orphan is debris, not evidence — nothing recovered.
+    #expect(journal.entries.isEmpty)
+  }
+
   @Test("A displaced journal the committed write names as its predecessor is not replayed after a crash")
   func aDisplacedJournalNamedAsThePredecessorIsNotReplayedAfterACrash() throws {
     // Arrange: the committed empty journal superseded the occupied one, but the process died before cleanup.

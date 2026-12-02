@@ -478,6 +478,10 @@ public final class FileJournalStore: JournalStore {
     defer { close(descriptor) }
     var information = stat()
     guard fstat(descriptor, &information) == 0, information.st_mode & S_IFMT == S_IFREG else { return false }
+    // The reclaim sweep's stamp is its own signature on debris it meant to
+    // remove: a stamped file is never evidence, whatever its name — also when
+    // a crash kept the sweep from finishing.
+    if AtomicFile.reclaimXattrName.withCString({ fgetxattr(descriptor, $0, nil, 0, 0, 0) }) > 0 { return true }
     let expected = Array(name.utf8)
     var buffer = [CChar](repeating: 0, count: expected.count + 1)
     let count = fgetxattr(descriptor, AtomicFile.inflightXattrName, &buffer, buffer.count, 0, 0)
