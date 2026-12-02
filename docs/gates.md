@@ -6,6 +6,19 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 "not run yet" means no result has been recorded. "OPEN" means the gate cannot be closed without the owner.
 
+## 2026-12-02 — validation on `c7e33f1` (the keys judged by the app they go to)
+
+Run in the lume VM `multi-scale-qa` (macOS 26.5.2, Swift 6.3.3), on the exact
+HEAD with the identity-pinned shortcut judgment. **All 6 gates passed** — the
+keys among them, which the first run of this change failed (the fixture stayed
+at 100%: an unbundled app was missing from the shortcut facts, fixed in
+`c7e33f1`). The keys gate then passed end to end: Command-plus 110%, five quick
+presses 175%, Command-minus 150%, Control-Command-plus 175%, Command-0 back at
+the exact frame, the panic chord putting the zoomed window back exactly, no
+modifier left held. The demo zoomed the tool's own demo window to 110% and 125%
+through the pinned path, and the crash gate's restore was exact at 120 ms with
+the notice small and on the real display.
+
 ## 2026-12-02 — validation on `de71921` (PR #48, issue eradication)
 
 Run in the lume VM `multi-scale-qa` (macOS 26.5.2, Swift 6.3.3), on the exact
