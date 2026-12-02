@@ -195,6 +195,35 @@ struct EngineZoomTests {
     #expect(world.windows.moves.count == movesBefore)
   }
 
+  @Test("A window that follows its app's zoom onto a full display does not take the corner a step needs spare")
+  func aFollowingWindowKeepsTheSpareCornerFree() {
+    // Arrange: three free corners, so two levels and one spare. Homebrew is zoomed
+    // to 150% while it has no window; Notes at 110% and Mail at 125% then take the
+    // two free corners.
+    let world = World()
+    world.displays.capacity = 3
+    let mail = AppIdentity(pid: 300, bundleID: "com.example.mail", name: "Mail")
+    world.apps.running = [homebrew]
+    world.apps.front = homebrew
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    world.launch(notes, window: 21, frame: CGRect(x: 100, y: 100, width: 800, height: 600))
+    world.launch(mail, window: 31, frame: CGRect(x: 200, y: 150, width: 800, height: 600))
+    _ = engine.apply(.pid(200), .percent(110))
+    _ = engine.apply(.pid(300), .percent(125))
+    let levelsBefore = world.displays.created.count
+
+    // Act: Homebrew opens its first window, which follows its zoom.
+    world.launch(homebrew, window: 11, frame: CGRect(x: 300, y: 200, width: 800, height: 600))
+    _ = engine.handle(.windowsChanged(pid: 100))
+
+    // Assert: the display has no room — the window stays where it opened, no level
+    // is made, and nothing is on record for it (Notes and Mail keep their own).
+    #expect(world.displays.created.count == levelsBefore)
+    #expect(world.windows.frame(of: 11) == CGRect(x: 300, y: 200, width: 800, height: 600))
+    #expect(world.journal.journal.entries.map(\.windowNumber) == [21, 31])
+  }
+
   @Test("A bundle id names the app with that id, not an app whose name reads the same")
   func aBundleIDNamesTheAppWithThatID() {
     // Arrange: an app that calls itself "com.example.editor" was started before the app with that bundle id.

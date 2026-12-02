@@ -2472,7 +2472,11 @@ public final class ZoomEngine {
     if let existing = levels[key], allocatedLevels.contains(key) {
       record = existing
     } else {
-      guard let made = try? ports.displays.createLevel(on: place.display, percent: state.appliedPercent) else {
+      // The one capacity rule of every path that makes a level: a window
+      // that follows does not take the corner a step is kept spare.
+      guard hasRoomForLevel(on: place.display, percent: state.appliedPercent, app: state.app, moving: [window.id]),
+        let made = try? ports.displays.createLevel(on: place.display, percent: state.appliedPercent)
+      else {
         leave(window, behind: state, until: now.addingTimeInterval(Self.followRetryPause))
         return false
       }
@@ -3286,6 +3290,20 @@ public final class ZoomEngine {
     }
   }
 
+  /// Whether one more level at `percent` may be made on `display`: a level
+  /// that already exists costs nothing more, and one corner of every display
+  /// stays spare for the moment a step needs two displays. The one rule of
+  /// every path that makes a level — the step's (``capacityFailure``) and
+  /// the following window's (``settle``): without it a window that follows
+  /// its app's zoom would take the spare corner a step is kept for (the
+  /// spare-corner finding of #30).
+  private func hasRoomForLevel(on display: RealDisplay, percent: Int, app: AppIdentity, moving: Set<WindowID>) -> Bool {
+    if levels[LevelKey(realDisplayID: display.id, percent: percent)] != nil { return true }
+    let kept = levelsKept(on: display, without: app, moving: moving)
+    let room = max(1, ports.displays.levelCapacity(on: display) - 1)
+    return kept.count + 1 <= room
+  }
+
   /// Refuses a step that would need more levels than a display has room for.
   ///
   /// - Returns: MS2006, or `nil` when there is room.
@@ -3293,11 +3311,10 @@ public final class ZoomEngine {
     let moving = Set(members.map(\.info.id))
     var seen: Set<UInt32> = []
     for display in members.map(\.display) where seen.insert(display.id).inserted {
-      // A level that already exists costs nothing more.
-      if levels[LevelKey(realDisplayID: display.id, percent: percent)] != nil { continue }
-      let kept = levelsKept(on: display, without: app, moving: moving)
-      let room = max(1, ports.displays.levelCapacity(on: display) - 1)
-      if kept.count + 1 > room { return tooManyLevels(app, percent: percent, display: display, kept: kept, room: room) }
+      if !hasRoomForLevel(on: display, percent: percent, app: app, moving: moving) {
+        let kept = levelsKept(on: display, without: app, moving: moving)
+        return tooManyLevels(app, percent: percent, display: display, kept: kept)
+      }
     }
     return nil
   }
