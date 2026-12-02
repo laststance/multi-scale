@@ -6,6 +6,15 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 "not run yet" means no result has been recorded. "OPEN" means the gate cannot be closed without the owner.
 
+## 2026-12-02 — final validation on `880c3f1` (merge candidate, PR #45)
+
+Run in the lume VM `multi-scale-qa` (macOS 26.5.2, Swift 6.3.3), on the exact
+merge HEAD. **All 6 gates passed** — including `kill -9` recovery, hang
+resilience (status answers in ~4.4 s while three zoomed apps are unresponsive),
+and the first-run demo. Earlier confirmations of the same gates passed on the
+preceding validation HEADs `575b27b` and `f595abc` during the same hardening
+series.
+
 ## Summary
 
 | Gate | Question | Pass condition | Command | Result | Date |
