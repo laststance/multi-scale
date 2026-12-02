@@ -217,7 +217,9 @@ final class Interface {
       var kind: HUDModel.Kind = outcome.isFittedMaximum ? .fittedMaximum : .steps
       var giveBack: (() -> Void)?
       let known = settings.apps[app.bundleID]
-      if plainKey, action == .zoomIn, outcome.appliedPercent > ZoomSteps.base, app.pid != getpid(), known?.takeoverNoticeShown != true,
+      // plainKey here is the chain's word: every press of the step was a plain
+      // Command-plus zoom-in — also when the burst folded into one percentage.
+      if plainKey, outcome.appliedPercent > ZoomSteps.base, app.pid != getpid(), known?.takeoverNoticeShown != true,
         (known?.keyOwner ?? .automatic) == .automatic
       {
         // The first time the tool takes Command-plus in this app: it says so, once, and offers the way back.
