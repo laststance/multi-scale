@@ -88,36 +88,41 @@ final class DrawnCursor {
   /// The cursor image in the user's pointer colours: the stock image is
   /// black on white with every step between on the anti-aliased edge, so a
   /// pixel's lightness says how much of it is outline — the same blend the
-  /// system itself composes. Uncoloured pixels keep their alpha.
+  /// system itself composes. Every representation is recoloured, since the
+  /// one drawn is the resolution's choice. The recoloured copy is kept:
+  /// the pixels of four resolutions are work no pointer movement should
+  /// pay for twice, and the system's images are the same few instances.
+  private static var recoloredCache: [Int: NSImage] = [:]
+
   private static func recolor(_ image: NSImage, fill: NSColor, outline: NSColor) -> NSImage? {
-    guard
-      let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil, pixelsWide: Int(image.size.width), pixelsHigh: Int(image.size.height),
-        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
-    else { return nil }
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    image.draw(at: .zero, from: NSRect(origin: .zero, size: image.size), operation: .sourceOver, fraction: 1)
-    NSGraphicsContext.restoreGraphicsState()
+    // The colours are part of the key: a change of them while zoomed is
+    // honoured at the next read rather than never.
+    var hasher = Hasher()
+    hasher.combine(ObjectIdentifier(image))
+    hasher.combine(fill.description)
+    hasher.combine(outline.description)
+    let key = hasher.finalize()
+    if let cached = recoloredCache[key] { return cached }
+    guard let copy = image.copy() as? NSImage else { return nil }
     guard let f = fill.usingColorSpace(.deviceRGB) else { return nil }
     guard let o = outline.usingColorSpace(.deviceRGB) else { return nil }
-    guard let pixels = rep.bitmapData else { return nil }
-    for index in stride(from: 0, to: rep.bytesPerRow * rep.pixelsHigh, by: 4) {
-      // Rows may carry padding: skip what is outside the image's width.
-      let column = (index % rep.bytesPerRow) / 4
-      guard column < rep.pixelsWide else { continue }
-      let red = pixels[index]
-      let green = pixels[index + 1]
-      let blue = pixels[index + 2]
-      let light = (0.299 * Double(red) + 0.587 * Double(green) + 0.114 * Double(blue)) / 255
-      pixels[index] = UInt8((f.redComponent * (1 - light) + o.redComponent * light) * 255)
-      pixels[index + 1] = UInt8((f.greenComponent * (1 - light) + o.greenComponent * light) * 255)
-      pixels[index + 2] = UInt8((f.blueComponent * (1 - light) + o.blueComponent * light) * 255)
+    for case let rep as NSBitmapImageRep in copy.representations {
+      for y in 0..<rep.pixelsHigh {
+        for x in 0..<rep.pixelsWide {
+          guard let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+          let light = 0.299 * pixel.redComponent + 0.587 * pixel.greenComponent + 0.114 * pixel.blueComponent
+          let recolored = NSColor(
+            srgbRed: f.redComponent * (1 - light) + o.redComponent * light,
+            green: f.greenComponent * (1 - light) + o.greenComponent * light,
+            blue: f.blueComponent * (1 - light) + o.blueComponent * light,
+            alpha: pixel.alphaComponent)
+          rep.setColor(recolored, atX: x, y: y)
+        }
+      }
     }
-    let colored = NSImage(size: image.size)
-    colored.addRepresentation(rep)
-    return colored
+    if recoloredCache.count > 8 { recoloredCache.removeAll() }
+    recoloredCache[key] = copy
+    return copy
   }
 
   /// Takes the system's current cursor image: an I-beam over text, a resize
