@@ -28,9 +28,14 @@ enum PropertyKnobs {
   static var seeds: Range<UInt64> {
     let first = number(named: "FUZZ_SEED", allowZero: true) ?? defaultFirstSeed
     let runs = number(named: "FUZZ_RUNS", allowZero: false) ?? UInt64(defaultRuns)
-    // A first seed near the top of the range cannot overflow the end of the range.
+    // A half-open range cannot represent a request that reaches UInt64.max.
+    // Say so as a test failure rather than passing after zero or fewer sequences.
     let end = first.addingReportingOverflow(runs)
-    return first..<(end.overflow ? UInt64.max : end.partialValue)
+    if end.overflow {
+      Issue.record("FUZZ_SEED \(first) with FUZZ_RUNS \(runs) exceeds the representable seed range")
+      return first..<first
+    }
+    return first..<end.partialValue
   }
 
   /// A whole number from the environment, or `nil` when the variable is not set.

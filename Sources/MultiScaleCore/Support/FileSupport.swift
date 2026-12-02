@@ -380,7 +380,7 @@ extension AtomicFile {
       throw POSIXError(code)
     }
     // The pinned directory itself is flushed: its new name reaches the drive too.
-    fsync(directory)
+    if fsync(directory) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     // The rename may have landed in a directory whose public name was moved
     // away while the write was in progress. Those bytes are harmless there,
     // but the write is not evidence a crash helper can find them.
@@ -447,7 +447,7 @@ extension AtomicFile {
         throw POSIXError(code)
       }
     }
-    fsync(directory)
+    if fsync(directory) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     if let ownershipIsCurrent, !ownershipIsCurrent(directory) { throw POSIXError(.ENOTDIR) }
   }
 
