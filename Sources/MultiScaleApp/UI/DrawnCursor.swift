@@ -55,6 +55,18 @@ final class DrawnCursor {
     }
   }
 
+  /// The user's pointer size from the accessibility settings, with 1 as the
+  /// ordinary size. The system's own cursor grows with it everywhere on the
+  /// Mac; `NSCursor`'s image does not, so a cursor drawn without it would
+  /// shrink inside a zoomed window (issue #10).
+  private static func pointerScale() -> CGFloat {
+    guard let size = CFPreferencesCopyAppValue("mouseDriverCursorSize" as CFString, "com.apple.universalaccess" as CFString) as? Double
+    else { return 1 }
+    // A size under one is not offered, and a number out of reach is no
+    // setting's business: clamped to what the slider can say.
+    return min(max(CGFloat(size), 1), 4)
+  }
+
   /// Takes the system's current cursor image: an I-beam over text, a resize
   /// arrow at a window's edge. A read the throttle turns down is owed: the
   /// cursor can change with the last movement of a series, and no later event
@@ -79,11 +91,21 @@ final class DrawnCursor {
     }
   }
 
-  /// Reads the system cursor image into the window, unconditionally.
+  /// Reads the system cursor image into the window, unconditionally, at the
+  /// size the user's pointer is set to. The hot spot grows with the image,
+  /// as it does on the system's own cursor.
   private func readImage() {
     guard let cursor = NSCursor.currentSystem else { return }
-    imageView.image = cursor.image
-    hotSpot = cursor.hotSpot
-    if window.frame.size != cursor.image.size { window.setContentSize(cursor.image.size) }
+    let scale = Self.pointerScale()
+    var image = cursor.image
+    var hot = cursor.hotSpot
+    if scale != 1, let copy = image.copy() as? NSImage {
+      copy.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+      image = copy
+      hot = CGPoint(x: hot.x * scale, y: hot.y * scale)
+    }
+    imageView.image = image
+    hotSpot = hot
+    if window.frame.size != image.size { window.setContentSize(image.size) }
   }
 }
