@@ -590,8 +590,31 @@ extension AtomicFile {
       guard interruptedWriteDebris(name, inDirectory: directory) else { continue }
       names.append(name)
     }
-    for name in names { unlinkat(directory, name, 0) }
-    if !names.isEmpty { fsync(directory) }
+    var reclaimed = false
+    for name in names {
+      // Capture before deletion: the check above read an inode that a backup
+      // restoring into this folder can since have replaced at the same name.
+      // The rename takes whatever the name holds now; only a capture whose own
+      // mark still proves it is this interrupted write is unlinked. Anything
+      // else goes back to its name, or keeps a recovery-visible one, so a
+      // restored record is never deleted by this hand.
+      let visible = name.hasPrefix("journal.displaced-") && name.hasSuffix(".json")
+      let quarantine =
+        visible
+        ? "journal.displaced-reclaim-\(UUID().uuidString).json"
+        : ".reclaim-\(UUID().uuidString).tmp"
+      guard renameat(directory, name, directory, quarantine) == 0 else { continue }
+      if interruptedWriteDebris(name, inDirectory: directory, capturedAs: quarantine) {
+        unlinkat(directory, quarantine, 0)
+        reclaimed = true
+      } else {
+        // Not this write's debris: put it back. When the name is taken again
+        // the capture keeps its quarantine name — visible ones still scan as
+        // evidence — but it is never deleted by this hand.
+        _ = renameatx_np(directory, quarantine, directory, name, UInt32(RENAME_EXCL))
+      }
+    }
+    if reclaimed { fsync(directory) }
   }
 
   /// Whether a name in the state folder is the remains of a write that never
@@ -602,9 +625,11 @@ extension AtomicFile {
   /// that still sits at exactly that name never finished its swap, and a
   /// hidden `.staged` file is the same write one rename earlier. Anything
   /// without the mark — a user's `.draft.tmp`, a backup's copy — is left alone.
-  private static func interruptedWriteDebris(_ name: String, inDirectory directory: Int32) -> Bool {
+  private static func interruptedWriteDebris(_ name: String, inDirectory directory: Int32, capturedAs capture: String? = nil) -> Bool {
     guard name != ".", name != ".." else { return false }
-    let descriptor = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    // O_NONBLOCK: a FIFO at this name would otherwise hold the open — and
+    // with it the whole startup — for a writer that never comes.
+    let descriptor = openat(directory, capture ?? name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard descriptor >= 0 else { return false }
     defer { close(descriptor) }
     var entry = stat()
