@@ -679,11 +679,23 @@ public final class FileJournalStore: JournalStore {
                 } catch {
                   // Even a file beyond recovery's hard bound can be moved aside,
                   // but only when the exact inode seen here is the one renamed.
+                  // A replacement can have taken the name since the read opened:
+                  // then the read is retried — a valid replacement is used, and
+                  // only an inode whose own read fails again, unchanged before
+                  // and after, is recorded as unreadable. Anything in flux is
+                  // left for the next read to judge afresh.
                   if let recoveryError = error as? POSIXError, recoveryError.code == .EFBIG,
                     let directoryIdentity = seenIdentity,
-                    let file = try? AtomicFile.regularFileIdentityIfPresent(named: url.lastPathComponent, inDirectory: directory)
+                    let before = try? AtomicFile.regularFileIdentityIfPresent(named: url.lastPathComponent, inDirectory: directory)
                   {
-                    unreadableEvidence = UnreadableEvidence(identity: directoryIdentity, oversizedFile: file)
+                    if let replacement = try? AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory) {
+                      return replacement
+                    }
+                    if let after = try? AtomicFile.regularFileIdentityIfPresent(named: url.lastPathComponent, inDirectory: directory),
+                      before == after
+                    {
+                      unreadableEvidence = UnreadableEvidence(identity: directoryIdentity, oversizedFile: after)
+                    }
                   }
                   throw error
                 }

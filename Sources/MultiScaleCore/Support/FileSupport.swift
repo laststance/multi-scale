@@ -261,7 +261,18 @@ public final class PinnedStateDirectory {
   /// identity alone cannot confirm a write whose input the agent will trust
   /// with its Accessibility power.
   public func namesSafePublicDirectory(_ directory: Int32) -> Bool {
-    namesPublicDirectory(directory) && stateDirectoryIsSafe(descriptor: directory)
+    // The lock is part of ownership: a backup can replace `agent.lock` while
+    // the directory inode is unchanged, and whoever then takes the replacement
+    // would write beside this process while the directory checks still pass.
+    namesPublicDirectory(directory) && stateDirectoryIsSafe(descriptor: directory) && lockFileIsCurrentIn(directory)
+  }
+
+  /// Whether the lock file inside a directory is the inode this process holds.
+  private func lockFileIsCurrentIn(_ directory: Int32) -> Bool {
+    if let reboundLockDescriptor {
+      return lockFileIsCurrent(lockDescriptor: reboundLockDescriptor, named: lockFileName, inDirectory: directory)
+    }
+    return originalLock.ownsLockFile(inDirectory: directory)
   }
 
   /// Runs one file operation with an owned copy of the currently usable descriptor.
@@ -620,11 +631,11 @@ extension AtomicFile {
       // mark still proves it is this interrupted write is unlinked. Anything
       // else goes back to its name, or keeps a recovery-visible one, so a
       // restored record is never deleted by this hand.
-      let visible = name.hasPrefix("journal.displaced-") && name.hasSuffix(".json")
-      let quarantine =
-        visible
-        ? "journal.displaced-reclaim-\(UUID().uuidString).json"
-        : ".reclaim-\(UUID().uuidString).tmp"
+      // The capture name is always recovery-visible: a crash anywhere in
+      // this sweep must never leave a captured journal copy where the scan
+      // cannot see it. What proves to be debris is unlinked within a line of
+      // the rename, and what proves nothing is never deleted either way.
+      let quarantine = "journal.displaced-reclaim-\(UUID().uuidString).json"
       guard renameat(directory, name, directory, quarantine) == 0 else { continue }
       if interruptedWriteDebris(name, inDirectory: directory, capturedAs: quarantine) {
         unlinkat(directory, quarantine, 0)

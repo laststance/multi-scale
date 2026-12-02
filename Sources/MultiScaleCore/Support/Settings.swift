@@ -412,6 +412,7 @@ public final class FileSettingsStore: SettingsStore {
         }
       }
 
+      var foreignEdit: Settings?
       try AtomicFile.writeCapturingDisplaced(
         bytes, named: url.lastPathComponent, inDirectory: directory,
         ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory
@@ -420,6 +421,17 @@ public final class FileSettingsStore: SettingsStore {
         // The file seen during inspection is already accounted for. Anything
         // else was swapped in meanwhile and is not part of what this write knows.
         if let captured, captured == onDiskBytes { return false }
+        // A readable settings file that arrived during this very write holds
+        // an edit this write never saw. Rather than dropping it into a backup
+        // and answering success, its fields are merged into what is written —
+        // a shortcut restored from backup survives a level saved beside it.
+        if let captured,
+          let foreign = try? JSONDecoder().decode(Settings.self, from: captured),
+          foreign.schema <= Settings.currentSchema, foreign != onDiskSettings
+        {
+          foreignEdit = foreign
+          return false
+        }
         let preferred = unreadableURL.lastPathComponent
         let unique = "\(unreadableURL.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).json"
         for backupName in [preferred, unique] {
@@ -431,6 +443,21 @@ public final class FileSettingsStore: SettingsStore {
         }
         // Better a hidden leftover than destruction of evidence that cannot be moved.
         return true
+      }
+      // An edit that arrived during the write is merged over what was just
+      // committed and written once more: what the caller intended still wins
+      // where both changed a field, and the foreign change is never dropped.
+      if let foreignEdit {
+        let merged = Self.merging(base: onDiskSettings ?? foreignEdit, edit: settingsToWrite, disk: foreignEdit)
+        if merged != settingsToWrite {
+          let mergedBytes = try encoder.encode(merged)
+          guard mergedBytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
+          try AtomicFile.writeCapturingDisplaced(
+            mergedBytes, named: url.lastPathComponent, inDirectory: directory,
+            ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory
+          ) { _ in false }
+          settingsToWrite = merged
+        }
       }
       writtenSettings = settingsToWrite
     }
