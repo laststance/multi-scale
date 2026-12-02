@@ -714,6 +714,18 @@ public final class ZoomEngine {
   ///
   /// - Returns: What the interface should show, if anything.
   public func handle(_ event: SystemEvent) -> [EngineNotice] {
+    handle(event, at: ports.clock.now)
+  }
+
+  /// Handles one thing that happened, with the moment it happened.
+  ///
+  /// When an event is handled is not when it happened (issue #34): a busy
+  /// queue handles a launch and an end back to back, and the times of the
+  /// handling would make a copy that ran for a minute look launched a moment
+  /// before the end. The moment travels with the event instead.
+  ///
+  /// - Parameter moment: When the event happened, in the clock's own time.
+  public func handle(_ event: SystemEvent, at moment: Date) -> [EngineNotice] {
     // After the restore of a quit nothing is acted on any more.
     guard !closed else { return [] }
     switch event {
@@ -759,21 +771,21 @@ public final class ZoomEngine {
       return apps.keys.flatMap { reconcile(pid: $0) }
 
     case .appLaunched(let app):
-      alive[app.pid] = Running(bundleID: app.bundleID, since: ports.clock.now)
+      alive[app.pid] = Running(bundleID: app.bundleID, since: moment)
       let remembered = settings.step(for: app.bundleID) > ZoomSteps.base
       let hasRecords = hasRecords(of: app)
       // The app has no window yet. Wait for one before touching it.
       // A run that cannot read the journal refuses every zoom and has no
       // records to correct: watching the app for half a minute only polls.
       if !journalUnread, remembered || hasRecords {
-        pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now)
+        pendingRezoom[app.pid] = Relaunch(app: app, since: moment)
         // The periodic check has to run while the app's windows are awaited.
         publish()
       }
       return []
 
     case .appTerminated(let pid):
-      appDidTerminate(pid: pid)
+      appDidTerminate(pid: pid, at: moment)
       return []
 
     case .displaysChanging, .sessionWillPause:
@@ -2007,10 +2019,10 @@ public final class ZoomEngine {
           var endedBundles: [String] = []
           for entry in entries where !endedBundles.contains(entry.bundleID) { endedBundles.append(entry.bundleID) }
           for bundleID in endedBundles {
-            appDidTerminate(pid: pid, bundleID: bundleID, seen: false, affectsRunningProcess: false)
+            appDidTerminate(pid: pid, bundleID: bundleID, seen: false, affectsRunningProcess: false, at: ports.clock.now)
           }
         } else {
-          appDidTerminate(pid: pid, seen: false)
+          appDidTerminate(pid: pid, seen: false, at: ports.clock.now)
         }
         continue
       }
@@ -2650,8 +2662,7 @@ public final class ZoomEngine {
   ///     the app ran beside the one that ended (``ranBeside``).
   ///   - affectsRunningProcess: Whether pid-keyed live state belongs to the
   ///     ending process. It does not when the number is already reused.
-  private func appDidTerminate(pid: Int32, bundleID endedBundle: String? = nil, seen: Bool = true, affectsRunningProcess: Bool = true) {
-    let now = ports.clock.now
+  private func appDidTerminate(pid: Int32, bundleID endedBundle: String? = nil, seen: Bool = true, affectsRunningProcess: Bool = true, at now: Date) {
     // Which app the process was, asked before it is forgotten. A record of
     // an earlier run can carry the same process number for another app, so
     // the records alone do not say it.
@@ -2662,7 +2673,12 @@ public final class ZoomEngine {
       // leaves now start without a loan, whatever an earlier process of the
       // same number left behind.
       lent = lent.filter { $0.key.pid != pid }
-      for key in lent.keys { lent[key]?.remove(pid) }
+      // A loan nobody holds any more is no entry at all: an empty set would
+      // be kept until the number is reused or the tool ends (issue #34).
+      for key in lent.keys {
+        lent[key]?.remove(pid)
+        if lent[key]?.isEmpty == true { lent[key] = nil }
+      }
       // A record that was bound to a window of this process is, from here on,
       // one that the process left behind, like the ones made below.
       bound = bound.filter { $0.pid != pid }
