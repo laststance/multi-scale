@@ -338,9 +338,9 @@ public struct PathLayout: Equatable, Sendable {
     // legacy endpoint is only ever used inside a folder no other account can
     // write. A backup that restores a writable folder fails closed here.
     let parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
-    var folder = stat()
-    guard stat(parent, &folder) == 0 else { return nil }
-    guard folder.st_uid == getuid(), (folder.st_mode & S_IFMT) == S_IFDIR, (folder.st_mode & 0o022) == 0 else { return nil }
+    // Access lists are part of it: one can hand a neighbour the right to
+    // replace entries while the mode stays closed, so both are examined.
+    guard directoryIsClosedToOthers(atPath: parent) else { return nil }
     guard FileLock.isHeld(url: lockURL) == true else { return nil }
     return LegacyEndpointVerification(device: entry.st_dev, inode: entry.st_ino)
   }

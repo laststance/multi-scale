@@ -2093,6 +2093,47 @@ struct FilesAndSocketsTests {
     #expect(reading.unreadableDisplacedEvidenceNames == ["journal.displaced-crash.json"])
   }
 
+  @Test("A surviving agent on a legacy endpoint is unreachable from a folder an access list opens")
+  func aSurvivingAgentOnALegacyEndpointIsUnreachableFromAnACLOpenedFolder() throws {
+    // Arrange: the folder's mode is closed, but an access list entry hands
+    // the right to add and remove entries to everybody.
+    let suffix = UUID().uuidString.prefix(8)
+    let state = URL(fileURLWithPath: "/tmp/ms-upgrade-acl-\(suffix)")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: state.path)
+      try? FileManager.default.removeItem(at: state)
+    }
+    let layout = PathLayout(stateDirectory: state)
+    let listener = try UnixSocket.listen(at: layout.legacyAgentSocketPath)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+      unlink(layout.legacyAgentSocketPath)
+    }
+
+    // Act: the lock is held exactly as the surviving agent holds it, then the list is added.
+    let lock = try #require(try FileLock.take(url: layout.agentLockURL))
+    let granted = Process()
+    granted.executableURL = URL(fileURLWithPath: "/bin/chmod")
+    granted.arguments = ["+a", "everyone allow write,delete,add_file,add_subdirectory", state.path]
+    try granted.run()
+    granted.waitUntilExit()
+    #expect(granted.terminationStatus == 0)
+    defer {
+      let revoked = Process()
+      revoked.executableURL = URL(fileURLWithPath: "/bin/chmod")
+      revoked.arguments = ["-a#", "0", state.path]
+      try? revoked.run()
+      revoked.waitUntilExit()
+    }
+    let connection = withExtendedLifetime(lock) { CommandLineClient.connectToAgent(layout: layout) }
+
+    // Assert: the mode alone would pass; with the access list the endpoint fails closed.
+    #expect(connection == nil)
+    if let connection { close(connection) }
+  }
+
   @Test("A FIFO at the lock path is not held and does not hold the probe")
   func aFIFOAtTheLockPathIsNotHeldAndDoesNotHoldTheProbe() throws {
     // Arrange: a named pipe where the lock file would be.
@@ -2168,12 +2209,26 @@ struct FilesAndSocketsTests {
 
   @Test("Staging files of interrupted writes are reclaimed, evidence is kept")
   func stagingFilesOfInterruptedWritesAreReclaimedEvidenceIsKept() throws {
-    // Arrange: a process died mid-write beside crash recovery evidence.
+    // Arrange: a process died mid-write beside crash recovery evidence. The
+    // mark of an interrupted write is on the inode itself; a lookalike name
+    // without it is somebody else's file and survives the sweep.
     let root = temporaryFolder()
     let state = root.appendingPathComponent("state")
     try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-    try Data("partial".utf8).write(to: state.appendingPathComponent(".journal.json.ABC.tmp"))
-    try Data("partial".utf8).write(to: state.appendingPathComponent(".journal.displaced-x.json.staged"))
+    func staged(_ name: String, markedAs marked: String?) throws {
+      let url = state.appendingPathComponent(name)
+      try Data("partial".utf8).write(to: url)
+      if let marked {
+        let descriptor = open(url.path, O_RDONLY)
+        #expect(descriptor >= 0)
+        #expect(marked.withCString { fsetxattr(descriptor, "com.multiscale.inflight", $0, strlen($0), 0, 0) } == 0)
+        close(descriptor)
+      }
+    }
+    try staged(".journal.json.ABC.tmp", markedAs: ".journal.json.ABC.tmp")
+    try staged(".journal.displaced-x.json.staged", markedAs: "journal.displaced-x.json")
+    try staged("journal.displaced-visible.json", markedAs: "journal.displaced-visible.json")
+    try staged(".draft.tmp", markedAs: nil)
     try Data("evidence".utf8).write(to: state.appendingPathComponent("journal.displaced-crash.json"))
     let directory = open(state.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     #expect(directory >= 0)
@@ -2182,9 +2237,12 @@ struct FilesAndSocketsTests {
     // Act
     AtomicFile.reclaimInterruptedWrites(inDirectory: directory)
 
-    // Assert: the staging files are gone; the visible evidence file is untouched.
+    // Assert: every marked interruption is gone, the visible one included;
+    // the unmarked lookalike and the evidence file are untouched.
     #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent(".journal.json.ABC.tmp").path))
     #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent(".journal.displaced-x.json.staged").path))
+    #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent("journal.displaced-visible.json").path))
+    #expect(FileManager.default.fileExists(atPath: state.appendingPathComponent(".draft.tmp").path))
     #expect(FileManager.default.fileExists(atPath: state.appendingPathComponent("journal.displaced-crash.json").path))
   }
 

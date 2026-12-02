@@ -65,6 +65,16 @@ private func stateDirectoryIsSafe(descriptor: Int32) -> Bool {
     && (folder.st_mode & 0o022) == 0 && !accessListMayLetOthersWrite(descriptor: descriptor)
 }
 
+/// Whether the directory at a path is closed to every other account, access
+/// lists included. A mode check alone misses an ACL that grants a neighbour
+/// the right to replace entries, so both are examined on the opened directory.
+func directoryIsClosedToOthers(atPath path: String) -> Bool {
+  let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+  guard descriptor >= 0 else { return false }
+  defer { close(descriptor) }
+  return stateDirectoryIsSafe(descriptor: descriptor)
+}
+
 /// Whether a held lock descriptor and a name inside one directory still mean
 /// the same lock file inode. A backup can replace the name while the process
 /// keeps the old inode locked; the directory's identity alone proves nothing then.
@@ -577,11 +587,37 @@ extension AtomicFile {
       let name = withUnsafeBytes(of: &bytes) { raw -> String in
         String(cString: raw.baseAddress!.assumingMemoryBound(to: CChar.self))
       }
-      guard name.hasPrefix("."), name.hasSuffix(".tmp") || name.hasSuffix(".staged") else { continue }
+      guard interruptedWriteDebris(name, inDirectory: directory) else { continue }
       names.append(name)
     }
     for name in names { unlinkat(directory, name, 0) }
     if !names.isEmpty { fsync(directory) }
+  }
+
+  /// Whether a name in the state folder is the remains of a write that never
+  /// committed — never somebody else's file that merely looks like one.
+  ///
+  /// The proof is the inode's own mark, not the name: every capturing write
+  /// stamps its staged inode with the recovery name the write is for. A file
+  /// that still sits at exactly that name never finished its swap, and a
+  /// hidden `.staged` file is the same write one rename earlier. Anything
+  /// without the mark — a user's `.draft.tmp`, a backup's copy — is left alone.
+  private static func interruptedWriteDebris(_ name: String, inDirectory directory: Int32) -> Bool {
+    guard name != ".", name != ".." else { return false }
+    let descriptor = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard descriptor >= 0 else { return false }
+    defer { close(descriptor) }
+    var entry = stat()
+    guard fstat(descriptor, &entry) == 0, (entry.st_mode & S_IFMT) == S_IFREG else { return false }
+    let count = inflightXattrName.withCString { fgetxattr(descriptor, $0, nil, 0, 0, 0) }
+    guard count > 0, count < 4096 else { return false }
+    var bytes = [CChar](repeating: 0, count: count)
+    let read = inflightXattrName.withCString { fgetxattr(descriptor, $0, &bytes, bytes.count, 0, 0) }
+    guard read == count else { return false }
+    let marked = String(cString: bytes + [0])
+    // A visible file at its marked name never reached the swap; a hidden
+    // `.staged` file is the same write before its recovery-visible rename.
+    return marked == name || (name.hasPrefix(".") && name == "." + marked + ".staged")
   }
 
   /// Reads one small state file inside a pinned directory.

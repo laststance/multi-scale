@@ -1018,13 +1018,11 @@ public final class FileJournalStore: JournalStore {
                 // The public path should still hold this write. If it does not,
                 // that newer evidence is merged by the recursive write rather than displaced backward.
                 _ = try writeMergedEvidence(expectedEvidence: writtenData, attemptsRemaining: attemptsRemaining - 1)
-                // The merged write is durable now, so the visible copy is redundant.
-                if unlinkat(directory, evidenceName, 0) != 0, errno != ENOENT {
-                  throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                }
-                if fsync(directory) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-                // The copy is already gone by this hand; the writer must not
-                // unlink the same pathname again and catch a replacement.
+                // The merged write is durable now. The visible copy is left
+                // for the scan rather than unlinked here: a backup that puts
+                // its own file at this name during the merge must never have
+                // that replacement removed by this hand. What is redundant is
+                // retired by content; what is newer is merged from there.
                 return true
               } catch {
                 preserveDisplacedEvidence(evidenceName)
