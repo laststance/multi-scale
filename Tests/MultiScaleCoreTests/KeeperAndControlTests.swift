@@ -2933,6 +2933,92 @@ struct FilesAndSocketsTests {
     #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == newer)
   }
 
+  @Test("A failed settings backup replacement keeps the older backup")
+  func aFailedSettingsBackupReplacementKeepsTheOlderBackup() throws {
+    // Arrange: the current file is unreadable, and an older recovery copy already exists.
+    struct DiskFull: Error {}
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned) {
+    } writeUnreadablePreservation: { _, _, _ in
+      throw DiskFull()
+    }
+    let older = "the only recovery copy"
+    try Data(older.utf8).write(to: store.unreadableURL)
+    try Data("{ this is not settings".utf8).write(to: settingsURL)
+
+    // Act: staging the replacement backup fails.
+    let result = Result { try store.save(Settings()) }
+
+    // Assert: the failure did not delete the only recovery copy first.
+    #expect(throws: DiskFull.self) { try result.get() }
+    #expect(try String(contentsOf: store.unreadableURL, encoding: .utf8) == older)
+  }
+
+  @Test("A preference edit does not resurrect an intervening per-app reset")
+  func aPreferenceEditDoesNotResurrectAnInterveningPerAppReset() throws {
+    // Arrange: the agent loaded 175%, then the disk entry was reset before a key-owner edit.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    var original = Settings()
+    original.apps["sh.brew.app"] = AppSettings(name: "Homebrew", step: 175)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try encoder.encode(original).write(to: settingsURL)
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+    let loadedOriginal = store.load()
+    var reset = original
+    reset.apps["sh.brew.app"] = nil
+    try encoder.encode(reset).write(to: settingsURL)
+    var edited = loadedOriginal
+    edited.apps["sh.brew.app"]?.keyOwner = .tool
+
+    // Act
+    try store.save(edited)
+    let loaded = store.load()
+
+    // Assert: the key-owner edit survives, but the intervening zoom reset is not undone.
+    #expect(loaded.apps["sh.brew.app"]?.keyOwner == .tool)
+    #expect(loaded.apps["sh.brew.app"]?.step == 100)
+  }
+
+  @Test("A settings file removed as a reset is not recreated with stale preferences")
+  func aSettingsFileRemovedAsAResetIsNotRecreatedWithStalePreferences() throws {
+    // Arrange: the running agent loaded preferences, then the whole file was removed.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    var original = Settings(setupCompleted: true)
+    original.apps["sh.brew.app"] = AppSettings(name: "Homebrew", step: 150)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try encoder.encode(original).write(to: settingsURL)
+    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned)
+    var edited = store.load()
+    try FileManager.default.removeItem(at: settingsURL)
+    edited.showHUD = false
+
+    // Act: the caller changes only the HUD preference after the reset.
+    try store.save(edited)
+    let loaded = store.load()
+
+    // Assert: the caller's edit survives, while the deleted file's unrelated preferences stay reset.
+    #expect(loaded.showHUD == false)
+    #expect(loaded.apps.isEmpty)
+    #expect(loaded.setupCompleted == false)
+  }
+
   @Test("A settings retry keeps the backup whose preservation already finished")
   func aSettingsRetryKeepsTheBackupWhosePreservationAlreadyFinished() throws {
     // Arrange: the first save moved the unreadable file aside, and its own write

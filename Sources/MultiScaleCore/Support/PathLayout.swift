@@ -312,10 +312,26 @@ public struct PathLayout: Equatable, Sendable {
   /// evidence: without it, a symbolic link inside the state folder would make
   /// a command reach whichever installation the link points to.
   public func legacyEndpointIsVerified(at path: String, lockURL: URL) -> Bool {
-    guard FileLock.isHeld(url: lockURL) == true else { return false }
+    legacyEndpointVerification(at: path, lockURL: lockURL) != nil
+  }
+
+  /// The filesystem identity of a verified legacy endpoint.
+  ///
+  /// A client compares this token before and after `connect(2)`: an unchanged
+  /// inode means no replacement could win the race in between, because the
+  /// original socket inode cannot be reused while its listener holds it.
+  public struct LegacyEndpointVerification: Equatable {
+    public let device: dev_t
+    public let inode: ino_t
+  }
+
+  /// Returns the endpoint identity when lock and endpoint evidence both hold.
+  public func legacyEndpointVerification(at path: String, lockURL: URL) -> LegacyEndpointVerification? {
+    guard FileLock.isHeld(url: lockURL) == true else { return nil }
     var entry = stat()
-    guard lstat(path, &entry) == 0 else { return false }
-    return entry.st_uid == getuid() && (entry.st_mode & S_IFMT) == S_IFSOCK
+    guard lstat(path, &entry) == 0 else { return nil }
+    guard entry.st_uid == getuid(), (entry.st_mode & S_IFMT) == S_IFSOCK else { return nil }
+    return LegacyEndpointVerification(device: entry.st_dev, inode: entry.st_ino)
   }
 
   /// The modern endpoint first and the verifiable transition endpoint second.

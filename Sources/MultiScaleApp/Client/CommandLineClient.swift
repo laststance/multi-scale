@@ -77,8 +77,15 @@ enum CommandLineClient {
       // The in-folder legacy endpoint names this installation only when its
       // ownership lock is held and the endpoint is really its socket. A link
       // there can otherwise deliver quit or restore to another installation.
-      if path == layout.legacyAgentSocketPath, !layout.legacyEndpointIsVerified(at: path, lockURL: layout.agentLockURL) { continue }
+      let expectedVerification = path == layout.legacyAgentSocketPath ? layout.legacyEndpointVerification(at: path, lockURL: layout.agentLockURL) : nil
+      if path == layout.legacyAgentSocketPath, expectedVerification == nil { continue }
       guard let connection = try? UnixSocket.connect(to: path, timeout: 5) else { continue }
+      if let expectedVerification,
+        layout.legacyEndpointVerification(at: path, lockURL: layout.agentLockURL) != expectedVerification
+      {
+        close(connection)
+        continue
+      }
       return connection
     }
     return nil

@@ -87,8 +87,15 @@ final class KeeperClient {
     for path in layout.keeperSocketPaths {
       // As with the agent endpoint: the legacy path is compatibility evidence
       // only with the installation's lock and a real socket at that path.
-      if path == layout.legacyKeeperSocketPath, !layout.legacyEndpointIsVerified(at: path, lockURL: layout.keeperLockURL) { continue }
+      let expectedVerification = path == layout.legacyKeeperSocketPath ? layout.legacyEndpointVerification(at: path, lockURL: layout.keeperLockURL) : nil
+      if path == layout.legacyKeeperSocketPath, expectedVerification == nil { continue }
       guard let descriptor = try? UnixSocket.connect(to: path, timeout: 5) else { continue }
+      if let expectedVerification,
+        layout.legacyEndpointVerification(at: path, lockURL: layout.keeperLockURL) != expectedVerification
+      {
+        close(descriptor)
+        continue
+      }
       return descriptor
     }
     return nil

@@ -128,6 +128,8 @@ public final class FileSettingsStore: SettingsStore {
   private let pinnedDirectory: PinnedStateDirectory?
   /// Test seam: a replacement can arrive deterministically after inspection.
   private let afterPinnedInspection: (() -> Void)?
+  /// Test seam: preservation of unreadable settings can fail deterministically.
+  private let writeUnreadablePreservation: ((Data, String, Int32) throws -> Void)?
 
   /// - Parameters:
   ///   - url: The settings file, normally ``PathLayout/settingsURL``.
@@ -136,12 +138,17 @@ public final class FileSettingsStore: SettingsStore {
     self.url = url
     self.pinnedDirectory = pinnedDirectory
     afterPinnedInspection = nil
+    writeUnreadablePreservation = nil
   }
 
-  init(url: URL, pinnedDirectory: PinnedStateDirectory, afterPinnedInspection: @escaping () -> Void) {
+  init(
+    url: URL, pinnedDirectory: PinnedStateDirectory, afterPinnedInspection: (() -> Void)? = nil,
+    writeUnreadablePreservation: ((Data, String, Int32) throws -> Void)? = nil
+  ) {
     self.url = url
     self.pinnedDirectory = pinnedDirectory
     self.afterPinnedInspection = afterPinnedInspection
+    self.writeUnreadablePreservation = writeUnreadablePreservation
   }
 
   /// Whether ``load()`` answered with the defaults although a file is there,
@@ -315,9 +322,11 @@ public final class FileSettingsStore: SettingsStore {
       }
       // A reset to defaults is explicit user intent for that app.
       guard let editApp else { continue }
-      if let baseApp, let diskApp {
-        apps[bundleID] = mergingApp(base: baseApp, edit: editApp, disk: diskApp)
-      } else if baseApp == nil, let diskApp {
+      if let baseApp {
+        // An intervening reset deleted the disk entry. Only fields the edit
+        // itself changed survive; the stale snapshot is not copied wholesale.
+        apps[bundleID] = mergingApp(base: baseApp, edit: editApp, disk: diskApp ?? AppSettings(name: editApp.name))
+      } else if let diskApp {
         // Both sides learned the app independently. The edit's preference
         // changes are measured from the defaults, while the disk keeps fields
         // the edit never touched. The current name is metadata, not a choice.
@@ -374,6 +383,11 @@ public final class FileSettingsStore: SettingsStore {
       if let onDiskSettings, onDiskSettings.schema <= Settings.currentSchema {
         // The file itself is the safest base when this store never read one.
         settingsToWrite = Self.merging(base: lastSubmittedSettings ?? lastReadableSettings ?? onDiskSettings, edit: requested, disk: onDiskSettings)
+      } else if !sourceExists, let base = lastSubmittedSettings ?? lastReadableSettings {
+        // Removing the file is an intervening reset. Measure this edit from
+        // the caller's snapshot, but merge it into defaults rather than
+        // recreating every stale preference that snapshot happened to hold.
+        settingsToWrite = Self.merging(base: base, edit: requested, disk: Settings())
       }
       let encoder = JSONEncoder()
       encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -384,12 +398,15 @@ public final class FileSettingsStore: SettingsStore {
       // A missing source means preservation already finished (or there was never
       // anything to preserve). Repeating it would delete the only backup.
       if !understood, sourceExists {
-        // An older kept file makes room. If it cannot, the copy below fails.
-        _ = unlinkat(directory, unreadableURL.lastPathComponent, 0)
         if readable, let onDiskBytes {
-          try AtomicFile.write(
-            onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: directory,
-            ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory)
+          // Atomic replacement keeps the older backup when staging this one fails.
+          if let writeUnreadablePreservation {
+            try writeUnreadablePreservation(onDiskBytes, unreadableURL.lastPathComponent, directory)
+          } else {
+            try AtomicFile.write(
+              onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: directory,
+              ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory)
+          }
         } else if renameat(directory, url.lastPathComponent, directory, unreadableURL.lastPathComponent) != 0 {
           throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
