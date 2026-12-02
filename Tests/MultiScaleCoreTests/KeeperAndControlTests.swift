@@ -2134,6 +2134,33 @@ struct FilesAndSocketsTests {
     if let connection { close(connection) }
   }
 
+  @Test("A journal written by a newer build is unreadable to this one, never stripped")
+  func aJournalWrittenByANewerBuildIsUnreadableToThisOneNeverStripped() throws {
+    // Arrange: the primary journal decodes, but its schema is one ahead.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    var newer = Journal(entries: [entry])
+    newer.schema = Journal.currentSchema + 1
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    try encoder.encode(newer).write(to: journalURL)
+
+    // Act
+    let reading = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+
+    // Assert: the read fails closed rather than adopting bytes a save would strip.
+    #expect(throws: JournalError.self) { try reading.load() }
+    #expect(FileManager.default.fileExists(atPath: journalURL.path))
+  }
+
   @Test("A FIFO at the lock path is not held and does not hold the probe")
   func aFIFOAtTheLockPathIsNotHeldAndDoesNotHoldTheProbe() throws {
     // Arrange: a named pipe where the lock file would be.
@@ -2731,7 +2758,9 @@ struct FilesAndSocketsTests {
     #expect(throws: (any Error).self) { try store.save(Journal()) }
 
     // Act: a failed write is followed by the engine's comparison read, then by its retry.
-    _ = try store.load()
+    // The comparison itself now fails closed — a newer journal is unreadable
+    // to this build, so it can never be adopted, let alone stripped.
+    _ = try? store.load()
 
     // Assert: comparison is not adoption. The future journal still cannot be overwritten.
     #expect(throws: (any Error).self) { try store.save(Journal()) }

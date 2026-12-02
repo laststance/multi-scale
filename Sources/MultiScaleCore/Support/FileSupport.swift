@@ -542,9 +542,31 @@ extension AtomicFile {
     }
 
     if renameatx_np(directory, temporary, directory, name, UInt32(RENAME_SWAP)) == 0 {
-      // The exact displaced file is now ours at the temporary name.
+      // The exact displaced file is now ours at the temporary name. Its inode
+      // identity is taken before the callback: what the callback judges is
+      // this inode, so only this inode may be deleted afterwards.
+      var displacedStat = stat()
+      let displacedKnown = fstatat(directory, temporary, &displacedStat, 0) == 0
       let consumed = try displaced(temporary)
-      if !consumed { unlinkat(directory, temporary, 0) }
+      if !consumed {
+        // Capture before deletion: a backup or sync can replace the name
+        // between the callback's look and the unlink, and the replacement
+        // must never be deleted by this hand. The rename takes whatever the
+        // name holds now; only the very inode the callback turned away is
+        // unlinked, anything else goes back.
+        let capture = ".reclaim-\(UUID().uuidString).tmp"
+        if renameat(directory, temporary, directory, capture) == 0 {
+          var captured = stat()
+          let same =
+            displacedKnown && fstatat(directory, capture, &captured, 0) == 0
+            && captured.st_dev == displacedStat.st_dev && captured.st_ino == displacedStat.st_ino
+          if same {
+            unlinkat(directory, capture, 0)
+          } else {
+            _ = renameatx_np(directory, capture, directory, temporary, UInt32(RENAME_EXCL))
+          }
+        }
+      }
     } else {
       let firstError = errno
       guard firstError == ENOENT else {

@@ -329,6 +329,19 @@ enum CommandLineClient {
           .partialRestore, what: Strings.Failures.journalSetAsideNoResult, leftChanged: Strings.Failures.journalSetAsideNoResultLeft,
           fix: Strings.Failures.journalUnreadableFix))
     }
+    // Side evidence that this second read could not decode is unresolved
+    // recovery: "every window is back" must not be answered over it.
+    let sideEvidenceUnreadable = store.unreadableDisplacedEvidenceNames
+    if !sideEvidenceUnreadable.isEmpty {
+      var reply = ControlReply.failed(
+        MSFailure(
+          .partialRestore,
+          what: Strings.Failures.displacedEvidenceUnreadable(names: sideEvidenceUnreadable, restored: 0),
+          leftChanged: Strings.Failures.restoreLeftNoResultLeft, fix: Strings.Failures.recordUnreadableFix))
+      reply.restore = RestoreReport(
+        restored: 0, missing: before.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") })
+      return reply
+    }
     let missing = after.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") }
     let report = RestoreReport(restored: max(0, before.outstanding.count - missing.count), missing: missing)
     guard report.isComplete else {

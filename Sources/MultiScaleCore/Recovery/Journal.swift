@@ -731,6 +731,12 @@ public final class FileJournalStore: JournalStore {
       var journal: Journal
       do {
         journal = try Self.decode(data, path: url.path)
+        // A newer build's journal is not this build's to write back: decoding
+        // the fields this version knows and later saving over the file would
+        // strip the ones it does not. It is unreadable here, exactly as the
+        // scan and the first write already treat it, so the file is preserved
+        // and nothing is silently lost (the decision of issue #25).
+        guard journal.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: url.path) }
       } catch {
         if let readIdentity { unreadableEvidence = UnreadableEvidence(identity: readIdentity, data: data) }
         throw error
@@ -805,8 +811,11 @@ public final class FileJournalStore: JournalStore {
           guard capturedIsTheUnreadableFile else {
             // A valid replacement captured by the rename is recovery evidence,
             // never unreadable damage. Keep it where startup recovery can find it.
+            // Whatever its schema: a decodable replacement is evidence. A newer
+            // one is not readable recovery for this build, but under the visible
+            // name it is found, preserved and reported rather than invisible.
             if let replacementData = try? Self.evidenceDataIfPresent(named: name, inDirectory: directory),
-              let replacement = try? Self.decode(replacementData, path: name), replacement.schema <= Journal.currentSchema
+              (try? Self.decode(replacementData, path: name)) != nil
             {
               let evidenceName = "journal.displaced-\(UUID().uuidString).json"
               if renameat(directory, name, directory, evidenceName) == 0 { fsync(directory) }
