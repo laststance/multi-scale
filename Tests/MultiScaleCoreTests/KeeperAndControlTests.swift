@@ -469,11 +469,11 @@ struct KeeperProtocolTests {
     let other = layout.restoreResultFallbackURL(askedBy: RestoreAsker("4712")!, in: usersOwn)
 
     // Assert: one file for each asker, in the user's own temporary folder.
-    #expect(one.path == "/private/var/folders/xy/someone/T/multi-scale-restore-result-4711.json")
-    #expect(other.path == "/private/var/folders/xy/someone/T/multi-scale-restore-result-4712.json")
+    #expect(one?.path == "/private/var/folders/xy/someone/T/multi-scale-restore-result-4711.json")
+    #expect(other?.path == "/private/var/folders/xy/someone/T/multi-scale-restore-result-4712.json")
   }
 
-  @Test("Without a folder of the user's own, a restore's result is read from the state folder alone, never from a shared one")
+  @Test("Without a folder of the user's own, a restore's result has no trusted second place")
   func aRestoreResultIsNeverReadFromASharedFolder() {
     // Arrange: the system gives no temporary folder for this user (a process in a sandbox).
     let layout = PathLayout(stateDirectory: URL(fileURLWithPath: "/tmp/multi-scale-state"))
@@ -481,8 +481,8 @@ struct KeeperProtocolTests {
     // Act
     let secondPlace = layout.restoreResultFallbackURL(askedBy: RestoreAsker("4711")!, in: nil)
 
-    // Assert: the second place is the first one, the caller's own file in the state folder.
-    #expect(secondPlace.path == "/tmp/multi-scale-state/restore-result-4711.json")
+    // Assert: no untrusted state-folder file is taken as the command's answer.
+    #expect(secondPlace == nil)
   }
 
   @Test("A folder that other users can write to or look into is not taken for the user's own")
@@ -594,8 +594,8 @@ struct KeeperProtocolTests {
     let secondPlace = layout.restoreResultFallbackURL(askedBy: RestoreAsker("4711")!)
 
     // Assert: the asker's file in that folder, which macOS names T, and not the state folder's own file once more.
-    #expect(secondPlace.lastPathComponent == "multi-scale-restore-result-4711.json")
-    #expect(secondPlace.deletingLastPathComponent().lastPathComponent == "T")
+    #expect(secondPlace?.lastPathComponent == "multi-scale-restore-result-4711.json")
+    #expect(secondPlace?.deletingLastPathComponent().lastPathComponent == "T")
   }
 
   @Test("The answer of a quit whose record could not be written names the file and what the system said")

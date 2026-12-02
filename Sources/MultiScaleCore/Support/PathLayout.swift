@@ -97,7 +97,7 @@ public struct PathLayout: Equatable, Sendable {
   /// state folder is missing.
   ///
   /// - Parameter asker: The `multi-scale restore` that started the run.
-  public func restoreResultFallbackURL(askedBy asker: RestoreAsker) -> URL {
+  public func restoreResultFallbackURL(askedBy asker: RestoreAsker) -> URL? {
     restoreResultFallbackURL(askedBy: asker, in: Self.userTemporaryDirectory)
   }
 
@@ -107,17 +107,16 @@ public struct PathLayout: Equatable, Sendable {
   /// The command reads the file it finds there as the answer of the run it
   /// started. In a folder that other users can write to, that answer could
   /// be anybody's: a file saying "every window is back" while none is. So
-  /// without a folder that is the user's alone there is no second place:
-  /// the answer is the file in the state folder, and a run that cannot
-  /// leave it there leaves none, which the command says.
+  /// without a folder that is the user's alone there is no trusted second
+  /// place at all, which `nil` says.
   ///
   /// - Parameters:
   ///   - asker: The `multi-scale restore` that started the run.
   ///   - folder: The user's own temporary folder, or `nil` when the system
   ///     has none (``userTemporaryDirectory``).
-  func restoreResultFallbackURL(askedBy asker: RestoreAsker, in folder: URL?) -> URL {
-    // No folder of the user's own: the state folder's file is the only place.
-    guard let folder else { return restoreResultURL(askedBy: asker) }
+  func restoreResultFallbackURL(askedBy asker: RestoreAsker, in folder: URL?) -> URL? {
+    // No folder of the user's own: there is no trustworthy second place.
+    guard let folder else { return nil }
     return folder.appendingPathComponent("multi-scale-restore-result-\(asker.name).json")
   }
 

@@ -60,7 +60,7 @@ enum RestoreOnly {
     // Either way the keeper started this run, and nobody reads its output.
     let byKeeper = afterCrash || afterQuit
     resultURL = PathLayout.current.restoreResultURL(askedBy: askedBy)
-    resultFallbackURL = askedBy.map { PathLayout.current.restoreResultFallbackURL(askedBy: $0) }
+    resultFallbackURL = askedBy.flatMap { PathLayout.current.restoreResultFallbackURL(askedBy: $0) }
     let layout = PathLayout.current
     // The same lock as the agent's: a running agent owns the journal and
     // restores at its own start, so this process has nothing to do.
@@ -364,15 +364,10 @@ enum RestoreOnly {
   /// neither the exit code nor the output. The file holds no window title.
   private static func leaveResult(_ reply: ControlReply) {
     let data = Data(CLIRenderer.json(reply).utf8)
-    do {
-      try AtomicFile.write(data, to: resultURL)
-    } catch {
-      // The state folder takes no file: the very case in which the record
-      // could not be written either. The command that asked still has to
-      // learn what this run did, and reads the user's temporary folder next.
-      guard let resultFallbackURL else { return }
-      try? AtomicFile.write(data, to: resultFallbackURL)
-    }
+    // The command trusts only the private temporary file. Write it whenever
+    // it exists, not only when the state folder refuses the public copy.
+    if let resultFallbackURL { try? AtomicFile.write(data, to: resultFallbackURL) }
+    try? AtomicFile.write(data, to: resultURL)
   }
 
   /// The file this run's result goes to. Set once, before anything else runs.

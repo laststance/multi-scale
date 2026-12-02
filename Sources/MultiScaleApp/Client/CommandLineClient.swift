@@ -151,6 +151,29 @@ enum CommandLineClient {
     return ControlReply(exitCode: report.isHealthy ? 0 : MSCode.accessibilityNotGranted.exitCode, doctor: report)
   }
 
+  /// A bounded read of a regular file, never following a link at its name.
+  ///
+  /// The restore result is small state, and reading it must not turn a link or
+  /// endless special file into the command's answer.
+  private static func boundedRegularFileData(at url: URL) -> Data? {
+    let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+    guard descriptor >= 0 else { return nil }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 0,
+      info.st_size <= 1_048_576
+    else { return nil }
+    var data = Data()
+    data.reserveCapacity(Int(info.st_size))
+    var buffer = [UInt8](repeating: 0, count: 8192)
+    while data.count < Int(info.st_size) {
+      let count = read(descriptor, &buffer, min(buffer.count, Int(info.st_size) - data.count))
+      guard count > 0 else { return nil }
+      data.append(contentsOf: buffer.prefix(count))
+    }
+    return data
+  }
+
   /// Restores without an agent: starts the app in restore-only mode and
   /// reads the journal afterwards to say what happened.
   private static func offlineRestore() -> ControlReply {
@@ -182,9 +205,12 @@ enum CommandLineClient {
     // `multi-scale restore` has another, whenever it is started, and neither
     // reads or removes the other's. What is found there is this run's answer.
     let asker = RestoreAsker()
-    // The second one is where the run leaves it when the state folder takes no file.
-    let answers = [layout.restoreResultURL(askedBy: asker), layout.restoreResultFallbackURL(askedBy: asker)]
-    defer { for file in answers { try? FileManager.default.removeItem(at: file) } }
+    // The sole trusted channel is the verified per-user temporary file. The
+    // state folder can be writable by another account, so even a file with
+    // this run's unique name there proves nothing about the restore.
+    let trustedAnswer = layout.restoreResultFallbackURL(askedBy: asker)
+    let cleanup = [layout.restoreResultURL(askedBy: asker), trustedAnswer].compactMap { $0 }
+    defer { for file in cleanup { try? FileManager.default.removeItem(at: file) } }
     let process = Process()
     if let bundlePath = AppLocation.bundlePath {
       // Through Launch Services, so that the app's own grant applies, also
@@ -206,8 +232,10 @@ enum CommandLineClient {
 
     // What the run itself said: the real failure and its fix, for example
     // Accessibility that is not granted to the app.
-    for file in answers {
-      if let data = try? Data(contentsOf: file), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) { return reply }
+    if let trustedAnswer, let data = boundedRegularFileData(at: trustedAnswer),
+      let reply = try? JSONDecoder().decode(ControlReply.self, from: data)
+    {
+      return reply
     }
     // It left no result: it found the lock taken (another restore is at
     // work, or its notice is still on the screen), or it was stopped.
