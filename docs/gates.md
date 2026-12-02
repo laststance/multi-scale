@@ -416,6 +416,34 @@ step8 posted -873,1531 read -186,965   (deep inside — no movement)
 
 The fence kept the pointer out of the tool's idle display, as `BridgeLogicTests` cover it. Script: `verify-22-fence.sh` in the virtual machine, probe helper `~/bin/probe-fence`.
 
+## One piece of engine work over 15 seconds, with the agent alive through it
+
+2026-12-02, in the virtual machine (issue #22, item 3). Fourteen windows of one
+fixture process were zoomed to 110%, the process was stopped dead with SIGSTOP,
+and `multi-scale restore` was asked for: one piece of engine work in which every
+accessibility question to the app times out a second at a time, minutes in all.
+**The agent was alive through the whole 75-second watch, and `multi-scale status`
+answered while the work was still going on** — every timed-out request that comes
+back counts as a sign of life (`EngineProgress`), as designed. After SIGCONT the
+restore finished and nothing stayed zoomed. Script: `verify-22-restore15.sh` in
+the virtual machine. Note: a first run of the same scene ended with the agent
+quitting by itself about five seconds in, once and not again in the repetitions
+that followed; watched for, not reproduced — see the issue for the follow-up.
+
+## A zoom while the real display's resolution changes is refused (MS3003)
+
+2026-12-02, in the virtual machine (issue #22, item 2). With the fixture zoomed
+and settled, a control `zoom in` answered at once; then the main display's mode
+was switched from 1920x1080 to 1600x900 with `CGDisplaySetDisplayMode`, and the
+zooms asked in the same breath were refused: **MS3003 at every try inside the
+settling window**, exit code 3, after the one try that landed before the flip
+took effect had still succeeded — the exact boundary of the pause. After the
+displays settled the zooms went through again. Script: `verify-22-ms3003.sh`
+in the virtual machine, mode switch by `~/bin/display-mode`. The same refusal
+covers a pause for the session (`paused` is one property over both, and
+`EngineZoomTests` pin both reasons); a wake of the machine itself was not tried
+in the machine, for the risk sleeping poses to the virtual machine's console.
+
 ## After the bridge's press-judgment fixes
 
 2026-12-02, second run on `main` with the pointer bridge's press-judgment fixes (every press judged, however the buttons stand), the two-panel takeover HUD and the cursor schedule in: **all 6 gates passed** in the virtual machine. `kill -9` of the agent at 125%: window back at its exact frame after 143 ms. No regression in the bridge gate's crossings after the changes of how presses are judged.
