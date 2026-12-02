@@ -76,43 +76,52 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: |
-          total="${RUNS_INPUT:-1000000}"
-          for value in "$total" "${SEED_INPUT:-0}"; do
-            case "$value" in
-              *[!0-9]*)
-                echo "CI: '$value' is not a whole number"
-                echo "  fix: run the workflow again with whole numbers, or with the defaults"
-                exit 1
-                ;;
-            esac
-          done
-          # Bash arithmetic treats a leading zero as octal. These inputs are
-          # decimal strings even when a manual run pads them.
-          total=$((10#$total))
-          if [ -n "$SEED_INPUT" ]; then seed_input=$((10#$SEED_INPUT)); fi
-          per_shard=$((total / SHARDS))
-          remainder=$((total % SHARDS))
-          if [ "$per_shard" -lt 1 ]; then
-            echo "CI: $total sequences cannot be shared by $SHARDS shards"
-            echo "  fix: ask for at least $SHARDS sequences for each property"
+          # Bash arithmetic is signed and fixed-width, but these inputs are
+          # unsigned 64-bit decimal strings. Arbitrary-precision arithmetic here
+          # validates the original input before any shard offset is calculated.
+          plan_file=$(mktemp)
+          if ! python3 <<'PY' > "$plan_file"; then
+          import os, re, sys, time
+
+          UINT64_MAX = (1 << 64) - 1
+
+          def fail(what, fix):
+              print(f"CI: {what}", file=sys.stderr)
+              print(f"  fix: {fix}", file=sys.stderr)
+              sys.exit(1)
+
+          def decimal(name, value):
+              if not re.fullmatch(r"[0-9]+", value):
+                  fail(f"{name} is '{value}': it is not a whole number", "run the workflow again with whole numbers, or with the defaults")
+              number = int(value, 10)
+              if number > UINT64_MAX:
+                  fail(f"{name} is '{value}': it exceeds UInt64.max", "run the workflow again with a value inside the representable seed range")
+              return number
+
+          total = decimal("runs_per_property", os.environ.get("RUNS_INPUT") or "1000000")
+          shard = int(os.environ["SHARD"])
+          shards = int(os.environ["SHARDS"])
+          if total < shards:
+              fail(f"{total} sequences cannot be shared by {shards} shards", f"ask for at least {shards} sequences for each property")
+
+          per_shard, remainder = divmod(total, shards)
+          count = per_shard + (1 if shard < remainder else 0)
+          skipped = shard * per_shard + (shard if shard < remainder else remainder)
+          seed_input = os.environ.get("SEED_INPUT", "")
+          first = decimal("first_seed", seed_input) if seed_input else (int(time.time()) // 86400) * total
+          if first + total - 1 > UINT64_MAX:
+              fail(f"the requested seed range {first} through {first + total - 1} exceeds UInt64.max", "run the workflow again with a lower first seed or fewer sequences")
+
+          seed = first + skipped
+          print(seed, count, seed + count - 1)
+          PY
             exit 1
           fi
-          # Earlier shards take one extra sequence until the remainder is spent.
-          count=$per_shard
-          if [ "$SHARD" -lt "$remainder" ]; then count=$((count + 1)); fi
-          skipped=$((SHARD * per_shard))
-          if [ "$SHARD" -lt "$remainder" ]; then skipped=$((skipped + SHARD)); else skipped=$((skipped + remainder)); fi
-          if [ -n "$SEED_INPUT" ]; then
-            first="$seed_input"
-          else
-            # The day's own range: no night plays the sequences of another.
-            day=$(($(date -u +%s) / 86400))
-            first=$((day * total))
-          fi
-          seed=$((first + skipped))
+          read seed count last < "$plan_file"
+          rm -f "$plan_file"
           echo "FUZZ_SEED=$seed" >> "$GITHUB_ENV"
           echo "FUZZ_RUNS=$count" >> "$GITHUB_ENV"
-          echo "Shard $SHARD of $SHARDS plays $count sequences of each property, seeds $seed to $((seed + count - 1))" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Shard $SHARD of $SHARDS plays $count sequences of each property, seeds $seed to $last" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build
         run: swift build --build-tests
