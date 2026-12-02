@@ -184,6 +184,6 @@ public struct PopoverDecision: Equatable, Sendable {
         zoomInHelp: atLargest ? Strings.Popover.largestTooltip(zoom.app.name) : nil)
     }
     return PopoverDecision(
-      problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: inputs.tapEnabled)
+      problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: inputs.tapEnabled && (!snapshot.apps.isEmpty || snapshot.hasUnresolvedWindows))
   }
 }

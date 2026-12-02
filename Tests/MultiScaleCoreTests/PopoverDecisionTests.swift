@@ -167,10 +167,20 @@ struct PopoverDecisionTests {
     #expect(decision.frontmost == nil)
   }
 
-  @Test("The restore key line follows the tap's enabled state")
-  func theRestoreKeyLineFollowsTheTap() {
-    // Arrange + Act + Assert
-    #expect(PopoverDecision.make(inputs(tapEnabled: true)).restoreKeyWorks == true)
-    #expect(PopoverDecision.make(inputs(tapEnabled: false)).restoreKeyWorks == false)
+  @Test("The footer does not name the restore key while nothing is zoomed: the key is passed on to the app")
+  func theRestoreKeyLineNeedsSomethingToRestore() {
+    // Arrange: one zoomed app, or none.
+    let zoomed = ZoomSnapshot(apps: [AppZoomSnapshot(app: safari, requestedStep: 125, appliedPercent: 125)])
+
+    // Act + Assert: with a zoomed app the key works when the tap is enabled, and only then.
+    #expect(PopoverDecision.make(inputs(snapshot: zoomed, tapEnabled: true)).restoreKeyWorks == true)
+    #expect(PopoverDecision.make(inputs(snapshot: zoomed, tapEnabled: false)).restoreKeyWorks == false)
+    // With nothing zoomed and nothing missing the key would fall through to the app:
+    // the footer names nothing.
+    #expect(PopoverDecision.make(inputs(tapEnabled: true)).restoreKeyWorks == false)
+    // A window that could not be brought back counts as something to restore.
+    var missing = ZoomSnapshot()
+    missing.hasUnresolvedWindows = true
+    #expect(PopoverDecision.make(inputs(snapshot: missing, tapEnabled: true)).restoreKeyWorks == true)
   }
 }
