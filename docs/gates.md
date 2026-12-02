@@ -462,6 +462,10 @@ Note for whoever runs the gates after verification experiments: a leftover `mult
 
 2026-12-03, development build of `main` at 29de374 (the size hint judged by the fit rule of the level that was asked for), all six gates in one run in the virtual machine: **all 6 gates passed.** `kill -9` of the agent at 125%: window back at its exact frame after 171 ms, restore-only ended by itself, no virtual display left. The hang gate passed with three zoomed apps stopped, and the demo gate with the tool's own windows.
 
+## After the exact put-back of a fitted percentage
+
+2026-12-03, development build of `main` at bfd8dc2 ("give it back" puts a fitted percentage back exactly), all six gates in one run in the virtual machine: **all 6 gates passed.** Three zoomed apps stopped for 30 seconds: the agent kept running and `status` answered in 4.5 s; once they ran again all three windows went back to their exact frames. The demo gate passed with the tool's own windows.
+
 ## Other measurements
 
 | What | Command | Result | Date |
