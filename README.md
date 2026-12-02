@@ -48,6 +48,8 @@ multi-scale needs two permissions. It asks for nothing else.
 
 While a window is zoomed, macOS shows its capture indicator in the menu bar. That is expected, and it cannot be hidden.
 
+While a zoomed app is in front, the menu bar of the display you work on is drawn dimmed. macOS marks the display that holds the key window as the active one, and a zoomed app's key window is on one of the tool's own displays; the dimming is macOS's, and nothing is disabled by it — one click still opens every menu. There is no public way to tell macOS otherwise, and the private setter (`SLSSetActiveMenuBarDisplayIdentifier`) accepts the call from an ordinary process but changes nothing.
+
 - **No telemetry.** Nothing is sent anywhere.
 - It never looks at keys pressed without Command. Such an event leaves the tool before it is decoded, and nothing about any key is stored.
 - It never writes window titles to its logs. Logs hold bundle ids, sizes and error codes.
