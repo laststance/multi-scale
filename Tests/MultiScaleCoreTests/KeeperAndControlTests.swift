@@ -1901,6 +1901,64 @@ struct FilesAndSocketsTests {
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber).sorted() == [11, 12])
   }
 
+  @Test("A visible displaced journal is recovery evidence after a crash")
+  func aVisibleDisplacedJournalIsRecoveryEvidenceAfterACrash() throws {
+    // Arrange: conflict resolution was interrupted after the public journal became stale.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: journalURL).save(Journal())
+    try FileJournalStore(url: state.appendingPathComponent("journal.displaced-crash.json")).save(Journal(entries: [backup]))
+    let recovered = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+
+    // Act: a fresh start reads the public journal in the pinned state folder.
+    let loaded = try recovered.load()
+
+    // Assert: the visible displaced evidence is not stranded beside the stale public journal.
+    #expect(loaded.entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("A conflict exposes displaced evidence before resolving it")
+  func aConflictExposesDisplacedEvidenceBeforeResolvingIt() throws {
+    // Arrange: a backup arrives after measurement and is captured by the first swap.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    var restored = false
+    var displacedWasVisible = false
+    let store = FileJournalStore(
+      url: journalURL, pinnedDirectory: pinned,
+      ownershipValidation: { _ in
+        guard !restored else { return true }
+        restored = true
+        _ = try? FileJournalStore(url: journalURL).save(Journal(entries: [backup]))
+        return true
+      },
+      beforePinnedConflictResolution: {
+        displacedWasVisible = ((try? FileManager.default.contentsOfDirectory(atPath: state.path)) ?? []).contains { $0.hasPrefix("journal.displaced-") }
+      })
+
+    // Act
+    _ = try? store.save(Journal())
+
+    // Assert: even this point in resolution is safe to interrupt: the evidence has a visible name.
+    #expect(displacedWasVisible)
+  }
+
   @Test("A pinned journal returns to its original folder without locking itself out")
   func aPinnedJournalReturnsToItsOriginalFolderWithoutLockingItselfOut() throws {
     // Arrange: the owner adopts a replacement folder, and the original folder then comes back to the public path.
