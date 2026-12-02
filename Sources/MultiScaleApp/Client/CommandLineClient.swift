@@ -51,7 +51,7 @@ enum CommandLineClient {
   ///   agent took the request and no reply could be read.
   private static func ask(_ request: ControlRequest, offline: () -> ControlReply) -> ControlReply {
     let layout = PathLayout.current
-    guard let connection = connectToAgent(layout: layout) else { return offline() }
+    guard let connection = connectToAgent(layout: layout) else { return offlineReplyWhenNoAgent(layout: layout, offline: offline) }
     defer { close(connection) }
     var request = request
     request.installation = layout.installationIdentifier
@@ -74,10 +74,23 @@ enum CommandLineClient {
   /// previous-version agent second.
   static func connectToAgent(layout: PathLayout) -> Int32? {
     for path in layout.agentSocketPaths {
+      // The in-folder legacy endpoint names this installation only when its
+      // ownership lock is held and the endpoint is really its socket. A link
+      // there can otherwise deliver quit or restore to another installation.
+      if path == layout.legacyAgentSocketPath, !layout.legacyEndpointIsVerified(at: path, lockURL: layout.agentLockURL) { continue }
       guard let connection = try? UnixSocket.connect(to: path, timeout: 5) else { continue }
       return connection
     }
     return nil
+  }
+
+  /// What a command answers when no endpoint accepted a connection.
+  ///
+  /// A surviving previous-version agent whose only endpoint cannot be trusted
+  /// is not "no agent": no offline restore or status may speak over its lock.
+  static func offlineReplyWhenNoAgent(layout: PathLayout, offline: () -> ControlReply) -> ControlReply {
+    if let unreachable = unreachableAgentAfterUpgrade(layout: layout) { return unreachable }
+    return offline()
   }
 
   /// Prints a reply as text or JSON and returns its exit code.

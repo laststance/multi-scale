@@ -85,6 +85,9 @@ final class KeeperClient {
   /// previous-version keeper second.
   static func connectToKeeper(layout: PathLayout) -> Int32? {
     for path in layout.keeperSocketPaths {
+      // As with the agent endpoint: the legacy path is compatibility evidence
+      // only with the installation's lock and a real socket at that path.
+      if path == layout.legacyKeeperSocketPath, !layout.legacyEndpointIsVerified(at: path, lockURL: layout.keeperLockURL) { continue }
       guard let descriptor = try? UnixSocket.connect(to: path, timeout: 5) else { continue }
       return descriptor
     }

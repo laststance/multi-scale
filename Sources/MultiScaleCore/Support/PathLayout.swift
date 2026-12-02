@@ -304,6 +304,20 @@ public struct PathLayout: Equatable, Sendable {
     return preferred.utf8.count > Self.maximumSocketPathLength
   }
 
+  /// Whether an in-folder legacy endpoint is independently tied to this
+  /// installation: its ownership lock is held, and the endpoint itself is a
+  /// socket of this user rather than a link to somebody else's socket.
+  ///
+  /// The lock is the installation evidence. The `lstat` is the endpoint
+  /// evidence: without it, a symbolic link inside the state folder would make
+  /// a command reach whichever installation the link points to.
+  public func legacyEndpointIsVerified(at path: String, lockURL: URL) -> Bool {
+    guard FileLock.isHeld(url: lockURL) == true else { return false }
+    var entry = stat()
+    guard lstat(path, &entry) == 0 else { return false }
+    return entry.st_uid == getuid() && (entry.st_mode & S_IFMT) == S_IFSOCK
+  }
+
   /// The modern endpoint first and the verifiable transition endpoint second.
   private func socketPaths(named name: String) -> [String] {
     let modern = socketPath(named: name)

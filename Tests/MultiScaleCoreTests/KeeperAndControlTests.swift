@@ -3736,6 +3736,86 @@ struct FilesAndSocketsTests {
     #expect(running == false)
   }
 
+  @Test("A restore does not fall back offline while an unreachable upgraded agent holds the lock")
+  func aRestoreDoesNotFallBackOfflineBesideAnUnreachableUpgradedAgent() throws {
+    // Arrange: a state path too long for the old endpoint, with the inner agent lock held.
+    let root = temporaryFolder()
+    let nested = root.appendingPathComponent(String(repeating: "very-long-state-folder-name-", count: 4)).appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    let layout = PathLayout(stateDirectory: nested)
+    try #require(layout.legacySocketUsesHashedFallback(named: "agent.sock"))
+    let lock = try #require(try FileLock.take(url: layout.agentLockURL))
+
+    // Act: no endpoint can be reached, and the restore's offline path is the one that would answer.
+    var offlineUsed = false
+    let reply = withExtendedLifetime(lock) {
+      CommandLineClient.offlineReplyWhenNoAgent(layout: layout) {
+        offlineUsed = true
+        return ControlReply()
+      }
+    }
+
+    // Assert: a live owner that cannot be reached is never "no agent".
+    #expect(offlineUsed == false)
+    #expect(reply.failure?.code == .agentUnreachableAfterUpgrade)
+  }
+
+  @Test("A legacy agent endpoint that is a link is not trusted even when the agent lock is held")
+  func aLinkedLegacyAgentEndpointIsNotTrustedEvenWhenTheAgentLockIsHeld() throws {
+    // Arrange: a working listener elsewhere, with the legacy endpoint turned into a link to it.
+    let root = URL(fileURLWithPath: "/tmp/ms-agent-link-\(UUID().uuidString.prefix(8))")
+    let state = root.appendingPathComponent("s")
+    let other = root.appendingPathComponent("o")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let layout = PathLayout(stateDirectory: state)
+    let otherSocket = other.appendingPathComponent("agent.sock").path
+    let listener = try UnixSocket.listen(at: otherSocket)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+      unlink(otherSocket)
+    }
+    try FileManager.default.createSymbolicLink(atPath: layout.legacyAgentSocketPath, withDestinationPath: otherSocket)
+    let lock = try #require(try FileLock.take(url: layout.agentLockURL))
+
+    // Act
+    let connection = withExtendedLifetime(lock) { CommandLineClient.connectToAgent(layout: layout) }
+
+    // Assert: the lock says this installation is owned, but the link is not its endpoint.
+    #expect(connection == nil)
+    if let connection { close(connection) }
+  }
+
+  @Test("A legacy keeper endpoint that is a link is not trusted even when the keeper lock is held")
+  func aLinkedLegacyKeeperEndpointIsNotTrustedEvenWhenTheKeeperLockIsHeld() throws {
+    // Arrange: a working listener elsewhere, with the legacy endpoint turned into a link to it.
+    let root = URL(fileURLWithPath: "/tmp/ms-keeper-link-\(UUID().uuidString.prefix(8))")
+    let state = root.appendingPathComponent("s")
+    let other = root.appendingPathComponent("o")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let layout = PathLayout(stateDirectory: state)
+    let otherSocket = other.appendingPathComponent("keeper.sock").path
+    let listener = try UnixSocket.listen(at: otherSocket)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+      unlink(otherSocket)
+    }
+    try FileManager.default.createSymbolicLink(atPath: layout.legacyKeeperSocketPath, withDestinationPath: otherSocket)
+    let lock = try #require(try FileLock.take(url: layout.keeperLockURL))
+
+    // Act
+    let connection = withExtendedLifetime(lock) { KeeperClient.connectToKeeper(layout: layout) }
+
+    // Assert: the lock says this installation is owned, but the link is not its endpoint.
+    #expect(connection == nil)
+    if let connection { close(connection) }
+  }
+
   @Test("A new command line reaches a surviving agent on its legacy endpoint")
   func aNewCommandLineReachesASurvivingAgentOnItsLegacyEndpoint() throws {
     // Arrange: only the endpoint of a previous-version agent listens.
@@ -3751,11 +3831,15 @@ struct FilesAndSocketsTests {
       unlink(layout.legacyAgentSocketPath)
     }
 
-    // Act
-    let connection = CommandLineClient.connectToAgent(layout: layout)
+    // Act: first nobody owns this installation's agent lock; then it is held, as a surviving agent holds it.
+    let unowned = CommandLineClient.connectToAgent(layout: layout)
+    let lock = try #require(try FileLock.take(url: layout.agentLockURL))
+    let connection = withExtendedLifetime(lock) { CommandLineClient.connectToAgent(layout: layout) }
 
-    // Assert
+    // Assert: the endpoint is compatibility evidence only together with the installation's ownership lock.
+    #expect(unowned == nil)
     #expect(connection != nil)
+    if let unowned { close(unowned) }
     if let connection { close(connection) }
   }
 
@@ -3774,11 +3858,15 @@ struct FilesAndSocketsTests {
       unlink(layout.legacyKeeperSocketPath)
     }
 
-    // Act
-    let connection = KeeperClient.connectToKeeper(layout: layout)
+    // Act: first nobody owns this installation's keeper lock; then it is held, as a surviving keeper holds it.
+    let unowned = KeeperClient.connectToKeeper(layout: layout)
+    let lock = try #require(try FileLock.take(url: layout.keeperLockURL))
+    let connection = withExtendedLifetime(lock) { KeeperClient.connectToKeeper(layout: layout) }
 
-    // Assert
+    // Assert: the endpoint is compatibility evidence only together with the installation's ownership lock.
+    #expect(unowned == nil)
     #expect(connection != nil)
+    if let unowned { close(unowned) }
     if let connection { close(connection) }
   }
 
