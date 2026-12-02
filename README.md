@@ -130,13 +130,12 @@ Every failure carries what failed with the real values, a stable code, what was 
 - Dragging between a zoomed window and another app's window is not supported.
 - A zoomed window cannot be dragged to another display. Reset it, move it, and zoom again.
 - The menu bar stays at 1x, and so do the menus that open from it. While a zoomed app is in front, the menu bar looks dimmed, as it does on a display that is not the active one; it works as usual with one click ([issue #14](https://github.com/laststance/multi-scale/issues/14)).
-- Tested on one display, with "Displays have separate Spaces" on. A second display and the setting turned off are untested ([issue #12](https://github.com/laststance/multi-scale/issues/12)).
+- Verified with a second display and with "Displays have separate Spaces" off: a window zooms on the display it is on, and an unplugged display resets every level and zooms the windows again where they land. The second display of the verification is virtual at the hardware layer (see docs/gates.md).
 - VoiceOver's focus ring inside a zoomed window is not verified ([issue #8](https://github.com/laststance/multi-scale/issues/8)).
 - The drawn cursor is not verified against the system's pointer size and colour settings ([issue #10](https://github.com/laststance/multi-scale/issues/10)).
 - Zoomed text is slightly soft, like the display's own "Larger Text" modes.
 - English only. Japanese is [issue #9](https://github.com/laststance/multi-scale/issues/9).
-- Recovery after a crash is measured for a development build only. For an installed build under its own grants it waits for the owner's grant ([issue #11](https://github.com/laststance/multi-scale/issues/11)).
-- The keeper runs as a child process, not under launchd. Moving it to launchd needs signed releases ([issue #13](https://github.com/laststance/multi-scale/issues/13)).
+- The keeper runs as a child process, not under launchd. Moving it to launchd waits for signed releases ([issue #1](https://github.com/laststance/multi-scale/issues/1)).
 
 ## If a window goes missing
 
