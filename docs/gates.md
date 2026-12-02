@@ -480,3 +480,12 @@ Note for whoever runs the gates after verification experiments: a leftover `mult
 | Pointer warp per event at 120 Hz | not decided | not run yet | not run yet |
 | CPU and frames while a zoomed window is still (under 2% of one core over 10 s; no complete frame in 5 s) | the agent's log with `MULTI_SCALE_TRACE_FRAMES=1`, and the agent's CPU time over 10 s, in the virtual machine | With a window in which nothing moves (Calculator): 1.2% and 1.8% of one core in two runs; 0 to 2 frames with a new picture in 5 s. With a blinking insertion point: 60 frames a second and 2.9%. See "A still window". Not measured on the first machine. | 2026-11-29 (virtual machine) |
 | The zoom transition, recorded at 120 fps | a screen recording next to a still window | Recorded at 60 frames a second in the virtual machine; see "The zoom transition on a recording". At 120 frames a second, next to another app's window: not run yet. | 2026-11-29 (60 fps) |
+
+## c646aad — all six passed (macOS VM, Apple silicon)
+
+- steps: 110% in 2169 ms, 125% in 2631 ms, 150% in 1115 ms, 175% in 1440 ms; reset exact; no capture pipe left open
+- keys: every key path, no modifier left held
+- bridge: 30 of 30 clicks across 5 crossings; typing arrived; pointer returned
+- crash: `kill -9` of the agent at 125%: window back at its exact frame after 143 ms; restore-only ended by itself; **restore-only killed after it put the window back: the keeper started it again, and the displays went with the second try** (new second half)
+- hang: three zoomed apps stopped for 30 seconds, `status` answered in 4.4 s; all three windows back at their exact frames
+- demo: own window zoomed, HUD over the picture, popover and Settings on the real display, quit with Settings open exact
