@@ -308,14 +308,18 @@ final class Interface {
       // Without a report there is nothing to name: the journal could not be
       // read. There is nothing to try again from either, so the notice says
       // what happened and what is left to do by hand.
+      let outOfReach = failure.fix == Strings.Failures.recordOutOfReachFix
       let content = NoticeContent(
-        text: Strings.Notices.recordUnreadable, detail: Strings.Notices.recordUnreadableDetail, action: nil, isSticky: true)
+        text: Strings.Notices.recordUnreadable,
+        detail: outOfReach ? Strings.Notices.recordOutOfReachDetail : Strings.Notices.recordUnreadableDetail, action: nil, isSticky: true)
       NoticePresenter.shared.show(content)
       return
     case .unexpected:
-      line = Strings.HUD.unexpected
+      // "Your windows are back" is not known beside a record that was out of
+      // reach at the start, and the next start is the way out.
+      line = failure.fix == Strings.Failures.recordOutOfReachFix ? Strings.HUD.recordOutOfReach : Strings.HUD.unexpected
       percent = nil
-    case .usage, .noSuchApp, .notAZoomStep, .agentNotRunning, .buildToolTooOld:
+    case .usage, .noSuchApp, .notAZoomStep, .agentNotRunning, .agentUnreachableAfterUpgrade, .buildToolTooOld:
       // Mistakes of a command line: the terminal has said it.
       return
     }
@@ -820,6 +824,16 @@ final class Interface {
       DispatchQueue.main.async {
         var back = false
         if case .success(let outcome) = result { back = outcome.appliedPercent == ZoomSteps.base }
+        // A run whose journal stayed unread cannot have zoomed this window:
+        // the window did not exist before that run started, and every zoom
+        // is refused. This refusal therefore proves that there is nothing to
+        // put back, and must not keep Setup open forever.
+        if case .failure(let failure) = result,
+          failure.code == .partialRestore,
+          failure.what == Strings.Failures.recordOutOfReach
+        {
+          back = true
+        }
         if back || attemptsLeft == 0 { return done(back) }
         guard let self else { return done(false) }
         self.resetDemoWindow(attemptsLeft: attemptsLeft - 1, done)

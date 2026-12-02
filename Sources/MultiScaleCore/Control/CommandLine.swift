@@ -19,11 +19,11 @@ public enum CLICommand: Equatable, Sendable {
   ///     without a word.
   ///   - afterQuit: The keeper started it because the agent quit with its
   ///     record owed (``KeeperRequest/quitWithRecordOwed``): no crash.
-  ///   - askedBy: The process number of the `multi-scale restore`
-  ///     that started the run, when one did. The run leaves its result in a
+  ///   - askedBy: The `multi-scale restore` that started the run, when one
+  ///     did. The run leaves its result in a
   ///     file of that caller's own, so that two restores started at nearly the
   ///     same time do not read, or remove, each other's.
-  case restoreOnly(afterCrash: Bool, afterQuit: Bool = false, askedBy: Int32?)
+  case restoreOnly(afterCrash: Bool, afterQuit: Bool = false, askedBy: RestoreAsker?)
   /// Developer command: draw every surface to PNG files in a folder.
   case gallery(directory: String)
 }
@@ -159,14 +159,14 @@ public enum CLI {
     case "help":
       return .success(.help(rest.first))
     case "restore-only":
-      // At most one word: the number of the process that asked.
+      // At most one word: the name of the command that asked.
       guard rest.count <= 1 else { return expectNone(Array(rest.dropFirst()), name).map { .restoreOnly(afterCrash: false, askedBy: nil) } }
       // Started by the keeper: after a crash, or after a quit that said it was one.
       let afterCrash = flags.contains("--after-crash")
       let afterQuit = flags.contains("--after-quit")
       guard let word = rest.first else { return .success(.restoreOnly(afterCrash: afterCrash, afterQuit: afterQuit, askedBy: nil)) }
-      guard word.allSatisfy(\.isNumber), let asker = Int32(word), asker > 0 else {
-        return .failure(UsageError("restore-only takes a process number, got \"\(word)\"", fix: "run `multi-scale restore` instead"))
+      guard let asker = RestoreAsker(word) else {
+        return .failure(UsageError("restore-only takes the name of the restore that started it, got \"\(word)\"", fix: "run `multi-scale restore` instead"))
       }
       return .success(.restoreOnly(afterCrash: afterCrash, afterQuit: afterQuit, askedBy: asker))
     case "gallery":

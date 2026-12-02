@@ -15,11 +15,15 @@ public struct ControlRequest: Codable, Equatable, Sendable {
   public var app: String?
   /// For `zoom`: "in", "out", "reset" or a percentage.
   public var action: String?
+  /// The collision-resistant state-folder identity the request is meant for.
+  /// Old clients omit it; the modern endpoint requires it.
+  public var installation: String?
 
-  public init(command: Command, app: String? = nil, action: String? = nil) {
+  public init(command: Command, app: String? = nil, action: String? = nil, installation: String? = nil) {
     self.command = command
     self.app = app
     self.action = action
+    self.installation = installation
   }
 }
 

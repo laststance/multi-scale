@@ -113,7 +113,7 @@ final class SystemObserver {
   ///
   /// - Parameter snapshot: The new state. Called on the engine queue.
   func update(_ snapshot: ZoomSnapshot) {
-    let pids = Set(snapshot.apps.map(\.app.pid))
+    let pids = snapshot.pidsNeedingWindowObservation
     let needsTick = snapshot.needsPeriodicCheck
     // Creating an observer talks to the app, so it happens here, off the main
     // thread. Only for the tool's own windows it moves to the main thread.

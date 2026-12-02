@@ -133,9 +133,16 @@ final class AccessibilityWindows: WindowPort {
     return try Self.ownWindows(pid) {
       // Size, position, size: the first size lets the window fit its target
       // display, the second undoes any clamp the old display caused.
-      try set(element, kAXSizeAttribute, size: frame.size)
-      try set(element, kAXPositionAttribute, point: frame.origin)
-      try set(element, kAXSizeAttribute, size: frame.size)
+      var moveReached = false
+      do {
+        try set(element, kAXSizeAttribute, size: frame.size)
+        moveReached = true
+        try set(element, kAXPositionAttribute, point: frame.origin)
+        try set(element, kAXSizeAttribute, size: frame.size)
+      } catch WindowPortError.windowGone where moveReached {
+        // A part of the move is already on the window: "gone" is not a safe answer to where it closed.
+        throw WindowPortError.windowGoneAfterMove
+      }
       guard let actual = Self.frame(of: element) else { throw WindowPortError.noAnswer }
       return actual
     }
@@ -146,8 +153,10 @@ final class AccessibilityWindows: WindowPort {
     // "Could not look" is not "gone": an entry whose window is taken for
     // closed is dropped, and a window that is in fact away would be left
     // without a record. So a list that could not be read counts as "exists".
-    guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], window) as? [[String: Any]] else { return true }
-    return !list.isEmpty
+    // `optionIncludingWindow` omits a hidden or minimized window although the
+    // window server still has it, so the whole list is scanned instead.
+    guard let list = CGWindowListCopyWindowInfo([.optionAll], 0) as? [[String: Any]] else { return true }
+    return list.contains { ($0[kCGWindowNumber as String] as? CGWindowID) == window }
   }
 
   func leaveFullScreen(window: WindowID, pid: Int32) throws {

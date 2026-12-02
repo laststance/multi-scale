@@ -59,7 +59,7 @@ let package = Package(
     ),
     .testTarget(
       name: "MultiScaleCoreTests",
-      dependencies: ["MultiScaleCore"],
+      dependencies: ["MultiScaleCore", "MultiScaleApp"],
       path: "Tests/MultiScaleCoreTests",
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),

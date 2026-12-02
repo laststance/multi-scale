@@ -10,8 +10,10 @@ import Foundation
 public enum WindowPortError: Error, Equatable {
   /// The app did not answer within the time limit (1 second per call).
   case noAnswer
-  /// The window no longer exists.
+  /// The window no longer exists, and no part of the move is known to have reached it.
   case windowGone
+  /// The window vanished after at least one part of its move reached it, so where it closed is uncertain.
+  case windowGoneAfterMove
   /// Accessibility is not granted.
   case notPermitted
 }
@@ -42,6 +44,8 @@ public protocol WindowPort: AnyObject {
   func setFrame(_ frame: CGRect, window: WindowID, pid: Int32) throws -> CGRect
 
   /// Whether the window server still has this window, on any desktop.
+  /// Hidden and minimized windows count: they still exist, and moving them
+  /// without a record would strand them where nobody can see them.
   func exists(window: WindowID) -> Bool
 
   /// Takes a window out of native full screen.
@@ -81,7 +85,15 @@ public protocol DisplayPort: AnyObject {
 
   /// Removes a level's display. The engine calls this only after every
   /// window has left the display.
-  func removeLevel(virtualDisplayID: UInt32)
+  ///
+  /// A journal record can outlive the display it names, and macOS can reuse
+  /// its number. Implementations have to prove that the number is still this
+  /// level's current keeper allocation before freeing or moving anything on it.
+  ///
+  /// - Returns: Whether the display is gone or the answer is somebody else's
+  ///   problem — the engine forgets the record only then. `false` keeps the
+  ///   record, so a later pass tries the removal again.
+  func removeLevel(_ level: LevelRecord) -> Bool
 
   /// How many virtual displays a real display can carry at once: one per
   /// corner that is free and has no hot-corner action. One of them is always
@@ -90,8 +102,12 @@ public protocol DisplayPort: AnyObject {
   func levelCapacity(on display: RealDisplay) -> Int
 
   /// Moves windows of other apps that still sit on a level's display to the
-  /// matching place on the real display. Best effort; called before removal.
-  func evacuateForeignWindows(from level: LevelRecord)
+  /// matching place on the real display.
+  ///
+  /// - Returns: How many windows were moved back and how many are still on
+  ///   it, or `nil` when nobody can say. The caller keeps the display in the
+  ///   last two cases: removing it would strand a window where nobody can see it.
+  func evacuateForeignWindows(from level: LevelRecord) -> (moved: Int, left: Int)?
 }
 
 /// A window to cover with a still before it moves.

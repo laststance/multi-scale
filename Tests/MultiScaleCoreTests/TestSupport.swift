@@ -51,6 +51,18 @@ final class FakeWindows: WindowPort {
   var leftFullScreen: [WindowID] = []
   /// Runs before each move. Lets a test look at the journal at that moment.
   var beforeMove: (() -> Void)?
+  /// Runs after each move that the window took, before the caller gets its
+  /// answer. Lets a test close the window, or silence its app, once it has
+  /// moved and before the step looks at what it did.
+  var afterMove: (() -> Void)?
+  /// Runs after each move that the window refused (``stuckWindows``,
+  /// ``refuseOnce``), before the caller gets its answer, which is the frame the
+  /// window kept. Lets a test close the window, or silence its app, as an app
+  /// that is quitting does: it refuses a move, and is gone before the step
+  /// looks at what the window did.
+  var afterRefusedMove: (() -> Void)?
+  /// The next move of these windows takes effect, and the window is gone before its answer.
+  var takesThenGone: Set<WindowID> = []
   /// Runs before each listing of an app's windows. Lets a test open a
   /// window between two looks of one check.
   var beforeListing: (() -> Void)?
@@ -61,9 +73,12 @@ final class FakeWindows: WindowPort {
   var refuseOnce: [CGRect] = []
   /// Windows that answer a move with a frame that is not a number, and stay where they are.
   var answersNonsense: Set<WindowID> = []
+  /// Accessibility was taken away: as on a real Mac, a listing is refused.
+  var notPermitted = false
 
   func windows(of pid: Int32) throws -> [WindowInfo] {
     beforeListing?()
+    if notPermitted { throw WindowPortError.notPermitted }
     if silentPIDs.contains(pid) { throw WindowPortError.noAnswer }
     if failNextListings > 0 {
       failNextListings -= 1
@@ -81,9 +96,13 @@ final class FakeWindows: WindowPort {
     let old = windowsByPID[pid]![index]
     moves.append((window, frame))
     if answersNonsense.contains(window) { return CGRect(x: CGFloat.nan, y: old.frame.minY, width: old.frame.width, height: old.frame.height) }
-    if stuckWindows.contains(window) { return old.frame }
+    if stuckWindows.contains(window) {
+      afterRefusedMove?()
+      return old.frame
+    }
     if let refused = refuseOnce.firstIndex(of: frame) {
       refuseOnce.remove(at: refused)
+      afterRefusedMove?()
       return old.frame
     }
     var taken = frame
@@ -98,7 +117,12 @@ final class FakeWindows: WindowPort {
     windowsByPID[pid]![index] = WindowInfo(
       id: old.id, pid: old.pid, title: old.title, frame: taken, isStandard: old.isStandard, isMinimized: old.isMinimized,
       isFullScreen: old.isFullScreen)
+    afterMove?()
     if movesThenFails.remove(window) != nil { throw WindowPortError.noAnswer }
+    if takesThenGone.remove(window) != nil {
+      windowsByPID[pid]?.removeAll { $0.id == window }
+      throw WindowPortError.windowGoneAfterMove
+    }
     return taken
   }
 
@@ -145,7 +169,11 @@ final class FakeDisplays: DisplayPort {
   var created: [LevelKey] = []
   var removed: [UInt32] = []
   var evacuated: [LevelKey] = []
+  /// Windows a test moves off a level, or leaves on it, when evacuation is asked.
+  var evacuationMoved: [LevelKey: Int] = [:]
+  var evacuationLeft: [LevelKey: Int] = [:]
   private var nextID: UInt32 = 1000
+  private var owned: [UInt32: LevelKey] = [:]
 
   func realDisplays() -> [RealDisplay] { displays }
 
@@ -161,16 +189,30 @@ final class FakeDisplays: DisplayPort {
       percent: percent, realBounds: display.bounds, realUsable: display.usable,
       virtualBounds: CGRect(x: origin.x, y: origin.y, width: size.width, height: size.height + 30),
       virtualUsable: CGRect(x: origin.x, y: origin.y + 30, width: size.width, height: size.height))
+    owned[nextID] = LevelKey(realDisplayID: display.id, percent: percent)
     return (nextID, geometry)
   }
 
-  func removeLevel(virtualDisplayID: UInt32) { removed.append(virtualDisplayID) }
+  /// Displays whose removal is refused, as a keeper that cannot be reached refuses it.
+  var removalRefused: Set<UInt32> = []
+  func removeLevel(_ level: LevelRecord) -> Bool {
+    guard owned[level.virtualDisplayID] == level.key else { return true }
+    if removalRefused.contains(level.virtualDisplayID) { return false }
+    removed.append(level.virtualDisplayID)
+    return true
+  }
   func levelCapacity(on display: RealDisplay) -> Int { capacity }
-  func evacuateForeignWindows(from level: LevelRecord) { evacuated.append(level.key) }
+  func evacuateForeignWindows(from level: LevelRecord) -> (moved: Int, left: Int)? {
+    guard owned[level.virtualDisplayID] == level.key else { return (moved: 0, left: 0) }
+    evacuated.append(level.key)
+    return (moved: evacuationMoved[level.key] ?? 0, left: evacuationLeft[level.key] ?? 0)
+  }
 }
 
 final class FakePresentation: PresentationPort {
   var coverError: Error?
+  /// Runs before each cover. Lets a test change the world between a step's write ahead and its stills.
+  var beforeCover: (() -> Void)?
   var presentError: Error?
   var covers: [[CoverRequest]] = []
   var uncovers = 0
@@ -179,6 +221,7 @@ final class FakePresentation: PresentationPort {
   var dismissed: [LevelKey] = []
 
   func cover(_ windows: [CoverRequest]) throws {
+    beforeCover?()
     if let coverError { throw coverError }
     covers.append(windows)
   }
@@ -210,16 +253,51 @@ final class MemoryJournal: JournalStore {
   var journal = Journal()
   var saves = 0
   var failSaves = false
+  /// What a save that fails for ``failSaves`` says.
+  var saveError: Error = CocoaError(.fileWriteNoPermission)
   /// How many of the next saves fail; counted down. For a disk that is full for a moment.
   var failNextSaves = 0
   /// This many more saves succeed, and the one after them fails, once.
   var savesBeforeOneFailure: Int?
+  /// The next save goes through and is told as failed, once. For a disk that took the file and did not confirm it.
+  var tellsTheNextSaveAsFailed = false
   var loadError: Error?
+  /// Recovery side files a test makes undecodable, surfaced as the pinned store surfaces them.
+  var unreadableDisplacedEvidenceNames: [String] = []
+  /// Recovery side files a test makes conflicted, surfaced as the pinned store surfaces them.
+  var conflictedDisplacedEvidenceNames: [String] = []
   /// Where a damaged journal was moved to, and how often that was asked for.
   var quarantinedTo: String?
   var quarantines = 0
+  /// Recovery evidence a replacement folder contributes to the next successful write, once.
+  var replacementEvidence: Journal? {
+    didSet {
+      // Adoption removes the copy this store hands out; the evidence itself did not change.
+      if replacementEvidence != nil, replacementEvidence != oldValue { evidenceVersion += 1 }
+    }
+  }
+  /// Changes whenever replacement evidence appears or is adopted, as a file's bytes would.
+  private var evidenceVersion = 0
+  /// The state folder went away with its volume. A read finds no file there,
+  /// as ``FileJournalStore/load()`` does then, and a write fails; what was on
+  /// file stays for when the folder is back.
+  var folderGone = false
+
+  var folderIsReachable: Bool { !folderGone }
+
+  /// Runs at the beginning of each read. Lets a test take the folder away in the middle of a comparison.
+  var beforeLoad: (() -> Void)?
+  /// Runs at the end of each read, when what it found is known. Lets a test bring the folder back in the middle of one.
+  var afterLoad: (() -> Void)?
+  /// Runs at the beginning of each write. Lets a test take the folder away after the writer checked it.
+  var beforeSave: (() -> Void)?
 
   func load() throws -> Journal {
+    beforeLoad?()
+    defer { afterLoad?() }
+    // As the pinned file store does: a folder that cannot be reached is an
+    // unread record — an error — never an authoritative empty one.
+    if folderGone { throw CocoaError(.fileNoSuchFile) }
     if let loadError { throw loadError }
     // As the file does: a title is kept in memory only, so a journal that is
     // read again has none; and a moment is kept to the second, so it reads
@@ -233,10 +311,48 @@ final class MemoryJournal: JournalStore {
   }
   func quarantine() -> String? {
     quarantines += 1
+    // As the file store does: a damaged file that was moved aside is no longer where the journal is read.
+    if quarantinedTo != nil {
+      journal = Journal()
+      loadError = nil
+    }
     return quarantinedTo
   }
-  func save(_ journal: Journal) throws {
-    if failSaves { throw CocoaError(.fileWriteNoPermission) }
+  func measurementVersion() throws -> JournalMeasurementVersion {
+    if folderGone { throw CocoaError(.fileNoSuchFile) }
+    return JournalMeasurementVersion(value: "memory:\(evidenceVersion)")
+  }
+
+  func reconciled(with current: Journal) throws -> Journal {
+    if folderGone { throw CocoaError(.fileNoSuchFile) }
+    guard let replacement = replacementEvidence else { return current }
+    replacementEvidence = nil
+    var merged = current
+    for entry in replacement.entries {
+      let known = merged.entries.contains { existing in
+        existing.pid == entry.pid && existing.windowNumber == entry.windowNumber
+          && (existing.bundleID == entry.bundleID || existing.bundleID.isEmpty || entry.bundleID.isEmpty)
+      }
+      if !known { merged.entries.append(entry) }
+    }
+    let knownLevels = Set(merged.levels.map(\.key))
+    merged.levels.append(contentsOf: replacement.levels.filter { !knownLevels.contains($0.key) })
+    return merged
+  }
+
+  @discardableResult func save(_ journal: Journal) throws -> Journal {
+    try save(journal, expectedVersion: nil)
+  }
+
+  @discardableResult func save(_ journal: Journal, matching version: JournalMeasurementVersion) throws -> Journal {
+    try save(journal, expectedVersion: version)
+  }
+
+  @discardableResult private func save(_ journal: Journal, expectedVersion: JournalMeasurementVersion?) throws -> Journal {
+    beforeSave?()
+    if let expectedVersion, try measurementVersion() != expectedVersion { throw JournalError.changedWhileMeasuring }
+    if folderGone { throw CocoaError(.fileNoSuchFile) }
+    if failSaves { throw saveError }
     if failNextSaves > 0 {
       failNextSaves -= 1
       throw CocoaError(.fileWriteOutOfSpace)
@@ -245,17 +361,46 @@ final class MemoryJournal: JournalStore {
       savesBeforeOneFailure = left > 0 ? left - 1 : nil
       if left == 0 { throw CocoaError(.fileWriteOutOfSpace) }
     }
-    self.journal = journal
+    var written = journal
+    if let replacement = replacementEvidence {
+      replacementEvidence = nil
+      for entry in replacement.entries {
+        let known = written.entries.contains { existing in
+          existing.pid == entry.pid && existing.windowNumber == entry.windowNumber
+            && (existing.bundleID == entry.bundleID || existing.bundleID.isEmpty || entry.bundleID.isEmpty)
+        }
+        if !known { written.entries.append(entry) }
+      }
+      let knownLevels = Set(written.levels.map(\.key))
+      written.levels.append(contentsOf: replacement.levels.filter { !knownLevels.contains($0.key) })
+    }
+    self.journal = written
     saves += 1
+    if tellsTheNextSaveAsFailed {
+      tellsTheNextSaveAsFailed = false
+      throw CocoaError(.fileWriteUnknown)
+    }
+    return written
   }
 }
 
 final class MemorySettings: SettingsStore {
   var settings = Settings()
+  /// Whether the folder that holds the settings is away with its volume.
+  var folderGone = false
   /// How many of the next saves fail; counted down.
   var failNextSaves = 0
-  func load() -> Settings { settings }
+  /// Runs before each read. Lets a test take the volume away after the journal's read is already done.
+  var beforeLoad: (() -> Void)?
+  /// Runs at the end of each read. Lets a test bring the folder back while the start is reading settings.
+  var afterLoad: (() -> Void)?
+  func load() -> Settings {
+    beforeLoad?()
+    defer { afterLoad?() }
+    return folderGone ? Settings() : settings
+  }
   func save(_ settings: Settings) throws {
+    if folderGone { throw CocoaError(.fileWriteNoPermission) }
     if failNextSaves > 0 {
       failNextSaves -= 1
       throw CocoaError(.fileWriteOutOfSpace)

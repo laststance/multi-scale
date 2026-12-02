@@ -72,6 +72,10 @@ public enum Strings {
       "\(app) went full screen. Its zoom is off."
     }
     public static let unexpected = "Something went wrong. Your windows are back."
+    /// The record of moved windows was out of reach when the tool started, so
+    /// nothing is zoomed until the next start. It may name windows that are
+    /// not back.
+    public static let recordOutOfReach = "Zoom can't start right now. Quit multi-scale and open it again."
     public static func tooManyLevels(_ room: Int) -> String {
       room == 1
         ? "Only one zoom size fits at once here. Reset another app first."
@@ -119,7 +123,7 @@ public enum Strings {
     public static let keysNotFollowed = "macOS isn't passing keys and clicks to multi-scale. Zoom is paused."
     public static let restart = "Restart"
     public static let restartLabel = "Restart multi-scale"
-    public static let pausedUntilRestart = "Restart multi-scale to zoom again."
+    public static let pausedUntilRestart = "Restart multi-scale to zoom again. If a restart does not bring it back, `multi-scale doctor` says why."
     public static let fix = "Fix…"
     public static func largestTooltip(_ app: String) -> String { HUD.atLargest(app) }
     public static let noFrontmostApp = "No app is in front"
@@ -292,6 +296,11 @@ public enum Strings {
     public static let recordUnreadableDetail =
       "It brought back the windows it found on its displays, and cannot tell whether that is all of them. "
       + "Resize one that is too small by hand; one that is missing may be on your first desktop."
+    /// The same when its folder was gone at the start, with its disk: the
+    /// record is whole, and the next start puts back the windows it names.
+    public static let recordOutOfReachDetail =
+      "Its folder was not there when multi-scale started. Connect the disk that holds it, then quit multi-scale and open it again. "
+      + "Nothing is zoomed until then."
     public static let dismiss = "Dismiss"
   }
 
@@ -416,6 +425,8 @@ public enum Strings {
       unexpected("the app could not be started through Launch Services: \(detail)")
     }
     public static let agentNotRunning = "the multi-scale agent is not running"
+    public static let agentUnreachableAfterUpgrade =
+      "a previous-version multi-scale agent is running, but its control endpoint cannot be verified after the upgrade"
     /// The fix for a build that is not an installed app.
     public static let startDevelopmentAgent = "run `make run` in the checkout, in another terminal, then rerun"
     public static func journalUnreadable(_ path: String) -> String {
@@ -436,6 +447,25 @@ public enum Strings {
     public static func journalUnreadableInPlace(_ path: String) -> String {
       "the record of moved windows at \(path) could not be read"
     }
+    /// Preserved recovery evidence that would not decode: the restore brought
+    /// back what every readable copy held, and cannot say what was only here.
+    public static func displacedEvidenceUnreadable(names: [String], restored: Int) -> String {
+      "recovery evidence that could not be read is preserved as \(names.joined(separator: ", ")); \(restored) windows came back, and whether more are still away is unknown"
+    }
+    /// Two valid recovery copies that disagree on where a window belongs:
+    /// one frame won the merge, and nothing can prove it is the right one.
+    public static func displacedEvidenceConflicting(names: [String], restored: Int) -> String {
+      "recovery copies that disagree on a window's place are preserved as \(names.joined(separator: ", ")); \(restored) windows came back, and at least one contested frame may be wrong"
+    }
+    /// What the user does about conflicting recovery copies.
+    public static let recordConflictedFix = "check that every window sits where it belongs; the copies are kept beside the record and can be removed then"
+    /// What the user does about preserved evidence that will not decode.
+    public static let recordUnreadableFix = "the damaged copy is kept beside the record; if every window is back, it can be removed"
+    /// The state folder went away with its volume in the moment between the
+    /// agent's lock, which lies in it, and the read of the record.
+    public static let recordOutOfReach = "the record of moved windows could not be read when multi-scale started: its folder was not there"
+    public static let recordOutOfReachFix =
+      "connect the disk that holds the state folder (`multi-scale doctor` shows where the folder is), then quit multi-scale and open it again"
     public static let couldNotStart = "multi-scale could not start"
     // What a failure left changed, where the code's own statement says too little.
     public static let nothingChanged = "nothing"
@@ -453,7 +483,7 @@ public enum Strings {
     public static let unknownCommandFix = "run `multi-scale --help` to list the commands"
     public static func stateFolderUnusable(_ detail: String) -> String { "multi-scale cannot use its folder: \(detail)" }
     public static func stateFolderUnusableFix(_ folder: String) -> String {
-      "check that \(folder) exists, belongs to you and can be written to, then start multi-scale again"
+      "check that \(folder) exists, belongs to you, can be written to, and is on a filesystem that supports extended attributes, then start multi-scale again"
     }
     /// The lock was taken, and the socket the command line talks to could
     /// not be opened: the folder is fine, the socket is not.
@@ -529,11 +559,18 @@ public enum Strings {
     public static func windowDidNotMoveIn(_ app: AppIdentity, percent: Int) -> String {
       "zoom \(named(app)) to \(percent)% stopped: a window did not move to where all of it can be shown"
     }
-    public static let journalNotWritten = "the record of moved windows could not be written"
+    /// - Parameter cause: What the system said about the write, when it said anything.
+    public static func journalNotWritten(cause: String?) -> String {
+      "the record of moved windows could not be written" + (cause.map { ": \($0)" } ?? "")
+    }
     public static let journalNotWrittenLeft =
       "your windows are where they should be; the record on disk is older, and is written again every two seconds"
     public static let journalNotWrittenFix =
       "free some disk space, or run `multi-scale doctor` to check the state folder; until then, quit multi-scale with its own Quit command"
+    /// The same when the state folder is gone, with its volume: free space does not bring it back.
+    public static let journalNotWrittenWhileFolderGoneFix =
+      "connect the disk that holds the state folder again (`multi-scale doctor` shows where the folder is); "
+      + "until then, quit multi-scale with its own Quit command"
     /// - Parameters:
     ///   - path: The journal file.
     ///   - cause: What the system said about the write, when it said anything.
@@ -543,6 +580,8 @@ public enum Strings {
     /// Why nothing is written while a record that cannot be read is still
     /// where the new one would go.
     public static let journalInTheWayOfAWrite = "a record that cannot be read is in its place, and is not written over"
+    /// Why nothing is written while the state folder is gone with its volume.
+    public static let journalFolderGone = "its folder is not there"
     /// The same for restore-only mode, which ends right after its restore.
     public static func journalNotWrittenAfterRestore(path: String, cause: String?) -> String {
       "the record of moved windows (\(path)) could not be written after the restore" + (cause.map { ": \($0)" } ?? "")
@@ -555,6 +594,9 @@ public enum Strings {
     public static let journalNotWrittenAtQuitFix =
       "make sure the disk has free space and the state folder can be written to (`multi-scale doctor` shows where it is), "
       + "then run `multi-scale restore`"
+    /// The same when the state folder is gone, with its volume.
+    public static let journalNotWrittenFolderGoneFix =
+      "connect the disk that holds the state folder again (`multi-scale doctor` shows where the folder is), then run `multi-scale restore`"
     public static let zoomDidNotFinish = "the zoom did not finish within 30 seconds"
     public static let agentDidNotAnswer = "the multi-scale agent took the request and did not answer within 60 seconds"
     public static let agentDidNotAnswerFix =

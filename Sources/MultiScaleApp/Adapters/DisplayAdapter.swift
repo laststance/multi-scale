@@ -32,6 +32,9 @@ final class DisplayAdapter: DisplayPort {
     var levelSize: CGSize?
     /// A place macOS insisted on instead of the corner.
     var acceptedOrigin: CGPoint?
+    /// The level this process gave the slot. A stale journal key never frees
+    /// a slot that now carries another percentage.
+    var levelKey: LevelKey?
 
     var inUse: Bool { levelSize != nil }
 
@@ -211,6 +214,7 @@ final class DisplayAdapter: DisplayPort {
     }
     measured = settled
     levelMade = true
+    slots[index].levelKey = LevelKey(realDisplayID: display.id, percent: percent)
 
     let geometry = LevelGeometry(
       percent: percent, realBounds: display.bounds, realUsable: display.usable, virtualBounds: measured.bounds,
@@ -221,20 +225,53 @@ final class DisplayAdapter: DisplayPort {
     return (slot.id, geometry)
   }
 
-  func removeLevel(virtualDisplayID: UInt32) {
+  func removeLevel(_ level: LevelRecord) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    guard let index = slots.firstIndex(where: { $0.id == virtualDisplayID }) else {
-      // Not a slot of this process: a display left by an earlier run.
-      _ = try? keeper.request(.removeDisplay(id: virtualDisplayID))
-      return
+    let id = level.virtualDisplayID
+    if let index = slots.firstIndex(where: { $0.id == id }) {
+      // A virtual-display number can be reused. Only the level that currently
+      // owns the slot may free it; a stale record for another percentage is
+      // geometry for restore, not ownership of this display.
+      guard slots[index].levelKey == level.key else { return true }
+      // The display itself stays. Only when every slot is idle for a while do
+      // all of them go, together. The slot this process still holds is memory
+      // enough — the record may go.
+      slots[index].levelSize = nil
+      slots[index].acceptedOrigin = nil
+      slots[index].levelKey = nil
+      Log.info("freed the \(slots[index].corner.rawValue) slot (virtual display \(id))")
+      removeSlotsLaterIfIdle()
+      return true
     }
-    // The display itself stays. Only when every slot is idle for a while do
-    // all of them go, together.
-    slots[index].levelSize = nil
-    slots[index].acceptedOrigin = nil
-    Log.info("freed the \(slots[index].corner.rawValue) slot (virtual display \(virtualDisplayID))")
-    removeSlotsLaterIfIdle()
+    // Not a slot of this process: a display left by an earlier run. The
+    // keeper that answers now, the online list, and the recorded size all have
+    // to agree before the number may be removed. Unknown is not agreement.
+    switch ownsHistoricalLevel(level) {
+    case .foreign:
+      // Demonstrably not this installation's display: nothing is owed here.
+      return true
+    case .unknown:
+      // Nothing was proven either way — the record stays so a later pass asks again.
+      return false
+    case .own:
+      // Only the keeper's answer separates a removed display from a leaked
+      // one. A request that never landed removes nothing, whatever the error.
+      guard let reply = try? keeper.request(.removeDisplay(id: id)), case .ok = reply else { return false }
+      return true
+    }
+  }
+
+  /// Whether the keeper that answers now still holds the display a journal
+  /// names, and whether it is the size that level had. A failed query is
+  /// unknown, never proof that the display is somebody else's.
+  private func ownsHistoricalLevel(_ level: LevelRecord) -> HistoricalLevelOwnership {
+    let heldByKeeper: [HeldDisplay]?
+    if case .displays(let all) = try? keeper.request(.listDisplays) { heldByKeeper = all } else { heldByKeeper = nil }
+    let size = level.geometry.virtualBounds.size
+    return Self.historicalLevelOwnership(
+      displayID: level.virtualDisplayID, size: size, keeperDisplays: heldByKeeper,
+      onlineDisplayIDs: Self.onlineDisplayIDs().map(Set.init), liveBounds: CGDisplayBounds(level.virtualDisplayID).size)
   }
 
   /// Stops the timer for the idle removal, also one that has fired and
@@ -334,7 +371,14 @@ final class DisplayAdapter: DisplayPort {
   ///   displays afterwards, or `nil` when the window server did not say:
   ///   then nothing may go.
   private func bringStraysHome() -> (moved: Int, left: Int)? {
-    guard let result = Self.evacuate(slots.map(\.id)) else {
+    guard
+      let targets = Self.evacuationTargets(
+        displayIDs: slots.map(\.id), keeperDisplayIDs: Self.displays(heldBy: keeper), onlineDisplayIDs: Self.onlineDisplayIDs().map(Set.init))
+    else {
+      Log.error("the keeper could not confirm who owns the cached displays; their windows are left alone")
+      return nil
+    }
+    guard let result = Self.evacuate(targets) else {
       Log.error("the windows on the tool's displays could not be listed")
       return nil
     }
@@ -370,8 +414,9 @@ final class DisplayAdapter: DisplayPort {
       return releaseEveryDisplay()
     }
     defer { lock.unlock() }
-    // A slot with a level on it is not looked at: its windows are on record.
-    guard slots.allSatisfy({ !$0.inUse }) else { return (.gone, 0) }
+    // The caller comes here only when no window on record is left. A slot can
+    // still be in use then because its level was kept for a foreign window:
+    // looking away from it would call that window's display empty.
     guard let strays = bringStraysHome() else { return (.unknown, 0) }
     return (strays.left == 0 ? .empty : .occupied(strays.left), strays.moved)
   }
@@ -412,20 +457,147 @@ final class DisplayAdapter: DisplayPort {
     return (result.moved, result.left, removed)
   }
 
-  func evacuateForeignWindows(from level: LevelRecord) {
-    let bounds = level.geometry.virtualBounds
-    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-    for entry in list {
-      guard let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
-        let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
-        let number = entry[kCGWindowNumber as String] as? CGWindowID,
-        let box = entry[kCGWindowBounds as String] as? [String: CGFloat]
-      else { continue }
-      let frame = CGRect(x: box["X"] ?? 0, y: box["Y"] ?? 0, width: box["Width"] ?? 0, height: box["Height"] ?? 0)
-      // Only windows that sit on this display, and not ones that cover all of it.
-      guard bounds.contains(CGPoint(x: frame.midX, y: frame.midY)), !frame.contains(bounds) else { continue }
-      Self.moveBack(window: number, pid: pid, level: level)
+  /// Whether a historical level's display is confirmed as this copy's.
+  enum HistoricalLevelOwnership: Equatable {
+    case own
+    case foreign
+    case unknown
+  }
+
+  /// Combines the keeper's answer, the online-display list, the journal's size
+  /// and the live size without turning a failed query into foreign ownership.
+  static func historicalLevelOwnership(
+    displayID: UInt32, size: CGSize, keeperDisplays: [HeldDisplay]?, onlineDisplayIDs: Set<UInt32>?, liveBounds: CGSize
+  ) -> HistoricalLevelOwnership {
+    // Confirmed offline is not this copy's live display. A missing list, however,
+    // says nothing and is handled below as unknown.
+    if let onlineDisplayIDs, !onlineDisplayIDs.contains(displayID) { return .foreign }
+    guard let keeperDisplays else { return .unknown }
+    guard let held = keeperDisplays.first(where: { $0.id == displayID }),
+      abs(Double(held.width) - size.width) < 1 && abs(Double(held.height) - size.height) < 1
+    else { return .foreign }
+    guard onlineDisplayIDs != nil else { return .unknown }
+    guard abs(liveBounds.width - size.width) < 1 && abs(liveBounds.height - size.height) < 1 else { return .foreign }
+    return .own
+  }
+
+  /// Whose display an evacuation would touch. A virtual-display number can be
+  /// reused by another copy of the tool after the display it first named went.
+  enum EvacuationOwnership: Equatable {
+    case ownDisplay
+    case foreignDisplay
+    case displayGone
+    case unknown
+  }
+
+  /// Decides whose display a journal entry names, without trusting the number
+  /// alone. A slot cache only remembers what this process once made: after its
+  /// keeper dies another copy can receive the same number, so the keeper that
+  /// is answering now has to confirm ownership. A display confirmed offline is
+  /// gone whatever the keeper can say.
+  static func evacuationOwnership(displayID: UInt32, slotIDs: Set<UInt32>, keeperDisplayIDs: [UInt32]?, onlineDisplayIDs: Set<UInt32>?) -> EvacuationOwnership {
+    if let onlineDisplayIDs, !onlineDisplayIDs.contains(displayID) { return .displayGone }
+    guard let keeperDisplayIDs else { return .unknown }
+    return keeperDisplayIDs.contains(displayID) ? .ownDisplay : .foreignDisplay
+  }
+
+  /// The displays an evacuation may touch, or `nil` when one of them may be somebody else's.
+  ///
+  /// A cached slot number is only a hint. The keeper that answers now has to
+  /// confirm that it still holds the display; foreign and confirmed-offline
+  /// displays are left out, while unknown ownership makes the whole pass unsafe.
+  static func evacuationTargets(displayIDs: [UInt32], keeperDisplayIDs: [UInt32]?, onlineDisplayIDs: Set<UInt32>?) -> [UInt32]? {
+    var targets: [UInt32] = []
+    let cached = Set(displayIDs)
+    for displayID in displayIDs {
+      switch evacuationOwnership(displayID: displayID, slotIDs: cached, keeperDisplayIDs: keeperDisplayIDs, onlineDisplayIDs: onlineDisplayIDs) {
+      case .ownDisplay:
+        targets.append(displayID)
+      case .foreignDisplay, .displayGone:
+        continue
+      case .unknown:
+        return nil
+      }
     }
+    return targets
+  }
+
+  func evacuateForeignWindows(from level: LevelRecord) -> (moved: Int, left: Int)? {
+    lock.lock()
+    let slotIDs = Set(slots.map(\.id))
+    let cachedOwner = slots.first(where: { $0.id == level.virtualDisplayID })?.levelKey
+    lock.unlock()
+    if cachedOwner != nil, cachedOwner != level.key { return (moved: 0, left: 0) }
+    let ownership = Self.evacuationOwnership(
+      displayID: level.virtualDisplayID, slotIDs: slotIDs, keeperDisplayIDs: Self.displays(heldBy: keeper),
+      onlineDisplayIDs: Self.onlineDisplayIDs().map(Set.init))
+    switch ownership {
+    case .ownDisplay:
+      break
+    case .foreignDisplay, .displayGone:
+      // The original display is gone and its number is somebody else's now.
+      // Nothing on that display is this record's to move.
+      return (moved: 0, left: 0)
+    case .unknown:
+      return nil
+    }
+    if cachedOwner == nil {
+      switch ownsHistoricalLevel(level) {
+      case .own:
+        break
+      case .foreign:
+        return (moved: 0, left: 0)
+      case .unknown:
+        return nil
+      }
+    }
+    // Windows on another Space are not in the on-screen list. The all-desktop
+    // evacuation used at quit moves what it can reach and counts what remains.
+    return Self.foreignEvacuationResult(
+      visibleWindows: WindowServer.onScreenWindows(), level: level,
+      liveBounds: CGDisplayBounds(level.virtualDisplayID),
+      moveBack: { window, pid, geometry in Self.moveBack(window: window, pid: pid, geometry: geometry) },
+      evacuate: { Self.evacuateDetailed([level.virtualDisplayID]) })
+  }
+
+  /// Evacuates the visible strays of one level, then those on another desktop.
+  ///
+  /// The first pass can reach only what is on screen. The second pass is the
+  /// all-desktop evacuation used at quit, whose answer also says how many
+  /// windows are left.
+  static func foreignEvacuationResult(
+    visibleWindows: [ServerWindow], level: LevelRecord, liveBounds: CGRect?,
+    moveBack: (CGWindowID, pid_t, LevelGeometry) -> Bool,
+    evacuate: () -> (moved: Set<CGWindowID>, left: Int)?
+  ) -> (moved: Int, left: Int)? {
+    guard let liveBounds, let geometry = liveLevelGeometry(recorded: level.geometry, liveBounds: liveBounds) else { return nil }
+    let bounds = geometry.virtualBounds
+    var moved: Set<CGWindowID> = []
+    for window in visibleWindows {
+      // Only windows that sit on this display now. Even one covering all of it
+      // is asked: moveBack verifies through its app whether this is a user window.
+      guard window.layer == 0, bounds.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) else { continue }
+      if moveBack(window.id, window.owner, geometry) { moved.insert(window.id) }
+    }
+    guard let rest = evacuate() else { return nil }
+    moved.formUnion(rest.moved)
+    return (moved.count, rest.left)
+  }
+
+  /// The journal's coordinate mapping moved to where the display is now.
+  ///
+  /// The recorded origin is historical evidence only. A rearranged display of
+  /// the same size keeps its scale, but both membership and the way back to
+  /// the real display have to use its live origin.
+  static func liveLevelGeometry(recorded: LevelGeometry, liveBounds: CGRect) -> LevelGeometry? {
+    let size = recorded.virtualBounds.size
+    guard abs(liveBounds.width - size.width) < 1 && abs(liveBounds.height - size.height) < 1 else { return nil }
+    let deltaX = liveBounds.minX - recorded.virtualBounds.minX
+    let deltaY = liveBounds.minY - recorded.virtualBounds.minY
+    let usable = recorded.virtualUsable.offsetBy(dx: deltaX, dy: deltaY)
+    return LevelGeometry(
+      percent: recorded.percent, realBounds: recorded.realBounds, realUsable: recorded.realUsable,
+      virtualBounds: liveBounds, virtualUsable: usable)
   }
 
   // MARK: Slots
@@ -775,14 +947,14 @@ final class DisplayAdapter: DisplayPort {
   /// The window list can lag behind a move by a moment, so the window's
   /// position is read again from the app itself: a window that the engine has
   /// just restored is already on the real display and must not be touched.
-  private static func moveBack(window: CGWindowID, pid: pid_t, level: LevelRecord) {
+  private static func moveBack(window: CGWindowID, pid: pid_t, geometry: LevelGeometry) -> Bool {
     // A window of the tool's own is moved on the main thread.
-    _ = try? AccessibilityWindows.ownWindows(pid) {
+    (try? AccessibilityWindows.ownWindows(pid) {
       move(window: window, pid: pid) { frame in
         // Already off this display: nothing to do.
-        level.geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) ? level.geometry.toReal(frame).origin : nil
+        geometry.virtualBounds.contains(CGPoint(x: frame.midX, y: frame.midY)) ? geometry.toReal(frame).origin : nil
       }
-    }
+    }) ?? false
   }
 
   /// Moves one window to the origin `target` gives for its frame, as its app
@@ -810,16 +982,18 @@ final class DisplayAdapter: DisplayPort {
   /// The app is asked for its windows once.
   ///
   /// - Returns: Which of the wanted windows the app lists as its windows,
-  ///   and how many of them it moved. A window an app lists is a window of
+  ///   and which of them it moved. A window an app lists is a window of
   ///   the user's, also while the window server shows nothing of it: a
   ///   minimized one. Nothing is listed when the app does not answer.
-  private static func bringHome(_ wanted: Set<CGWindowID>, of pid: pid_t, to target: (CGRect) -> CGPoint?) -> (listed: Set<CGWindowID>, moved: Int) {
+  private static func bringHome(_ wanted: Set<CGWindowID>, of pid: pid_t, to target: (CGRect) -> CGPoint?) -> (
+    listed: Set<CGWindowID>, moved: Set<CGWindowID>
+  ) {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
     var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return ([], 0) }
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return ([], []) }
     var listed: Set<CGWindowID> = []
-    var moved = 0
+    var moved: Set<CGWindowID> = []
     for element in (value as? [AXUIElement]) ?? [] {
       var number: CGWindowID = 0
       guard MSWindowNumber(element, &number) == .success, wanted.contains(number) else { continue }
@@ -827,9 +1001,45 @@ final class DisplayAdapter: DisplayPort {
       // A window that is to stay where it is, or that cannot say where it is.
       guard let frame = AccessibilityWindows.frame(of: element), var origin = target(frame), let position = AXValueCreate(.cgPoint, &origin)
       else { continue }
-      if AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position) == .success { moved += 1 }
+      if AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position) == .success { moved.insert(number) }
     }
     return (listed, moved)
+  }
+
+  /// A window considered by the all-desktop evacuation, with the display it
+  /// sits on and whether it covers that whole display.
+  struct EvacuationCandidate {
+    let window: ServerWindow
+    let home: CGRect
+    let coversHome: Bool
+  }
+
+  /// The ordinary windows on `homes` that may belong to a user app.
+  ///
+  /// Full-display windows stay in the answer: only the owning app can say
+  /// whether one is a borderless document window rather than a wallpaper or
+  /// dimming surface. Menu-bar strips stay out because every app holds one.
+  static func evacuationCandidates(windows: [ServerWindow], homes: [CGRect], excludingOwner: pid_t) -> [EvacuationCandidate] {
+    windows.compactMap { window in
+      guard window.layer == 0, window.owner != excludingOwner,
+        let home = homes.first(where: { $0.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) })
+      else { return nil }
+      let isMenuBarStrip = window.frame.minY == home.minY && window.frame.width >= home.width && window.frame.height <= 60
+      guard !isMenuBarStrip else { return nil }
+      return EvacuationCandidate(window: window, home: home, coversHome: window.frame.contains(home))
+    }
+  }
+
+  /// How many evacuation candidates are known user windows at this look.
+  ///
+  /// A full-display window counts only after its app lists it: being visible
+  /// is not enough for a surface that may belong to a display-wide overlay.
+  /// Every other candidate keeps the old evidence: shown on a desktop or
+  /// listed by its app.
+  static func evacuationWindowsLeft(_ candidates: [EvacuationCandidate], shown: Set<CGWindowID>, listed: Set<CGWindowID>) -> Int {
+    candidates.filter { candidate in
+      candidate.coversHome ? listed.contains(candidate.window.id) : shown.contains(candidate.window.id) || listed.contains(candidate.window.id)
+    }.count
   }
 
   /// Brings every window that sits on one of the given displays onto the
@@ -858,31 +1068,28 @@ final class DisplayAdapter: DisplayPort {
   ///   when the window server did not list its windows: an unknown number is
   ///   not zero, and the caller keeps the displays.
   static func evacuate(_ displays: [CGDirectDisplayID]) -> (moved: Int, left: Int)? {
+    guard let result = evacuateDetailed(displays) else { return nil }
+    return (result.moved.count, result.left)
+  }
+
+  /// The detailed form of ``evacuate(_:)``: which windows moved, not only how many.
+  private static func evacuateDetailed(_ displays: [CGDirectDisplayID]) -> (moved: Set<CGWindowID>, left: Int)? {
     // Displays that could not be listed are not displays that are gone:
     // read as "none of them exists", the caller would have the keeper
     // remove displays that may hold windows.
     guard let existing = onlineDisplayIDs() else { return nil }
     let online = Set(existing)
     let homes = displays.filter { online.contains($0) && isVirtual($0) }.map { CGDisplayBounds($0) }
-    guard !homes.isEmpty else { return (0, 0) }
+    guard !homes.isEmpty else { return ([], 0) }
     // The display with the menu bar at the origin: never one of the tool's own.
     let real = CGDisplayBounds(CGMainDisplayID())
     func home(of frame: CGRect) -> CGRect? { homes.first { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) } }
     // The windows on those displays that can be somebody's, shown or not.
-    // Ordinary windows only, and none that covers a whole display: an app
-    // that puts one on every display (a dimmer, a wallpaper tool) does not
-    // lose a window when a display goes, and such a window would otherwise
-    // keep the displays for ever.
-    func candidates() -> [ServerWindow]? {
+    // A window that covers its whole display stays a candidate: whether it is
+    // a user window is decided by the app that owns it, not by its size.
+    func candidates() -> [EvacuationCandidate]? {
       guard let all = WindowServer.allWindows() else { return nil }
-      return all.filter { window in
-        guard window.layer == 0, window.owner != getpid(), let home = home(of: window.frame), !window.frame.contains(home) else { return false }
-        // Every app holds a strip as wide as the display at the top of each
-        // display, for its menu bar. Leaving these out here saves a
-        // question to every running app.
-        let isMenuBarStrip = window.frame.minY == home.minY && window.frame.width >= home.width && window.frame.height <= 60
-        return !isMenuBarStrip
-      }
+      return Self.evacuationCandidates(windows: all, homes: homes, excludingOwner: getpid())
     }
     // Each look starts from what is there now: the windows on the displays,
     // which of them are shown on a desktop, and which of them their apps
@@ -893,7 +1100,7 @@ final class DisplayAdapter: DisplayPort {
     // be there is looked at again: four looks that move, and a last one
     // that only counts, so that the answer is about what is there after the
     // last move and not before it.
-    var moved = 0
+    var moved: Set<CGWindowID> = []
     var left = 0
     // The windows an app has listed at any look. An app that stops answering
     // later does not take that back: a minimized window is known through
@@ -906,9 +1113,9 @@ final class DisplayAdapter: DisplayPort {
       guard !found.isEmpty else { return (moved, 0) }
       guard let shown = WindowServer.windowsShownOnAnyDesktop() else { return nil }
       // One question to each app that owns such a window.
-      for (owner, windows) in Dictionary(grouping: found, by: \.owner) {
+      for (owner, windows) in Dictionary(grouping: found, by: { $0.window.owner }) {
         let result = try? AccessibilityWindows.ownWindows(owner) {
-          bringHome(Set(windows.map(\.id)), of: owner) { frame in
+          bringHome(Set(windows.map { $0.window.id }), of: owner) { frame in
             // The last look moves nothing.
             guard look < looksThatMove else { return nil }
             // Where the window is, its app says: one that is back on a real
@@ -922,12 +1129,12 @@ final class DisplayAdapter: DisplayPort {
           }
         }
         listed.formUnion(result?.listed ?? [])
-        moved += result?.moved ?? 0
+        moved.formUnion(result?.moved ?? [])
       }
       // The windows that are there at this look and are somebody's. Those
       // that were moved just now are among them: the next look tells
       // whether they have left.
-      left = found.filter { shown.contains($0.id) || listed.contains($0.id) }.count
+      left = Self.evacuationWindowsLeft(found, shown: shown, listed: listed)
       if left == 0 { return (moved, 0) }
     }
     return (moved, left)

@@ -45,6 +45,10 @@ public struct WindowInfo: Equatable, Sendable {
   /// window whose frame is not a finite number: nothing can be computed
   /// from it, and it must not go on record.
   public var isZoomable: Bool { id != 0 && isStandard && !isMinimized && !isFullScreen && frame.isFinite }
+
+  /// Whether the engine may ask this window to take the real size it owes.
+  /// A minimized window is not zoomed, but its app can still move and resize it.
+  public var isCorrectable: Bool { id != 0 && isStandard && !isFullScreen && frame.isFinite }
 }
 
 /// A physical display (or any display that is not one of the tool's own).
@@ -138,10 +142,15 @@ public struct ZoomSnapshot: Equatable, Sendable {
   /// waits to be restored, a launched app's windows are awaited, or the
   /// journal waits to be written.
   public var needsPeriodicCheck: Bool
+  /// Processes whose windows the agent has to observe. Besides zoomed apps this
+  /// includes a launched app whose returning windows are still being corrected:
+  /// a background window there can make the last listing obsolete.
+  public var pidsNeedingWindowObservation: Set<Int32>
 
   public init(
     revision: UInt64 = 0, levels: [LevelSnapshot] = [], apps: [AppZoomSnapshot] = [], covered: [CGRect] = [],
-    hasUnresolvedWindows: Bool = false, hasWindowsAway: Bool = false, needsPeriodicCheck: Bool = false
+    hasUnresolvedWindows: Bool = false, hasWindowsAway: Bool = false, needsPeriodicCheck: Bool = false,
+    pidsNeedingWindowObservation: Set<Int32> = []
   ) {
     self.revision = revision
     self.levels = levels
@@ -150,6 +159,7 @@ public struct ZoomSnapshot: Equatable, Sendable {
     self.hasUnresolvedWindows = hasUnresolvedWindows
     self.hasWindowsAway = hasWindowsAway
     self.needsPeriodicCheck = needsPeriodicCheck
+    self.pidsNeedingWindowObservation = pidsNeedingWindowObservation
   }
 
   /// The level an app is zoomed at on a display, if any.
@@ -242,14 +252,25 @@ public struct RestoreReport: Equatable, Codable, Sendable {
 
   public var restored: Int
   public var missing: [Missing]
+  /// Recovery evidence that would not decode, named as the store names it.
+  /// While any exists, no count of restored windows can prove completeness:
+  /// the only record of a window still away may be one of these files.
+  /// Optional so a report from a build before this field still decodes.
+  public var unreadableEvidence: [String]?
+  /// Recovery evidence whose records disagreed about a window's original
+  /// frame. The restore may have moved everything and still be wrong: the
+  /// frame it chose was contested, and the losing witness is named here.
+  public var conflictedEvidence: [String]?
 
-  public init(restored: Int = 0, missing: [Missing] = []) {
+  public init(restored: Int = 0, missing: [Missing] = [], unreadableEvidence: [String]? = nil, conflictedEvidence: [String]? = nil) {
     self.restored = restored
     self.missing = missing
+    self.unreadableEvidence = unreadableEvidence
+    self.conflictedEvidence = conflictedEvidence
   }
 
-  /// Whether every window is back.
-  public var isComplete: Bool { missing.isEmpty }
+  /// Whether every window is back — unknown while evidence is unreadable.
+  public var isComplete: Bool { missing.isEmpty && (unreadableEvidence ?? []).isEmpty }
 
   /// The total number of windows the restore dealt with.
   public var total: Int { restored + missing.count }

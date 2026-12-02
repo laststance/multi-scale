@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Where the tool keeps its files.
@@ -31,8 +32,8 @@ public struct PathLayout: Equatable, Sendable {
   /// The variable can name the same folder in several ways: relative to
   /// where a command was typed, through `..`, or through a symbolic link.
   /// Taken as written, the agent and the command line could work out two
-  /// socket paths for one folder (a long path gets a socket under `/tmp`
-  /// that is named after the path), an app started through Launch Services
+  /// socket paths for one folder (the socket is named after the canonical
+  /// path), an app started through Launch Services
   /// would read a relative name from another working directory, and a
   /// report would show the folders a `..` passes through. So the name is
   /// made absolute, `.` and `..` are taken out, and links are followed.
@@ -59,6 +60,16 @@ public struct PathLayout: Equatable, Sendable {
   /// The lock that makes one process the owner of the journal and the socket.
   public var agentLockURL: URL { stateDirectory.appendingPathComponent("agent.lock") }
 
+  /// The installation-wide ownership lock, outside the replaceable state folder.
+  ///
+  /// The inner ``agentLockURL`` stays for compatibility with earlier versions.
+  /// This one names the state folder through the collision-resistant installation
+  /// identifier, so restoring or replacing the folder cannot give a second
+  /// current-version owner a different inode to lock.
+  public var agentOwnershipLockURL: URL {
+    URL(fileURLWithPath: Self.controlSocketDirectory + "/\(installationIdentifier)-agent-ownership.lock")
+  }
+
   /// What the last restore-only run did, as an encoded ``ControlReply``.
   ///
   /// `multi-scale restore` starts that run through Launch Services, where it
@@ -67,16 +78,16 @@ public struct PathLayout: Equatable, Sendable {
   public var restoreResultURL: URL { stateDirectory.appendingPathComponent("restore-result.json") }
 
   /// Where a restore-only run leaves its result for the `multi-scale restore`
-  /// that started it: a file with that caller's process number in its name.
+  /// that started it: a file with that caller's own name in it.
   /// A run nobody asked for (the keeper's, after a crash) uses
   /// ``restoreResultURL``.
-  public func restoreResultURL(askedBy asker: Int32?) -> URL {
+  public func restoreResultURL(askedBy asker: RestoreAsker?) -> URL {
     guard let asker else { return restoreResultURL }
-    return stateDirectory.appendingPathComponent("restore-result-\(asker).json")
+    return stateDirectory.appendingPathComponent("restore-result-\(asker.name).json")
   }
 
   /// Where a restore-only run leaves its result when the state folder takes
-  /// no file: in the user's own temporary folder, under the asker's number.
+  /// no file: in the user's own temporary folder, under the asker's name.
   ///
   /// The result file is how `multi-scale restore` learns what the run did.
   /// With a state folder that cannot be written to, the run can write
@@ -85,8 +96,8 @@ public struct PathLayout: Equatable, Sendable {
   /// record is what failed. Read by the command only when the file in the
   /// state folder is missing.
   ///
-  /// - Parameter asker: The process number of the `multi-scale restore`.
-  public func restoreResultFallbackURL(askedBy asker: Int32) -> URL {
+  /// - Parameter asker: The `multi-scale restore` that started the run.
+  public func restoreResultFallbackURL(askedBy asker: RestoreAsker) -> URL? {
     restoreResultFallbackURL(askedBy: asker, in: Self.userTemporaryDirectory)
   }
 
@@ -96,18 +107,17 @@ public struct PathLayout: Equatable, Sendable {
   /// The command reads the file it finds there as the answer of the run it
   /// started. In a folder that other users can write to, that answer could
   /// be anybody's: a file saying "every window is back" while none is. So
-  /// without a folder that is the user's alone there is no second place:
-  /// the answer is the file in the state folder, and a run that cannot
-  /// leave it there leaves none, which the command says.
+  /// without a folder that is the user's alone there is no trusted second
+  /// place at all, which `nil` says.
   ///
   /// - Parameters:
-  ///   - asker: The process number of the `multi-scale restore`.
+  ///   - asker: The `multi-scale restore` that started the run.
   ///   - folder: The user's own temporary folder, or `nil` when the system
   ///     has none (``userTemporaryDirectory``).
-  func restoreResultFallbackURL(askedBy asker: Int32, in folder: URL?) -> URL {
-    // No folder of the user's own: the state folder's file is the only place.
-    guard let folder else { return restoreResultURL(askedBy: asker) }
-    return folder.appendingPathComponent("multi-scale-restore-result-\(asker).json")
+  func restoreResultFallbackURL(askedBy asker: RestoreAsker, in folder: URL?) -> URL? {
+    // No folder of the user's own: there is no trustworthy second place.
+    guard let folder else { return nil }
+    return folder.appendingPathComponent("multi-scale-restore-result-\(asker.name).json")
   }
 
   /// The folder macOS keeps for this user's temporary files, asked of the
@@ -203,22 +213,175 @@ public struct PathLayout: Equatable, Sendable {
   /// The socket the agent and restore-only mode use to talk to the keeper.
   public var keeperSocketPath: String { socketPath(named: "keeper.sock") }
 
+  /// The endpoints a new client tries for the agent: its own first, then the
+  /// endpoint a surviving agent of the previous version may still listen on.
+  public var agentSocketPaths: [String] { socketPaths(named: "agent.sock") }
+
+  /// The endpoints a new client tries for the keeper: its own first, then the
+  /// endpoint a surviving keeper of the previous version may still listen on.
+  public var keeperSocketPaths: [String] { socketPaths(named: "keeper.sock") }
+
+  /// The endpoint an agent of the previous version may still listen on.
+  public var legacyAgentSocketPath: String { legacySocketPath(named: "agent.sock") }
+
+  /// The endpoint a keeper of the previous version may still listen on.
+  public var legacyKeeperSocketPath: String { legacySocketPath(named: "keeper.sock") }
+
   /// The longest path a Unix domain socket address can hold on macOS.
   public static let maximumSocketPathLength = 103
 
-  /// A socket path inside the state folder, or under `/tmp` when that would be
-  /// too long for a socket address. ``UnixSocket/listen(at:)`` refuses a
-  /// folder that belongs to another user, which matters under `/tmp`.
+  /// A collision-resistant identifier of this state folder.
+  ///
+  /// The identifier is not a secret and does not try to be one. It makes an
+  /// accidental meeting of two state folders at one socket practically
+  /// impossible, and lets a server check that its client meant this folder.
+  public var installationIdentifier: String { Self.stableInstallationIdentifier(forStatePath: stateDirectory.path) }
+
+  /// The installation identity one process commits to. Resolving the live
+  /// filesystem on every access lets a rebind of the state folder rename the
+  /// installation underneath a running agent: its listener keeps the first
+  /// name while later answers take another, and no client reaches it again.
+  /// The first resolution of a state path is the identity for the lifetime
+  /// of the process — a rebind then reads as what it is, another folder.
+  private static let identifierLock = NSLock()
+  private static var identifierCache: [String: String] = [:]
+  static func stableInstallationIdentifier(forStatePath path: String) -> String {
+    identifierLock.lock()
+    defer { identifierLock.unlock() }
+    if let cached = identifierCache[path] { return cached }
+    let resolved = installationIdentifier(for: canonicalPathForIdentifier(of: path))
+    identifierCache[path] = resolved
+    return resolved
+  }
+
+  /// The spelling of a path that every alias of the same existing directory
+  /// arrives at. Components that do not exist yet keep their spelling, while
+  /// the deepest existing ancestor is resolved by the filesystem itself.
+  static func canonicalPathForIdentifier(of path: String) -> String {
+    var missing: [String] = []
+    var candidate = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+    while true {
+      var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+      if realpath(candidate.path, &buffer) != nil {
+        var resolved = URL(fileURLWithPath: String(cString: buffer), isDirectory: true)
+        for component in missing { resolved.appendPathComponent(component, isDirectory: true) }
+        return resolved.path
+      }
+      let parent = candidate.deletingLastPathComponent()
+      guard parent.path != candidate.path else { return candidate.path }
+      missing.insert(candidate.lastPathComponent, at: 0)
+      candidate = parent
+    }
+  }
+
+  /// A 128-bit, file-name-safe prefix of SHA-256 over a domain-separated path.
+  static func installationIdentifier(for path: String) -> String {
+    var input = Data("multi-scale-state-v1\0".utf8)
+    input.append(Data(path.utf8))
+    let digest = SHA256.hash(data: input)
+    let encoded = Data(digest.prefix(16)).base64EncodedString()
+    return encoded.replacingOccurrences(of: "+", with: "-")
+      .replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+  }
+
+  /// A socket path under the per-user temporary folder macOS provides, named
+  /// for the public state folder.
+  ///
+  /// The socket does not live inside the state folder: that folder can be
+  /// renamed or replaced while the agent keeps running. It does not live in
+  /// predictable shared `/tmp` either, where another account could claim the
+  /// namespace first. The folder beneath the system temporary folder is made
+  /// private by ``UnixSocket/listen(at:)``.
   ///
   /// - Parameter name: The file name of the socket.
-  /// - Returns: A path of at most ``maximumSocketPathLength`` bytes.
+  /// - Returns: A path of at most ``maximumSocketPathLength`` bytes on a
+  ///   normally configured macOS system.
   public func socketPath(named name: String) -> String {
+    "\(Self.controlSocketDirectory)/\(installationIdentifier)-\(name)"
+  }
+
+  /// The endpoint used before sockets moved out of the state folder.
+  ///
+  /// It is only a compatibility endpoint for a surviving agent or keeper
+  /// started by the previous version. New processes listen on ``socketPath(named:)``.
+  public func legacySocketPath(named name: String) -> String {
     let preferred = stateDirectory.appendingPathComponent(name).path
     if preferred.utf8.count <= Self.maximumSocketPathLength { return preferred }
-    // Too long for a socket address: a short folder of this user's. The
-    // name carries the state folder, so that two state folders (an installed
-    // tool and a build under test) never meet at one socket.
     return "/tmp/multi-scale-\(getuid())/\(Self.shortName(of: stateDirectory.path))-\(name)"
+  }
+
+  /// Whether the legacy endpoint is the collision-prone fallback under `/tmp`.
+  ///
+  /// Only the endpoint inside the state directory is installation-specific by
+  /// its location. The hash fallback cannot prove which installation its peer
+  /// owns on macOS, so it is never a command endpoint.
+  public func legacySocketUsesHashedFallback(named name: String) -> Bool {
+    let preferred = stateDirectory.appendingPathComponent(name).path
+    return preferred.utf8.count > Self.maximumSocketPathLength
+  }
+
+  /// Whether an in-folder legacy endpoint is independently tied to this
+  /// installation: its ownership lock is held, and the endpoint itself is a
+  /// socket of this user rather than a link to somebody else's socket.
+  ///
+  /// The lock is the installation evidence. The `lstat` is the endpoint
+  /// evidence: without it, a symbolic link inside the state folder would make
+  /// a command reach whichever installation the link points to.
+  public func legacyEndpointIsVerified(at path: String, lockURL: URL) -> Bool {
+    legacyEndpointVerification(at: path, lockURL: lockURL) != nil
+  }
+
+  /// The filesystem identity of a verified legacy endpoint.
+  ///
+  /// A client compares this token before and after `connect(2)`: an unchanged
+  /// inode means no replacement could win the race in between, because the
+  /// original socket inode cannot be reused while its listener holds it.
+  public struct LegacyEndpointVerification: Equatable {
+    public let device: dev_t
+    public let inode: ino_t
+  }
+
+  /// Returns the endpoint identity when lock and endpoint evidence both hold.
+  public func legacyEndpointVerification(at path: String, lockURL: URL) -> LegacyEndpointVerification? {
+    // Endpoint evidence first: without a legacy socket there is no reason to
+    // ask about ownership at all.
+    var entry = stat()
+    guard lstat(path, &entry) == 0 else { return nil }
+    guard entry.st_uid == getuid(), (entry.st_mode & S_IFMT) == S_IFSOCK else { return nil }
+    // The inode checks around `connect` are only as strong as the directory
+    // the name lives in. An account that can write it can swap a foreign
+    // socket in for the connect and the original back for the check, so the
+    // legacy endpoint is only ever used inside a folder no other account can
+    // write. A backup that restores a writable folder fails closed here.
+    let parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
+    // Access lists are part of it: one can hand a neighbour the right to
+    // replace entries while the mode stays closed, so both are examined.
+    guard directoryIsClosedToOthers(atPath: parent) else { return nil }
+    guard FileLock.isHeld(url: lockURL) == true else { return nil }
+    return LegacyEndpointVerification(device: entry.st_dev, inode: entry.st_ino)
+  }
+
+  /// The modern endpoint first and the verifiable transition endpoint second.
+  private func socketPaths(named name: String) -> [String] {
+    let modern = socketPath(named: name)
+    // A hashed legacy path can collide for two long state paths. macOS cannot
+    // attribute a `flock` to the peer, so there is no independent proof that
+    // the listener is this installation; fail closed by not using it at all.
+    guard !legacySocketUsesHashedFallback(named: name) else { return [modern] }
+    let legacy = legacySocketPath(named: name)
+    return modern == legacy ? [modern] : [modern, legacy]
+  }
+
+  /// The private namespace for this user's control sockets.
+  ///
+  /// `confstr` names a per-user folder even when `TMPDIR` is absent or foreign.
+  /// Without a folder that is verified as this user's own there is no control
+  /// socket: the impossible path below `/dev/null` fails closed rather than
+  /// falling back to predictable shared `/tmp`.
+  static var controlSocketDirectory: String {
+    guard let root = userTemporaryDirectory else { return "/dev/null/multi-scale" }
+    return root.path + "/multi-scale"
   }
 
   /// Eight hexadecimal digits that stand for a path: the same in every

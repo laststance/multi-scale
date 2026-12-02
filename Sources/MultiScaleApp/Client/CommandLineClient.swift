@@ -50,8 +50,11 @@ enum CommandLineClient {
   /// - Returns: The agent's reply, the offline answer, or MS9001 when an
   ///   agent took the request and no reply could be read.
   private static func ask(_ request: ControlRequest, offline: () -> ControlReply) -> ControlReply {
-    guard let connection = try? UnixSocket.connect(to: PathLayout.current.agentSocketPath, timeout: 5) else { return offline() }
+    let layout = PathLayout.current
+    guard let connection = connectToAgent(layout: layout) else { return offlineReplyWhenNoAgent(layout: layout, offline: offline) }
     defer { close(connection) }
+    var request = request
+    request.installation = layout.installationIdentifier
     // Somebody took the connection, so an agent is there. A request that
     // cannot be written is then not "nobody listens": the agent may have
     // answered already (it turns a caller away when it is busy) and closed.
@@ -65,6 +68,36 @@ enum CommandLineClient {
       MSFailure(
         .unexpected, what: Strings.Failures.agentDidNotAnswer, leftChanged: Strings.Failures.agentMayStillWork,
         fix: Strings.Failures.agentDidNotAnswerFix))
+  }
+
+  /// Connects to the modern endpoint first and to the endpoint of a surviving
+  /// previous-version agent second.
+  static func connectToAgent(layout: PathLayout) -> Int32? {
+    for path in layout.agentSocketPaths {
+      // The in-folder legacy endpoint names this installation only when its
+      // ownership lock is held and the endpoint is really its socket. A link
+      // there can otherwise deliver quit or restore to another installation.
+      let expectedVerification = path == layout.legacyAgentSocketPath ? layout.legacyEndpointVerification(at: path, lockURL: layout.agentLockURL) : nil
+      if path == layout.legacyAgentSocketPath, expectedVerification == nil { continue }
+      guard let connection = try? UnixSocket.connect(to: path, timeout: 5) else { continue }
+      if let expectedVerification,
+        layout.legacyEndpointVerification(at: path, lockURL: layout.agentLockURL) != expectedVerification
+      {
+        close(connection)
+        continue
+      }
+      return connection
+    }
+    return nil
+  }
+
+  /// What a command answers when no endpoint accepted a connection.
+  ///
+  /// A surviving previous-version agent whose only endpoint cannot be trusted
+  /// is not "no agent": no offline restore or status may speak over its lock.
+  static func offlineReplyWhenNoAgent(layout: PathLayout, offline: () -> ControlReply) -> ControlReply {
+    if let unreachable = unreachableAgentAfterUpgrade(layout: layout) { return unreachable }
+    return offline()
   }
 
   /// Prints a reply as text or JSON and returns its exit code.
@@ -99,6 +132,7 @@ enum CommandLineClient {
   }
 
   private static func notRunning() -> ControlReply {
+    if let unreachable = unreachableAgentAfterUpgrade(layout: .current) { return unreachable }
     // An installed app is opened by its name. A build in a checkout is not
     // an app, so `open -a` would not find it: it is started from the checkout.
     let fix = AppLocation.bundlePath == nil ? Strings.Failures.startDevelopmentAgent : nil
@@ -112,11 +146,32 @@ enum CommandLineClient {
     return "multi-scale \(MultiScaleVersion.current) (\(build)), macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
   }
 
+  /// Whether the lock proves that a previous-version agent survives at an
+  /// endpoint this version must not trust. `nil` from the lock probe is held
+  /// for this purpose: claiming that nobody runs would be a guess.
+  static func unreachableAgentAfterUpgrade(layout: PathLayout) -> ControlReply? {
+    guard FileLock.isHeld(url: layout.agentLockURL) != false else { return nil }
+    return .failed(
+      MSFailure(
+        .agentUnreachableAfterUpgrade, what: Strings.Failures.agentUnreachableAfterUpgrade,
+        leftChanged: "nothing; the previous-version agent keeps running"))
+  }
+
   /// What can be said about the tool's state while no agent runs.
   private static func offlineStatus() -> ControlReply {
+    if let unreachable = unreachableAgentAfterUpgrade(layout: .current) { return unreachable }
     let journal: Journal
+    let store = FileJournalStore(url: PathLayout.current.journalURL)
     do {
-      journal = try FileJournalStore(url: PathLayout.current.journalURL).load()
+      journal = try store.load()
+      // Side evidence that would not decode can be the only record of a
+      // window still away: an empty count here would be a guess.
+      if !store.unreadableDisplacedEvidenceNames.isEmpty {
+        return .failed(
+          MSFailure(
+            .partialRestore, what: Strings.Failures.displacedEvidenceUnreadable(names: store.unreadableDisplacedEvidenceNames, restored: 0),
+            leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordUnreadableStatusFix))
+      }
     } catch JournalError.unreadable(let path) {
       // "0 windows away" would be a guess. This command only reads, so the
       // file stays where it is for `multi-scale restore`.
@@ -138,6 +193,42 @@ enum CommandLineClient {
     return ControlReply(exitCode: report.isHealthy ? 0 : MSCode.accessibilityNotGranted.exitCode, doctor: report)
   }
 
+  /// Removes one result file without ever descending into a directory.
+  ///
+  /// `unlinkat` without `AT_REMOVEDIR` unlinks a regular file or a symbolic
+  /// link itself and refuses a directory. The parent is opened first so the
+  /// operation names one entry inside the intended directory rather than
+  /// recursively deleting whatever a replacement path now holds.
+  static func removeFileIfPresent(at url: URL) {
+    let directory = open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard directory >= 0 else { return }
+    defer { close(directory) }
+    unlinkat(directory, url.lastPathComponent, 0)
+  }
+
+  /// A bounded read of a regular file, never following a link at its name.
+  ///
+  /// The restore result is small state, and reading it must not turn a link or
+  /// endless special file into the command's answer.
+  private static func boundedRegularFileData(at url: URL) -> Data? {
+    let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+    guard descriptor >= 0 else { return nil }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 0,
+      info.st_size <= 1_048_576
+    else { return nil }
+    var data = Data()
+    data.reserveCapacity(Int(info.st_size))
+    var buffer = [UInt8](repeating: 0, count: 8192)
+    while data.count < Int(info.st_size) {
+      let count = read(descriptor, &buffer, min(buffer.count, Int(info.st_size) - data.count))
+      guard count > 0 else { return nil }
+      data.append(contentsOf: buffer.prefix(count))
+    }
+    return data
+  }
+
   /// Restores without an agent: starts the app in restore-only mode and
   /// reads the journal afterwards to say what happened.
   private static func offlineRestore() -> ControlReply {
@@ -147,6 +238,9 @@ enum CommandLineClient {
     var unreadable = false
     do {
       before = try store.load()
+      // Side evidence that would not decode can be the only sign of a window
+      // still away: the restore has to run even when the record reads empty.
+      if !store.unreadableDisplacedEvidenceNames.isEmpty { unreadable = true }
     } catch JournalError.unreadable {
       // Restore-only owns the journal: it moves the file aside and brings
       // back what it finds on the tool's displays. It still has to run.
@@ -166,28 +260,24 @@ enum CommandLineClient {
     let forDisplaysAlone = !unreadable && before.outstanding.isEmpty
 
     // The run leaves its result in a file of this command's own: a second
-    // `multi-scale restore` at nearly the same time has another, and neither
-    // reads or removes the other's. An older one of the same number must not
-    // be read for this run's.
-    let result = layout.restoreResultURL(askedBy: getpid())
-    // Where the run leaves it when the state folder takes no file.
-    let fallback = layout.restoreResultFallbackURL(askedBy: getpid())
-    for file in [result, fallback] { try? FileManager.default.removeItem(at: file) }
-    // A file that is still there was left by an earlier command with this
-    // process number and could not be removed, because its folder takes no
-    // change. It is not this run's answer, and it is not read for it.
-    let answers = [result, fallback].filter { !FileManager.default.fileExists(atPath: $0.path) }
-    defer { for file in [result, fallback] { try? FileManager.default.removeItem(at: file) } }
-    let asker = String(getpid())
+    // `multi-scale restore` has another, whenever it is started, and neither
+    // reads or removes the other's. What is found there is this run's answer.
+    let asker = RestoreAsker()
+    // The sole trusted channel is the verified per-user temporary file. The
+    // state folder can be writable by another account, so even a file with
+    // this run's unique name there proves nothing about the restore.
+    let trustedAnswer = layout.restoreResultFallbackURL(askedBy: asker)
+    let cleanup = [layout.restoreResultURL(askedBy: asker), trustedAnswer].compactMap { $0 }
+    defer { for file in cleanup { removeFileIfPresent(at: file) } }
     let process = Process()
     if let bundlePath = AppLocation.bundlePath {
       // Through Launch Services, so that the app's own grant applies, also
       // when the command was started through the link on the PATH.
       process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-      process.arguments = ["-W", "-n"] + AppLocation.stateFolderForOpen + ["-a", bundlePath, "--args", "restore-only", asker]
+      process.arguments = ["-W", "-n"] + AppLocation.stateFolderForOpen + ["-a", bundlePath, "--args", "restore-only", asker.name]
     } else {
       process.executableURL = AppLocation.executableURL
-      process.arguments = ["restore-only", asker]
+      process.arguments = ["restore-only", asker.name]
     }
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
@@ -200,8 +290,10 @@ enum CommandLineClient {
 
     // What the run itself said: the real failure and its fix, for example
     // Accessibility that is not granted to the app.
-    for file in answers {
-      if let data = try? Data(contentsOf: file), let reply = try? JSONDecoder().decode(ControlReply.self, from: data) { return reply }
+    if let trustedAnswer, let data = boundedRegularFileData(at: trustedAnswer),
+      let reply = try? JSONDecoder().decode(ControlReply.self, from: data)
+    {
+      return reply
     }
     // It left no result: it found the lock taken (another restore is at
     // work, or its notice is still on the screen), or it was stopped.
@@ -236,6 +328,30 @@ enum CommandLineClient {
         MSFailure(
           .partialRestore, what: Strings.Failures.journalSetAsideNoResult, leftChanged: Strings.Failures.journalSetAsideNoResultLeft,
           fix: Strings.Failures.journalUnreadableFix))
+    }
+    // Side evidence that this second read could not decode is unresolved
+    // recovery: "every window is back" must not be answered over it.
+    let sideEvidenceUnreadable = store.unreadableDisplacedEvidenceNames
+    if !sideEvidenceUnreadable.isEmpty {
+      var reply = ControlReply.failed(
+        MSFailure(
+          .partialRestore,
+          what: Strings.Failures.displacedEvidenceUnreadable(names: sideEvidenceUnreadable, restored: 0),
+          leftChanged: Strings.Failures.restoreLeftNoResultLeft, fix: Strings.Failures.recordUnreadableFix))
+      reply.restore = RestoreReport(
+        restored: 0, missing: before.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") })
+      return reply
+    }
+    let sideEvidenceConflicted = store.conflictedDisplacedEvidenceNames
+    if !sideEvidenceConflicted.isEmpty {
+      var reply = ControlReply.failed(
+        MSFailure(
+          .partialRestore,
+          what: Strings.Failures.displacedEvidenceConflicting(names: sideEvidenceConflicted, restored: 0),
+          leftChanged: Strings.Failures.restoreLeftNoResultLeft, fix: Strings.Failures.recordConflictedFix))
+      reply.restore = RestoreReport(
+        restored: 0, missing: before.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") })
+      return reply
     }
     let missing = after.outstanding.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: "") }
     let report = RestoreReport(restored: max(0, before.outstanding.count - missing.count), missing: missing)

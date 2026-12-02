@@ -241,6 +241,7 @@ enum GalleryShots {
       ("needs-permissions", nil, .line(Strings.HUD.needsPermissions), brew),
       ("keys-not-followed", nil, .line(Strings.HUD.keysNotFollowed), brew),
       ("unexpected", nil, .line(Strings.HUD.unexpected), brew),
+      ("record-out-of-reach", nil, .line(Strings.HUD.recordOutOfReach), brew),
     ]
     return cases.map { state, percent, kind, name in
       GalleryShot(surface: "hud", state: state, chrome: .floating) {
@@ -371,8 +372,8 @@ enum GalleryShots {
   }
 
   /// The notices: after an unclean exit, a full restore, a partial one, a
-  /// record that could not be written, and a restore that failed after a
-  /// quit the user chose.
+  /// record that could not be written, one that was out of reach at the
+  /// start, and a restore that failed after a quit the user chose.
   static var notices: [GalleryShot] {
     let cases: [(String, NoticeContent)] = [
       ("unexpected-quit", NoticeContent(text: Strings.Notices.unexpectedQuit, detail: nil, action: nil, isSticky: false)),
@@ -387,6 +388,11 @@ enum GalleryShots {
       (
         "record-not-saved",
         NoticeContent(text: Strings.Notices.recordNotSaved, detail: Strings.Notices.recordNotSavedDetail, action: nil, isSticky: true)
+      ),
+      // The record was out of reach at the start: its folder went away with its disk.
+      (
+        "record-out-of-reach",
+        NoticeContent(text: Strings.Notices.recordUnreadable, detail: Strings.Notices.recordOutOfReachDetail, action: nil, isSticky: true)
       ),
       // The run after a quit could not put the windows back: no word of an unexpected end.
       (

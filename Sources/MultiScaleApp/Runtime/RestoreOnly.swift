@@ -23,6 +23,16 @@ enum RestoreOnly {
   /// after its last use, which is long before the notice with "Try again"
   /// closes, and the second try writes the journal too.
   nonisolated(unsafe) private static var journalLock: FileLock?
+  nonisolated(unsafe) private static var pinnedStateDirectory: PinnedStateDirectory?
+
+  /// The engine and the keeper's connection of the first try, for the second
+  /// one ("Try again" in its notice).
+  ///
+  /// A record that could not be written still names, on disk, the windows
+  /// that the first try put back. A second engine that read it again would
+  /// put them back once more, from wherever the user has moved them while the
+  /// notice was up. The engine of the first try knows which are still away.
+  nonisolated(unsafe) private static var firstTry: (engine: ZoomEngine, keeper: KeeperClient)?
 
   /// What one try of the restore did, with what the notice needs to say it
   /// as it was.
@@ -44,18 +54,18 @@ enum RestoreOnly {
   ///     the record, and has something to say only when it cannot. That a
   ///     quit happened is never concluded from where the windows are: a
   ///     crash in the middle of a step leaves them in place as well.
-  ///   - askedBy: The process number of the `multi-scale restore` that
-  ///     started this run, when one did: the result is left for that caller.
-  static func run(afterCrash: Bool, afterQuit: Bool = false, askedBy: Int32? = nil) -> Never {
+  ///   - askedBy: The `multi-scale restore` that started this run, when one
+  ///     did: the result is left for that caller.
+  static func run(afterCrash: Bool, afterQuit: Bool = false, askedBy: RestoreAsker? = nil) -> Never {
     // Either way the keeper started this run, and nobody reads its output.
     let byKeeper = afterCrash || afterQuit
     resultURL = PathLayout.current.restoreResultURL(askedBy: askedBy)
-    resultFallbackURL = askedBy.map { PathLayout.current.restoreResultFallbackURL(askedBy: $0) }
+    resultFallbackURL = askedBy.flatMap { PathLayout.current.restoreResultFallbackURL(askedBy: $0) }
     let layout = PathLayout.current
     // The same lock as the agent's: a running agent owns the journal and
     // restores at its own start, so this process has nothing to do.
     do {
-      var taken = try FileLock.take(url: layout.agentLockURL)
+      var taken = try FileLock.take(url: layout.agentLockURL, ownershipLockURL: layout.agentOwnershipLockURL)
       // Started by the keeper, this run can be ahead of the agent's end: an
       // agent whose quit left windows away closes its connection first and
       // lets go of the lock only when its process is gone. A few seconds
@@ -65,10 +75,16 @@ enum RestoreOnly {
       while taken == nil, byKeeper, waited < lockWait {
         usleep(100_000)
         waited += 0.1
-        taken = try FileLock.take(url: layout.agentLockURL)
+        taken = try FileLock.take(url: layout.agentLockURL, ownershipLockURL: layout.agentOwnershipLockURL)
       }
       guard let taken else { exit(lockBusyExitCode) }
+      guard let pinned = PinnedStateDirectory(lock: taken, url: layout.stateDirectory) else {
+        throw FileLockError.unavailable(path: layout.agentLockURL.path, reason: "the state directory could not be pinned")
+      }
+      // Restore would depend on the same atomic recovery writes as the agent.
+      try pinned.validateCrashRecoveryAttributes()
       journalLock = taken
+      pinnedStateDirectory = pinned
     } catch {
       // Not "an agent is at work": the lock cannot be taken by anybody, so
       // the journal cannot be owned and nothing can be restored from here.
@@ -102,7 +118,7 @@ enum RestoreOnly {
     }
     let keeper = KeeperClient(layout: layout)
     try? keeper.connect(role: .restore, startIfNeeded: false)
-    let journal = FileJournalStore(url: layout.journalURL)
+    let journal = FileJournalStore(url: layout.journalURL, pinnedDirectory: pinnedStateDirectory)
     let levels = (try? journal.load())?.levels ?? []
     let pointer = RestoringPointer(levels: levels)
     // The pointer first: on a virtual display nobody can see it.
@@ -112,7 +128,7 @@ enum RestoreOnly {
       ports: EnginePorts(
         apps: WorkspaceApps(), windows: AccessibilityWindows(), displays: DisplayAdapter(keeper: keeper),
         presentation: NullPresentation(), pointer: pointer, permissions: SystemPermissions(), journal: journal,
-        settings: FileSettingsStore(url: layout.settingsURL)))
+        settings: FileSettingsStore(url: layout.settingsURL, pinnedDirectory: pinnedStateDirectory)))
     if let failure = engine.startupFailure {
       // The record could not be read, so nobody knows which windows are
       // away. Those on this state folder's displays come back onto the
@@ -127,27 +143,50 @@ enum RestoreOnly {
       return Outcome(result: .failure(failure))
     }
     let outcome = engine.restoreAll(reason: reason)
+    firstTry = (engine, keeper)
     Log.info("restore-only: restored \(outcome.restored) of \(outcome.total) windows")
+    // The last write can itself import replacement evidence. Serve that
+    // evidence before displays are released or the report is made final.
+    let settlement = engine.writeJournalNowRestoringImportedEntries(tries: 5, pause: { usleep(250_000) })
+    let unwritten = journalNotWritten(by: engine, written: settlement.written)
     // With every window of the record back, the displays are looked at
     // before they go. A window without a record can still sit on one: the
     // record was lost in an earlier run and its app did not answer then, or
     // it is a window of another app. This is the retry for such a window.
     let looked: (failure: MSFailure?, moved: Int) = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : (nil, 0)
     keeper.disconnect()
-    // The journal is written again whatever became of the displays: a file
-    // that still names a window that is back would have the next start
-    // move that window once more.
-    let unwritten = journalNotWritten(by: engine)
     if let stranded = looked.failure { return Outcome(result: .failure(stranded)) }
+    let report = merged(outcome, settlement: settlement.report, movedFromDisplays: looked.moved)
     // The answer for a record that could not be written says that the
     // windows are back. With one still away that is untrue, and the window
     // is what the user has to hear of first: the report below names it, and
     // the restore that brings it back writes the record as well.
-    if let unwritten, outcome.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
+    // Recovery evidence that would not decode is still on disk, so nothing is
+    // lost; what it alone held is missing from every count above. That is not
+    // a completed restore whatever the report says, and the user has to know.
+    if !journal.unreadableDisplacedEvidenceNames.isEmpty {
+      return Outcome(
+        result: .failure(
+          MSFailure(
+            .partialRestore, what: Strings.Failures.displacedEvidenceUnreadable(names: journal.unreadableDisplacedEvidenceNames, restored: report.restored),
+            leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordUnreadableFix,
+            logPath: Log.fileURL.path)))
+    }
+    // Contested frames won by nothing stronger than a file's time cannot be
+    // reported as a completed restore either: one of them may be wrong.
+    if !journal.conflictedDisplacedEvidenceNames.isEmpty {
+      return Outcome(
+        result: .failure(
+          MSFailure(
+            .partialRestore, what: Strings.Failures.displacedEvidenceConflicting(names: journal.conflictedDisplacedEvidenceNames, restored: report.restored),
+            leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordConflictedFix,
+            logPath: Log.fileURL.path)))
+    }
+    if let unwritten, report.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
     // A window without a record that came back from a display was brought
     // back by this restore, and is counted: "nothing to restore" would not
     // be what happened.
-    return Outcome(result: .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing)))
+    return Outcome(result: .success(report))
   }
 
   /// The failure to report when the journal on disk does not hold what the
@@ -158,9 +197,9 @@ enum RestoreOnly {
   /// restore: a file that still names a window that is back would have the
   /// next start move that window once more, from wherever the user has put
   /// it since. Called by both tries of a restore.
-  private static func journalNotWritten(by engine: ZoomEngine) -> MSFailure? {
+  private static func journalNotWritten(by engine: ZoomEngine, written: Bool) -> MSFailure? {
     // Tried for a second: this process ends right after, as the agent does at its quit.
-    guard !engine.writeJournalNow(tries: 5, pause: { usleep(250_000) }) else { return nil }
+    guard !written else { return nil }
     Log.error("restore-only: the journal could not be written after the restore")
     // In this mode's own words: nothing writes the record "again every two
     // seconds" here, and there is no Quit command to use until then.
@@ -168,6 +207,24 @@ enum RestoreOnly {
       .unexpected, what: Strings.Failures.journalNotWrittenAfterRestore(path: PathLayout.current.journalURL.path, cause: engine.journalWriteFailure),
       leftChanged: Strings.Failures.journalNotWrittenAfterRestoreLeft, fix: Strings.Failures.journalNotWrittenAtQuitFix,
       logPath: Log.fileURL.path)
+  }
+
+  /// Combines the first restore with evidence served by its final write.
+  ///
+  /// A settlement report's missing list is final for every selected window,
+  /// while its restored count covers only the extra passes. Without such a
+  /// pass the first restore's own report is still the final one.
+  private static func merged(_ first: RestoreReport, settlement: RestoreReport?, movedFromDisplays: Int) -> RestoreReport {
+    let unreadable = (first.unreadableEvidence ?? []) + (settlement?.unreadableEvidence ?? [])
+    let conflicted = (first.conflictedEvidence ?? []) + (settlement?.conflictedEvidence ?? [])
+    guard let settlement else {
+      return RestoreReport(
+        restored: first.restored + movedFromDisplays, missing: first.missing, unreadableEvidence: first.unreadableEvidence,
+        conflictedEvidence: first.conflictedEvidence)
+    }
+    return RestoreReport(
+      restored: first.restored + settlement.restored + movedFromDisplays, missing: settlement.missing,
+      unreadableEvidence: unreadable.isEmpty ? nil : unreadable, conflictedEvidence: conflicted.isEmpty ? nil : conflicted)
   }
 
   /// Looks at the keeper's displays once every window on record is back,
@@ -293,41 +350,50 @@ enum RestoreOnly {
 
   /// Brings each app with a stranded window forward and restores again.
   ///
-  /// - Returns: What the second try did, or the failure when the record of
-  ///   moved windows could not be read this time: then nobody knows what is
-  ///   away, and "nothing left" must not be the answer.
+  /// By the engine of the first try (``firstTry``), which knows which windows
+  /// are still away, whatever the record on disk says.
+  ///
+  /// - Returns: What the second try did.
   private static func retryStranded() -> Outcome {
     let layout = PathLayout.current
-    let keeper = KeeperClient(layout: layout)
+    // "Try again" is offered only after a first try that read the record.
+    guard let (engine, keeper) = firstTry else {
+      return Outcome(result: .failure(MSFailure(.partialRestore, what: Strings.Failures.displaysNotLookedAt)))
+    }
     try? keeper.connect(role: .restore, startIfNeeded: false)
     defer { keeper.disconnect() }
-    let engine = ZoomEngine(
-      ports: EnginePorts(
-        apps: WorkspaceApps(), windows: AccessibilityWindows(), displays: DisplayAdapter(keeper: keeper),
-        presentation: NullPresentation(), pointer: RestoringPointer(levels: []), permissions: SystemPermissions(),
-        journal: FileJournalStore(url: layout.journalURL), settings: FileSettingsStore(url: layout.settingsURL)))
-    if let failure = engine.startupFailure {
-      // As at the first try: bring back what is on the displays, and let the
-      // displays go only when nothing is left on them.
-      let result = DisplayAdapter.letGoOfDisplays(heldBy: keeper)
-      Log.info(
-        "restore-only: second try without a record: brought \(result?.moved ?? 0) windows back; "
-          + "\(result.map { String($0.left) } ?? "an unknown number") are still there")
-      return Outcome(result: .failure(failure))
-    }
     // In this mode no app is zoomed and every entry is owed, also one whose
     // "waiting" mark the first try could not write.
     let outcome = engine.retryUnresolved(includingActive: true)
+    // As at the first try, evidence imported by the last write is served
+    // before either the displays or the answer are final.
+    let settlement = engine.writeJournalNowRestoringImportedEntries(tries: 5, pause: { usleep(250_000) })
+    let unwritten = journalNotWritten(by: engine, written: settlement.written)
     // With every window back, the displays go, once nothing sits on them. A
     // window that is on no record and still sits there keeps them, and is
     // told like at the first try: "every window is back" would be wrong.
     let looked: (failure: MSFailure?, moved: Int) = engine.currentJournal.outstanding.isEmpty ? lookAtDisplays(heldBy: keeper, layout: layout) : (nil, 0)
-    // As at the first try: the journal is written again in any case.
-    let unwritten = journalNotWritten(by: engine)
     if let stranded = looked.failure { return Outcome(result: .failure(stranded)) }
+    let report = merged(outcome, settlement: settlement.report, movedFromDisplays: looked.moved)
     // As at the first try: a window that is still away comes before the record.
-    if let unwritten, outcome.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
-    return Outcome(result: .success(RestoreReport(restored: outcome.restored + looked.moved, missing: outcome.missing)))
+    if let unreadable = report.unreadableEvidence, !unreadable.isEmpty {
+      return Outcome(
+        result: .failure(
+          MSFailure(
+            .partialRestore, what: Strings.Failures.displacedEvidenceUnreadable(names: unreadable, restored: report.restored),
+            leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordUnreadableFix,
+            logPath: Log.fileURL.path)))
+    }
+    if let conflicted = report.conflictedEvidence, !conflicted.isEmpty {
+      return Outcome(
+        result: .failure(
+          MSFailure(
+            .partialRestore, what: Strings.Failures.displacedEvidenceConflicting(names: conflicted, restored: report.restored),
+            leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordConflictedFix,
+            logPath: Log.fileURL.path)))
+    }
+    if let unwritten, report.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
+    return Outcome(result: .success(report))
   }
 
   /// A restore's report as the reply the command line prints: a failure with
@@ -345,15 +411,10 @@ enum RestoreOnly {
   /// neither the exit code nor the output. The file holds no window title.
   private static func leaveResult(_ reply: ControlReply) {
     let data = Data(CLIRenderer.json(reply).utf8)
-    do {
-      try AtomicFile.write(data, to: resultURL)
-    } catch {
-      // The state folder takes no file: the very case in which the record
-      // could not be written either. The command that asked still has to
-      // learn what this run did, and reads the user's temporary folder next.
-      guard let resultFallbackURL else { return }
-      try? AtomicFile.write(data, to: resultFallbackURL)
-    }
+    // The command trusts only the private temporary file. Write it whenever
+    // it exists, not only when the state folder refuses the public copy.
+    if let resultFallbackURL { try? AtomicFile.write(data, to: resultFallbackURL) }
+    try? AtomicFile.write(data, to: resultURL)
   }
 
   /// The file this run's result goes to. Set once, before anything else runs.

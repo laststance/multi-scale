@@ -1,0 +1,155 @@
+# Nightly properties: the random-sequence tests of the engine, a million sequences for each property.
+#
+# ci.yml plays a few thousand sequences of each property on every pull request (`swift test`, with the defaults of
+# FUZZ_RUNS and FUZZ_SEED). This workflow plays the same tests much longer, once a day, on seeds that no earlier night
+# played: the first seed of a day is the day's number times the sequences per property, and the shards take consecutive
+# ranges from there. The properties are in docs/invariants.md.
+#
+# A failure names its seed and its events in the log of its shard. It replays on any Mac with
+#   SWIFT_DETERMINISTIC_HASHING=1 FUZZ_SEED=<seed> FUZZ_RUNS=1 make test
+# The tests need no window server permission, like the unit tests of ci.yml.
+name: Nightly properties
+
+on:
+  schedule:
+    # Every day at 03:17 UTC, off the hour: a great many scheduled jobs start at :00.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      runs_per_property:
+        description: "Sequences for each property, over all shards (a whole number)"
+        required: false
+        default: "1000000"
+      first_seed:
+        description: "First seed (a whole number); empty for the range of the day"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-properties
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan the seed range once
+    if: github.event_name != 'schedule' || github.repository == 'laststance/multi-scale'
+    runs-on: ubuntu-latest
+    outputs:
+      first_seed: ${{ steps.plan.outputs.first_seed }}
+    steps:
+      - name: Compute the first seed of this run
+        # Once for the whole run: a shard that starts after midnight, or one
+        # rerun the next day, must still cover the range this run advertised.
+        id: plan
+        env:
+          RUNS_INPUT: ${{ inputs.runs_per_property }}
+        run: |
+          python3 <<'PY' >> "$GITHUB_OUTPUT"
+          import os, time
+          total = int(os.environ.get("RUNS_INPUT") or "1000000", 10)
+          print(f"first_seed={(int(time.time()) // 86400) * total}")
+          PY
+
+  properties:
+    name: Properties, shard ${{ matrix.shard }}
+    needs: plan
+    # Not on forks: a scheduled run there would spend someone else's minutes.
+    if: github.event_name != 'schedule' || github.repository == 'laststance/multi-scale'
+    # The newest generally available macOS image for Apple silicon.
+    runs-on: macos-26
+    # Measured on a Mac and allowed three times as long: about 20 minutes with the tests one after another (see
+    # docs/invariants.md). A shard that takes an hour is stuck.
+    timeout-minutes: 60
+    strategy:
+      # A shard that finds a failure must not hide what the others find.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Check out
+        # Pinned to a commit: a tag can be moved to other code, a commit cannot.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the newest Xcode on the image
+        run: |
+          # Real installs only (Xcode_26.6.app), not the symlinks beside them,
+          # and no beta or release candidate.
+          newest="$(find /Applications -maxdepth 1 -name 'Xcode_*.app' -type d | grep -Eiv 'beta|_rc' | sort -t_ -k2 -V | tail -n 1)"
+          if [ -z "$newest" ]; then
+            echo "CI: no Xcode_*.app found in /Applications on this runner image"
+            echo "  fix: pick a runner image that has Xcode 16 or later"
+            exit 1
+          fi
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+          swift --version
+
+      - name: Plan the seeds of this shard
+        # The inputs reach the script as environment variables, never as text of the script itself.
+        env:
+          RUNS_INPUT: ${{ inputs.runs_per_property }}
+          SEED_INPUT: ${{ inputs.first_seed || needs.plan.outputs.first_seed }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          # Bash arithmetic is signed and fixed-width, but these inputs are
+          # unsigned 64-bit decimal strings. Arbitrary-precision arithmetic here
+          # validates the original input before any shard offset is calculated.
+          plan_file=$(mktemp)
+          if ! python3 <<'PY' > "$plan_file"; then
+          import os, re, sys, time
+
+          UINT64_MAX = (1 << 64) - 1
+
+          def fail(what, fix):
+              print(f"CI: {what}", file=sys.stderr)
+              print(f"  fix: {fix}", file=sys.stderr)
+              sys.exit(1)
+
+          def decimal(name, value):
+              if not re.fullmatch(r"[0-9]+", value):
+                  fail(f"{name} is '{value}': it is not a whole number", "run the workflow again with whole numbers, or with the defaults")
+              number = int(value, 10)
+              if number > UINT64_MAX:
+                  fail(f"{name} is '{value}': it exceeds UInt64.max", "run the workflow again with a value inside the representable seed range")
+              return number
+
+          total = decimal("runs_per_property", os.environ.get("RUNS_INPUT") or "1000000")
+          shard = int(os.environ["SHARD"])
+          shards = int(os.environ["SHARDS"])
+          if total < shards:
+              fail(f"{total} sequences cannot be shared by {shards} shards", f"ask for at least {shards} sequences for each property")
+
+          per_shard, remainder = divmod(total, shards)
+          count = per_shard + (1 if shard < remainder else 0)
+          skipped = shard * per_shard + (shard if shard < remainder else remainder)
+          seed_input = os.environ.get("SEED_INPUT", "")
+          first = decimal("first_seed", seed_input) if seed_input else (int(time.time()) // 86400) * total
+          if first + total - 1 > UINT64_MAX:
+              fail(f"the requested seed range {first} through {first + total - 1} exceeds UInt64.max", "run the workflow again with a lower first seed or fewer sequences")
+
+          seed = first + skipped
+          print(seed, count, seed + count - 1)
+          PY
+            exit 1
+          fi
+          read seed count last < "$plan_file"
+          rm -f "$plan_file"
+          echo "FUZZ_SEED=$seed" >> "$GITHUB_ENV"
+          echo "FUZZ_RUNS=$count" >> "$GITHUB_ENV"
+          echo "Shard $SHARD of $SHARDS plays $count sequences of each property, seeds $seed to $last" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build
+        run: swift build --build-tests
+
+      - name: Properties
+        env:
+          # The engine walks tables of apps and windows, and Swift hashes at random in every run. With this set, one
+          # seed is one path, and a failure replays.
+          SWIFT_DETERMINISTIC_HASHING: "1"
+        run: swift test --skip-build --filter 'Properties/'

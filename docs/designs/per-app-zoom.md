@@ -567,7 +567,7 @@ Every failure, in the HUD, on stderr and in `--json`, carries: what failed with 
 | MS0001 | Build tool too old | Install Xcode 16 or later, select it, rerun | nothing |
 | MS1001 | Accessibility not granted | Open the Accessibility pane (the command is printed), enable multi-scale, rerun | nothing |
 | MS1002 | Screen Recording not granted | Open the Screen Recording pane, enable multi-scale, restart it | nothing |
-| MS1003 | Enabled in System Settings but refused for this build | Reset the one service that was refused, `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`, then enable it again | nothing |
+| MS1003 | Enabled in System Settings but still refused | Reset the one service that was refused, `tccutil reset Accessibility io.laststance.multi-scale` or `tccutil reset ScreenCapture io.laststance.multi-scale`, then enable it again | nothing |
 | MS2001 | The app will not shrink enough for this step | Nothing at the largest zoom; otherwise the largest step that fits (named in the message) | nothing; the window is back at its size |
 | MS2002 | The window is in native full screen | Leave full screen, then zoom | nothing |
 | MS2003 | No running app matches the name | The closest running app is named; or use `frontmost` | nothing |
@@ -1355,7 +1355,7 @@ The engine hides the fit rule, the lifetime of levels, the order "journal before
  │    ├─ LevelGeometry, FitPlanner      sizes, mapping, the fit rule                   │
  │    ├─ Journal, RestorePlanner        write-ahead record, the one restore path       │
  │    └─ publishes ZoomSnapshot ─────────────────────────────┐                         │
- │  ShortcutPolicy   BridgeLogic   TransitionModel           │  ErrorCatalog  Strings  │
+ │  ShortcutPolicy   BridgeLogic   PendingLooks              │  ErrorCatalog  Strings  │
  │  ControlProtocol and CLI (argv to command, text and JSON) │  KeeperProtocol         │
  └────────┬────────────────────────────┬────────────────────┼─────────────────────────┘
      ports (protocols)                 │ decisions          │ read-only snapshot
@@ -3545,6 +3545,22 @@ The second reviewer read each of these commits too, and went on finding things a
 - A restore that brings a window without a record back from one of the tool's displays counts it in its answer.
 
 Checked after these changes: the unit tests (329), `make lint`, the six gates twice in a row, and every flow of `docs/gates.md` once more in the virtual machine, plus a capture of the screen with the notice on it and the new flows for displays that carry no level.
+
+### Changed by the follow-up to #26
+
+2026-11-29 and 30, pull requests #39 (`d190f60`), #40, #41 (`af24120`) and #42. The findings that the last, read-only review of the first pull request had marked as blocking, and that "Still open in #26" above lists, are repaired, each with a unit test; [gates.md](../gates.md) has what of them was staged live:
+
+| Where | Before | Now |
+|---|---|---|
+| The pointer bridge and the capture | Could disagree for a moment about which windows a picture leaves out | The bridge goes by the capture's own list, also while a picture stands still during a step |
+| A zoom while the event tap is off | Started: a window that could be seen and not clicked on | Refused with MS1003; the HUD, the popover and `multi-scale doctor` say so, and a window that a zoomed app opens meanwhile stays on the real display |
+| A quit whose last journal write fails | Ended as clean; the next start moved the windows once more | The write is tried again for a second, the quit answers MS9001, and the keeper starts restore-only mode with the word that no crash happened |
+| A crash in the middle of a second zoom step | Restored the frame from before the first step | The record follows the window before every step |
+| An entry that is closing, or in a state this build does not know | Did not count as away | Counts as away, and a restore puts its window back |
+| Two copies of one app | The copy that kept running could use up the other one's record | A record waits for the next launch of its app; a process launched in the last ten seconds before the end gets the size on loan |
+| An old size hint | Could cap a zoom that the window supports by now | The windows that set the hint are asked again before the step relies on it |
+
+#41 is about the second place of a restore's result: a folder of the user's own, by its mode and by its access list. #40 and #42 are documents. Checked after these changes: the unit tests (389), `make lint`, the six gates, and the flows of `docs/gates.md` in the virtual machine.
 
 ### Switches for development
 
