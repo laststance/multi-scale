@@ -67,64 +67,6 @@ final class DrawnCursor {
     return min(max(CGFloat(size), 1), 4)
   }
 
-  /// The pointer's fill and outline colours of the accessibility settings,
-  /// or `nil` when they are the ordinary black and white. Like the size,
-  /// the colours are the compositor's own: `NSCursor`'s image is always the
-  /// stock black and white, whatever the user sees (issue #10).
-  private static func pointerColors() -> (fill: NSColor, outline: NSColor)? {
-    func color(_ key: String) -> NSColor? {
-      guard
-        let dict = CFPreferencesCopyAppValue(key as CFString, "com.apple.universalaccess" as CFString) as? [String: Double]
-      else { return nil }
-      guard let red = dict["red"] else { return nil }
-      guard let green = dict["green"] else { return nil }
-      guard let blue = dict["blue"] else { return nil }
-      return NSColor(srgbRed: red, green: green, blue: blue, alpha: dict["alpha"] ?? 1)
-    }
-    guard let fill = color("cursorFill"), let outline = color("cursorOutline") else { return nil }
-    return (fill, outline)
-  }
-
-  /// The cursor image in the user's pointer colours: the stock image is
-  /// black on white with every step between on the anti-aliased edge, so a
-  /// pixel's lightness says how much of it is outline — the same blend the
-  /// system itself composes. Every representation is recoloured, since the
-  /// one drawn is the resolution's choice. The recoloured copy is kept:
-  /// the pixels of four resolutions are work no pointer movement should
-  /// pay for twice, and the system's images are the same few instances.
-  private static var recoloredCache: [Int: NSImage] = [:]
-
-  private static func recolor(_ image: NSImage, fill: NSColor, outline: NSColor) -> NSImage? {
-    // The colours are part of the key: a change of them while zoomed is
-    // honoured at the next read rather than never.
-    var hasher = Hasher()
-    hasher.combine(ObjectIdentifier(image))
-    hasher.combine(fill.description)
-    hasher.combine(outline.description)
-    let key = hasher.finalize()
-    if let cached = recoloredCache[key] { return cached }
-    guard let copy = image.copy() as? NSImage else { return nil }
-    guard let f = fill.usingColorSpace(.deviceRGB) else { return nil }
-    guard let o = outline.usingColorSpace(.deviceRGB) else { return nil }
-    for case let rep as NSBitmapImageRep in copy.representations {
-      for y in 0..<rep.pixelsHigh {
-        for x in 0..<rep.pixelsWide {
-          guard let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-          let light = 0.299 * pixel.redComponent + 0.587 * pixel.greenComponent + 0.114 * pixel.blueComponent
-          let recolored = NSColor(
-            srgbRed: f.redComponent * (1 - light) + o.redComponent * light,
-            green: f.greenComponent * (1 - light) + o.greenComponent * light,
-            blue: f.blueComponent * (1 - light) + o.blueComponent * light,
-            alpha: pixel.alphaComponent)
-          rep.setColor(recolored, atX: x, y: y)
-        }
-      }
-    }
-    if recoloredCache.count > 8 { recoloredCache.removeAll() }
-    recoloredCache[key] = copy
-    return copy
-  }
-
   /// Takes the system's current cursor image: an I-beam over text, a resize
   /// arrow at a window's edge. A read the throttle turns down is owed: the
   /// cursor can change with the last movement of a series, and no later event
@@ -151,14 +93,14 @@ final class DrawnCursor {
 
   /// Reads the system cursor image into the window, unconditionally, at the
   /// size the user's pointer is set to. The hot spot grows with the image,
-  /// as it does on the system's own cursor.
+  /// as it does on the system's own cursor. The colours need no work of the
+  /// tool's own: the system bakes the accessibility fill and outline into
+  /// the image it hands over — verified in the machine, where an orange
+  /// pointer's `NSCursor` image is an orange arrow (issue #10).
   private func readImage() {
     guard let cursor = NSCursor.currentSystem else { return }
     let scale = Self.pointerScale()
     var image = cursor.image
-    if let colors = Self.pointerColors(), let recolored = Self.recolor(image, fill: colors.fill, outline: colors.outline) {
-      image = recolored
-    }
     var hot = cursor.hotSpot
     if scale != 1, let copy = image.copy() as? NSImage {
       copy.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
