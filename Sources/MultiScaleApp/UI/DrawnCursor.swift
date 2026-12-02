@@ -8,13 +8,11 @@ import MultiScaleCore
 /// its normal size and with its hot spot on the mapped point. There is never
 /// a second cursor: the system's is on the virtual display.
 final class DrawnCursor {
-  /// The cursor image is read again at most this often while it is shown.
-  private static let imageInterval: TimeInterval = 1.0 / 30
-
   private let window: NSWindow
   private let imageView = NSImageView()
   private var hotSpot = CGPoint.zero
-  private var lastImageRead: TimeInterval = 0
+  /// When the image was read and which retry is owed, as a pure decision.
+  private var imageSchedule = CursorImageSchedule()
   private var isShown = false
 
   /// Creates the cursor's window. Main thread only, like every other member.
@@ -58,11 +56,31 @@ final class DrawnCursor {
   }
 
   /// Takes the system's current cursor image: an I-beam over text, a resize
-  /// arrow at a window's edge.
+  /// arrow at a window's edge. A read the throttle turns down is owed: the
+  /// cursor can change with the last movement of a series, and no later event
+  /// would ever ask — so one retry is scheduled, and the image is never stale
+  /// beyond the interval.
   private func refreshImage() {
     let now = ProcessInfo.processInfo.systemUptime
-    guard now - lastImageRead >= Self.imageInterval || imageView.image == nil else { return }
-    lastImageRead = now
+    if imageView.image == nil {
+      // Without an image there is no throttle: the first read must happen now.
+      imageSchedule = CursorImageSchedule(lastRead: -.infinity)
+    }
+    switch imageSchedule.wantRead(at: now) {
+    case .read:
+      readImage()
+    case .retry(let after):
+      DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
+        guard let self, self.isShown else { return }
+        if self.imageSchedule.retryFired(at: ProcessInfo.processInfo.systemUptime) { self.readImage() }
+      }
+    case .owed:
+      break
+    }
+  }
+
+  /// Reads the system cursor image into the window, unconditionally.
+  private func readImage() {
     guard let cursor = NSCursor.currentSystem else { return }
     imageView.image = cursor.image
     hotSpot = cursor.hotSpot
