@@ -399,11 +399,17 @@ extension AtomicFile {
     _ data: Data, named name: String, inDirectory directory: Int32,
     ownershipIsCurrent: ((Int32) -> Bool)? = nil,
     temporaryName: String? = nil,
+    predecessorDigest: String? = nil,
     beforeExclusiveCreate: (() -> Void)? = nil,
     displaced: (String) throws -> Bool
   ) throws {
     let temporary = temporaryName ?? ".\(name).\(UUID().uuidString).tmp"
-    let descriptor = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    // A visible recovery name is never created before its inode is marked. The
+    // write starts under a hidden name; only the fully marked inode receives the
+    // recovery-visible name immediately before the atomic swap.
+    let staging = temporaryName.map { ".\($0).staged" } ?? temporary
+    var stagedIsVisible = staging == temporary
+    let descriptor = openat(directory, staging, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     do {
       // The inode, not merely its current name, says that this write has not
@@ -411,6 +417,10 @@ extension AtomicFile {
       // a matching value after a crash means a staged write rather than evidence.
       let marked = temporary.withCString { fsetxattr(descriptor, Self.inflightXattrName, $0, strlen($0), 0, 0) }
       guard marked == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+      if let predecessorDigest {
+        let predecessorMarked = predecessorDigest.withCString { fsetxattr(descriptor, Self.predecessorXattrName, $0, strlen($0), 0, 0) }
+        guard predecessorMarked == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+      }
       try data.withUnsafeBytes { buffer in
         var offset = 0
         // write() may accept fewer bytes than asked; loop until all are out.
@@ -424,15 +434,24 @@ extension AtomicFile {
       close(descriptor)
     } catch {
       close(descriptor)
-      unlinkat(directory, temporary, 0)
+      unlinkat(directory, stagedIsVisible ? temporary : staging, 0)
       throw error
     }
 
     // Ownership is part of the compare-then-write contract too: a directory
     // that is no longer current must not even reach the atomic swap.
     if let ownershipIsCurrent, !ownershipIsCurrent(directory) {
-      unlinkat(directory, temporary, 0)
+      unlinkat(directory, stagedIsVisible ? temporary : staging, 0)
       throw POSIXError(.ENOTDIR)
+    }
+
+    if staging != temporary {
+      guard renameat(directory, staging, directory, temporary) == 0 else {
+        let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+        unlinkat(directory, staging, 0)
+        throw POSIXError(code)
+      }
+      stagedIsVisible = true
     }
 
     if renameatx_np(directory, temporary, directory, name, UInt32(RENAME_SWAP)) == 0 {
@@ -467,6 +486,8 @@ extension AtomicFile {
 
   /// Extended attribute that marks an inode as a write that has not committed.
   static let inflightXattrName = "com.multiscale.inflight"
+  /// Extended attribute that records which exact predecessor bytes a committed write superseded.
+  static let predecessorXattrName = "com.multiscale.replaces"
 
   /// The most a journal or settings file may hold. These files name windows,
   /// displays and a handful of preferences; a larger file is damage, not state.

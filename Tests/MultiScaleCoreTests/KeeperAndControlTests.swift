@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import Testing
 
@@ -1974,6 +1975,73 @@ struct FilesAndSocketsTests {
     #expect(throws: JournalError.unreadable(path: "journal.displaced-crash.json")) {
       try FileJournalStore(url: journalURL, pinnedDirectory: pinned).load()
     }
+  }
+
+  @Test("A displaced journal the committed write names as its predecessor is not replayed after a crash")
+  func aDisplacedJournalNamedAsThePredecessorIsNotReplayedAfterACrash() throws {
+    // Arrange: the committed empty journal superseded the occupied one, but the process died before cleanup.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let oldData = try encoder.encode(Journal(entries: [entry]))
+    let newData = try encoder.encode(Journal())
+    try oldData.write(to: state.appendingPathComponent("journal.displaced-crash.json"))
+    try newData.write(to: journalURL)
+    let digest = SHA256.hash(data: oldData).map { String(format: "%02x", $0) }.joined()
+    let descriptor = open(journalURL.path, O_RDONLY)
+    #expect(descriptor >= 0)
+    #expect(digest.withCString { fsetxattr(descriptor, "com.multiscale.replaces", $0, strlen($0), 0, 0) } == 0)
+    close(descriptor)
+
+    // Act
+    let loaded = try FileJournalStore(url: journalURL, pinnedDirectory: pinned).load()
+
+    // Assert: the crash left cleanup behind, not evidence to apply again.
+    #expect(loaded.entries.isEmpty)
+  }
+
+  @Test("Evidence cleanup never deletes a replacement that arrives after the scan")
+  func evidenceCleanupNeverDeletesAReplacementThatArrivesAfterTheScan() throws {
+    // Arrange: an adopted displaced journal is redundant; a backup replaces its name before cleanup unlinks it.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let displacedURL = state.appendingPathComponent("journal.displaced-crash.json")
+    func entry(_ pid: Int32, _ window: UInt32) -> JournalEntry {
+      JournalEntry(
+        pid: pid, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: window, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+        realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+        stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+    try FileJournalStore(url: displacedURL).save(Journal(entries: [entry(100, 11)]))
+    var replaced = false
+    let store = FileJournalStore(
+      url: journalURL, pinnedDirectory: pinned, ownershipValidation: { _ in true },
+      beforeRetiringDisplacedEvidence: {
+        guard !replaced else { return }
+        replaced = true
+        _ = try? FileJournalStore(url: displacedURL).save(Journal(entries: [entry(101, 12)]))
+      })
+    #expect(try store.load().entries.map(\.windowNumber) == [11])
+    store.noteLastReadAsAdopted()
+
+    // Act
+    try store.save(Journal())
+
+    // Assert: the replacement is captured and left visible as evidence rather than deleted by the stale scan.
+    #expect(try FileJournalStore(url: journalURL, pinnedDirectory: pinned).load().entries.map(\.windowNumber) == [12])
   }
 
   @Test("A staged journal write is not mistaken for displaced evidence")
