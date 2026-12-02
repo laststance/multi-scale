@@ -19,12 +19,29 @@ public struct CursorImageSchedule: Equatable, Sendable {
     case owed
   }
 
+  /// What a fired retry comes to.
+  public enum RetryAct: Equatable, Sendable {
+    /// Read the image now.
+    case read
+    /// A read was answered since the want was owed: nothing is left to do.
+    case moot
+    /// The retry fired before the interval had passed — floating-point
+    /// rounding of its deadline lands it there — and the read is still
+    /// owed: arm it again after this many seconds. Without this the owed
+    /// read would be lost for ever, an arrow over text until the pointer
+    /// moves (the drawn-cursor finding of #30).
+    case rearm(after: TimeInterval)
+  }
+
   /// Reads at most one per this many seconds.
   public let interval: TimeInterval
   /// When the last read happened, on the caller's clock.
   public private(set) var lastRead: TimeInterval
   /// Whether a retry is outstanding.
   public private(set) var retryPending = false
+  /// When the first still-unread want was throttled, on the caller's clock:
+  /// a read since then has answered everything owed, one before it nothing.
+  public private(set) var owedSince: TimeInterval?
 
   public init(interval: TimeInterval = 1.0 / 30, lastRead: TimeInterval = -.infinity) {
     self.interval = interval
@@ -35,19 +52,30 @@ public struct CursorImageSchedule: Equatable, Sendable {
   public mutating func wantRead(at now: TimeInterval) -> Act {
     if now - lastRead >= interval {
       lastRead = now
+      owedSince = nil
       return .read
     }
     if retryPending { return .owed }
     retryPending = true
+    owedSince = now
     return .retry(after: interval - (now - lastRead))
   }
 
-  /// The retry fired. Whether the image must really be read: a want that was
-  /// answered since makes the retry moot.
-  public mutating func retryFired(at now: TimeInterval) -> Bool {
+  /// The retry fired. What it comes to, by what is still owed: a want that
+  /// was answered since makes the retry moot, and a fire before the interval
+  /// has passed does not drop the owed read but arms the retry again.
+  public mutating func retryFired(at now: TimeInterval) -> RetryAct {
     retryPending = false
-    guard now - lastRead >= interval else { return false }
+    guard let owed = owedSince, lastRead < owed else {
+      owedSince = nil
+      return .moot
+    }
+    guard now - lastRead >= interval else {
+      retryPending = true
+      return .rearm(after: interval - (now - lastRead))
+    }
     lastRead = now
-    return true
+    owedSince = nil
+    return .read
   }
 }

@@ -82,12 +82,26 @@ final class DrawnCursor {
     case .read:
       readImage()
     case .retry(let after):
-      DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
-        guard let self, self.isShown else { return }
-        if self.imageSchedule.retryFired(at: ProcessInfo.processInfo.systemUptime) { self.readImage() }
-      }
+      armRetry(after: after)
     case .owed:
       break
+    }
+  }
+
+  /// Arms the one retry of an owed read. When it fires, what the schedule
+  /// answers decides: a read still owed before its time is armed again, so
+  /// no owed read is ever lost to a fire that rounding landed a hair early.
+  private func armRetry(after seconds: TimeInterval) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+      guard let self, self.isShown else { return }
+      switch self.imageSchedule.retryFired(at: ProcessInfo.processInfo.systemUptime) {
+      case .read:
+        self.readImage()
+      case .rearm(let again):
+        self.armRetry(after: again)
+      case .moot:
+        break
+      }
     }
   }
 
