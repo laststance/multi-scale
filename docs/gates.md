@@ -454,6 +454,10 @@ in the machine, for the risk sleeping poses to the virtual machine's console.
 
 Note for whoever runs the gates after verification experiments: a leftover `multi-scale-keeper` from earlier scenes holds virtual displays, and a fresh run then fails its first zoom with "macOS refused to create any virtual display". `pkill -9 -f multi-scale` incl. the keeper, wait a few seconds, and the run passes.
 
+## After the cursor work and the core extractions
+
+2026-12-02, development build of `main` with the drawn cursor's pointer-size scaling and the two core extractions (`RegistrationPlan`, `DemoOutcome`) in, all six gates in one run in the virtual machine: **all 6 gates passed.** The bridge gate: 30 of 30 clicks reached the two zoomed windows across 5 crossings. `kill -9` of the agent at 125%: window back at its exact frame after 122 ms. Three zoomed apps stopped for 30 seconds: the agent kept running and `status` answered in 3.6 s. A run of the tree one commit earlier (without the demo-outcome extraction) passed all six the same day, as did the cursor-work tree before it.
+
 ## Other measurements
 
 | What | Command | Result | Date |
