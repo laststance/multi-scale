@@ -110,15 +110,17 @@ final class Interface {
     statusItem = item
 
     for app in NSWorkspace.shared.runningApplications {
-      if let bundleID = app.bundleIdentifier { bundleIDs[app.processIdentifier] = bundleID }
+      // The same naming as everywhere else: a program without a bundle is
+      // named after its executable, so its keys answer to the same owner.
+      if let identity = WorkspaceApps.identity(app) { bundleIDs[app.processIdentifier] = identity.bundleID }
     }
     NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
     ) { [weak self] note in
       guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-        let bundleID = app.bundleIdentifier
+        let identity = WorkspaceApps.identity(app)
       else { return }
-      bundleIDs[app.processIdentifier] = bundleID
+      bundleIDs[app.processIdentifier] = identity.bundleID
       refreshShortcuts()
     }
     NSWorkspace.shared.notificationCenter.addObserver(
