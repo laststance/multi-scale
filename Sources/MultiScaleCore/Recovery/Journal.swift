@@ -1178,6 +1178,10 @@ public final class FileJournalStore: JournalStore {
               // witness of the losing version. It stays visible until the
               // conflict it is named in has been answered, never retired.
               if conflictedDisplacedEvidenceNames.contains(scannedName) { continue }
+              // A load that saw any conflict retires nothing: the winning copy
+              // is the witness against which the losing frame stays contested.
+              // Retiring it would leave the loser uncontested in a later launch.
+              if !conflictedDisplacedEvidenceNames.isEmpty { continue }
               // Capture by rename before judging: the bytes read after this move are
               // exactly the bytes a successful unlink removes. A replacement that
               // arrives meanwhile is merely captured and left visible if it is new.
@@ -1231,12 +1235,26 @@ public final class FileJournalStore: JournalStore {
                 // namespace instead — out of the evidence scan's names, on disk
                 // for as long as the folder lives. Doubt never destroys.
                 let retiredName = "journal.retired-\(capturedDigest).json"
-                if renameatx_np(directory, captureName, directory, retiredName, UInt32(RENAME_EXCL)) != 0 {
+                if renameatx_np(directory, captureName, directory, retiredName, UInt32(RENAME_EXCL)) == 0 {
+                  // The move is not the end of vigilance: a writer through the
+                  // open inode can land after every check above. Read the copy
+                  // where it now lies; bytes that are no longer the judged ones
+                  // go back to a visible evidence name, never hidden from the scan.
+                  let finalDigest = (try? AtomicFile.recoveryDataIfPresent(named: retiredName, inDirectory: directory)).map { Self.digest(of: $0) }
+                  if finalDigest != capturedDigest {
+                    _ = renameat(directory, retiredName, directory, "journal.displaced-\(UUID().uuidString).json")
+                  }
+                } else {
                   // The digest's copy is already retired — or the name is otherwise
                   // taken: either way these exact bytes are preserved, so this
                   // capture joins them under a name no scan reads.
                   let spareName = "journal.retired-\(capturedDigest)-\(UUID().uuidString).json"
-                  _ = renameat(directory, captureName, directory, spareName)
+                  if renameat(directory, captureName, directory, spareName) == 0 {
+                    let finalDigest = (try? AtomicFile.recoveryDataIfPresent(named: spareName, inDirectory: directory)).map { Self.digest(of: $0) }
+                    if finalDigest != capturedDigest {
+                      _ = renameat(directory, spareName, directory, "journal.displaced-\(UUID().uuidString).json")
+                    }
+                  }
                 }
               } else {
                 _ = renameatx_np(directory, captureName, directory, capturedName, UInt32(RENAME_EXCL))

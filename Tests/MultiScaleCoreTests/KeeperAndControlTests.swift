@@ -2029,6 +2029,48 @@ struct FilesAndSocketsTests {
     #expect(loaded.entries.map(\.windowNumber) == [11])
   }
 
+  @Test("A conflict seen by one launch keeps both copies visible, so the next launch still holds the losing frame out")
+  func aConflictSeenByOneLaunchKeepsBothCopiesVisibleSoTheNextLaunchStillHoldsTheLosingFrameOut() throws {
+    // Arrange: two displaced copies disagree about window 11, and the store is pinned like the agent's.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let contestedOlder = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let contestedNewer = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 40, y: 50, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 40, y: 17, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_100))
+    try FileJournalStore(url: journalURL, pinnedDirectory: pinned).save(Journal())
+    try FileJournalStore(url: state.appendingPathComponent("journal.displaced-newer.json")).save(Journal(entries: [contestedNewer]))
+    try FileJournalStore(url: state.appendingPathComponent("journal.displaced-older.json")).save(Journal(entries: [contestedOlder]))
+
+    // Act: the first launch reads, adopts the merge, and writes the settled journal.
+    let firstStore = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    let firstJournal = try firstStore.load()
+    #expect(firstJournal.entries.count == 1)
+    firstStore.noteLastReadAsAdopted()
+    try firstStore.save(firstJournal)
+
+    // Assert: the write retired nothing — both witnesses of the conflict are still visible.
+    let namesAfterWrite = try FileManager.default.contentsOfDirectory(atPath: state.path)
+    #expect(namesAfterWrite.contains("journal.displaced-newer.json"))
+    #expect(namesAfterWrite.contains("journal.displaced-older.json"))
+
+    // Act: a fresh store reads what the first launch left — the second restore's starting point.
+    let secondStore = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    let secondJournal = try secondStore.load()
+
+    // Assert: the dispute is detected again and reported — the loser never passes silently.
+    #expect(secondJournal.entries.count == 1)
+    #expect(secondStore.conflictedDisplacedEvidenceNames.count == 1)
+  }
+
   @Test("A copy that loses a conflict over one window still answers for its undisputed windows, and reading never writes")
   func aCopyThatLosesAConflictOverOneWindowStillAnswersForItsUndisputedWindows() throws {
     // Arrange: two displaced copies disagree about window 11's frame, and the
