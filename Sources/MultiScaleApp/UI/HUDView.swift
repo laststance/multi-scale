@@ -10,10 +10,26 @@ import SwiftUI
 /// second row with a "Give it back" button. The HUD presenter hosts it in a
 /// panel that ignores the pointer, and the gallery draws every variant.
 /// Nothing in it takes focus except the takeover button.
+/// Where the "Give it back" button is in the HUD's coordinates.
+///
+/// The SwiftUI view writes it through a preference; the hosting view reads
+/// it for its hit test, so that a click beside the button falls through to
+/// the app below while the button itself stays clickable (issue #15).
+final class HUDButtonFrame {
+  var rect: CGRect = .zero
+}
+
+/// The preference that carries the button's frame up out of the layout.
+private struct HUDButtonFrameKey: PreferenceKey {
+  static let defaultValue = CGRect.zero
+  static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
 struct HUDView: View {
   let model: HUDModel
   var actions = HUDActions()
   var options = DisplayOptions.current
+  var buttonFrame = HUDButtonFrame()
 
   var body: some View {
     Group {
@@ -93,12 +109,18 @@ struct HUDView: View {
           .buttonStyle(.link)
           .font(.system(size: Tokens.TypeSize.secondary))
           .accessibilityLabel(Strings.HUD.giveItBackLabel(model.appName))
+          .background(
+            GeometryReader { geometry in
+              Color.clear.preference(key: HUDButtonFrameKey.self, value: geometry.frame(in: .named("hudTakeover")))
+            })
       }
       .padding(.horizontal, Tokens.Space.s)
       .padding(.vertical, Tokens.Space.xs)
     }
     .frame(minWidth: Tokens.Size.hud.width, maxWidth: Tokens.Size.hudMaxWidth)
     .fixedSize()
+    .coordinateSpace(name: "hudTakeover")
+    .onPreferenceChange(HUDButtonFrameKey.self) { buttonFrame.rect = $0 }
   }
 
   /// The app icon at 32 pt.
