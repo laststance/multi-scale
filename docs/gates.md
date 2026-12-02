@@ -6,6 +6,31 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 "not run yet" means no result has been recorded. "OPEN" means the gate cannot be closed without the owner.
 
+## 2026-12-02 — arrangements of issue #12 (separate Spaces off, second display)
+
+Run in the lume VM `multi-scale-qa` on `0a4a999`.
+
+**"Displays have separate Spaces" turned off** (`spans-displays=1`, after a
+reboot): **all 6 gates passed** with the same quality as the default
+arrangement — exact frames at every step, keys end to end, `kill -9` recovery
+at 120 ms with the notice small and on the real display, hang resilience, demo.
+
+**A second real display**: a CGVirtualDisplay with vendor/product numbers
+other than the tool's own, which the product treats as a real display
+(1280x800 placed right of the main 1920x1080). A fixture window on each
+display zoomed onto a level anchored at *its own* display's corner (the
+second display's level at x=1920, beside it). **Unplug while zoomed** (the
+display process killed): within one second both windows were back at real
+frames (the first at its exact journaled frame, the second where macOS put
+it on the surviving display), the configuration settled in 500 ms, and each
+window was zoomed again on the real display it was then on — the design's
+rule exactly. The second display's level display was torn down; idle slots
+macOS had displaced were put back or accepted.
+
+Honest limit: the second display is virtual at the hardware layer, so
+electrical unplug timing and hardware HiDPI scaling chains are not exercised;
+everything the arrangement logic decides is.
+
 ## 2026-12-02 — validation on `c7e33f1` (the keys judged by the app they go to)
 
 Run in the lume VM `multi-scale-qa` (macOS 26.5.2, Swift 6.3.3), on the exact
