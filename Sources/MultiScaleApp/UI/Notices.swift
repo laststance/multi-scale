@@ -30,6 +30,20 @@ struct NoticeContent: Equatable {
 }
 
 /// A notice: HUD material, one or two lines of text, at most two buttons.
+/// A panel that can take the keyboard when it is the only way out.
+///
+/// Borderless panels never become key, by design everywhere else in the
+/// tool: a notice must not steal the focus. In restore-only mode there is
+/// nothing else — the agent is not running, the popover does not exist —
+/// and the panel's buttons are the only way to close it. There the panel
+/// may become key, so that Full Keyboard Access and VoiceOver reach them;
+/// it is not made key itself, so the focus is still the user's (issue #29).
+final class NoticePanel: NSPanel {
+  /// Whether the panel may become key when the user moves the focus to it.
+  var acceptsKeyboardFocus = false
+  override var canBecomeKey: Bool { acceptsKeyboardFocus }
+}
+
 struct NoticeView: View {
   let content: NoticeContent
   var onAction: () -> Void = {}
@@ -124,6 +138,11 @@ struct NoticePrimaryButtonStyle: ButtonStyle {
 /// permission is asked for. A notice about windows that could not be restored
 /// stays until it is dismissed; the others leave after four seconds.
 final class NoticePresenter {
+  /// Whether notices may take the keyboard when the user moves the focus to
+  /// them. Set in restore-only mode, where the notice's buttons are the only
+  /// way to close it (issue #29).
+  var acceptsKeyboardFocus = false
+
   static let shared = NoticePresenter()
 
   private var panel: NSPanel?
@@ -205,9 +224,10 @@ final class NoticePresenter {
     let hosting = NSHostingView(rootView: view.sized)
     let size = hosting.fittingSize
 
-    let panel = NSPanel(
+    let panel = NoticePanel(
       contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
       defer: false)
+    panel.acceptsKeyboardFocus = acceptsKeyboardFocus
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.hasShadow = true
