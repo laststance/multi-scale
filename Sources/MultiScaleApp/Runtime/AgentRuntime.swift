@@ -91,6 +91,9 @@ final class AgentRuntime {
     }
     // A filesystem that cannot mark atomic recovery writes is unusable from the start.
     try validateStateStorage(pinned)
+    // Writes that never committed left their hidden staging files behind.
+    // With the lock taken, no writer is in flight, so they are reclaimed now.
+    _ = try? pinned.withUsableFileDescriptor { AtomicFile.reclaimInterruptedWrites(inDirectory: $0) }
     self.lock = lock
     pinnedStateDirectory = pinned
 

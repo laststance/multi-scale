@@ -161,8 +161,17 @@ enum CommandLineClient {
   private static func offlineStatus() -> ControlReply {
     if let unreachable = unreachableAgentAfterUpgrade(layout: .current) { return unreachable }
     let journal: Journal
+    let store = FileJournalStore(url: PathLayout.current.journalURL)
     do {
-      journal = try FileJournalStore(url: PathLayout.current.journalURL).load()
+      journal = try store.load()
+      // Side evidence that would not decode can be the only record of a
+      // window still away: an empty count here would be a guess.
+      if !store.unreadableDisplacedEvidenceNames.isEmpty {
+        return .failed(
+          MSFailure(
+            .partialRestore, what: Strings.Failures.displacedEvidenceUnreadable(names: store.unreadableDisplacedEvidenceNames, restored: 0),
+            leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordUnreadableStatusFix))
+      }
     } catch JournalError.unreadable(let path) {
       // "0 windows away" would be a guess. This command only reads, so the
       // file stays where it is for `multi-scale restore`.

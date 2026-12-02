@@ -534,7 +534,14 @@ public final class FileJournalStore: JournalStore {
       // A matching inode mark is a fully staged write that crashed before its
       // commit. Only the post-swap inode at that name is recovery evidence.
       guard !isUncommittedInflight(named: name, inDirectory: directory) else { continue }
-      guard let data = try evidenceDataIfPresent(named: name, inDirectory: directory) else { continue }
+      // A copy that cannot be read — over even the recovery ceiling, or denied
+      // to this process — is uncertainty about that copy alone, not about the
+      // scan. It is preserved, named for the partial-restore report, and the
+      // records every readable copy still holds are recovered.
+      guard let data = try? evidenceDataIfPresent(named: name, inDirectory: directory) else {
+        undecodable?(name)
+        continue
+      }
       // One damaged side file must not block the records every other file
       // still holds. It is left untouched on disk, never retired, and the
       // windows only it names surface as missing through the ordinary

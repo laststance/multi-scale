@@ -2093,6 +2093,101 @@ struct FilesAndSocketsTests {
     #expect(reading.unreadableDisplacedEvidenceNames == ["journal.displaced-crash.json"])
   }
 
+  @Test("A FIFO at the lock path is not held and does not hold the probe")
+  func aFIFOAtTheLockPathIsNotHeldAndDoesNotHoldTheProbe() throws {
+    // Arrange: a named pipe where the lock file would be.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lockURL = state.appendingPathComponent("agent.lock")
+    #expect(mkfifo(lockURL.path, 0o600) == 0)
+
+    // Act / Assert: the probe answers at once instead of waiting for a writer that never comes.
+    #expect(FileLock.isHeld(url: lockURL) == nil)
+  }
+
+  @Test("A surviving agent on a legacy endpoint is unreachable from a folder other accounts can write")
+  func aSurvivingAgentOnALegacyEndpointIsUnreachableFromAWritableFolder() throws {
+    // Arrange: the same surviving endpoint, but the state folder is open to other accounts.
+    let suffix = UUID().uuidString.prefix(8)
+    let state = URL(fileURLWithPath: "/tmp/ms-upgrade-writable-\(suffix)")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: state.path)
+      try? FileManager.default.removeItem(at: state)
+    }
+    let layout = PathLayout(stateDirectory: state)
+    let listener = try UnixSocket.listen(at: layout.legacyAgentSocketPath)
+    defer {
+      close(listener.descriptor)
+      withExtendedLifetime(listener.ownership) {}
+      unlink(layout.legacyAgentSocketPath)
+    }
+    // Act: the lock is held exactly as the surviving agent holds it. The
+    // folder turns writable only afterwards, the way a restore or an
+    // incautious `chmod` degrades it under a live agent.
+    let lock = try #require(try FileLock.take(url: layout.agentLockURL))
+    try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: state.path)
+    let connection = withExtendedLifetime(lock) { CommandLineClient.connectToAgent(layout: layout) }
+
+    // Assert: a writable folder can swap the socket between check and connect, so the endpoint fails closed.
+    #expect(connection == nil)
+    if let connection { close(connection) }
+  }
+
+  @Test("A displaced copy that cannot be read does not block the records that remain")
+  func aDisplacedCopyThatCannotBeReadDoesNotBlockTheRecordsThatRemain() throws {
+    // Arrange: valid evidence beside a copy this process cannot open.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    try encoder.encode(Journal(entries: [entry])).write(to: state.appendingPathComponent("journal.displaced-good.json"))
+    let denied = state.appendingPathComponent("journal.displaced-denied.json")
+    try encoder.encode(Journal()).write(to: denied)
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: denied.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: denied.path) }
+
+    // Act
+    let reading = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    let loaded = try reading.load()
+
+    // Assert: the readable record is recovered, the unreadable copy is named and preserved.
+    #expect(loaded.entries.map(\.windowNumber) == [11])
+    #expect(reading.unreadableDisplacedEvidenceNames == ["journal.displaced-denied.json"])
+    #expect(FileManager.default.fileExists(atPath: denied.path))
+  }
+
+  @Test("Staging files of interrupted writes are reclaimed, evidence is kept")
+  func stagingFilesOfInterruptedWritesAreReclaimedEvidenceIsKept() throws {
+    // Arrange: a process died mid-write beside crash recovery evidence.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    try Data("partial".utf8).write(to: state.appendingPathComponent(".journal.json.ABC.tmp"))
+    try Data("partial".utf8).write(to: state.appendingPathComponent(".journal.displaced-x.json.staged"))
+    try Data("evidence".utf8).write(to: state.appendingPathComponent("journal.displaced-crash.json"))
+    let directory = open(state.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    #expect(directory >= 0)
+    defer { close(directory) }
+
+    // Act
+    AtomicFile.reclaimInterruptedWrites(inDirectory: directory)
+
+    // Assert: the staging files are gone; the visible evidence file is untouched.
+    #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent(".journal.json.ABC.tmp").path))
+    #expect(!FileManager.default.fileExists(atPath: state.appendingPathComponent(".journal.displaced-x.json.staged").path))
+    #expect(FileManager.default.fileExists(atPath: state.appendingPathComponent("journal.displaced-crash.json").path))
+  }
+
   @Test("A displaced journal the committed write names as its predecessor is not replayed after a crash")
   func aDisplacedJournalNamedAsThePredecessorIsNotReplayedAfterACrash() throws {
     // Arrange: the committed empty journal superseded the occupied one, but the process died before cleanup.

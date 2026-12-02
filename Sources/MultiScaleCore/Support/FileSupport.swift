@@ -553,6 +553,37 @@ extension AtomicFile {
     if let ownershipIsCurrent, !ownershipIsCurrent(directory) { throw POSIXError(.ENOTDIR) }
   }
 
+  /// Removes the hidden staging files of writes that never committed.
+  ///
+  /// A staged or temporary file only exists while a write is in flight, and
+  /// the caller holds the installation lock, so no write can be in flight:
+  /// every such file is the remains of a process that exited mid-write. They
+  /// are never recovery evidence — the recovery-visible name appears only
+  /// after the staging rename — so they are reclaimed here rather than
+  /// accumulating private journal copies on the state volume.
+  public static func reclaimInterruptedWrites(inDirectory directory: Int32) {
+    let copy = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard copy >= 0 else { return }
+    guard let stream = fdopendir(copy) else {
+      close(copy)
+      return
+    }
+    defer { closedir(stream) }
+    var names: [String] = []
+    while true {
+      errno = 0
+      guard let entry = readdir(stream) else { break }
+      var bytes = entry.pointee.d_name
+      let name = withUnsafeBytes(of: &bytes) { raw -> String in
+        String(cString: raw.baseAddress!.assumingMemoryBound(to: CChar.self))
+      }
+      guard name.hasPrefix("."), name.hasSuffix(".tmp") || name.hasSuffix(".staged") else { continue }
+      names.append(name)
+    }
+    for name in names { unlinkat(directory, name, 0) }
+    if !names.isEmpty { fsync(directory) }
+  }
+
   /// Reads one small state file inside a pinned directory.
   public static func data(named name: String, inDirectory directory: Int32) throws -> Data {
     guard let data = try dataIfPresent(named: name, inDirectory: directory) else {
@@ -803,13 +834,17 @@ public final class FileLock {
   /// let keeperRuns = FileLock.isHeld(url: layout.keeperLockURL) ?? true
   /// ```
   public static func isHeld(url: URL) -> Bool? {
-    // The query never writes, so a lock file a backup restored read-only still answers.
-    let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
+    // The query never writes, so a lock file a backup restored read-only still
+    // answers. It never waits either: a FIFO at the path would otherwise hold
+    // this open forever, and only a regular file can hold an flock at all.
+    let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
     guard descriptor >= 0 else {
       // No lock file: nobody ever took the lock.
       return errno == ENOENT ? false : nil
     }
     defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
     // `F_GETLK` asks without taking the lock. A probe must never keep a
     // starting agent or keeper out, even for an instant.
     var query = Darwin.flock()

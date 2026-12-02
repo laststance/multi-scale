@@ -33,8 +33,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    name: Plan the seed range once
+    if: github.event_name != 'schedule' || github.repository == 'laststance/multi-scale'
+    runs-on: ubuntu-latest
+    outputs:
+      first_seed: ${{ steps.plan.outputs.first_seed }}
+    steps:
+      - name: Compute the first seed of this run
+        # Once for the whole run: a shard that starts after midnight, or one
+        # rerun the next day, must still cover the range this run advertised.
+        id: plan
+        env:
+          RUNS_INPUT: ${{ inputs.runs_per_property }}
+        run: |
+          python3 <<'PY' >> "$GITHUB_OUTPUT"
+          import os, time
+          total = int(os.environ.get("RUNS_INPUT") or "1000000", 10)
+          print(f"first_seed={(int(time.time()) // 86400) * total}")
+          PY
+
   properties:
     name: Properties, shard ${{ matrix.shard }}
+    needs: plan
     # Not on forks: a scheduled run there would spend someone else's minutes.
     if: github.event_name != 'schedule' || github.repository == 'laststance/multi-scale'
     # The newest generally available macOS image for Apple silicon.
@@ -72,7 +93,7 @@ jobs:
         # The inputs reach the script as environment variables, never as text of the script itself.
         env:
           RUNS_INPUT: ${{ inputs.runs_per_property }}
-          SEED_INPUT: ${{ inputs.first_seed }}
+          SEED_INPUT: ${{ inputs.first_seed || needs.plan.outputs.first_seed }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: |

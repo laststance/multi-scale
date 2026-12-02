@@ -332,6 +332,15 @@ public struct PathLayout: Equatable, Sendable {
     var entry = stat()
     guard lstat(path, &entry) == 0 else { return nil }
     guard entry.st_uid == getuid(), (entry.st_mode & S_IFMT) == S_IFSOCK else { return nil }
+    // The inode checks around `connect` are only as strong as the directory
+    // the name lives in. An account that can write it can swap a foreign
+    // socket in for the connect and the original back for the check, so the
+    // legacy endpoint is only ever used inside a folder no other account can
+    // write. A backup that restores a writable folder fails closed here.
+    let parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
+    var folder = stat()
+    guard stat(parent, &folder) == 0 else { return nil }
+    guard folder.st_uid == getuid(), (folder.st_mode & S_IFMT) == S_IFDIR, (folder.st_mode & 0o022) == 0 else { return nil }
     guard FileLock.isHeld(url: lockURL) == true else { return nil }
     return LegacyEndpointVerification(device: entry.st_dev, inode: entry.st_ino)
   }
