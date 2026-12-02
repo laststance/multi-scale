@@ -7,27 +7,16 @@ import SwiftUI
 /// The HUD confirms the app and its scale after a key press, and says in one
 /// line why a zoom was refused. It never takes focus and ignores the pointer,
 /// except while it offers "Give it back". Main thread only.
-/// The HUD's hosting view while it offers "Give it back": only the button
-/// takes clicks. Anywhere else the hit test answers nobody, and the click
-/// falls through to the app below — the HUD reads as information everywhere
-/// except on its one control (issue #15).
-final class HUDHostingView<Content: View>: NSHostingView<Content> {
-  /// Where the button is, in the view's own coordinates. Written by the view.
-  var buttonFrame = HUDButtonFrame()
-
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    let hit = super.hitTest(point)
-    guard hit != nil else { return nil }
-    // A little slack around the small link-styled button, not more: every
-    // point of slack is a point the app below does not get.
-    let local = convert(point, from: nil)
-    guard buttonFrame.rect.insetBy(dx: -4, dy: -4).contains(local) else { return nil }
-    return hit
-  }
-}
-
 final class HUDPresenter {
   private var panel: NSPanel?
+  /// The small panel that carries the one clickable thing the HUD ever has.
+  ///
+  /// macOS delivers a click to the topmost window at its point; a view that
+  /// answers nobody in its hit test does not change that — the click is spent.
+  /// So pass-through cannot come from the big panel's hit test. It comes from
+  /// geometry: the big panel never takes clicks at all, and the only window
+  /// of the tool in the way of anything is exactly the button (issue #15).
+  private var buttonPanel: NSPanel?
   private var dismissal: DispatchWorkItem?
 
   /// Shows a HUD, or changes the one that is showing in place.
@@ -44,22 +33,22 @@ final class HUDPresenter {
       giveBack?()
       self?.hide()
     })
-    let hosting = HUDHostingView(rootView: HUDView(model: model, actions: actions))
+    let hosting = NSHostingView(rootView: HUDView(model: model, actions: actions))
     let size = hosting.fittingSize
 
     let panel = self.panel ?? Self.makePanel()
     self.panel = panel
-    hosting.rootView.buttonFrame = hosting.buttonFrame
     panel.contentView = hosting
-    // Without an action the panel is never in the way of a click. With one,
-    // the hit test decides point by point: the button is clickable, and a
-    // click anywhere else in the HUD goes to the app below it (issue #15).
-    panel.ignoresMouseEvents = !offersAction
+    // The big panel is never in the way of a click — also while the HUD
+    // offers "Give it back". What stays clickable is the small panel that
+    // ``placeButtonPanel`` puts exactly over the button, and nothing else.
+    panel.ignoresMouseEvents = true
     panel.setFrame(WindowServer.appKit(Self.place(size, over: frame)), display: true)
     if !panel.isVisible {
       panel.alphaValue = 0
       panel.orderFrontRegardless()
     }
+    placeButtonPanel(over: panel, model: model, hosting: hosting, offersAction: offersAction, action: actions.giveBack)
     NSAnimationContext.runAnimationGroup { context in
       context.duration = Tokens.Motion.hudIn
       panel.animator().alphaValue = 1
@@ -79,10 +68,8 @@ final class HUDPresenter {
   func hide() {
     dismissal?.cancel()
     dismissal = nil
+    buttonPanel?.orderOut(nil)
     guard let panel, panel.isVisible else { return }
-    // On its way out it is nobody's to click: a click where it fades goes
-    // to the app behind it. ``show(_:over:giveBack:)`` sets this anew.
-    panel.ignoresMouseEvents = true
     NSAnimationContext.runAnimationGroup(
       { context in
         context.duration = Tokens.Motion.hudOut
@@ -92,6 +79,59 @@ final class HUDPresenter {
         // A HUD shown again meanwhile stays.
         if self?.dismissal == nil { panel.orderOut(nil) }
       })
+  }
+
+  /// Puts the button's little panel exactly over the button the HUD drew.
+  ///
+  /// The HUD's view measures the button's frame through a preference. The
+  /// panel carries nothing but an invisible button of the same size, so what
+  /// the user sees is the HUD's own drawing, and what the click meets is only
+  /// ever the button itself. Everything else in the HUD is holes: a click
+  /// there falls to whatever is below, as if the HUD were not there.
+  private func placeButtonPanel(
+    over panel: NSPanel, model: HUDModel, hosting: NSHostingView<HUDView>, offersAction: Bool, action: @escaping () -> Void
+  ) {
+    guard offersAction else {
+      buttonPanel?.orderOut(nil)
+      return
+    }
+    // The preference is written during layout; laying out now reads it before show time.
+    hosting.layoutSubtreeIfNeeded()
+    let rect = hosting.rootView.buttonFrame.rect
+    guard !rect.isEmpty else {
+      buttonPanel?.orderOut(nil)
+      return
+    }
+    let button = NSButton(title: "", target: nil, action: nil)
+    button.isBordered = false
+    button.wantsLayer = true
+    button.layer?.backgroundColor = .clear
+    button.setAccessibilityLabel(Strings.HUD.giveItBackLabel(model.appName))
+    button.target = ButtonTarget.shared
+    button.action = #selector(ButtonTarget.pressed(_:))
+    ButtonTarget.shared.action = action
+    button.frame = CGRect(origin: .zero, size: rect.size)
+    let little = buttonPanel ?? Self.makePanel()
+    little.hasShadow = false
+    buttonPanel = little
+    little.contentView = button
+    // The measured frame is in the hosting view's coordinates (top-left
+    // inside the panel); the panel's frame is in screen coordinates.
+    let panelFrame = panel.frame
+    little.setFrame(
+      CGRect(
+        x: panelFrame.minX + rect.minX - 4, y: panelFrame.minY + panelFrame.height - rect.maxY - 4,
+        width: rect.width + 8, height: rect.height + 8),
+      display: true)
+    little.orderFrontRegardless()
+  }
+
+  /// Delivers the invisible button's click. One shared instance: the HUD has
+  /// never more than the one button, and the action is written at every show.
+  final class ButtonTarget: NSObject {
+    static let shared = ButtonTarget()
+    var action: (() -> Void)?
+    @objc func pressed(_ sender: NSButton) { action?() }
   }
 
   private static func makePanel() -> NSPanel {
