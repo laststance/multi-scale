@@ -653,6 +653,31 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber) == [11])
   }
 
+  @Test("A copy whose launch the engine never heard of is taken for one that was there at the end")
+  func aCopyWhoseLaunchWasNeverSeenCountsAsHavingBeenThere() {
+    // Arrange: Homebrew is zoomed to 125%. A second copy of it is opened, but its launch event never reaches
+    // the engine — the observer was restarted, or the event was dropped. Then the first one quits: its window
+    // was 720 by 505 on its level.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(125))
+    let copy = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 21, title: "Other", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    world.clock.advance(4)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [copy]
+    world.apps.front = copy
+    _ = engine.handle(.appTerminated(pid: 100))
+
+    // Act: the user zooms the copy — the windows it has are looked at, and none claims the other's record.
+    _ = engine.apply(.pid(150), .percent(125))
+
+    // Assert: the copy never heard of still ran beside the end — it may not spend the records: the record
+    // of the window that quit is still there for the app that comes back.
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber) == [11])
+  }
+
   @Test("The copies of an app are told from the app that quit, not from an old record that carries its process number")
   func theAppThatEndedIsNotReadFromAnOldRecord() {
     // Arrange: Notes ran as process 100, quit while it was zoomed, and left a record. Later Homebrew gets that

@@ -2701,6 +2701,13 @@ public final class ZoomEngine {
         // the start, or for longer than a successor would be: a copy.
         beside[other] = running.since.map { now.timeIntervalSince($0) <= Self.successorWindow } ?? false
       }
+      // A copy whose launch the engine never heard of is not in `alive` at
+      // all — without this look it would pass for a new launch at the end.
+      // One the system still shows is taken for a process that was there
+      // (issue #34).
+      for app in ports.apps.runningApps() where app.bundleID == ended && app.pid != pid && beside[app.pid] == nil {
+        beside[app.pid] = alive[app.pid]?.since.map { now.timeIntervalSince($0) <= Self.successorWindow } ?? false
+      }
       // Also when the damaged or unreachable journal hid this process's
       // entries: once repaired, they still need to know which copies were
       // already running at this end.
