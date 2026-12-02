@@ -458,6 +458,10 @@ Note for whoever runs the gates after verification experiments: a leftover `mult
 
 2026-12-02, development build of `main` with the drawn cursor's pointer-size scaling and the two core extractions (`RegistrationPlan`, `DemoOutcome`) in, all six gates in one run in the virtual machine: **all 6 gates passed.** The bridge gate: 30 of 30 clicks reached the two zoomed windows across 5 crossings. `kill -9` of the agent at 125%: window back at its exact frame after 122 ms. Three zoomed apps stopped for 30 seconds: the agent kept running and `status` answered in 3.6 s. A run of the tree one commit earlier (without the demo-outcome extraction) passed all six the same day, as did the cursor-work tree before it.
 
+## After the size-hint repair, at the eradication's final head
+
+2026-12-03, development build of `main` at 29de374 (the size hint judged by the fit rule of the level that was asked for), all six gates in one run in the virtual machine: **all 6 gates passed.** `kill -9` of the agent at 125%: window back at its exact frame after 171 ms, restore-only ended by itself, no virtual display left. The hang gate passed with three zoomed apps stopped, and the demo gate with the tool's own windows.
+
 ## Other measurements
 
 | What | Command | Result | Date |
