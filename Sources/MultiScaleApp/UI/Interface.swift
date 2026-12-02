@@ -234,8 +234,10 @@ final class Interface {
         let before = outcome.previousPercent
         giveBack = { [weak self] in
           self?.edit { $0.update(app.bundleID, name: app.name) { $0.keyOwner = .app } }
-          // A fitted percentage (148) is asked for by its step (150).
-          self?.runtime.submit(.pid(app.pid), before > ZoomSteps.base ? .percent(ZoomSteps.step(asking: before)) : .reset)
+          // A fitted percentage (148) is no step, and the window may have
+          // grown into its step since: asked by the step, the undo would
+          // reach the step and not the fit. It is put back exactly.
+          self?.runtime.submit(.pid(app.pid), ZoomSteps.undoAction(for: before))
         }
       }
       hud.show(

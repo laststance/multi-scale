@@ -63,4 +63,25 @@ public enum ZoomSteps {
   public static var listed: String {
     all.map(String.init).joined(separator: ", ")
   }
+
+  /// The action that puts back a percentage an app had before a key, for
+  /// "give it back".
+  ///
+  /// A fitted percentage (148) is no step, and the window may have grown
+  /// into its step since: asked by the step, the undo would reach the step
+  /// and not the fit. A percentage that is no step is put back exactly.
+  ///
+  /// - Parameter percent: The percentage applied before the key.
+  /// - Returns: `.reset` at the base, `.percent` for a step, else
+  ///   `.exactPercent`.
+  ///
+  /// ```swift
+  /// ZoomSteps.undoAction(for: 100)  // .reset
+  /// ZoomSteps.undoAction(for: 125)  // .percent(125)
+  /// ZoomSteps.undoAction(for: 148)  // .exactPercent(148)
+  /// ```
+  public static func undoAction(for percent: Int) -> ZoomAction {
+    if percent <= base { return .reset }
+    return contains(percent) ? .percent(percent) : .exactPercent(percent)
+  }
 }

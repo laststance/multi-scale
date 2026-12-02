@@ -3400,6 +3400,42 @@ struct EngineRestoreTests {
     #expect(World.outcome(reply)?.isFittedMaximum == true)
   }
 
+  @Test("A zoom to an exact percentage that is no step places the window at that percentage")
+  func anExactPercentageIsAppliedAsItIs() {
+    // Arrange: a window of 1200 by 800.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    let engine = world.makeEngine()
+
+    // Act
+    let reply = engine.apply(.frontmost, .exactPercent(148))
+
+    // Assert: 148%, which is no step and which a typed request would be refused for.
+    #expect(World.outcome(reply)?.appliedPercent == 148)
+    #expect(world.journal.journal.entries.map(\.percent) == [148])
+  }
+
+  @Test("A fitted percentage the window has outgrown since is put back exactly, not as the step above it")
+  func anOutgrownFittedPercentageIsRestoredExactly() {
+    // Arrange: a window that would not be shorter than 732 points got 148% for 150%. Since then it was
+    // enlarged so much that it fits 150%, and the next "in" reached 150% — the fit is gone.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.windows.minimumSizes[11] = CGSize(width: 1152, height: 732)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    world.windows.minimumSizes[11] = nil
+    _ = engine.apply(.frontmost, .zoomIn)
+    #expect(engine.snapshot.zoom(ofPID: homebrew.pid)?.appliedPercent == 150)
+
+    // Act: "give it back" asks for the 148% the app had before the key.
+    let reply = engine.apply(.frontmost, .exactPercent(148))
+
+    // Assert: 148% again, not the 150% the window has grown into.
+    #expect(World.outcome(reply)?.appliedPercent == 148)
+    #expect(world.journal.journal.entries.map(\.percent) == [148])
+  }
+
   @Test("A window whose smallest size is a quarter of a point below what it once refused is zoomed to the step that was asked for")
   func aSmallestSizeBarelyBelowTheRefusedOneDoesNotCapAZoom() {
     // Arrange: a window of 1200 by 800 that would not be shorter than 723.7 points, which fit the display

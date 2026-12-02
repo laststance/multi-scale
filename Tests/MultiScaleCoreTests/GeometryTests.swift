@@ -274,4 +274,16 @@ struct ZoomStepsTests {
     // Assert: a request for 148 itself would be refused as no step.
     #expect(steps == [125, 150, 110, 125])
   }
+
+  @Test("A percentage the app had before a taken key is put back exactly: 148% as itself, a step by its name, 100% as a reset")
+  func aPercentageBeforeTheKeyIsPutBackExactly() {
+    // Arrange
+    let before = [100, 125, 148, 95]
+
+    // Act
+    let undo = before.map(ZoomSteps.undoAction(for:))
+
+    // Assert: the fitted 148 is exact, because the window may have grown into its step since.
+    #expect(undo == [.reset, .percent(125), .exactPercent(148), .reset])
+  }
 }

@@ -189,6 +189,11 @@ public enum ZoomAction: Equatable, Codable, Sendable {
   case reset
   /// Sets a step. Unlike `zoomIn` and `zoomOut` this is safe to repeat.
   case percent(Int)
+  /// Sets a percentage that is no step: how a fitted maximum is put back
+  /// after "give it back", when the window has grown into its step since.
+  /// Never parsed from what a user types — a request for a percentage that
+  /// is no step stays refused there, because a user can mean nothing by it.
+  case exactPercent(Int)
 }
 
 /// The result of a zoom command that succeeded.

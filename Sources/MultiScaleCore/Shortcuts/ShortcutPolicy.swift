@@ -337,6 +337,7 @@ public struct IntentMerger: Equatable, Sendable {
       case .zoomOut: percent = ZoomSteps.previous(below: percent) ?? ZoomSteps.base
       case .reset: percent = ZoomSteps.base
       case .percent(let value): percent = value
+      case .exactPercent(let value): percent = value
       }
     }
     if percent == appliedPercent {

@@ -444,6 +444,14 @@ public final class ZoomEngine {
         return .failure(MSFailure(.notAZoomStep, what: Strings.Failures.notAStep(String(value))))
       }
       requested = value
+    case .exactPercent(let value):
+      // A percentage that is no step, asked for by the tool itself: how a
+      // fitted maximum is put back when the window has grown into its step.
+      // It is bounded like a step, but no step's name is asked of it.
+      guard value > ZoomSteps.base, value <= ZoomSteps.maximum else {
+        return .failure(MSFailure(.notAZoomStep, what: Strings.Failures.notAStep(String(value))))
+      }
+      requested = value
     }
 
     if requested == ZoomSteps.base {
