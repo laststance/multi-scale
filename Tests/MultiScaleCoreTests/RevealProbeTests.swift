@@ -1,5 +1,6 @@
-import Testing
 import Foundation
+import Testing
+
 @testable import MultiScaleCore
 
 // Where the reveal check probes a window, as unit tests (issue #18): a
