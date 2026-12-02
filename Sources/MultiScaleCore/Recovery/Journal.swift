@@ -470,19 +470,34 @@ public final class FileJournalStore: JournalStore {
     noteDigestAdopted(Self.digest(of: data), in: identity)
   }
 
+  /// Digests evicted from the fast-path bound. They are never forgotten for
+  /// the life of the store: an entry the journal consumed stays consumed, and
+  /// old bytes returning by way of a backup must never merge it back. Growth
+  /// is a digest per distinct evidence item — some hundred bytes each — and
+  /// flooding it takes a writer who could fill the state folder itself.
+  private var evictedEvidenceDigests: [DirectoryIdentity: Set<String>] = [:]
+
   /// Bounded insertion shared by every adoption path: beyond the cap the
-  /// oldest marks are forgotten first.
+  /// oldest marks move to the tombstone set, which does not forget.
   private func noteDigestAdopted(_ digest: String, in identity: DirectoryIdentity) {
     var marks = adoptedEvidenceOrder[identity, default: []]
     guard !marks.contains(digest) else { return }
     marks.append(digest)
-    if marks.count > 128 { marks.removeFirst(marks.count - 128) }
+    if marks.count > 128 {
+      let evicted = marks.prefix(marks.count - 128)
+      for digest in evicted {
+        evictedEvidenceDigests[identity, default: []].insert(digest)
+      }
+      marks.removeFirst(marks.count - 128)
+    }
     adoptedEvidenceOrder[identity] = marks
     adoptedEvidenceDigests[identity] = Set(marks)
   }
 
   private func evidenceIsAdopted(_ data: Data, in identity: DirectoryIdentity) -> Bool {
-    adoptedEvidenceDigests[identity]?.contains(Self.digest(of: data)) == true
+    let digest = Self.digest(of: data)
+    return adoptedEvidenceDigests[identity]?.contains(digest) == true
+      || evictedEvidenceDigests[identity]?.contains(digest) == true
   }
 
   /// Whether a visible displaced-looking file is still the inode of the write
@@ -1073,10 +1088,24 @@ public final class FileJournalStore: JournalStore {
               // redundant may be unlinked. The capture is recovery-visible, so
               // even a crash here cannot hide what it holds; content that does
               // not match goes back and is never deleted by this hand.
+              // A writer holding the inode open keeps it writable through the
+              // rename; the stat bracket below is what retiring safely means.
+              // Size or mtime moving at any point proves the bytes are no
+              // longer the ones judged redundant, and the copy is retained —
+              // destruction is never the answer to doubt.
+              var statBefore = stat()
+              guard fstatat(directory, capturedName, &statBefore, 0) == 0 else { continue }
               let captureName = "journal.displaced-retire-\(UUID().uuidString).json"
               guard renameat(directory, capturedName, directory, captureName) == 0 else { continue }
               let capturedAgain = (try? AtomicFile.recoveryDataIfPresent(named: captureName, inDirectory: directory)).map { Self.digest(of: $0) }
-              if capturedAgain == capturedDigest {
+              var statAfter = stat()
+              let statHeld =
+                fstatat(directory, captureName, &statAfter, 0) == 0
+                && statAfter.st_size == statBefore.st_size
+                && statAfter.st_mtimespec.tv_sec == statBefore.st_mtimespec.tv_sec
+                && statAfter.st_mtimespec.tv_nsec == statBefore.st_mtimespec.tv_nsec
+                && statAfter.st_ino == statBefore.st_ino
+              if capturedAgain == capturedDigest, statHeld {
                 if unlinkat(directory, captureName, 0) != 0, errno != ENOENT {
                   throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                 }

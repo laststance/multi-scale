@@ -235,7 +235,24 @@ public struct PathLayout: Equatable, Sendable {
   /// The identifier is not a secret and does not try to be one. It makes an
   /// accidental meeting of two state folders at one socket practically
   /// impossible, and lets a server check that its client meant this folder.
-  public var installationIdentifier: String { Self.installationIdentifier(for: Self.canonicalPathForIdentifier(of: stateDirectory.path)) }
+  public var installationIdentifier: String { Self.stableInstallationIdentifier(forStatePath: stateDirectory.path) }
+
+  /// The installation identity one process commits to. Resolving the live
+  /// filesystem on every access lets a rebind of the state folder rename the
+  /// installation underneath a running agent: its listener keeps the first
+  /// name while later answers take another, and no client reaches it again.
+  /// The first resolution of a state path is the identity for the lifetime
+  /// of the process — a rebind then reads as what it is, another folder.
+  private static let identifierLock = NSLock()
+  private static var identifierCache: [String: String] = [:]
+  static func stableInstallationIdentifier(forStatePath path: String) -> String {
+    identifierLock.lock()
+    defer { identifierLock.unlock() }
+    if let cached = identifierCache[path] { return cached }
+    let resolved = installationIdentifier(for: canonicalPathForIdentifier(of: path))
+    identifierCache[path] = resolved
+    return resolved
+  }
 
   /// The spelling of a path that every alias of the same existing directory
   /// arrives at. Components that do not exist yet keep their spelling, while

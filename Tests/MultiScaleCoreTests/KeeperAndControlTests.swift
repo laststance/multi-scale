@@ -4218,6 +4218,25 @@ struct FilesAndSocketsTests {
     #expect(identifiers[2] == identifiers[0])
   }
 
+  @Test("Replacing the state folder with a link does not rename the installation a running agent answers to")
+  func replacingTheStateFolderWithALinkDoesNotRenameTheInstallation() throws {
+    // Arrange: a state folder whose identifier the agent resolved while it was real.
+    let base = temporaryFolder()
+    let real = base.appendingPathComponent("ms-rebind-state")
+    let target = base.appendingPathComponent("ms-rebind-target")
+    try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+    let layout = PathLayout(stateDirectory: real)
+    let before = layout.installationIdentifier
+
+    // Act: the folder is replaced by a link to another private folder.
+    try FileManager.default.removeItem(at: real)
+    try FileManager.default.createSymbolicLink(at: real, withDestinationURL: target)
+
+    // Assert: the identity this process committed to does not move with the rebind.
+    #expect(layout.installationIdentifier == before)
+  }
+
   @Test("Control endpoints use a collision-resistant state identity")
   func controlEndpointsUseACollisionResistantStateIdentity() {
     // Arrange

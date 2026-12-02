@@ -438,7 +438,7 @@ public final class FileSettingsStore: SettingsStore {
         ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory,
         onExclusiveCreate: { targetDisappeared = true }
       ) { displacedName in
-        let captured = try? AtomicFile.dataIfPresent(named: displacedName, inDirectory: directory)
+        let captured = try? AtomicFile.recoveryDataIfPresent(named: displacedName, inDirectory: directory)
         // The file seen during inspection is already accounted for. Anything
         // else was swapped in meanwhile and is not part of what this write knows.
         if let captured, captured == onDiskBytes { return false }
@@ -475,14 +475,33 @@ public final class FileSettingsStore: SettingsStore {
         if merged != settingsToWrite {
           let mergedBytes = try encoder.encode(merged)
           guard mergedBytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
+          var foreignEscapedResetMerge = false
           try AtomicFile.writeCapturingDisplaced(
             mergedBytes, named: url.lastPathComponent, inDirectory: directory,
             ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory
           ) { displacedAgain in
-            let displacedBytes = try? AtomicFile.dataIfPresent(named: displacedAgain, inDirectory: directory)
+            let displacedBytes = try? AtomicFile.recoveryDataIfPresent(named: displacedAgain, inDirectory: directory)
             if let displacedBytes, displacedBytes == bytes { return false }
+            // A readable edit recreated inside this write is preserved below,
+            // but nothing merged it — the save must not answer success over it.
+            if let displacedBytes,
+              let foreign = try? JSONDecoder().decode(Settings.self, from: displacedBytes),
+              foreign.schema <= Settings.currentSchema
+            {
+              foreignEscapedResetMerge = true
+            }
+            let preferred = unreadableURL.lastPathComponent
+            let unique = "\(unreadableURL.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).json"
+            for backupName in [preferred, unique] {
+              if renameatx_np(directory, displacedAgain, directory, backupName, UInt32(RENAME_EXCL)) == 0 {
+                fsync(directory)
+                return true
+              }
+              if errno != EEXIST { break }
+            }
             return true
           }
+          if foreignEscapedResetMerge { throw POSIXError(.EBUSY) }
           settingsToWrite = merged
         }
       }
@@ -499,7 +518,7 @@ public final class FileSettingsStore: SettingsStore {
             mergedBytes, named: url.lastPathComponent, inDirectory: directory,
             ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory
           ) { displacedAgain in
-            let displacedBytes = try? AtomicFile.dataIfPresent(named: displacedAgain, inDirectory: directory)
+            let displacedBytes = try? AtomicFile.recoveryDataIfPresent(named: displacedAgain, inDirectory: directory)
             // What this write displaces should be exactly the first write —
             // already accounted for. Anything else is a version that arrived
             // in the gap and is never deleted unseen.
