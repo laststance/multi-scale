@@ -250,85 +250,32 @@ final class Interface {
   ///
   /// - Parameter app: The app the failure is about.
   private func showFailure(_ failure: MSFailure, for app: AppIdentity?) {
-    // Windows that are still away come first, whatever the failure was: the
-    // notice names them and stays until the user has dealt with it.
-    if let report = failure.restore, !report.isComplete {
+    let snapshot = state().snapshot
+    let name = app?.name ?? Strings.productName
+    let current = app.flatMap { snapshot.zoom(ofPID: $0.pid)?.appliedPercent } ?? ZoomSteps.base
+    switch HUDFailureDecision.make(failure: failure, appName: name, currentPercent: current, levelsInUse: snapshot.levels.count) {
+    case .restoreNotice:
+      guard let report = failure.restore else { return }
       NoticePresenter.shared.showRestoreNotice(report, afterCrash: false) { [weak self] retry in
         // "Try again" is about the windows the notice names. What is zoomed stays zoomed.
         if retry { self?.runtime.retryOwedWindows() }
       }
-      return
-    }
-    let snapshot = state().snapshot
-    let name = app?.name ?? Strings.productName
-    let current = app.flatMap { snapshot.zoom(ofPID: $0.pid)?.appliedPercent } ?? ZoomSteps.base
-    var percent: Int? = current
-    let line: String
-    switch failure.code {
-    case .appWillNotShrink:
-      if current <= ZoomSteps.base {
-        // Not zoomed at all: "at its largest zoom" would be true and useless.
-        line = Strings.HUD.windowTooLarge(name)
-      } else {
-        line = current >= ZoomSteps.maximum ? Strings.HUD.atLargestStep(name) : Strings.HUD.atLargest(name)
-      }
-      // The picture nudges, as a still would have.
-      if let app { presenter.nudge(pid: app.pid) }
-    case .windowInFullScreen:
-      line = Strings.HUD.fullScreen(name)
-    case .appDidNotAnswer:
-      line = Strings.HUD.notResponding(name)
-      percent = nil
-    case .sizeStillOwed:
-      line = Strings.HUD.sizeStillOwed(name)
-      percent = nil
-    case .tooManyLevels:
-      line = Strings.HUD.tooManyLevels(max(1, snapshot.levels.count))
-    case .virtualDisplayUnavailable:
-      // A fix of its own means: not this macOS, but something in the way
-      // that the user can end.
-      line = failure.fix == MSCode.virtualDisplayUnavailable.defaultFix ? Strings.HUD.notAvailable : Strings.HUD.blocked
-      percent = nil
-    case .captureFailed:
-      line = Strings.HUD.captureEnded
-      percent = nil
-    case .displaysChanging:
-      line = Strings.HUD.displaysChanging
-    case .accessibilityNotGranted, .screenRecordingNotGranted:
-      line = Strings.HUD.needsPermissions
-      percent = nil
-    case .grantRefusedForThisBuild:
-      // Granted, and the event tap is off all the same. The menu bar item
-      // shows that state with a button that restarts the tool: the line
-      // sends the user there, and the item is brought up to date for it.
-      line = Strings.HUD.keysNotFollowed
-      percent = nil
-      refreshStatusItem()
-    case .partialRestore:
-      // Without a report there is nothing to name: the journal could not be
-      // read. There is nothing to try again from either, so the notice says
-      // what happened and what is left to do by hand.
-      let outOfReach = failure.fix == Strings.Failures.recordOutOfReachFix
+    case .recordNotice(let outOfReach):
       let content = NoticeContent(
         text: Strings.Notices.recordUnreadable,
         detail: outOfReach ? Strings.Notices.recordOutOfReachDetail : Strings.Notices.recordUnreadableDetail, action: nil, isSticky: true)
       NoticePresenter.shared.show(content)
-      return
-    case .unexpected:
-      // "Your windows are back" is not known beside a record that was out of
-      // reach at the start, and the next start is the way out.
-      line = failure.fix == Strings.Failures.recordOutOfReachFix ? Strings.HUD.recordOutOfReach : Strings.HUD.unexpected
-      percent = nil
-    case .usage, .noSuchApp, .notAZoomStep, .agentNotRunning, .agentUnreachableAfterUpgrade, .buildToolTooOld:
-      // Mistakes of a command line: the terminal has said it.
+    case .hud(let line, let percent, let nudge):
+      if nudge, let app { presenter.nudge(pid: app.pid) }
+      if failure.code == .grantRefusedForThisBuild { refreshStatusItem() }
+      hud.show(
+        HUDModel(appName: name, icon: app.flatMap { Self.icon(of: $0.pid) }, percent: percent, kind: .line(line)),
+        over: app.flatMap { Self.frontWindowFrame(of: $0.pid, snapshot) })
+    case .nothing:
       return
     }
-    hud.show(
-      HUDModel(appName: name, icon: app.flatMap { Self.icon(of: $0.pid) }, percent: percent, kind: .line(line)),
-      over: app.flatMap { Self.frontWindowFrame(of: $0.pid, snapshot) })
   }
 
-  /// Shows what the engine did on its own. Main thread.
   private func show(_ notices: [EngineNotice]) {
     let (snapshot, settings) = state()
     for notice in notices {
@@ -611,72 +558,47 @@ final class Interface {
 
   private func popoverModel() -> PopoverModel {
     let (snapshot, settings) = state()
-    // In the order in which each stands in the way of the next: without
-    // Accessibility there is no event tap, and with a tap that is off every
-    // zoom is refused, whatever else is the matter.
-    let problem: PopoverProblem?
-    if !AXIsProcessTrusted() {
-      problem = .accessibilityOff
-    } else if !CGPreflightScreenCaptureAccess() {
-      problem = .screenRecordingOff
-    } else if !tap.isRunning {
-      problem = .keysNotFollowed
-    } else {
-      problem = snapshot.hasUnresolvedWindows ? .windowsAway : nil
-    }
-    // While a permission is missing no zoom can start, so no stepper offers one.
-    let paused = problem?.pausesZoom == true
-    var frontmost: FrontmostRow?
-    var startKey = Strings.Keys.zoomIn
-    if let app = lastExternalApp, NSRunningApplication(processIdentifier: app.pid)?.isTerminated == false {
+    // The facts only the interface can read, gathered for the pure decision.
+    var frontmostFacts: FrontmostFacts?
+    if let app = lastExternalApp {
+      let terminated = NSRunningApplication(processIdentifier: app.pid)?.isTerminated != false
       // The answer may have changed since the app came to the front.
       checkFullScreen(of: app.pid)
       lock.lock()
       let fullScreen = fullScreenApps.contains(app.pid)
       lock.unlock()
-      let zoom = snapshot.zoom(ofPID: app.pid)
-      let percent = zoom?.appliedPercent ?? ZoomSteps.base
-      let takes = toolTakesKeys(in: app, settings)
-      let owner = settings.apps[app.bundleID]?.keyOwner ?? .automatic
-      // "Reading the menus" is said only while they are being read.
-      let reading = owner == .automatic && menus.reading(for: app.pid).zoomKeys == .unknown && menus.isScanning(pid: app.pid)
-      // At a fitted maximum (148% of 150%) the button stays: what the app
-      // allows can have changed since (a sidebar that was closed), and the
-      // engine tries the step again. A larger window alone changes nothing.
-      let atLargest = percent >= ZoomSteps.maximum
-      if !takes { startKey = Strings.Keys.alwaysZoomIn }
-      let detail: String
-      if paused {
-        // No key zooms now. The line that leads the popover says why.
-        detail = ""
-      } else if fullScreen {
-        detail = Strings.Popover.appInFullScreen(app.name)
-      } else if takes {
-        detail = Strings.Popover.toolTakesKey(app.name)
-      } else {
-        detail = reading ? Strings.Popover.menusNotReadYet(app.name) : Strings.Popover.appKeepsKey(app.name)
+      frontmostFacts = FrontmostFacts(
+        app: app, terminated: terminated, fullScreen: fullScreen,
+        menuZoomKeys: menus.reading(for: app.pid).zoomKeys, menuScanning: menus.isScanning(pid: app.pid))
+    }
+    let decision = PopoverDecision.make(
+      PopoverDecisionInputs(
+        snapshot: snapshot, settings: settings,
+        accessibilityTrusted: AXIsProcessTrusted(), screenCaptureAllowed: CGPreflightScreenCaptureAccess(),
+        tapRunning: tap.isRunning, tapEnabled: tap.isEnabled, frontmost: frontmostFacts))
+    // The view model is the decision with icons and the rows' references.
+    let problem = decision.problem.map { kind -> PopoverProblem in
+      switch kind {
+      case .accessibilityOff: return .accessibilityOff
+      case .screenRecordingOff: return .screenRecordingOff
+      case .keysNotFollowed: return .keysNotFollowed
+      case .windowsAway: return .windowsAway
       }
-      frontmost = FrontmostRow(
-        target: AppRef(id: app.bundleID, pid: app.pid), name: app.name, icon: Self.icon(of: app.pid), percent: percent, detail: detail,
-        // In full screen, and while zoom is paused, the keys do nothing, so there is no owner to switch.
-        ownerActionTitle: fullScreen || paused ? nil : (takes ? Strings.Popover.giveKeyBack : Strings.Popover.takeKeyHere),
-        canZoomIn: !atLargest && !fullScreen && !paused, canZoomOut: percent > ZoomSteps.base && !paused,
-        zoomInHelp: fullScreen ? Strings.HUD.fullScreen(app.name) : (atLargest ? Strings.Popover.largestTooltip(app.name) : nil),
-        canReset: zoom != nil,
-        ownerActionLabel: takes ? Strings.Popover.giveKeyBackLabel(app.name) : Strings.Popover.takeKeyLabel(app.name))
     }
-    // The app in front has its row above; the list holds the others.
-    let rows = snapshot.apps.filter { $0.app.pid != frontmost?.target.pid }.map { zoom -> ZoomedAppRow in
-      let atLargest = zoom.appliedPercent >= ZoomSteps.maximum
-      return ZoomedAppRow(
-        target: AppRef(id: zoom.app.bundleID, pid: zoom.app.pid), name: zoom.app.name, icon: Self.icon(of: zoom.app.pid),
-        percent: zoom.appliedPercent, canZoomIn: !atLargest && !paused, canZoomOut: !paused,
-        zoomInHelp: atLargest ? Strings.Popover.largestTooltip(zoom.app.name) : nil)
+    let frontmostRow = decision.frontmost.map { row in
+      FrontmostRow(
+        target: AppRef(id: row.bundleID, pid: row.pid), name: row.name, icon: Self.icon(of: row.pid), percent: row.percent, detail: row.detail,
+        ownerActionTitle: row.ownerActionIsTake.map { $0 ? Strings.Popover.takeKeyHere : Strings.Popover.giveKeyBack },
+        canZoomIn: row.canZoomIn, canZoomOut: row.canZoomOut, zoomInHelp: row.zoomInHelp,
+        canReset: row.canReset, ownerActionLabel: row.ownerActionLabel)
     }
-    // The key works while macOS delivers keys to the tap, which can end
-    // after the tap was started: when Accessibility is taken away again.
+    let rows = decision.zoomedApps.map { row in
+      ZoomedAppRow(
+        target: AppRef(id: row.bundleID, pid: row.pid), name: row.name, icon: Self.icon(of: row.pid),
+        percent: row.percent, canZoomIn: row.canZoomIn, canZoomOut: row.canZoomOut, zoomInHelp: row.zoomInHelp)
+    }
     return PopoverModel(
-      problem: problem, frontmost: frontmost, zoomedApps: rows, startKey: startKey, restoreKeyWorks: tap.isEnabled)
+      problem: problem, frontmost: frontmostRow, zoomedApps: rows, startKey: decision.startKey, restoreKeyWorks: decision.restoreKeyWorks)
   }
 
   private func popoverActions() -> PopoverActions {

@@ -84,20 +84,9 @@ final class SettingsWindowController: NSObject {
     // row would read "100%, Automatic".
     // Once no window is owed its place, no Remove is waiting to be tried again.
     if !snapshot.hasUnresolvedWindows { removalOwed = [:] }
-    var rows = settings.apps.compactMap { bundleID, app -> SettingsAppRow? in
-      let running = snapshot.apps.first { $0.app.bundleID == bundleID }
-      // An app whose Remove left a window away has neither a zoom nor a
-      // choice any more, and still needs its row: Remove is tried again there.
-      guard app.step > ZoomSteps.base || app.keyOwner != .automatic || running != nil || removalOwed[bundleID] != nil else { return nil }
-      return SettingsAppRow(
-        bundleID: bundleID, name: app.name, icon: Self.icon(forBundleID: bundleID), percent: running?.appliedPercent ?? app.step,
-        keyOwner: app.keyOwner)
+    let rows = SettingsDecision.rows(settings: settings, snapshot: snapshot, removalOwed: removalOwed).map { row in
+      SettingsAppRow(bundleID: row.bundleID, name: row.name, icon: Self.icon(forBundleID: row.bundleID), percent: row.percent, keyOwner: row.keyOwner)
     }
-    // And the apps of that kind the settings no longer name at all.
-    for (bundleID, name) in removalOwed where settings.apps[bundleID] == nil {
-      rows.append(SettingsAppRow(bundleID: bundleID, name: name, icon: Self.icon(forBundleID: bundleID), percent: ZoomSteps.base, keyOwner: .automatic))
-    }
-    rows.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     // Read once: the two values below must describe the same moment. A
     // login item that waits for approval is registered, so the switch is on
     // (with the hint), and switching it off takes the registration back.
