@@ -215,8 +215,16 @@ enum RestoreOnly {
   /// while its restored count covers only the extra passes. Without such a
   /// pass the first restore's own report is still the final one.
   private static func merged(_ first: RestoreReport, settlement: RestoreReport?, movedFromDisplays: Int) -> RestoreReport {
-    guard let settlement else { return RestoreReport(restored: first.restored + movedFromDisplays, missing: first.missing) }
-    return RestoreReport(restored: first.restored + settlement.restored + movedFromDisplays, missing: settlement.missing)
+    let unreadable = (first.unreadableEvidence ?? []) + (settlement?.unreadableEvidence ?? [])
+    let conflicted = (first.conflictedEvidence ?? []) + (settlement?.conflictedEvidence ?? [])
+    guard let settlement else {
+      return RestoreReport(
+        restored: first.restored + movedFromDisplays, missing: first.missing, unreadableEvidence: first.unreadableEvidence,
+        conflictedEvidence: first.conflictedEvidence)
+    }
+    return RestoreReport(
+      restored: first.restored + settlement.restored + movedFromDisplays, missing: settlement.missing,
+      unreadableEvidence: unreadable.isEmpty ? nil : unreadable, conflictedEvidence: conflicted.isEmpty ? nil : conflicted)
   }
 
   /// Looks at the keeper's displays once every window on record is back,
@@ -368,6 +376,22 @@ enum RestoreOnly {
     if let stranded = looked.failure { return Outcome(result: .failure(stranded)) }
     let report = merged(outcome, settlement: settlement.report, movedFromDisplays: looked.moved)
     // As at the first try: a window that is still away comes before the record.
+    if let unreadable = report.unreadableEvidence, !unreadable.isEmpty {
+      return Outcome(
+        result: .failure(
+          MSFailure(
+            .partialRestore, what: Strings.Failures.displacedEvidenceUnreadable(names: unreadable, restored: report.restored),
+            leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordUnreadableFix,
+            logPath: Log.fileURL.path)))
+    }
+    if let conflicted = report.conflictedEvidence, !conflicted.isEmpty {
+      return Outcome(
+        result: .failure(
+          MSFailure(
+            .partialRestore, what: Strings.Failures.displacedEvidenceConflicting(names: conflicted, restored: report.restored),
+            leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordConflictedFix,
+            logPath: Log.fileURL.path)))
+    }
     if let unwritten, report.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
     return Outcome(result: .success(report))
   }

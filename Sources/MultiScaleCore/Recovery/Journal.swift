@@ -724,6 +724,18 @@ public final class FileJournalStore: JournalStore {
   /// Whether the replacement disagrees with what is already merged about any
   /// window's original frame — the merge keeps the first copy, so a silent
   /// disagreement is a recovered frame nobody vouched for.
+  /// A copy of the journal with every entry removed whose window the already
+  /// merged records describe with a different original frame. The contested
+  /// entries are the dispute; everything else the copy holds is owed to
+  /// recovery exactly as if no conflict had ever happened.
+  private static func withoutContestedEntries(_ journal: Journal, against merged: Journal) -> Journal {
+    var pruned = journal
+    pruned.entries = journal.entries.filter { entry in
+      !merged.entries.contains { held in sameWindow(held, entry) && held.realFrame != entry.realFrame }
+    }
+    return pruned
+  }
+
   private static func conflictsOverFrames(current: Journal, replacement: Journal) -> Bool {
     replacement.entries.contains { incoming in
       current.entries.contains { held in sameWindow(held, incoming) && held.realFrame != incoming.realFrame }
@@ -837,35 +849,21 @@ public final class FileJournalStore: JournalStore {
                 body: { displaced in
                   displacedDigests.append(displaced.digest)
                   guard !displaced.superseded else { return }
-                  // A copy in the conflicted namespace already lost a dispute in
-                  // an earlier launch. It is never merged again — its name is the
-                  // conflict made durable — but it is still reported, because what
-                  // it holds is not where any window was put back.
-                  if displaced.name.hasPrefix("journal.displaced-conflicted-") {
-                    if !self.conflictedDisplacedEvidenceNames.contains(displaced.name) {
-                      self.conflictedDisplacedEvidenceNames.append(displaced.name)
-                    }
-                    return
-                  }
                   if Self.conflictsOverFrames(current: displacedMerged, replacement: displaced.journal),
                     !self.conflictedDisplacedEvidenceNames.contains(displaced.name)
                   {
                     self.conflictedDisplacedEvidenceNames.append(displaced.name)
+                    // The copy keeps its name and every undisputed entry joins the
+                    // merge — a conflict over one window must not strand the only
+                    // record of another. Only the contested entries are held out:
+                    // the file stays where it is, and reading never writes.
+                    displacedMerged = Self.reconciling(
+                      current: displacedMerged, replacement: Self.withoutContestedEntries(displaced.journal, against: displacedMerged))
+                  } else {
+                    displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
                   }
-                  displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
                 }
               )
-              // The conflict outlives this launch only when the losing copy does:
-              // moved into the conflicted namespace, it is out of automatic replay
-              // while its witness stays on disk for as long as the folder lives.
-              for index in self.conflictedDisplacedEvidenceNames.indices {
-                let name = self.conflictedDisplacedEvidenceNames[index]
-                guard name.hasPrefix("journal.displaced-"), !name.hasPrefix("journal.displaced-conflicted-") else { continue }
-                let quarantined = "journal.displaced-conflicted-" + name.dropFirst("journal.displaced-".count)
-                if renameat(directory, name, directory, quarantined) == 0 {
-                  self.conflictedDisplacedEvidenceNames[index] = quarantined
-                }
-              }
               do {
                 guard let snapshot = try Self.publicJournalSnapshot(named: url.lastPathComponent, inDirectory: directory)
                 else { return Data?.none }
@@ -930,28 +928,17 @@ public final class FileJournalStore: JournalStore {
             body: { displaced in
               displacedDigests.append(displaced.digest)
               guard !displaced.superseded else { return }
-              if displaced.name.hasPrefix("journal.displaced-conflicted-") {
-                if !self.conflictedDisplacedEvidenceNames.contains(displaced.name) {
-                  self.conflictedDisplacedEvidenceNames.append(displaced.name)
-                }
-                return
-              }
               if Self.conflictsOverFrames(current: displacedMerged, replacement: displaced.journal),
                 !self.conflictedDisplacedEvidenceNames.contains(displaced.name)
               {
                 self.conflictedDisplacedEvidenceNames.append(displaced.name)
+                displacedMerged = Self.reconciling(
+                  current: displacedMerged, replacement: Self.withoutContestedEntries(displaced.journal, against: displacedMerged))
+              } else {
+                displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
               }
-              displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
             }
           )
-          for index in self.conflictedDisplacedEvidenceNames.indices {
-            let name = self.conflictedDisplacedEvidenceNames[index]
-            guard name.hasPrefix("journal.displaced-"), !name.hasPrefix("journal.displaced-conflicted-") else { continue }
-            let quarantined = "journal.displaced-conflicted-" + name.dropFirst("journal.displaced-".count)
-            if renameat(directory, name, directory, quarantined) == 0 {
-              self.conflictedDisplacedEvidenceNames[index] = quarantined
-            }
-          }
           guard let snapshot = try Self.publicJournalSnapshot(named: url.lastPathComponent, inDirectory: directory) else {
             return displacedMerged
           }
@@ -1191,7 +1178,6 @@ public final class FileJournalStore: JournalStore {
               // witness of the losing version. It stays visible until the
               // conflict it is named in has been answered, never retired.
               if conflictedDisplacedEvidenceNames.contains(scannedName) { continue }
-              if scannedName.hasPrefix("journal.displaced-conflicted-") { continue }
               // Capture by rename before judging: the bytes read after this move are
               // exactly the bytes a successful unlink removes. A replacement that
               // arrives meanwhile is merely captured and left visible if it is new.
