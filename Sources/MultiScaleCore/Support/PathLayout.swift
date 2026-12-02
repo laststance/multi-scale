@@ -327,10 +327,12 @@ public struct PathLayout: Equatable, Sendable {
 
   /// Returns the endpoint identity when lock and endpoint evidence both hold.
   public func legacyEndpointVerification(at path: String, lockURL: URL) -> LegacyEndpointVerification? {
-    guard FileLock.isHeld(url: lockURL) == true else { return nil }
+    // Endpoint evidence first: without a legacy socket there is no reason to
+    // ask about ownership at all.
     var entry = stat()
     guard lstat(path, &entry) == 0 else { return nil }
     guard entry.st_uid == getuid(), (entry.st_mode & S_IFMT) == S_IFSOCK else { return nil }
+    guard FileLock.isHeld(url: lockURL) == true else { return nil }
     return LegacyEndpointVerification(device: entry.st_dev, inode: entry.st_ino)
   }
 

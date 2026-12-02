@@ -732,11 +732,17 @@ public final class FileLock {
       return errno == ENOENT ? false : nil
     }
     defer { close(descriptor) }
-    var locked = flock(descriptor, LOCK_EX | LOCK_NB)
-    while locked != 0 && errno == EINTR { locked = flock(descriptor, LOCK_EX | LOCK_NB) }
-    guard locked == 0 else { return errno == EWOULDBLOCK ? true : nil }
-    flock(descriptor, LOCK_UN)
-    return false
+    // `F_GETLK` asks without taking the lock. A probe must never keep a
+    // starting agent or keeper out, even for an instant.
+    var query = Darwin.flock()
+    query.l_type = Int16(F_WRLCK)
+    query.l_whence = Int16(SEEK_SET)
+    query.l_start = 0
+    query.l_len = 0
+    var answered = fcntl(descriptor, F_GETLK, &query)
+    while answered != 0 && errno == EINTR { answered = fcntl(descriptor, F_GETLK, &query) }
+    guard answered == 0 else { return nil }
+    return query.l_type != Int16(F_UNLCK)
   }
 }
 

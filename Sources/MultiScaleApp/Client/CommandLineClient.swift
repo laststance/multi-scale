@@ -150,7 +150,7 @@ enum CommandLineClient {
   /// endpoint this version must not trust. `nil` from the lock probe is held
   /// for this purpose: claiming that nobody runs would be a guess.
   static func unreachableAgentAfterUpgrade(layout: PathLayout) -> ControlReply? {
-    guard layout.legacySocketUsesHashedFallback(named: "agent.sock"), FileLock.isHeld(url: layout.agentLockURL) != false else { return nil }
+    guard FileLock.isHeld(url: layout.agentLockURL) != false else { return nil }
     return .failed(
       MSFailure(
         .agentUnreachableAfterUpgrade, what: Strings.Failures.agentUnreachableAfterUpgrade,

@@ -3609,6 +3609,52 @@ struct FilesAndSocketsTests {
     _ = holder
   }
 
+  @Test("Asking whether a lock is held never keeps a new holder out")
+  func askingWhetherALockIsHeldNeverKeepsANewHolderOut() throws {
+    // Arrange: an existing lock file, probed again and again as a status command would.
+    let url = temporaryFolder().appendingPathComponent("agent.lock")
+    withExtendedLifetime(try #require(try FileLock.take(url: url))) {}
+    let group = DispatchGroup()
+    let queue = DispatchQueue(label: "lock-probes", attributes: .concurrent)
+    let stateLock = NSLock()
+    var probing = true
+    func shouldProbe() -> Bool {
+      stateLock.lock()
+      defer { stateLock.unlock() }
+      return probing
+    }
+    func stopProbing() {
+      stateLock.lock()
+      probing = false
+      stateLock.unlock()
+    }
+    for _ in 0..<8 {
+      group.enter()
+      queue.async {
+        while shouldProbe() { _ = FileLock.isHeld(url: url) }
+        group.leave()
+      }
+    }
+    defer {
+      stopProbing()
+      #expect(group.wait(timeout: .now() + 5) == .success)
+    }
+
+    // Act: a starting agent asks for the lock while the probes run.
+    var missed = 0
+    for _ in 0..<200 {
+      if let taken = try FileLock.take(url: url) {
+        _ = taken
+      } else {
+        missed += 1
+      }
+    }
+    stopProbing()
+
+    // Assert: a probe is a question, never an owner, so startup is never turned away.
+    #expect(missed == 0)
+  }
+
   @Test("A child process that outlives the holder does not keep the lock held")
   func theLockIsNotInheritedByAChild() throws {
     // Arrange: take the lock, then start a child the way the agent starts
@@ -3859,6 +3905,24 @@ struct FilesAndSocketsTests {
       #expect(reply?.failure?.code == .agentUnreachableAfterUpgrade)
       #expect(reply?.failure?.what == Strings.Failures.agentUnreachableAfterUpgrade)
     }
+  }
+
+  @Test("A live agent whose short legacy socket is missing is unreachable, not offline")
+  func aLiveAgentWhoseShortLegacySocketIsMissingIsUnreachable() throws {
+    // Arrange: a short state path, so the previous endpoint would have been installation-specific.
+    let state = URL(fileURLWithPath: "/tmp/ms-upgrade-missing-\(UUID().uuidString.prefix(8))")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: state) }
+    let layout = PathLayout(stateDirectory: state)
+    try #require(!layout.legacySocketUsesHashedFallback(named: "agent.sock"))
+    let lock = try #require(try FileLock.take(url: layout.agentLockURL))
+
+    // Act: the endpoint is absent while the owner lives.
+    let reply = withExtendedLifetime(lock) { CommandLineClient.unreachableAgentAfterUpgrade(layout: layout) }
+
+    // Assert: the command line must not tell the user that nobody runs.
+    #expect(reply?.failure?.code == .agentUnreachableAfterUpgrade)
+    #expect(reply?.failure?.what == Strings.Failures.agentUnreachableAfterUpgrade)
   }
 
   @Test("A hashed legacy keeper endpoint is not trusted even when its peer holds the lock file")
