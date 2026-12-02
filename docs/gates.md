@@ -498,3 +498,14 @@ Note for whoever runs the gates after verification experiments: a leftover `mult
 - crash: `kill -9` of the agent at 125%: window back at its exact frame after 125 ms; restore-only ended by itself; restore-only killed after it put the window back: the keeper started it again, and the displays went with the second try
 - hang: three zoomed apps stopped for 30 seconds, `status` answered in 4.5 s; all three windows back at their exact frames
 - demo: own window zoomed, HUD over the picture, popover and Settings on the real display, quit with Settings open exact
+
+## 07425c6 — all six passed (macOS VM, Apple silicon)
+
+- steps: 110% in 1847 ms, 125% in 1034 ms, 150% in 691 ms; reset exact; no capture pipe left open
+- keys: every key path, no modifier left held
+- bridge: 30 of 30 clicks across 5 crossings; typing arrived; pointer returned
+- crash: `kill -9` of the agent at 125%: window back at its exact frame after 145 ms; restore-only ended by itself; no virtual display left; restore-only killed after it put the window back: the keeper started it again, and the displays went with the second try
+- hang: three zoomed apps stopped for 30 seconds, `status` answered in 4.5 s; all three windows back at their exact frames
+- demo: own window zoomed, HUD over the picture, popover and Settings on the real display, quit with Settings open exact
+
+This run is the first with the gate harness trying a zoom again while the displays settle, as MS3003 itself asks; a run of the tree one commit earlier failed the steps gate once on that transient in the machine just woken, and passed in full with the same product code a moment later.
