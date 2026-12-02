@@ -187,7 +187,9 @@ final class Presenter: PresentationPort {
         let center = CGPoint(x: frame.midX, y: frame.midY)
         if level.geometry.virtualBounds.contains(center),
           RevealProbe.points(for: frame, usable: level.geometry.virtualUsable).contains(where: { picture.showsContent(at: $0) })
-        { frames[window] = frame }
+        {
+          frames[window] = frame
+        }
       }
       if frames.count == revealing.count - gone { break }
       guard Date() < deadline else {
