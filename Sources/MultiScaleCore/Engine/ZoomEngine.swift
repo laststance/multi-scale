@@ -2005,6 +2005,17 @@ public final class ZoomEngine {
     let chosen = journal.entries.filter { $0.state != .record && selected($0) }
     let now = ports.clock.now
 
+    // A reset in the middle of a drag must not tear the window out of it:
+    // the pointer session of every level this restore empties ends before
+    // any frame is read or written. The port waits for the button up to its
+    // drag limit, so the window is moved where the user let go of it (#28).
+    var levelsLeft: Set<LevelKey> = []
+    for entry in chosen where entry.percent > ZoomSteps.base {
+      let key = LevelKey(realDisplayID: entry.realDisplayID, percent: entry.percent)
+      guard journal.levels.contains(where: { $0.key == key }), levelsLeft.insert(key).inserted else { continue }
+      ports.pointer.leave(level: key)
+    }
+
     for pid in Set(chosen.map(\.pid)).sorted() {
       let entries = chosen.filter { $0.pid == pid }
       guard !entries.isEmpty else { continue }

@@ -7277,4 +7277,22 @@ struct EngineHeldRevealTests {
     #expect(world.displays.removed.count == 1)
   }
 
+  @Test("A reset ends the level's pointer session before any window is moved")
+  func aResetLeavesTheLevelBeforeMovingWindows() {
+    // Arrange: an app zoomed to 125%, as when a reset arrives in the middle of a drag.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.order.events = []
+
+    // Act: every window is asked back.
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the level's pointer session ended before the first move, so a
+    // drag in progress is let go of before its window is read and moved (#28).
+    #expect(world.order.events.first == "leave")
+    #expect(world.order.events.contains("move"))
+  }
+
 }

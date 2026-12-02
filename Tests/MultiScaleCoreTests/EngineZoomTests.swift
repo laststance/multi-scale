@@ -832,7 +832,9 @@ struct EngineRestoreTests {
     #expect(World.outcome(reply)?.appliedPercent == 100)
     #expect(world.windows.frame(of: 11) == fixtureFrame)
     #expect(world.displays.removed == [1001])
-    #expect(world.pointer.left == [LevelKey(realDisplayID: 1, percent: 125)])
+    // The session ends twice: once before any frame is read or moved (#28),
+    // and once more when the level itself goes away, where it is a no-op.
+    #expect(world.pointer.left == [LevelKey(realDisplayID: 1, percent: 125), LevelKey(realDisplayID: 1, percent: 125)])
     #expect(world.journal.journal.entries.isEmpty)
     #expect(world.settings.settings.apps["sh.brew.app"] == nil)
     #expect(engine.snapshot.apps.isEmpty)
