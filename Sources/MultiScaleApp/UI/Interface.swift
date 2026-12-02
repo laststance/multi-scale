@@ -645,6 +645,8 @@ final class Interface {
   private func showSetup(opening permission: Permission? = nil) {
     if setup == nil {
       let controller = SetupWindowController()
+      // The window cannot see the tap itself; the interface answers for it.
+      controller.tapIsRunning = { [weak self] in self?.tap.isRunning ?? false }
       controller.onDone = { [weak self] finished in
         guard let self else { return finished(true) }
         // The window is on its way back: from now on no key zooms it.
