@@ -2178,6 +2178,36 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.isEmpty)
   }
 
+  @Test("A window the user resized while its launch retry was pending does not keep its old record")
+  func aWindowResizedWhileItsLaunchRetryWasPendingDoesNotKeepItsOldRecord() {
+    // Arrange: Homebrew quit at 125% and is back at the shrunken 720 by 505. Its window refuses its real size,
+    // so its record is bound while the bounded launch retry is still pending.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = engine.handle(.appTerminated(pid: 100))
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(relaunched, window: 31, frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+    world.windows.stuckWindows = [31]
+    _ = engine.handle(.appLaunched(relaunched))
+    _ = engine.handle(.tick)
+
+    // Act: before the launch wait ends, the user chooses another size, zooms, and resets.
+    world.windows.stuckWindows = []
+    world.windows.replace(WindowInfo(id: 31, pid: 101, title: "Main", frame: CGRect(x: 220, y: 225, width: 760, height: 520)))
+    _ = engine.handle(.windowsChanged(pid: 101))
+    let zoomed = engine.apply(.pid(101), .percent(125))
+    _ = engine.apply(.pid(101), .reset)
+
+    // Assert: the user's size replaces the old recovery record; a later launch must not be given 900 by 632 back.
+    #expect(World.outcome(zoomed)?.appliedPercent == 125)
+    #expect(world.windows.frame(of: 31)?.size == CGSize(width: 760, height: 520))
+    #expect(world.journal.journal.entries.isEmpty)
+  }
+
   @Test("A relaunched window that takes only a part of its real size is not zoomed from that part, and a later reset gives the whole size back")
   func aPartOfTheRealSizeIsNotTakenForTheWhole() {
     // Arrange: Homebrew quit at 125% with a window of 900 by 632, and is back at the shrunken 720 by 505. For now the

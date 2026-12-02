@@ -3117,6 +3117,24 @@ public final class ZoomEngine {
   ///   window took its real size. A record is spent only then; one whose
   ///   window refused stays for the next look.
   private func correct(_ windows: [WindowInfo], of app: AppIdentity, placing: Bool) -> (matched: Bool, everySizeTaken: Bool) {
+    // A bound window whose size no longer matches what it was left with was
+    // resized outside the correction. That size is the user's choice: keeping
+    // the old record would restore a size the user superseded.
+    var cancelled: [(record: JournalEntry, key: WindowKey)] = []
+    for record in journal.entries.filter({ isRecord($0, for: app) }) where isBound(record) {
+      let key = WindowKey(pid: record.pid, window: record.windowNumber)
+      guard record.pid == app.pid,
+        let window = windows.first(where: { $0.pid == app.pid && $0.id == record.windowNumber }),
+        window.isCorrectable,
+        !RestorePlanner.sizeMatchesRecord(window.frame.size, record: record)
+      else { continue }
+      cancelled.append((record, key))
+    }
+    for (record, key) in cancelled {
+      journal.entries.removeAll { $0.state == .record && $0 == record }
+      bound.remove(key)
+      placeOwed.remove(key)
+    }
     let records = journal.entries.filter { isRecord($0, for: app) }
     // A window the tool tracks has its size from the tool, not from what the app saved.
     let untracked = windows.filter { window in

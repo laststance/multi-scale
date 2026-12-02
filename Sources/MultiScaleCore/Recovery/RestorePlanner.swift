@@ -37,7 +37,7 @@ public enum RestorePlanner {
 
   /// Whether a window still has the size its record expects, allowing for the
   /// bounded uncertainty of a move whose answer never came.
-  private static func sizeMatchesRecord(_ size: CGSize, record: JournalEntry) -> Bool {
+  static func sizeMatchesRecord(_ size: CGSize, record: JournalEntry) -> Bool {
     guard let zoomed = record.zoomedFrame else { return false }
     if sizesMatch(size, zoomed.size) { return true }
     guard let limit = record.zoomedFrameUncertaintyLimit else { return false }
