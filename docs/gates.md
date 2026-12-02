@@ -404,6 +404,10 @@ A private call to move the window to the current desktop had no effect. So a win
 
 2026-11-29, development build under the terminal's grants. With the keeper holding the virtual displays, `kill -9` of the agent started restore-only mode, which put the zoomed window back at its exact frame in about 150 ms. This is the G5 result for the development build above. The same run for an installed bundle under its own grants is [issue #11](https://github.com/laststance/multi-scale/issues/11).
 
+## After the bridge's press-judgment fixes
+
+2026-12-02, second run on `main` with the pointer bridge's press-judgment fixes (every press judged, however the buttons stand), the two-panel takeover HUD and the cursor schedule in: **all 6 gates passed** in the virtual machine. `kill -9` of the agent at 125%: window back at its exact frame after 143 ms. No regression in the bridge gate's crossings after the changes of how presses are judged.
+
 ## The eradication branch's final state
 
 2026-12-02, development build of `main` at 200352a (after the issue-eradication merges, including the two-panel takeover HUD), all six gates in one run in the virtual machine (macOS 26.5.2): **all 6 gates passed.** The bridge gate: 30 of 30 clicks reached the two zoomed windows across 5 crossings between levels. `kill -9` of the agent at 125%: the window was back at its exact frame after 174 ms, restore-only ended by itself, no virtual display left. Three zoomed apps stopped for 30 seconds: the agent kept running and `status` answered in 4.5 s.
