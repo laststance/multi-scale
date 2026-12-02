@@ -3459,6 +3459,24 @@ struct FilesAndSocketsTests {
     #expect(layout.keeperSocketPaths == [layout.keeperSocketPath, keeper])
   }
 
+  @Test("Aliases of one state folder produce one control endpoint")
+  func aliasesOfOneStateFolderProduceOneControlEndpoint() throws {
+    // Arrange: one real folder, a link to it, and on a case-insensitive volume another casing of its name.
+    let base = temporaryFolder()
+    let real = base.appendingPathComponent("MsStateAlias")
+    try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+    let link = base.appendingPathComponent("state-link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+    let cased = base.appendingPathComponent("msstatealias")
+
+    // Act
+    let identifiers = [real, link, cased].map { PathLayout(stateDirectory: $0).installationIdentifier }
+
+    // Assert: every spelling that opens the same directory reaches the same agent.
+    #expect(identifiers[1] == identifiers[0])
+    #expect(identifiers[2] == identifiers[0])
+  }
+
   @Test("Control endpoints use a collision-resistant state identity")
   func controlEndpointsUseACollisionResistantStateIdentity() {
     // Arrange
@@ -3579,6 +3597,24 @@ struct FilesAndSocketsTests {
     // Assert: the file being open is not ownership; nobody holds its exclusive lock here.
     #expect(connection == nil)
     if let connection { close(connection) }
+  }
+
+  @Test("A held agent lock at an unverifiable legacy endpoint is an upgrade diagnostic, not an offline agent")
+  func aHeldAgentLockAtAnUnverifiableLegacyEndpointIsAnUpgradeDiagnostic() throws {
+    // Arrange: a state path too long for the old endpoint, with the inner agent lock held.
+    let root = temporaryFolder()
+    let nested = root.appendingPathComponent(String(repeating: "very-long-state-folder-name-", count: 4)).appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    let layout = PathLayout(stateDirectory: nested)
+    try #require(layout.legacySocketUsesHashedFallback(named: "agent.sock"))
+    let lock = try #require(try FileLock.take(url: layout.agentLockURL))
+
+    // Act / Assert: the lock holder cannot be reached safely, but it is not absent either.
+    withExtendedLifetime(lock) {
+      let reply = CommandLineClient.unreachableAgentAfterUpgrade(layout: layout)
+      #expect(reply?.failure?.code == .agentUnreachableAfterUpgrade)
+      #expect(reply?.failure?.what == Strings.Failures.agentUnreachableAfterUpgrade)
+    }
   }
 
   @Test("A hashed legacy keeper endpoint is not trusted even when its peer holds the lock file")

@@ -31,6 +31,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
   case captureFailed = "MS3002"
   case displaysChanging = "MS3003"
   case agentNotRunning = "MS4001"
+  case agentUnreachableAfterUpgrade = "MS4002"
   case partialRestore = "MS5001"
   case unexpected = "MS9001"
 
@@ -53,6 +54,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
     case .captureFailed: return "The capture stream failed"
     case .displaysChanging: return "The displays or the session are changing"
     case .agentNotRunning: return "The agent is not running"
+    case .agentUnreachableAfterUpgrade: return "A previous-version agent cannot be reached"
     case .partialRestore: return "Restore finished for some windows only"
     case .unexpected: return "Unexpected failure"
     }
@@ -99,6 +101,8 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
       return "wait a moment until the displays have settled, then zoom again"
     case .agentNotRunning:
       return "run `open -a multi-scale`, then rerun"
+    case .agentUnreachableAfterUpgrade:
+      return "quit the previous multi-scale agent from its menu bar item, then run `multi-scale status` again"
     case .partialRestore:
       return
         "run `multi-scale status` to see which windows are left, bring that app forward and run `multi-scale restore` again, up to three times"
@@ -131,7 +135,7 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
     case .buildToolTooOld, .accessibilityNotGranted, .screenRecordingNotGranted, .grantRefusedForThisBuild,
       .virtualDisplayUnavailable, .captureFailed, .displaysChanging, .tooManyLevels:
       return 3
-    case .agentNotRunning: return 4
+    case .agentNotRunning, .agentUnreachableAfterUpgrade: return 4
     case .appWillNotShrink, .windowInFullScreen, .appDidNotAnswer, .sizeStillOwed: return 5
     case .partialRestore, .unexpected: return 1
     }

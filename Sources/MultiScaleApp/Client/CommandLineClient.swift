@@ -112,6 +112,7 @@ enum CommandLineClient {
   }
 
   private static func notRunning() -> ControlReply {
+    if let unreachable = unreachableAgentAfterUpgrade(layout: .current) { return unreachable }
     // An installed app is opened by its name. A build in a checkout is not
     // an app, so `open -a` would not find it: it is started from the checkout.
     let fix = AppLocation.bundlePath == nil ? Strings.Failures.startDevelopmentAgent : nil
@@ -125,8 +126,20 @@ enum CommandLineClient {
     return "multi-scale \(MultiScaleVersion.current) (\(build)), macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
   }
 
+  /// Whether the lock proves that a previous-version agent survives at an
+  /// endpoint this version must not trust. `nil` from the lock probe is held
+  /// for this purpose: claiming that nobody runs would be a guess.
+  static func unreachableAgentAfterUpgrade(layout: PathLayout) -> ControlReply? {
+    guard layout.legacySocketUsesHashedFallback(named: "agent.sock"), FileLock.isHeld(url: layout.agentLockURL) != false else { return nil }
+    return .failed(
+      MSFailure(
+        .agentUnreachableAfterUpgrade, what: Strings.Failures.agentUnreachableAfterUpgrade,
+        leftChanged: "nothing; the previous-version agent keeps running"))
+  }
+
   /// What can be said about the tool's state while no agent runs.
   private static func offlineStatus() -> ControlReply {
+    if let unreachable = unreachableAgentAfterUpgrade(layout: .current) { return unreachable }
     let journal: Journal
     do {
       journal = try FileJournalStore(url: PathLayout.current.journalURL).load()

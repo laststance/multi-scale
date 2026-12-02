@@ -425,6 +425,8 @@ public enum Strings {
       unexpected("the app could not be started through Launch Services: \(detail)")
     }
     public static let agentNotRunning = "the multi-scale agent is not running"
+    public static let agentUnreachableAfterUpgrade =
+      "a previous-version multi-scale agent is running, but its control endpoint cannot be verified after the upgrade"
     /// The fix for a build that is not an installed app.
     public static let startDevelopmentAgent = "run `make run` in the checkout, in another terminal, then rerun"
     public static func journalUnreadable(_ path: String) -> String {

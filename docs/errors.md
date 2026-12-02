@@ -149,6 +149,14 @@ A zoom is also refused with this code when Accessibility is enabled and macOS st
 - Left changed: nothing.
 - Exit code: 4.
 
+## MS4002
+
+**A previous-version agent cannot be reached.** The inner lock proves that an agent from before the control-socket move is still running, but its old socket path is the unverifiable shared `/tmp` fallback. multi-scale does not connect there, because another installation can collide at that name.
+
+- Fix: quit the previous multi-scale agent from its menu bar item, then run `multi-scale status` again.
+- Left changed: nothing; the previous-version agent keeps running.
+- Exit code: 4.
+
 ## MS5001
 
 **Restore finished for some windows only.** A window could not be put back. The usual reason is that it sits on another desktop, where multi-scale cannot reach it: this happens to windows that were zoomed when both the tool and its keeper process were killed. Such a window is on your first desktop. The message can also speak of a window that is still on one of multi-scale's own displays without being on record (the record was lost, or the window belongs to another app), or say that nobody could tell what is on those displays. The displays are then kept, so that a later restore still finds the window. It is also the answer of a restore that finds the record of moved windows unreadable and still in its place ("0 windows" would not be "every window is back"), of one asked of a multi-scale that could not read that record when it started, because the state folder went away with its volume at that moment (connect the disk, then quit multi-scale and open it again: until then nothing is zoomed, and nothing is written over the record), and of one after which the keeper did not confirm that its empty displays are gone. `multi-scale quit` answers the same way when it leaves the displays for that reason: the app has quit, and the window is still to be brought back.

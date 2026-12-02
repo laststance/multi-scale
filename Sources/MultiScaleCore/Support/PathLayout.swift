@@ -235,7 +235,27 @@ public struct PathLayout: Equatable, Sendable {
   /// The identifier is not a secret and does not try to be one. It makes an
   /// accidental meeting of two state folders at one socket practically
   /// impossible, and lets a server check that its client meant this folder.
-  public var installationIdentifier: String { Self.installationIdentifier(for: stateDirectory.path) }
+  public var installationIdentifier: String { Self.installationIdentifier(for: Self.canonicalPathForIdentifier(of: stateDirectory.path)) }
+
+  /// The spelling of a path that every alias of the same existing directory
+  /// arrives at. Components that do not exist yet keep their spelling, while
+  /// the deepest existing ancestor is resolved by the filesystem itself.
+  static func canonicalPathForIdentifier(of path: String) -> String {
+    var missing: [String] = []
+    var candidate = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+    while true {
+      var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+      if realpath(candidate.path, &buffer) != nil {
+        var resolved = URL(fileURLWithPath: String(cString: buffer), isDirectory: true)
+        for component in missing { resolved.appendPathComponent(component, isDirectory: true) }
+        return resolved.path
+      }
+      let parent = candidate.deletingLastPathComponent()
+      guard parent.path != candidate.path else { return candidate.path }
+      missing.insert(candidate.lastPathComponent, at: 0)
+      candidate = parent
+    }
+  }
 
   /// A 128-bit, file-name-safe prefix of SHA-256 over a domain-separated path.
   static func installationIdentifier(for path: String) -> String {

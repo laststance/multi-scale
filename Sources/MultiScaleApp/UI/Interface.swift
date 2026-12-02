@@ -319,7 +319,7 @@ final class Interface {
       // reach at the start, and the next start is the way out.
       line = failure.fix == Strings.Failures.recordOutOfReachFix ? Strings.HUD.recordOutOfReach : Strings.HUD.unexpected
       percent = nil
-    case .usage, .noSuchApp, .notAZoomStep, .agentNotRunning, .buildToolTooOld:
+    case .usage, .noSuchApp, .notAZoomStep, .agentNotRunning, .agentUnreachableAfterUpgrade, .buildToolTooOld:
       // Mistakes of a command line: the terminal has said it.
       return
     }
