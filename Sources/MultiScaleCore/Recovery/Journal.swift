@@ -392,7 +392,6 @@ public final class FileJournalStore: JournalStore {
   /// One visible file whose journal was displaced by an interrupted write.
   private struct DisplacedEvidence {
     let name: String
-    let data: Data
     let journal: Journal
     let digest: String
     /// Whether the committed public journal declares these exact bytes as the
@@ -500,12 +499,15 @@ public final class FileJournalStore: JournalStore {
     return String(cString: buffer)
   }
 
-  /// Reads visible journals displaced by an interrupted write.
+  /// Streams visible journals displaced by an interrupted write, one at a time.
   ///
   /// The scan never leaves the pinned directory: `.` is opened through that
-  /// descriptor so the scan has an independent offset. Unreadable
-  /// evidence is an error, because an incomplete recovery must not look complete.
-  private static func displacedEvidence(inDirectory directory: Int32, publicName: String) throws -> [DisplacedEvidence] {
+  /// descriptor so the scan has an independent offset. Nothing is retained
+  /// beyond the closure, so memory does not grow with the number of copies.
+  /// A copy that does not decode is left in place and skipped rather than
+  /// blocking every other record; input/output failures are still an error,
+  /// because an incomplete recovery must not look complete.
+  private static func scanDisplacedEvidence(inDirectory directory: Int32, publicName: String, body: (DisplacedEvidence) throws -> Void) throws {
     let copy = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     guard copy >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     guard let stream = fdopendir(copy) else {
@@ -514,7 +516,6 @@ public final class FileJournalStore: JournalStore {
       throw POSIXError(code)
     }
     defer { closedir(stream) }
-    var evidence: [DisplacedEvidence] = []
     let supersededDigest = xattrString(named: publicName, attribute: AtomicFile.predecessorXattrName, inDirectory: directory)
     while true {
       // `readdir` uses the same nil answer for the end and for an error.
@@ -532,11 +533,14 @@ public final class FileJournalStore: JournalStore {
       // commit. Only the post-swap inode at that name is recovery evidence.
       guard !isUncommittedInflight(named: name, inDirectory: directory) else { continue }
       guard let data = try evidenceDataIfPresent(named: name, inDirectory: directory) else { continue }
-      let journal = try decode(data, path: name)
+      // One damaged side file must not block the records every other file
+      // still holds. It is left untouched on disk, never retired, and the
+      // windows only it names surface as missing through the ordinary
+      // incomplete-restore report.
+      guard let journal = try? decode(data, path: name) else { continue }
       guard journal.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: name) }
-      evidence.append(DisplacedEvidence(name: name, data: data, journal: journal, digest: digest(of: data), superseded: digest(of: data) == supersededDigest))
+      try body(DisplacedEvidence(name: name, journal: journal, digest: digest(of: data), superseded: digest(of: data) == supersededDigest))
     }
-    return evidence
   }
 
   /// Reads recovery evidence, including a valid oversized file left by an affected writer.
@@ -627,14 +631,19 @@ public final class FileJournalStore: JournalStore {
     do {
       let data: Data
       var readIdentity: DirectoryIdentity?
-      var displacedEvidence: [DisplacedEvidence] = []
+      var displacedDigests: [String] = []
+      var displacedMerged = Journal()
       do {
         if let pinnedDirectory {
           var seenIdentity: DirectoryIdentity?
           guard
             let pinned = try pinnedDirectory.withUsableFileDescriptor({ directory in
               seenIdentity = Self.identity(of: directory)
-              displacedEvidence = try Self.displacedEvidence(inDirectory: directory, publicName: url.lastPathComponent)
+              try Self.scanDisplacedEvidence(inDirectory: directory, publicName: url.lastPathComponent) { displaced in
+                displacedDigests.append(displaced.digest)
+                guard !displaced.superseded else { return }
+                displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
+              }
               do {
                 return try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
               } catch let error as POSIXError where error.code == .EFBIG {
@@ -657,14 +666,10 @@ public final class FileJournalStore: JournalStore {
               }
             })
           else {
-            if let seenIdentity { lastReadEvidence = (seenIdentity, [Self.digest(of: nil)] + displacedEvidence.map(\.digest)) }
+            if let seenIdentity { lastReadEvidence = (seenIdentity, [Self.digest(of: nil)] + displacedDigests) }
             if let seenIdentity, unreadableEvidence?.identity == seenIdentity { unreadableEvidence = nil }
             // No public file does not erase visible evidence displaced before a crash.
-            var missing = Journal()
-            for displaced in displacedEvidence where !displaced.superseded {
-              missing = Self.reconciling(current: missing, replacement: displaced.journal)
-            }
-            return missing
+            return displacedMerged
           }
           data = pinned
           readIdentity = seenIdentity
@@ -679,13 +684,13 @@ public final class FileJournalStore: JournalStore {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
           }
           defer { close(directory) }
-          displacedEvidence = try Self.displacedEvidence(inDirectory: directory, publicName: url.lastPathComponent)
+          try Self.scanDisplacedEvidence(inDirectory: directory, publicName: url.lastPathComponent) { displaced in
+            displacedDigests.append(displaced.digest)
+            guard !displaced.superseded else { return }
+            displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
+          }
           guard let unpinned = try Self.evidenceDataIfPresent(named: url.lastPathComponent, inDirectory: directory) else {
-            var missing = Journal()
-            for displaced in displacedEvidence where !displaced.superseded {
-              missing = Self.reconciling(current: missing, replacement: displaced.journal)
-            }
-            return missing
+            return displacedMerged
           }
           data = unpinned
         }
@@ -702,12 +707,10 @@ public final class FileJournalStore: JournalStore {
         if let readIdentity { unreadableEvidence = UnreadableEvidence(identity: readIdentity, data: data) }
         throw error
       }
-      for displaced in displacedEvidence where !displaced.superseded {
-        journal = Self.reconciling(current: journal, replacement: displaced.journal)
-      }
+      journal = Self.reconciling(current: journal, replacement: displacedMerged)
       // Bytes are not evidence that this directory was understood until they
       // decode, and not adopted until the caller puts their records into use.
-      if let readIdentity { lastReadEvidence = (readIdentity, [Self.digest(of: data)] + displacedEvidence.map(\.digest)) }
+      if let readIdentity { lastReadEvidence = (readIdentity, [Self.digest(of: data)] + displacedDigests) }
       if let readIdentity, unreadableEvidence?.identity == readIdentity { unreadableEvidence = nil }
       return journal
     } catch {
@@ -784,8 +787,10 @@ public final class FileJournalStore: JournalStore {
           }
           guard pinnedDirectory.namesPublicDirectory(directory) else {
             // A replacement owns the public path now; put the evidence back rather
-            // than claim a quarantine path nobody can reach.
-            _ = renameat(directory, name, directory, url.lastPathComponent)
+            // than claim a quarantine path nobody can reach. Never overwrite a
+            // journal that arrived meanwhile: an exclusive restore loses to it and
+            // the damage stays preserved under the quarantine name either way.
+            if renameatx_np(directory, name, directory, url.lastPathComponent, UInt32(RENAME_EXCL)) == 0 { fsync(directory) }
             return false
           }
           unreadableEvidence = nil
@@ -898,15 +903,19 @@ public final class FileJournalStore: JournalStore {
           // a later launch. Adoption covers evidence already spent by a restore;
           // representation covers evidence merged into this write itself.
           func retireDisplacedEvidence() throws {
-            let scannedEvidence = try FileJournalStore.displacedEvidence(
-              inDirectory: directory, publicName: url.lastPathComponent)
+            var scannedNames: [String] = []
+            try FileJournalStore.scanDisplacedEvidence(
+              inDirectory: directory, publicName: url.lastPathComponent
+            ) { scanned in
+              scannedNames.append(scanned.name)
+            }
             beforeRetiringDisplacedEvidence?()
-            for scanned in scannedEvidence {
+            for scannedName in scannedNames {
               // Capture by rename before judging: the bytes read after this move are
               // exactly the bytes a successful unlink removes. A replacement that
               // arrives meanwhile is merely captured and left visible if it is new.
               let capturedName = "journal.displaced-retire-\(UUID().uuidString).json"
-              guard renameat(directory, scanned.name, directory, capturedName) == 0 else {
+              guard renameat(directory, scannedName, directory, capturedName) == 0 else {
                 if errno != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
                 continue
               }
@@ -983,7 +992,9 @@ public final class FileJournalStore: JournalStore {
                   throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                 }
                 if fsync(directory) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-                return false
+                // The copy is already gone by this hand; the writer must not
+                // unlink the same pathname again and catch a replacement.
+                return true
               } catch {
                 preserveDisplacedEvidence(evidenceName)
                 resolutionError = error

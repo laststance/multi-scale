@@ -2074,10 +2074,19 @@ struct FilesAndSocketsTests {
     let journalURL = state.appendingPathComponent("journal.json")
     try Data("not a journal".utf8).write(to: state.appendingPathComponent("journal.displaced-crash.json"))
 
-    // Act / Assert: an empty public journal must not make that evidence disappear from recovery.
-    #expect(throws: JournalError.unreadable(path: "journal.displaced-crash.json")) {
-      try FileJournalStore(url: journalURL, pinnedDirectory: pinned).load()
-    }
+    // Act: a damaged side file must not block the records every other file still holds.
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    try encoder.encode(Journal(entries: [entry])).write(to: journalURL)
+    let loaded = try FileJournalStore(url: journalURL, pinnedDirectory: pinned).load()
+
+    // Assert: the valid journal's record is recovered, and the damaged evidence is preserved, never replayed or deleted.
+    #expect(loaded.entries.map(\.windowNumber) == [11])
+    #expect(FileManager.default.fileExists(atPath: state.appendingPathComponent("journal.displaced-crash.json").path))
   }
 
   @Test("A displaced journal the committed write names as its predecessor is not replayed after a crash")
