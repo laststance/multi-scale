@@ -160,8 +160,26 @@ final class Harness {
   }
 
   /// Runs the command line client against this harness's agent.
+  ///
+  /// A refusal because the displays are changing (MS3003) is tried again as
+  /// the error itself asks: a display the step before made can still be
+  /// settling when the next one starts, and the settle is a moment, not a
+  /// state. Four more tries two seconds apart cover the slowest settle seen
+  /// in a virtual machine that has just woken; a refusal that outlives them
+  /// is a real one and fails the gate as before.
   @discardableResult
   func cli(_ arguments: [String]) -> (code: Int32, output: String) {
+    var result = run(arguments)
+    var tries = 0
+    while result.code != 0 && result.output.contains("MS3003") && tries < 4 {
+      tries += 1
+      Thread.sleep(forTimeInterval: 2)
+      result = run(arguments)
+    }
+    return result
+  }
+
+  private func run(_ arguments: [String]) -> (code: Int32, output: String) {
     let process = Process()
     process.executableURL = binaries.appendingPathComponent("multi-scale")
     process.arguments = arguments
