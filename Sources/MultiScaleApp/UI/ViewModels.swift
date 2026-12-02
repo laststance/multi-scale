@@ -303,6 +303,10 @@ struct SettingsModel: Equatable {
   /// Whether macOS holds the login item back until the user allows it in
   /// System Settings. The switch reads off then, and says why.
   var launchAtLoginNeedsApproval = false
+  /// Why the last change of the switch did not work, as macOS told it — the
+  /// switch going back to the true state without a word was the login-item
+  /// finding of #30. `nil` when nothing failed or the window was opened since.
+  var launchAtLoginError: String?
   var showHUD: Bool
   var showHint: Bool
   var keepPointerSpeed: Bool

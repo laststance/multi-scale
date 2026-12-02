@@ -366,7 +366,13 @@ enum GalleryShots {
     var approval = empty
     approval.launchAtLogin = true
     approval.launchAtLoginNeedsApproval = true
-    return [("apps", base), ("empty", empty), ("development-build", development), ("login-item-approval", approval)].map { state, model in
+    // A change of the login item that macOS refused is told beside the switch.
+    var refused = empty
+    refused.launchAtLoginError = "The operation couldn\u{2019}t be completed. (SMAppService error 1.)"
+    let cases: [(String, SettingsModel)] = [
+      ("apps", base), ("empty", empty), ("development-build", development), ("login-item-approval", approval), ("login-item-refused", refused),
+    ]
+    return cases.map { state, model in
       GalleryShot(surface: "settings", state: state, chrome: .panel) { AnyView(SettingsView(model: model)) }
     }
   }

@@ -34,6 +34,9 @@ struct SettingsView: View {
         // A switch that cannot work says why instead of failing silently.
         if !model.launchAtLoginAvailable {
           Text(Strings.SettingsText.launchAtLoginUnavailable)
+        }
+        if let error = model.launchAtLoginError {
+          Text(error)
         } else if model.launchAtLoginNeedsApproval {
           // macOS asked the user to allow it; the switch alone would read "off".
           Text(Strings.SettingsText.launchAtLoginNeedsApproval)

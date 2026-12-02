@@ -77,6 +77,9 @@ final class SettingsWindowController: NSObject {
     hosting.rootView = SettingsView(model: model(), actions: actions())
   }
 
+  /// Why the last change of the login item did not work, as macOS told it.
+  private var launchAtLoginError: String?
+
   private func model() -> SettingsModel {
     let (settings, snapshot) = state()
     // Apps with a remembered zoom or a choice about the key, by name. An
@@ -93,7 +96,7 @@ final class SettingsWindowController: NSObject {
     let loginItem = SMAppService.mainApp.status
     return SettingsModel(
       launchAtLogin: loginItem == .enabled || loginItem == .requiresApproval, launchAtLoginAvailable: AppLocation.bundlePath != nil,
-      launchAtLoginNeedsApproval: loginItem == .requiresApproval, showHUD: settings.showHUD,
+      launchAtLoginNeedsApproval: loginItem == .requiresApproval, launchAtLoginError: launchAtLoginError, showHUD: settings.showHUD,
       showHint: settings.showSelfZoomHint,
       keepPointerSpeed: settings.pointerSpeedCompensation, apps: rows, version: MultiScaleVersion.current)
   }
@@ -102,10 +105,15 @@ final class SettingsWindowController: NSObject {
     var actions = SettingsActions()
     actions.setLaunchAtLogin = { [weak self] enabled in
       // Only an installed app can be a login item; a development build cannot.
+      // A change that fails is told beside the switch, not only in the log:
+      // the switch going back to the true state without a word read as
+      // "the switch does nothing" (the login-item finding of #30).
+      self?.launchAtLoginError = nil
       do {
         if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
       } catch {
         Log.error("launch at login could not be changed: \(error.localizedDescription)")
+        self?.launchAtLoginError = error.localizedDescription
       }
       self?.refresh()
     }
