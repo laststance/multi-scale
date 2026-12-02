@@ -34,6 +34,10 @@ final class Interface {
   private var settingsWindow: SettingsWindowController?
   /// The app that was last in front, other than the tool itself.
   private var lastExternalApp: AppIdentity?
+  /// Which bundle each running process is, learned when it appeared. Main
+  /// thread only. A launch is always heard of before the app can come to the
+  /// front, so the shortcut facts never look at a target they cannot name.
+  private var bundleIDs: [Int32: String] = [:]
 
   private let lock = NSLock()
   // Guarded by `lock`.
@@ -70,9 +74,9 @@ final class Interface {
 
     presenter.onCaptureEnded = { [weak self] key in self?.captureEnded(key) }
     presenter.onChange = { [weak self] in self?.refreshWorldSoon() }
-    tap.onCommand = { [weak self] command, plainKey in self?.run(command, plainKey: plainKey) }
+    tap.onCommand = { [weak self] command, plainKey, pid in self?.run(command, plainKey: plainKey, target: pid) }
     tap.onSelfZoomHint = { [weak self] in DispatchQueue.main.async { self?.showSelfZoomHint() } }
-    tap.onPlainZoomKey = { [weak self] in DispatchQueue.main.async { self?.renewMenuReading() } }
+    tap.onPlainZoomKey = { [weak self] pid in DispatchQueue.main.async { self?.renewMenuReading(of: pid) } }
     tap.onCursor = { [weak self] cursor in self?.cursorChanged(cursor) }
     menus.onReading = { [weak self] _, _ in
       DispatchQueue.main.async {
@@ -105,6 +109,25 @@ final class Interface {
     item.actions = popoverActions()
     statusItem = item
 
+    for app in NSWorkspace.shared.runningApplications {
+      if let bundleID = app.bundleIdentifier { bundleIDs[app.processIdentifier] = bundleID }
+    }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+        let bundleID = app.bundleIdentifier
+      else { return }
+      bundleIDs[app.processIdentifier] = bundleID
+      refreshShortcuts()
+    }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+      bundleIDs[app.processIdentifier] = nil
+      refreshShortcuts()
+    }
     NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
     ) { [weak self] note in
@@ -320,14 +343,18 @@ final class Interface {
   // MARK: From the event tap
 
   /// Runs a key the tool took. Called on the tap's thread; it only hands over.
-  private func run(_ command: ShortcutCommand, plainKey: Bool) {
+  ///
+  /// The command is pinned to the process the key was going to: the app the
+  /// judgment spoke of is the app that is zoomed, even when another switch
+  /// lands before the engine answers.
+  private func run(_ command: ShortcutCommand, plainKey: Bool, target pid: Int32) {
     switch command {
     case .zoomIn:
-      runtime.submit(.frontmost, .zoomIn, plainKey: plainKey)
+      runtime.submit(.pid(pid), .zoomIn, plainKey: plainKey)
     case .zoomOut:
-      runtime.submit(.frontmost, .zoomOut)
+      runtime.submit(.pid(pid), .zoomOut)
     case .reset:
-      runtime.submit(.frontmost, .reset)
+      runtime.submit(.pid(pid), .reset)
     case .restoreAll:
       runtime.restoreAll(retry: true)
     }
@@ -341,10 +368,10 @@ final class Interface {
   /// the keys for as long as it stays in front. The key that asked is judged
   /// by the reading that exists (a reading takes up to half a second, far too
   /// long for a key); the new one is there for the next press.
-  private func renewMenuReading() {
-    guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else { return }
+  private func renewMenuReading(of pid: Int32) {
+    guard pid != getpid() else { return }
     // Does nothing while the reading is fresh or another one is under way.
-    menus.scan(pid: app.processIdentifier)
+    menus.scan(pid: pid)
   }
 
   /// The hint in an app that keeps Command-plus for itself, once per app.
@@ -380,30 +407,23 @@ final class Interface {
 
   // MARK: What the event tap reads
 
-  /// Prepares the frontmost app's shortcut state. Main thread.
+  /// Prepares what the event tap judges keys with, for every app a key can
+  /// go to. Main thread.
+  ///
+  /// The tap reads the key's own target process and looks the app up here, so
+  /// this is not the state of the one app in front: it is everything the rule
+  /// can need, for every app at once. Anything missing is not guessed at —
+  /// an app without a reading keeps its plain keys until one exists.
   private func refreshShortcuts() {
     let (snapshot, settings) = state()
-    let identity = NSWorkspace.shared.frontmostApplication.flatMap(WorkspaceApps.identity)
-    var hasApp = identity != nil
-    var owner = KeyOwner.automatic
-    var reading = MenuReading.unknown
-    if let identity {
-      if identity.pid == getpid() {
-        // The tool's own windows: only the demo window is there to be zoomed,
-        // and only while it is the window the keys go to. With Settings in
-        // front of it the keys are Settings'.
-        hasApp = setup?.isDemoKey == true
-        owner = .tool
-      } else {
-        owner = settings.apps[identity.bundleID]?.keyOwner ?? .automatic
-        reading = menus.reading(for: identity.pid)
-        if let onlyApp, onlyApp != identity.bundleID { hasApp = false }
-      }
-    }
-    board.shortcuts = ShortcutContext(
-      hasFrontmostApp: hasApp, menus: reading, owner: owner,
-      frontmostIsZoomed: identity.map { snapshot.zoom(ofPID: $0.pid) != nil } ?? false,
-      anythingZoomed: !snapshot.apps.isEmpty || snapshot.hasUnresolvedWindows)
+    board.shortcutFacts = ShortcutFacts(
+      readingsByPID: menus.allReadings(),
+      bundleIDByPID: bundleIDs,
+      ownersByBundleID: settings.apps.mapValues { $0.keyOwner },
+      zoomedPIDs: Set(snapshot.apps.map { $0.app.pid }),
+      anythingZoomed: !snapshot.apps.isEmpty || snapshot.hasUnresolvedWindows,
+      onlyApp: onlyApp,
+      demoKeysForSelf: setup?.isDemoKey == true)
   }
 
   /// Asks for the levels to be prepared again, once, however often it is called.

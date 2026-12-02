@@ -141,6 +141,73 @@ public struct ShortcutContext: Equatable, Sendable {
   }
 }
 
+/// Everything the event tap needs to judge a key for the app it is going
+/// to, prepared ahead of time and replaced as a whole.
+///
+/// A key is judged by the rule of the app that receives it. That app is not
+/// the one a notification said was in front a few milliseconds ago: an app
+/// switch reaches the window server at once and the tool a moment later, and
+/// a press in between would be judged by the app the user had already left.
+/// The tap reads the event's own target instead — the process the window
+/// server is delivering the key to — and this is what it needs to know of
+/// that process. The judgment and the command that follows it then speak of
+/// one and the same app, however the switches race.
+public struct ShortcutFacts: Equatable, Sendable {
+  /// The last reading of each app's menus, by process.
+  public var readingsByPID: [Int32: MenuReading]
+  /// Which bundle each running process is, learned when it appeared — long
+  /// before it can come to the front, so no switch outruns it.
+  public var bundleIDByPID: [Int32: String]
+  /// The user's choice for each app that has one.
+  public var ownersByBundleID: [String: KeyOwner]
+  /// The processes that are zoomed.
+  public var zoomedPIDs: Set<Int32>
+  /// Whether any window is zoomed or still waits to be restored.
+  public var anythingZoomed: Bool
+  /// A debugging limit: the only app the keys work in.
+  public var onlyApp: String?
+  /// Whether the tool's own windows are the demo's, its keys the tool's.
+  public var demoKeysForSelf: Bool
+
+  public init(
+    readingsByPID: [Int32: MenuReading] = [:], bundleIDByPID: [Int32: String] = [:], ownersByBundleID: [String: KeyOwner] = [:],
+    zoomedPIDs: Set<Int32> = [], anythingZoomed: Bool = false, onlyApp: String? = nil, demoKeysForSelf: Bool = false
+  ) {
+    self.readingsByPID = readingsByPID
+    self.bundleIDByPID = bundleIDByPID
+    self.ownersByBundleID = ownersByBundleID
+    self.zoomedPIDs = zoomedPIDs
+    self.anythingZoomed = anythingZoomed
+    self.onlyApp = onlyApp
+    self.demoKeysForSelf = demoKeysForSelf
+  }
+
+  /// The rule's inputs for the app a key is going to.
+  ///
+  /// What is not known of the target is not guessed: an app whose menus were
+  /// never read keeps its plain keys, because an unknown reading never lets
+  /// the tool take one.
+  ///
+  /// - Parameters:
+  ///   - pid: The process the key is being delivered to.
+  ///   - selfPID: The tool's own process.
+  public func context(targeting pid: Int32, selfPID: Int32) -> ShortcutContext {
+    if pid == selfPID {
+      // The tool's own windows: only the demo window is there to be zoomed,
+      // and only while it is the window the keys go to. With Settings in
+      // front of it the keys are Settings'.
+      return ShortcutContext(
+        hasFrontmostApp: demoKeysForSelf, menus: .unknown, owner: .tool,
+        frontmostIsZoomed: zoomedPIDs.contains(pid), anythingZoomed: anythingZoomed)
+    }
+    let bundleID = bundleIDByPID[pid]
+    let hasApp = onlyApp.map { $0 == bundleID } ?? true
+    return ShortcutContext(
+      hasFrontmostApp: hasApp, menus: readingsByPID[pid] ?? .unknown, owner: bundleID.flatMap { ownersByBundleID[$0] } ?? .automatic,
+      frontmostIsZoomed: zoomedPIDs.contains(pid), anythingZoomed: anythingZoomed)
+  }
+}
+
 /// Premise 6, as a pure function: who gets Command-plus.
 ///
 /// - Plain keys (Command with "+", "=", "-", "0") belong to the tool only in

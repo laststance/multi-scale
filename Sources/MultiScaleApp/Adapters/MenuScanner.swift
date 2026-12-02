@@ -46,6 +46,14 @@ final class MenuScanner {
     return readings[pid]?.reading ?? .unknown
   }
 
+  /// Every reading there is, by process. The shortcut facts the event tap
+  /// works with are replaced as a whole, so they are read as a whole.
+  func allReadings() -> [Int32: MenuReading] {
+    lock.lock()
+    defer { lock.unlock() }
+    return readings.mapValues { $0.reading }
+  }
+
   /// Whether an app's menus are being read right now.
   func isScanning(pid: Int32) -> Bool {
     lock.lock()

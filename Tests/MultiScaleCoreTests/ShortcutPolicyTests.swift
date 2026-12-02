@@ -294,6 +294,130 @@ struct ShortcutPolicyTests {
   }
 }
 
+@Suite("What the tap knows of the app a key goes to")
+struct ShortcutFactsTests {
+  /// Facts with two apps: the one the user came from and the one the key goes to.
+  private func facts() -> ShortcutFacts {
+    ShortcutFacts(
+      readingsByPID: [100: MenuReading(zoomKeys: .free, resetKey: .free), 200: MenuReading(zoomKeys: .owns, resetKey: .owns)],
+      bundleIDByPID: [100: "sh.brew.app", 200: "com.example.editor"],
+      ownersByBundleID: [:],
+      zoomedPIDs: [100],
+      anythingZoomed: true)
+  }
+
+  @Test("A key is judged by the reading of the app it goes to, not the app the user came from")
+  func aKeyIsJudgedByTheAppItGoesTo() {
+    // Arrange: app 100 was in front and is zoomed; its zoom keys are free. The key goes
+    // to app 200, whose menus own Command-plus and which the user gave its keys.
+    let key = KeyStroke(character: "+", command: true)
+
+    // Act
+    let decision = ShortcutPolicy.decide(key, context: facts().context(targeting: 200, selfPID: 1))
+
+    // Assert: judged by 100 the key would be taken; it goes to 200 and belongs there.
+    #expect(decision == .passWithHint)
+  }
+
+  @Test("The same press in the app the user came from is still the tool's")
+  func theSamePressInTheEarlierAppIsTheTools() {
+    // Arrange
+    let key = KeyStroke(character: "+", command: true)
+
+    // Act
+    let decision = ShortcutPolicy.decide(key, context: facts().context(targeting: 100, selfPID: 1))
+
+    // Assert
+    #expect(decision == .take(.zoomIn))
+  }
+
+  @Test("A target the facts know nothing of keeps its keys: nothing is taken on a guess")
+  func anUnknownTargetKeepsItsKeys() {
+    // Arrange: the key goes to an app that was never scanned and has no settings.
+    let key = KeyStroke(character: "+", command: true)
+
+    // Act
+    let decision = ShortcutPolicy.decide(key, context: facts().context(targeting: 300, selfPID: 1))
+
+    // Assert: the reading is unknown, and an unknown reading never takes a plain key.
+    #expect(decision == .pass)
+  }
+
+  @Test("The user's choice for the app the key goes to is the one that rules")
+  func theOwnersChoiceIsTheTargets() {
+    // Arrange: the user gave app 200 its keys; its menus are in fact free. The key goes to 200.
+    let key = KeyStroke(character: "+", command: true)
+    var facts = facts()
+    facts.readingsByPID[200] = MenuReading(zoomKeys: .free, resetKey: .free)
+    facts.ownersByBundleID = ["com.example.editor": .app]
+
+    // Act
+    let decision = ShortcutPolicy.decide(key, context: facts.context(targeting: 200, selfPID: 1))
+
+    // Assert: free menus would give the key to the tool; the owner's choice for 200 keeps it there.
+    #expect(decision == .pass)
+  }
+
+  @Test("Control-Command-plus zooms the app the key goes to even before its menus were read")
+  func controlCommandPlusNeedsNoReading() {
+    // Arrange
+    let key = KeyStroke(character: "+", command: true, control: true)
+
+    // Act
+    let decision = ShortcutPolicy.decide(key, context: facts().context(targeting: 300, selfPID: 1))
+
+    // Assert: the always-available chord needs only an app that can be zoomed.
+    #expect(decision == .take(.zoomIn))
+  }
+
+  @Test("Control-Command-0 resets only when the app the key goes to is zoomed")
+  func controlCommandZeroIsJudgedByTheTarget() {
+    // Arrange
+    let key = KeyStroke(character: "0", command: true, control: true)
+
+    // Act
+    let atZoomed = ShortcutPolicy.decide(key, context: facts().context(targeting: 100, selfPID: 1))
+    let atPlain = ShortcutPolicy.decide(key, context: facts().context(targeting: 200, selfPID: 1))
+
+    // Assert: app 100 is zoomed and app 200 is not, however much is zoomed elsewhere.
+    #expect(atZoomed == .take(.reset))
+    #expect(atPlain == .pass)
+  }
+
+  @Test("The demo window's keys are the tool's only while the demo is the key window")
+  func theDemoWindowRule() {
+    // Arrange
+    let key = KeyStroke(character: "+", command: true)
+    var facts = facts()
+    facts.demoKeysForSelf = true
+
+    // Act
+    let duringDemo = ShortcutPolicy.decide(key, context: facts.context(targeting: 1, selfPID: 1))
+    facts.demoKeysForSelf = false
+    let inSettings = ShortcutPolicy.decide(key, context: facts.context(targeting: 1, selfPID: 1))
+
+    // Assert
+    #expect(duringDemo == .take(.zoomIn))
+    #expect(inSettings == .pass)
+  }
+
+  @Test("The single-app filter keeps the keys of every other app with it")
+  func theOnlyAppFilter() {
+    // Arrange
+    let key = KeyStroke(character: "+", command: true)
+    var facts = facts()
+    facts.onlyApp = "sh.brew.app"
+
+    // Act
+    let allowed = ShortcutPolicy.decide(key, context: facts.context(targeting: 100, selfPID: 1))
+    let filtered = ShortcutPolicy.decide(key, context: facts.context(targeting: 200, selfPID: 1))
+
+    // Assert
+    #expect(allowed == .take(.zoomIn))
+    #expect(filtered == .pass)
+  }
+}
+
 @Suite("Reading an app's menus")
 struct MenuReadingTests {
   @Test("A complete reading with no zoom items says the keys are free")

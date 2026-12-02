@@ -13,8 +13,7 @@ private let ownEventMark: Int64 = 0x4D53_5A4D
 final class BridgeBoard: BridgeFacts {
   private let lock = NSLock()
   private var currentWorld = BridgeWorld()
-  private var currentShortcuts = ShortcutContext(
-    hasFrontmostApp: false, menus: .unknown, owner: .automatic, frontmostIsZoomed: false, anythingZoomed: false)
+  private var currentShortcutFacts = ShortcutFacts()
   /// The overlay's window number of each level.
   private var overlays: [LevelKey: Int] = [:]
   /// The windows on each level's display that its picture leaves out.
@@ -26,15 +25,15 @@ final class BridgeBoard: BridgeFacts {
     return currentWorld
   }
 
-  var shortcuts: ShortcutContext {
+  var shortcutFacts: ShortcutFacts {
     get {
       lock.lock()
       defer { lock.unlock() }
-      return currentShortcuts
+      return currentShortcutFacts
     }
     set {
       lock.lock()
-      currentShortcuts = newValue
+      currentShortcutFacts = newValue
       lock.unlock()
     }
   }
@@ -153,18 +152,25 @@ final class EventTap: PointerPort {
   let keys = KeyDecoder()
 
   /// Called on the tap's thread when the tool takes a key. The second value
-  /// says whether it was a plain key (Command without Control).
-  var onCommand: ((ShortcutCommand, Bool) -> Void)?
+  /// says whether it was a plain key (Command without Control), the third is
+  /// the process the key was going to — the one the judgment spoke of.
+  var onCommand: ((ShortcutCommand, Bool, Int32) -> Void)?
   /// Called on the tap's thread when an app keeps Command-plus for itself.
   var onSelfZoomHint: (() -> Void)?
   /// Called on the tap's thread when a plain zoom key (Command without
-  /// Control) was pressed, whoever gets it: the moment to check whether the
-  /// reading of the app's menus is still fresh.
-  var onPlainZoomKey: (() -> Void)?
+  /// Control) was pressed, whoever gets it, with the process the key goes
+  /// to: the moment to check whether the reading of that app's menus is
+  /// still fresh.
+  var onPlainZoomKey: ((Int32) -> Void)?
   /// Called on the tap's thread with what to do with the drawn cursor.
   var onCursor: ((BridgeOutput.Cursor) -> Void)?
 
   private var tap: CFMachPort?
+  /// The keys' own tap, at the session's annotated point: every event there
+  /// carries the process it is being delivered to, which is what the shortcut
+  /// judgment needs. Kept apart from the pointer's tap because the annotation
+  /// comes with activation side effects for mouse-downs.
+  private var keyTap: CFMachPort?
   private var runLoop: CFRunLoop?
   /// The bridge session. Touched on the tap's thread only.
   private var logic = BridgeLogic()
@@ -186,10 +192,10 @@ final class EventTap: PointerPort {
     self.board = board
   }
 
-  /// Whether macOS currently delivers events to the tap.
+  /// Whether macOS currently delivers events to the taps.
   var isEnabled: Bool {
-    guard let tap else { return false }
-    return CGEvent.tapIsEnabled(tap: tap)
+    guard let tap, let keyTap else { return false }
+    return CGEvent.tapIsEnabled(tap: tap) && CGEvent.tapIsEnabled(tap: keyTap)
   }
 
   /// Creates the tap once Accessibility allows it, and only once.
@@ -228,22 +234,30 @@ final class EventTap: PointerPort {
   private func start() -> Bool {
     let thread = Thread { [self] in
       let types: [CGEventType] = [
-        .keyDown, .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
+        .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
         .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged,
       ]
       let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
-      guard
-        let tap = CGEvent.tapCreate(
+      let keyMask = CGEventMask(1) << CGEventMask(CGEventType.keyDown.rawValue)
+      let taps = (
+        CGEvent.tapCreate(
           tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
+          callback: eventTapCallback, userInfo: Unmanaged.passUnretained(self).toOpaque()),
+        CGEvent.tapCreate(
+          tap: .cgAnnotatedSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: keyMask,
           callback: eventTapCallback, userInfo: Unmanaged.passUnretained(self).toOpaque())
-      else {
+      )
+      guard let pointer = taps.0, let keys = taps.1 else {
         ready.signal()
         return
       }
-      self.tap = tap
+      self.tap = pointer
+      keyTap = keys
       runLoop = CFRunLoopGetCurrent()
-      CFRunLoopAddSource(runLoop, CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0), .commonModes)
-      CGEvent.tapEnable(tap: tap, enable: true)
+      for created in [pointer, keys] {
+        CFRunLoopAddSource(runLoop, CFMachPortCreateRunLoopSource(kCFAllocatorDefault, created, 0), .commonModes)
+        CGEvent.tapEnable(tap: created, enable: true)
+      }
       ready.signal()
       CFRunLoopRun()
     }
@@ -262,9 +276,11 @@ final class EventTap: PointerPort {
   /// created here when Accessibility allows it, and one that macOS switched
   /// off is switched on again: only a tap that stays off refuses the zoom.
   var isRunning: Bool {
-    guard startIfNeeded(), let tap else { return false }
-    if !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
-    return CGEvent.tapIsEnabled(tap: tap)
+    guard startIfNeeded(), let tap, let keyTap else { return false }
+    for created in [tap, keyTap] {
+      if !CGEvent.tapIsEnabled(tap: created) { CGEvent.tapEnable(tap: created, enable: true) }
+    }
+    return CGEvent.tapIsEnabled(tap: tap) && CGEvent.tapIsEnabled(tap: keyTap)
   }
 
   func leave(level key: LevelKey) {
@@ -326,8 +342,8 @@ final class EventTap: PointerPort {
     let pass = Unmanaged.passUnretained(event)
     switch type {
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
-      // macOS switched the tap off; without it zoomed windows cannot be reached.
-      if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+      // macOS switched a tap off; without them zoomed windows cannot be reached.
+      for created in [tap, keyTap].compactMap({ $0 }) { CGEvent.tapEnable(tap: created, enable: true) }
       // Events were missed meanwhile, a button's release perhaps among them:
       // the held buttons are read from the system again.
       if let output = logic.resync(heldButtons: Self.heldButtons(), world: board.world) { apply(output, to: nil) }
@@ -355,17 +371,25 @@ final class EventTap: PointerPort {
     let stroke = KeyStroke(
       character: character, command: true, control: flags.contains(.maskControl), option: flags.contains(.maskAlternate),
       isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0, physicalKey: Int(code))
+    // The process the window server is delivering the key to. The tap is at
+    // the session's annotated point, where every event carries its target, so
+    // the judgment below speaks of the app the key is for — never of the app
+    // a notification said was in front a few milliseconds ago, however app
+    // switches race. The command that follows is pinned to the same process.
+    let target = Int32(event.getIntegerValueField(.eventTargetUnixProcessID))
+    guard target > 0 else { return false }
     // Only a plain zoom key, whoever owns it: any other Command key is no
     // reason to read the app's menus again.
-    if ShortcutPolicy.isPlainZoomKey(stroke), !stroke.isRepeat { onPlainZoomKey?() }
-    switch held.resolve(stroke, ruled: ShortcutPolicy.decide(stroke, context: board.shortcuts)) {
+    if ShortcutPolicy.isPlainZoomKey(stroke), !stroke.isRepeat { onPlainZoomKey?(target) }
+    let context = board.shortcutFacts.context(targeting: target, selfPID: getpid())
+    switch held.resolve(stroke, ruled: ShortcutPolicy.decide(stroke, context: context)) {
     case .pass:
       return false
     case .passWithHint:
       onSelfZoomHint?()
       return false
     case .take(let command):
-      onCommand?(command, !stroke.control)
+      onCommand?(command, !stroke.control, target)
       return true
     case .swallow:
       return true
