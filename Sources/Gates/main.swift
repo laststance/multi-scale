@@ -637,6 +637,24 @@ func isOnMainDisplay(_ frame: CGRect) -> Bool {
   mainBounds.contains(CGPoint(x: frame.midX, y: frame.midY))
 }
 
+/// The frames of the on-screen windows owned by any of the given processes,
+/// in global coordinates.
+///
+/// Read from the window server, which needs no permission of its own: the
+/// size and the place of a window say what no log line can — whether anybody
+/// can see it. A notice whose measurement collapses is a window hundreds of
+/// points high reaching past the screen's edge while its log line reads fine.
+func windowFrames(of pids: [Int32]) -> [CGRect] {
+  guard let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return [] }
+  return list.compactMap { entry in
+    guard let pid = entry[kCGWindowOwnerPID as String] as? Int, pids.contains(Int32(pid)),
+      let bounds = entry[kCGWindowBounds as String] as? [String: Any],
+      let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+    else { return nil }
+    return frame
+  }
+}
+
 /// How many pipes `replayd`, the capture service of macOS, holds open, or
 /// `nil` when that cannot be read.
 ///
@@ -1026,6 +1044,20 @@ func gateCrash(_ harness: Harness) throws -> [String] {
   try expect(
     wait(upTo: 5) { harness.agentLog().contains("restore-only: restored 1 of 1 windows") },
     "the log does not show the restore of restore-only mode 5 seconds after the window came back")
+  // The notice about the unexpected quit, while it is up: a small window of
+  // restore-only's, all of it within the real display's height. The crash
+  // notice is the one notice that must reach the user, and it is up in the
+  // very moment the virtual displays go away: measured for a width of next
+  // to nothing on a later layout pass, it grew to hundreds of points and
+  // past the screen's upper edge, and nobody ever saw it (found in the
+  // virtual machine, where no capture showed the notice the log swore to).
+  try expect(
+    wait(upTo: 4) {
+      windowFrames(of: Harness.pids(matching: restoreOnly)).contains {
+        $0.height < 200 && $0.minY >= mainBounds.minY && $0.maxY <= mainBounds.maxY
+      }
+    },
+    "no notice window of restore-only is small and within the real display: \(windowFrames(of: Harness.pids(matching: restoreOnly)))")
   try expect(wait(upTo: 20) { !Harness.isRunning(restoreOnly) }, "restore-only is still running 20 seconds after the kill")
   // This gate's own displays, by their numbers: a count of all the tool's
   // displays would also come out right when this gate left one and another
@@ -1063,7 +1095,7 @@ func gateCrash(_ harness: Harness) throws -> [String] {
       + "are still there after restore-only was killed")
   try expect(fixture.frame() == home, "the window is not at its exact frame after restore-only was killed: \(String(describing: fixture.frame()))")
   return [
-    "kill -9 of the agent at 125%: window back at its exact frame after \(took) ms; restore-only ended by itself; no virtual display left",
+    "kill -9 of the agent at 125%: window back at its exact frame after \(took) ms; the notice of the unexpected quit was small and on the real display; restore-only ended by itself; no virtual display left",
     "restore-only killed after it put the window back: the keeper started it again, and the displays went with the second try",
   ]
 }

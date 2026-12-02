@@ -85,17 +85,18 @@ struct NoticeView: View {
 
   /// The notice as it is put into a window, with the width it is measured at.
   ///
-  /// A notice that stays carries long text and buttons. It gets the
-  /// notice's full width to wrap in before anybody measures it: at its ideal
-  /// size the text is one long line, and measured afterwards through the
-  /// hosting view's frame the height came out for a width of next to nothing
-  /// (2188 points for two lines, seen in a virtual machine: the window was
-  /// as high as two screens and its content lay below the screen's edge, so
-  /// that nobody saw the notice or could close it). The presenter and the
-  /// gallery both take the view from here, so what the gallery draws is what
-  /// the screen shows.
+  /// Every notice gets its full width to wrap in before anybody measures it.
+  /// Measured without one, the height comes out for a width of next to
+  /// nothing — a notice that stays was once 2188 points high for two lines
+  /// of text, and one that passes, measured right at first, was seen in a
+  /// virtual machine to grow to 776 points on a later layout pass while the
+  /// virtual displays went away: the window keeps its lower edge, so it grew
+  /// past the screen's upper edge and the content in its middle was never
+  /// seen. At a width of its own the measurement cannot collapse, on the
+  /// first pass or any later one. The presenter and the gallery both take
+  /// the view from here, so what the gallery draws is what the screen shows.
   var sized: AnyView {
-    content.isSticky ? AnyView(frame(width: Tokens.Size.noticeMaxWidth)) : AnyView(self)
+    AnyView(frame(width: Tokens.Size.noticeMaxWidth))
   }
 }
 
