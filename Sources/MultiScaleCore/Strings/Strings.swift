@@ -469,7 +469,7 @@ public enum Strings {
     public static let unknownCommandFix = "run `multi-scale --help` to list the commands"
     public static func stateFolderUnusable(_ detail: String) -> String { "multi-scale cannot use its folder: \(detail)" }
     public static func stateFolderUnusableFix(_ folder: String) -> String {
-      "check that \(folder) exists, belongs to you and can be written to, then start multi-scale again"
+      "check that \(folder) exists, belongs to you, can be written to, and is on a filesystem that supports extended attributes, then start multi-scale again"
     }
     /// The lock was taken, and the socket the command line talks to could
     /// not be opened: the folder is fine, the socket is not.

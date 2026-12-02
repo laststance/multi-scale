@@ -38,6 +38,7 @@ final class AgentRuntime {
   /// Whether the event tap is enabled, for `status` and the heartbeat.
   var tapIsEnabled: () -> Bool = { false }
 
+  private let validateStateStorage: (PinnedStateDirectory) throws -> Void
   private var lock: FileLock?
   private var pinnedStateDirectory: PinnedStateDirectory?
   private var server: ControlServer?
@@ -59,8 +60,12 @@ final class AgentRuntime {
   /// Guarded by `stateLock`.
   private var tickWaiting = false
 
-  init(layout: PathLayout = .current) {
+  init(
+    layout: PathLayout = .current,
+    validateStateStorage: @escaping (PinnedStateDirectory) throws -> Void = { try $0.validateCrashRecoveryAttributes() }
+  ) {
     self.layout = layout
+    self.validateStateStorage = validateStateStorage
     keeper = KeeperClient(layout: layout)
     displays = DisplayAdapter(keeper: keeper)
     // The heartbeat counts work done on this queue as a sign of life.
@@ -84,6 +89,8 @@ final class AgentRuntime {
     guard let pinned = PinnedStateDirectory(lock: lock, url: layout.stateDirectory) else {
       throw FileLockError.unavailable(path: layout.agentLockURL.path, reason: "the state directory could not be pinned")
     }
+    // A filesystem that cannot mark atomic recovery writes is unusable from the start.
+    try validateStateStorage(pinned)
     self.lock = lock
     pinnedStateDirectory = pinned
 

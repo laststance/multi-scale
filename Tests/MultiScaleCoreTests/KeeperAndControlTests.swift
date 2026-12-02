@@ -1743,6 +1743,56 @@ struct FilesAndSocketsTests {
     #expect((try Data(contentsOf: movedURL)).count == 1_048_577)
   }
 
+  @Test("A state folder that cannot store crash-recovery attributes is refused before use")
+  func aStateFolderThatCannotStoreCrashRecoveryAttributesIsRefusedBeforeUse() throws {
+    // Arrange: the lock is taken in a private folder whose attribute writes are refused.
+    let state = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let attributeWriter: (Int32, String, String) -> Int32 = { _, _, _ in
+      __error().pointee = ENOTSUP
+      return -1
+    }
+    let expected = StateStorageError.crashRecoveryAttributesUnavailable(
+      path: state.path, reason: String(cString: strerror(ENOTSUP)))
+
+    // Act / Assert: startup must refuse the folder before the first journal or settings save.
+    #expect(throws: expected) {
+      try pinned.validateCrashRecoveryAttributes(attributeWriter: attributeWriter)
+    }
+    _ = lock
+  }
+
+  @Test("The agent refuses a state folder before use when crash-recovery attributes are unavailable")
+  func theAgentRefusesAStateFolderBeforeUseWhenCrashRecoveryAttributesAreUnavailable() throws {
+    // Arrange: startup reaches the validation point with a folder that cannot be accepted.
+    let state = temporaryFolder().appendingPathComponent("state")
+    let layout = PathLayout(stateDirectory: state)
+    let expected = StateStorageError.crashRecoveryAttributesUnavailable(path: state.path, reason: "Operation not supported")
+    let runtime = AgentRuntime(layout: layout) { _ in throw expected }
+
+    // Act / Assert: the agent never reaches the first journal or settings write.
+    #expect(throws: expected) { try runtime.start() }
+  }
+
+  @Test("A usable state folder proves crash-recovery attributes before use")
+  func aUsableStateFolderProvesCrashRecoveryAttributesBeforeUse() throws {
+    // Arrange
+    let state = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+
+    // Act
+    try pinned.validateCrashRecoveryAttributes()
+    let names = try FileManager.default.contentsOfDirectory(atPath: state.path)
+
+    // Assert: acceptance leaves no probe behind.
+    #expect(names.contains { $0.hasPrefix(".multi-scale-xattr-probe-") } == false)
+    _ = lock
+  }
+
   @Test("An atomic write is not accepted after its folder leaves the public path")
   func anAtomicWriteIsNotAcceptedAfterItsFolderLeavesThePublicPath() throws {
     // Arrange: a write is in progress in the folder that was public when it began.

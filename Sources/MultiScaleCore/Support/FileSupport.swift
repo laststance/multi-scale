@@ -265,10 +265,41 @@ public final class PinnedStateDirectory {
     return try body(copy)
   }
 
+  /// Proves that crash-recovery attributes can be written and read in this state directory.
+  ///
+  /// The journal and settings use an inode attribute to tell an interrupted
+  /// atomic swap from recovery evidence. A directory that cannot store that
+  /// attribute must be refused at startup, before the first save depends on it.
+  ///
+  /// - Parameter attributeWriter: Test seam for the one extended-attribute write.
+  ///   Production passes `nil` and uses `fsetxattr`.
+  /// - Throws: ``StateStorageError`` when the attribute cannot be written or read back;
+  ///   `POSIXError` when the directory itself cannot be used.
+  public func validateCrashRecoveryAttributes(
+    attributeWriter: ((Int32, String, String) -> Int32)? = nil
+  ) throws {
+    try withUsableFileDescriptor { directory in
+      try AtomicFile.validateCrashRecoveryAttributes(inDirectory: directory, path: url.path, attributeWriter: attributeWriter)
+    }
+  }
+
   deinit {
     close(descriptor)
     close(originalDirectory)
     if let reboundLockDescriptor { close(reboundLockDescriptor) }
+  }
+}
+
+/// Why a state directory cannot safely hold recovery state.
+public enum StateStorageError: Error, Equatable, CustomStringConvertible {
+  /// The filesystem cannot store the extended attributes atomic recovery writes require.
+  case crashRecoveryAttributesUnavailable(path: String, reason: String)
+
+  public var description: String {
+    switch self {
+    case .crashRecoveryAttributesUnavailable(let path, let reason):
+      return "crash-recovery attributes cannot be written in \(path): \(reason)"
+    }
   }
 }
 
@@ -385,6 +416,52 @@ extension AtomicFile {
     // away while the write was in progress. Those bytes are harmless there,
     // but the write is not evidence a crash helper can find them.
     if let ownershipIsCurrent, !ownershipIsCurrent(directory) { throw POSIXError(.ENOTDIR) }
+  }
+
+  /// Proves one small extended attribute round trip inside a pinned directory.
+  ///
+  /// The probe writes only a hidden file and unlinks it before returning. It is
+  /// called when a state directory is accepted, so a filesystem that rejects
+  /// attributes fails startup instead of every later journal and settings save.
+  ///
+  /// - Parameters:
+  ///   - directory: The pinned state directory.
+  ///   - attributeWriter: Test seam for the one attribute write. Production uses `fsetxattr`.
+  /// - Throws: `POSIXError` when the probe file or the attribute round trip fails.
+  static func validateCrashRecoveryAttributes(
+    inDirectory directory: Int32, path: String,
+    attributeWriter: ((Int32, String, String) -> Int32)? = nil
+  ) throws {
+    let writer =
+      attributeWriter ?? { descriptor, name, value in
+        name.withCString { attribute in
+          value.withCString { bytes in
+            fsetxattr(descriptor, attribute, bytes, strlen(bytes), 0, 0)
+          }
+        }
+      }
+    let probe = ".multi-scale-xattr-probe-\(UUID().uuidString)"
+    let descriptor = openat(directory, probe, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer {
+      close(descriptor)
+      unlinkat(directory, probe, 0)
+    }
+    let value = "probe"
+    guard writer(descriptor, inflightXattrName, value) == 0 else {
+      throw StateStorageError.crashRecoveryAttributesUnavailable(
+        path: path, reason: String(cString: strerror(errno)))
+    }
+    var bytes = [CChar](repeating: 0, count: 16)
+    let count = inflightXattrName.withCString { fgetxattr(descriptor, $0, &bytes, bytes.count, 0, 0) }
+    guard count >= 0 else {
+      throw StateStorageError.crashRecoveryAttributesUnavailable(
+        path: path, reason: String(cString: strerror(errno)))
+    }
+    let readBack = bytes.prefix(count).map { UInt8(bitPattern: $0) }
+    guard readBack == Array(value.utf8) else {
+      throw StateStorageError.crashRecoveryAttributesUnavailable(path: path, reason: "the attribute did not round-trip")
+    }
   }
 
   /// Writes inside a pinned directory while capturing the exact file the write displaces.

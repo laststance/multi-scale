@@ -81,6 +81,8 @@ enum RestoreOnly {
       guard let pinned = PinnedStateDirectory(lock: taken, url: layout.stateDirectory) else {
         throw FileLockError.unavailable(path: layout.agentLockURL.path, reason: "the state directory could not be pinned")
       }
+      // Restore would depend on the same atomic recovery writes as the agent.
+      try pinned.validateCrashRecoveryAttributes()
       journalLock = taken
       pinnedStateDirectory = pinned
     } catch {
