@@ -498,6 +498,7 @@ extension AtomicFile {
     ownershipIsCurrent: ((Int32) -> Bool)? = nil,
     temporaryName: String? = nil,
     predecessorDigest: String? = nil,
+    recoveryVisibleCaptures: Bool = false,
     beforeExclusiveCreate: (() -> Void)? = nil,
     displaced: (String) throws -> Bool
   ) throws {
@@ -565,7 +566,12 @@ extension AtomicFile {
         // must never be deleted by this hand. The rename takes whatever the
         // name holds now; only the very inode the callback turned away is
         // unlinked, anything else goes back.
-        let capture = ".reclaim-\(UUID().uuidString).tmp"
+        // A capture of journal evidence stays where recovery scans, whatever
+        // happens next; anything else keeps a hidden name either way.
+        let capture =
+          recoveryVisibleCaptures
+          ? "journal.displaced-reclaim-\(UUID().uuidString).json"
+          : ".reclaim-\(UUID().uuidString).tmp"
         if renameat(directory, temporary, directory, capture) == 0 {
           var captured = stat()
           let same =

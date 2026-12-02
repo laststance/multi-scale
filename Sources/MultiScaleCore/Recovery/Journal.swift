@@ -519,6 +519,12 @@ public final class FileJournalStore: JournalStore {
     }
     defer { closedir(stream) }
     let supersededDigest = xattrString(named: publicName, attribute: AtomicFile.predecessorXattrName, inDirectory: directory)
+    // Enumeration order is arbitrary, but precedence is not: a copy displaced
+    // later is newer evidence, so where two copies name one window the newer
+    // original frame must win. Names are collected with their change times —
+    // memory stays bounded by the count of files, not their content — and the
+    // scan visits the newest first.
+    var candidates: [(name: String, modified: timespec)] = []
     while true {
       // `readdir` uses the same nil answer for the end and for an error.
       errno = 0
@@ -531,6 +537,15 @@ public final class FileJournalStore: JournalStore {
         String(cString: raw.baseAddress!.assumingMemoryBound(to: CChar.self))
       }
       guard name.hasPrefix("journal.displaced-"), name.hasSuffix(".json") else { continue }
+      var attributes = stat()
+      let modified = fstatat(directory, name, &attributes, 0) == 0 ? attributes.st_mtimespec : timespec(tv_sec: 0, tv_nsec: 0)
+      candidates.append((name, modified))
+    }
+    candidates.sort { lhs, rhs in
+      lhs.modified.tv_sec != rhs.modified.tv_sec ? lhs.modified.tv_sec > rhs.modified.tv_sec : lhs.modified.tv_nsec > rhs.modified.tv_nsec
+    }
+    for candidate in candidates {
+      let name = candidate.name
       // A matching inode mark is a fully staged write that crashed before its
       // commit. Only the post-swap inode at that name is recovery evidence.
       guard !isUncommittedInflight(named: name, inDirectory: directory) else { continue }
@@ -550,7 +565,13 @@ public final class FileJournalStore: JournalStore {
         undecodable?(name)
         continue
       }
-      guard journal.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: name) }
+      // A newer build's side file is not readable recovery for this one, but
+      // it is no reason to deny every other copy: it is preserved, named for
+      // the report, and the records this version understands are recovered.
+      guard journal.schema <= Journal.currentSchema else {
+        undecodable?(name)
+        continue
+      }
       try body(DisplacedEvidence(name: name, journal: journal, digest: digest(of: data), superseded: digest(of: data) == supersededDigest))
     }
   }
@@ -982,8 +1003,20 @@ public final class FileJournalStore: JournalStore {
                   named: url.lastPathComponent, attribute: AtomicFile.predecessorXattrName, inDirectory: directory
                 ) == capturedDigest
               guard represented || adopted || superseded else { continue }
-              if unlinkat(directory, capturedName, 0) != 0, errno != ENOENT {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+              // Capture before deletion: the name stayed visible to a backup
+              // or sync throughout the read, and only the very bytes judged
+              // redundant may be unlinked. The capture is recovery-visible, so
+              // even a crash here cannot hide what it holds; content that does
+              // not match goes back and is never deleted by this hand.
+              let captureName = "journal.displaced-retire-\(UUID().uuidString).json"
+              guard renameat(directory, capturedName, directory, captureName) == 0 else { continue }
+              let capturedAgain = (try? AtomicFile.recoveryDataIfPresent(named: captureName, inDirectory: directory)).map { Self.digest(of: $0) }
+              if capturedAgain == capturedDigest {
+                if unlinkat(directory, captureName, 0) != 0, errno != ENOENT {
+                  throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+              } else {
+                _ = renameatx_np(directory, captureName, directory, capturedName, UInt32(RENAME_EXCL))
               }
             }
             if fsync(directory) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -1005,6 +1038,7 @@ public final class FileJournalStore: JournalStore {
               ownershipIsCurrent: ownershipValidation ?? pinnedDirectory.namesSafePublicDirectory,
               temporaryName: swapEvidenceName,
               predecessorDigest: expectedEvidence.map { Self.digest(of: $0) },
+              recoveryVisibleCaptures: true,
               beforeExclusiveCreate: beforePinnedExclusiveCreate
             ) { displacedName in
               guard let captured = try? Self.evidenceDataIfPresent(named: displacedName, inDirectory: directory) else {
