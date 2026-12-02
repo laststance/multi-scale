@@ -803,7 +803,8 @@ public final class FileLock {
   /// let keeperRuns = FileLock.isHeld(url: layout.keeperLockURL) ?? true
   /// ```
   public static func isHeld(url: URL) -> Bool? {
-    let descriptor = open(url.path, O_RDWR | O_CLOEXEC)
+    // The query never writes, so a lock file a backup restored read-only still answers.
+    let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
     guard descriptor >= 0 else {
       // No lock file: nobody ever took the lock.
       return errno == ENOENT ? false : nil

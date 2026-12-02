@@ -229,6 +229,9 @@ enum CommandLineClient {
     var unreadable = false
     do {
       before = try store.load()
+      // Side evidence that would not decode can be the only sign of a window
+      // still away: the restore has to run even when the record reads empty.
+      if !store.unreadableDisplacedEvidenceNames.isEmpty { unreadable = true }
     } catch JournalError.unreadable {
       // Restore-only owns the journal: it moves the file aside and brings
       // back what it finds on the tool's displays. It still has to run.

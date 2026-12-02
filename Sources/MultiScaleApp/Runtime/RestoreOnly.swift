@@ -161,6 +161,17 @@ enum RestoreOnly {
     // windows are back. With one still away that is untrue, and the window
     // is what the user has to hear of first: the report below names it, and
     // the restore that brings it back writes the record as well.
+    // Recovery evidence that would not decode is still on disk, so nothing is
+    // lost; what it alone held is missing from every count above. That is not
+    // a completed restore whatever the report says, and the user has to know.
+    if !journal.unreadableDisplacedEvidenceNames.isEmpty {
+      return Outcome(
+        result: .failure(
+          MSFailure(
+            .partialRestore, what: Strings.Failures.displacedEvidenceUnreadable(names: journal.unreadableDisplacedEvidenceNames, restored: report.restored),
+            leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordUnreadableFix,
+            logPath: Log.fileURL.path)))
+    }
     if let unwritten, report.isComplete { return Outcome(result: .failure(unwritten), onlyTheRecordIsOwed: true) }
     // A window without a record that came back from a display was brought
     // back by this restore, and is counted: "nothing to restore" would not

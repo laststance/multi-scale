@@ -447,6 +447,13 @@ public enum Strings {
     public static func journalUnreadableInPlace(_ path: String) -> String {
       "the record of moved windows at \(path) could not be read"
     }
+    /// Preserved recovery evidence that would not decode: the restore brought
+    /// back what every readable copy held, and cannot say what was only here.
+    public static func displacedEvidenceUnreadable(names: [String], restored: Int) -> String {
+      "recovery evidence that could not be read is preserved as \(names.joined(separator: ", ")); \(restored) windows came back, and whether more are still away is unknown"
+    }
+    /// What the user does about preserved evidence that will not decode.
+    public static let recordUnreadableFix = "the damaged copy is kept beside the record; if every window is back, it can be removed"
     /// The state folder went away with its volume in the moment between the
     /// agent's lock, which lies in it, and the read of the record.
     public static let recordOutOfReach = "the record of moved windows could not be read when multi-scale started: its folder was not there"

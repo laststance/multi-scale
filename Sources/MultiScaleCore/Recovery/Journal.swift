@@ -507,7 +507,9 @@ public final class FileJournalStore: JournalStore {
   /// A copy that does not decode is left in place and skipped rather than
   /// blocking every other record; input/output failures are still an error,
   /// because an incomplete recovery must not look complete.
-  private static func scanDisplacedEvidence(inDirectory directory: Int32, publicName: String, body: (DisplacedEvidence) throws -> Void) throws {
+  private static func scanDisplacedEvidence(
+    inDirectory directory: Int32, publicName: String, undecodable: ((String) -> Void)? = nil, body: (DisplacedEvidence) throws -> Void
+  ) throws {
     let copy = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     guard copy >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     guard let stream = fdopendir(copy) else {
@@ -537,7 +539,10 @@ public final class FileJournalStore: JournalStore {
       // still holds. It is left untouched on disk, never retired, and the
       // windows only it names surface as missing through the ordinary
       // incomplete-restore report.
-      guard let journal = try? decode(data, path: name) else { continue }
+      guard let journal = try? decode(data, path: name) else {
+        undecodable?(name)
+        continue
+      }
       guard journal.schema <= Journal.currentSchema else { throw JournalError.unreadable(path: name) }
       try body(DisplacedEvidence(name: name, journal: journal, digest: digest(of: data), superseded: digest(of: data) == supersededDigest))
     }
@@ -626,8 +631,16 @@ public final class FileJournalStore: JournalStore {
     beforePinnedQuarantineRename = nil
   }
 
+  /// Recovery side files that could not be decoded in the latest read.
+  ///
+  /// They stay on disk untouched, so nothing is lost; what they alone held
+  /// is missing from the recovered journal, which is why callers that bring
+  /// windows back must not report the recovery as certainly complete.
+  public private(set) var unreadableDisplacedEvidenceNames: [String] = []
+
   public func load() throws -> Journal {
     lastReadEvidence = nil
+    unreadableDisplacedEvidenceNames = []
     do {
       let data: Data
       var readIdentity: DirectoryIdentity?
@@ -639,11 +652,15 @@ public final class FileJournalStore: JournalStore {
           guard
             let pinned = try pinnedDirectory.withUsableFileDescriptor({ directory in
               seenIdentity = Self.identity(of: directory)
-              try Self.scanDisplacedEvidence(inDirectory: directory, publicName: url.lastPathComponent) { displaced in
-                displacedDigests.append(displaced.digest)
-                guard !displaced.superseded else { return }
-                displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
-              }
+              try Self.scanDisplacedEvidence(
+                inDirectory: directory, publicName: url.lastPathComponent,
+                undecodable: { self.unreadableDisplacedEvidenceNames.append($0) },
+                body: { displaced in
+                  displacedDigests.append(displaced.digest)
+                  guard !displaced.superseded else { return }
+                  displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
+                }
+              )
               do {
                 return try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
               } catch let error as POSIXError where error.code == .EFBIG {
@@ -684,11 +701,15 @@ public final class FileJournalStore: JournalStore {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
           }
           defer { close(directory) }
-          try Self.scanDisplacedEvidence(inDirectory: directory, publicName: url.lastPathComponent) { displaced in
-            displacedDigests.append(displaced.digest)
-            guard !displaced.superseded else { return }
-            displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
-          }
+          try Self.scanDisplacedEvidence(
+            inDirectory: directory, publicName: url.lastPathComponent,
+            undecodable: { self.unreadableDisplacedEvidenceNames.append($0) },
+            body: { displaced in
+              displacedDigests.append(displaced.digest)
+              guard !displaced.superseded else { return }
+              displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
+            }
+          )
           guard let unpinned = try Self.evidenceDataIfPresent(named: url.lastPathComponent, inDirectory: directory) else {
             return displacedMerged
           }
@@ -922,6 +943,9 @@ public final class FileJournalStore: JournalStore {
               guard let capturedData = try? Self.evidenceDataIfPresent(named: capturedName, inDirectory: directory),
                 let capturedJournal = try? Self.decode(capturedData, path: capturedName)
               else { continue }
+              // A journal of a newer schema holds recovery fields this version
+              // cannot see. It is never redundant evidence here, so never deleted.
+              guard capturedJournal.schema <= Journal.currentSchema else { continue }
               let capturedDigest = Self.digest(of: capturedData)
               let represented = Self.reconciling(current: journalToWrite, replacement: capturedJournal) == journalToWrite
               let adopted = adoptedEvidenceDigests[identity]?.contains(capturedDigest) == true

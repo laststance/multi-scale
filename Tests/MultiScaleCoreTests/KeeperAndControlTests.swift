@@ -2087,6 +2087,10 @@ struct FilesAndSocketsTests {
     // Assert: the valid journal's record is recovered, and the damaged evidence is preserved, never replayed or deleted.
     #expect(loaded.entries.map(\.windowNumber) == [11])
     #expect(FileManager.default.fileExists(atPath: state.appendingPathComponent("journal.displaced-crash.json").path))
+    #expect(FileJournalStore(url: journalURL, pinnedDirectory: pinned).unreadableDisplacedEvidenceNames.isEmpty)
+    let reading = FileJournalStore(url: journalURL, pinnedDirectory: pinned)
+    _ = try reading.load()
+    #expect(reading.unreadableDisplacedEvidenceNames == ["journal.displaced-crash.json"])
   }
 
   @Test("A displaced journal the committed write names as its predecessor is not replayed after a crash")
