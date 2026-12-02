@@ -38,6 +38,11 @@ final class SystemObserver {
   /// pause after the last try — an answer that never comes (the app will
   /// never send it) is not asked again.
   private var registrationPlans: [Int32: RegistrationPlan] = [:]
+  /// One scheduled pass of asking again for unanswered notifications, waiting
+  /// on the engine queue. A quiet zoom reports no new state for ``update(_:)``
+  /// to follow, so the asking keeps its own cadence: without it a registration
+  /// the app never answered would stay unasked for as long as the zoom lasts.
+  private var registrationRetry: DispatchWorkItem?
   /// Moves and resizes of zoomed apps' windows that are on their way to the
   /// engine, by process: which look is waiting or running, and the timer of
   /// one that waits. Main thread only.
@@ -131,7 +136,30 @@ final class SystemObserver {
     // seconds behind for as long as the zoom lasts.
     for pid in pids.intersection(known) { reregisterUnanswered(of: pid) }
     for pid in known.subtracting(pids) { stopObservingWindows(of: pid) }
+    scheduleRegistrationRetry()
     DispatchQueue.main.async { [weak self] in self?.setTick(needsTick) }
+  }
+
+  /// Keeps the asking-again for unanswered notifications running on its own
+  /// cadence, for as long as any are missing. Called on the engine queue.
+  ///
+  /// The pass runs at the earliest moment a plan's pause has passed, as the
+  /// pure decision of ``RegistrationPlan.retryPass(in:at:)`` says, and every
+  /// pass schedules the next: a registration that stays unanswered is asked
+  /// once a pause for as long as the zoom lasts, never more often.
+  private func scheduleRegistrationRetry() {
+    registrationRetry?.cancel()
+    registrationRetry = nil
+    let now = Date().timeIntervalSince1970
+    guard let wait = RegistrationPlan.retryPass(in: Array(registrationPlans.values), at: now) else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.registrationRetry = nil
+      for pid in Array(self.registrationPlans.keys) { self.reregisterUnanswered(of: pid) }
+      self.scheduleRegistrationRetry()
+    }
+    registrationRetry = work
+    runtime.engineQueue.asyncAfter(deadline: .now() + wait, execute: work)
   }
 
   // MARK: Displays and session

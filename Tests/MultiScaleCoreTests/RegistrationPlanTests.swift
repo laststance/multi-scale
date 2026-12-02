@@ -68,4 +68,38 @@ struct RegistrationPlanTests {
     #expect(plan.missing.isEmpty)
     #expect(plan.mayRetry(at: 1000) == false)
   }
+
+  @Test("The asking pass of a quiet zoom is due when the pause of the only missing registration has passed")
+  func passDueAtPauseEnd() {
+    // Arrange: a registration unanswered at 100, with a pause of 10
+    var plan = RegistrationPlan(pause: 10)
+    plan.record("AXWindowMoved", outcome: .unanswered, at: 100)
+    // Act & Assert: the pass waits out the pause, then is due at once
+    #expect(RegistrationPlan.retryPass(in: [plan], at: 105) == 5)
+    #expect(RegistrationPlan.retryPass(in: [plan], at: 110) == 0)
+    #expect(RegistrationPlan.retryPass(in: [plan], at: 115) == 0)
+  }
+
+  @Test("The asking pass follows the earliest plan when two apps wait")
+  func passFollowsEarliestPlan() {
+    // Arrange: two apps, unanswered at different moments
+    var early = RegistrationPlan(pause: 10)
+    early.record("AXWindowMoved", outcome: .unanswered, at: 100)
+    var late = RegistrationPlan(pause: 10)
+    late.record("AXWindowMoved", outcome: .unanswered, at: 104)
+    // Act & Assert: the pass is due with the earlier one
+    #expect(RegistrationPlan.retryPass(in: [early, late], at: 100) == 10)
+    #expect(RegistrationPlan.retryPass(in: [late, early], at: 103) == 7)
+  }
+
+  @Test("Nothing missing anywhere means no asking pass is ever scheduled")
+  func nothingMissingNoPass() {
+    // Arrange: one plan fully answered, one empty
+    var done = RegistrationPlan(pause: 10)
+    done.record("AXWindowMoved", outcome: .taken, at: 100)
+    let empty = RegistrationPlan(pause: 10)
+    // Act & Assert
+    #expect(RegistrationPlan.retryPass(in: [done, empty], at: 1000) == nil)
+    #expect(RegistrationPlan.retryPass(in: [], at: 1000) == nil)
+  }
 }

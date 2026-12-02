@@ -57,4 +57,21 @@ public struct RegistrationPlan: Equatable, Sendable {
     missing = []
     lastTry = -.infinity
   }
+
+  /// When the next asking pass is due, as the earliest moment any plan's
+  /// pause has passed — `nil` when nothing is missing anywhere.
+  ///
+  /// A quiet zoom reports no new state for the observer to follow, so the
+  /// asking-again cannot wait for one: this is the cadence it keeps by
+  /// itself. A plan whose moment is already past is due now, not never.
+  ///
+  /// - Parameters:
+  ///   - plans: The plans of every observed app.
+  ///   - now: The caller's clock, so a moment already passed asks at once.
+  /// - Returns: Seconds from `now` until the pass; 0 when one is due already.
+  public static func retryPass(in plans: [RegistrationPlan], at now: TimeInterval) -> TimeInterval? {
+    let soonest = plans.filter { !$0.missing.isEmpty }.map { $0.lastTry + $0.pause }.min()
+    guard let due = soonest else { return nil }
+    return max(0, due - now)
+  }
 }
