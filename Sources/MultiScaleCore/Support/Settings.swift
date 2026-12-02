@@ -412,8 +412,19 @@ public final class FileSettingsStore: SettingsStore {
               onDiskBytes, named: unreadableURL.lastPathComponent, inDirectory: directory,
               ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory)
           }
-        } else if renameat(directory, url.lastPathComponent, directory, unreadableURL.lastPathComponent) != 0 {
-          throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        } else {
+          // The preserved copy of an earlier failure is evidence too: the
+          // preferred name is taken only exclusively, never by replacement.
+          var preserved = false
+          let unique = "\(unreadableURL.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).json"
+          for backupName in [unreadableURL.lastPathComponent, unique] {
+            if renameatx_np(directory, url.lastPathComponent, directory, backupName, UInt32(RENAME_EXCL)) == 0 {
+              preserved = true
+              break
+            }
+            if errno != EEXIST { break }
+          }
+          if !preserved { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         }
       }
 
@@ -483,6 +494,7 @@ public final class FileSettingsStore: SettingsStore {
         if merged != settingsToWrite {
           let mergedBytes = try encoder.encode(merged)
           guard mergedBytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
+          var foreignEscapedMerge = false
           try AtomicFile.writeCapturingDisplaced(
             mergedBytes, named: url.lastPathComponent, inDirectory: directory,
             ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory
@@ -492,6 +504,12 @@ public final class FileSettingsStore: SettingsStore {
             // already accounted for. Anything else is a version that arrived
             // in the gap and is never deleted unseen.
             if let displacedBytes, displacedBytes == bytes { return false }
+            if let displacedBytes,
+              let foreign = try? JSONDecoder().decode(Settings.self, from: displacedBytes),
+              foreign.schema <= Settings.currentSchema
+            {
+              foreignEscapedMerge = true
+            }
             let unique = "\(unreadableURL.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).json"
             for backupName in [unreadableURL.lastPathComponent, unique] {
               if renameatx_np(directory, displacedAgain, directory, backupName, UInt32(RENAME_EXCL)) == 0 {
@@ -502,6 +520,10 @@ public final class FileSettingsStore: SettingsStore {
             }
             return true
           }
+          // A further foreign version arrived between the two swaps: it is
+          // preserved beside the record, but nothing merged it — the save
+          // cannot answer success over preferences it left behind.
+          if foreignEscapedMerge { throw POSIXError(.EBUSY) }
           settingsToWrite = merged
         }
       }

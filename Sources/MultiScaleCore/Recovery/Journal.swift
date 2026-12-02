@@ -357,6 +357,8 @@ public final class FileJournalStore: JournalStore {
   /// Exact journal bytes whose records this run has adopted or written, by directory.
   /// Directory identity alone cannot say this: a backup can replace only the file.
   private var adoptedEvidenceDigests: [DirectoryIdentity: Set<String>] = [:]
+  /// Insertion order for the same marks, so the bound forgets the oldest first.
+  private var adoptedEvidenceOrder: [DirectoryIdentity: [String]] = [:]
   /// The recovery evidence observed in each pinned directory. A generation
   /// changes only for bytes this store did not write or observe before.
   private var evidenceStates: [DirectoryIdentity: EvidenceState] = [:]
@@ -460,9 +462,23 @@ public final class FileJournalStore: JournalStore {
 
   /// Marks exact recovery bytes as understood. The same bytes returning later
   /// are stale evidence, not a new backup to apply over what this run knows.
+  /// Retention is bounded: beyond the cap the oldest marks are forgotten —
+  /// re-merging what they guarded is benign, because reconciliation never
+  /// overwrites a record it already holds.
   private func noteEvidenceAdopted(_ data: Data?, in identity: DirectoryIdentity) {
     guard let data else { return }
-    adoptedEvidenceDigests[identity, default: []].insert(Self.digest(of: data))
+    noteDigestAdopted(Self.digest(of: data), in: identity)
+  }
+
+  /// Bounded insertion shared by every adoption path: beyond the cap the
+  /// oldest marks are forgotten first.
+  private func noteDigestAdopted(_ digest: String, in identity: DirectoryIdentity) {
+    var marks = adoptedEvidenceOrder[identity, default: []]
+    guard !marks.contains(digest) else { return }
+    marks.append(digest)
+    if marks.count > 128 { marks.removeFirst(marks.count - 128) }
+    adoptedEvidenceOrder[identity] = marks
+    adoptedEvidenceDigests[identity] = Set(marks)
   }
 
   private func evidenceIsAdopted(_ data: Data, in identity: DirectoryIdentity) -> Bool {
@@ -512,7 +528,8 @@ public final class FileJournalStore: JournalStore {
   /// blocking every other record; input/output failures are still an error,
   /// because an incomplete recovery must not look complete.
   private static func scanDisplacedEvidence(
-    inDirectory directory: Int32, publicName: String, undecodable: ((String) -> Void)? = nil, body: (DisplacedEvidence) throws -> Void
+    inDirectory directory: Int32, publicName: String, undecodable: ((String) -> Void)? = nil,
+    usedSupersededDigest: inout String?, body: (DisplacedEvidence) throws -> Void
   ) throws {
     let copy = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     guard copy >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -523,6 +540,7 @@ public final class FileJournalStore: JournalStore {
     }
     defer { closedir(stream) }
     let supersededDigest = xattrString(named: publicName, attribute: AtomicFile.predecessorXattrName, inDirectory: directory)
+    usedSupersededDigest = supersededDigest
     // Enumeration order is arbitrary, but precedence is not: a copy displaced
     // later is newer evidence, so where two copies name one window the newer
     // original frame must win. Names are collected with their change times —
@@ -703,9 +721,11 @@ public final class FileJournalStore: JournalStore {
           guard
             let pinned = try pinnedDirectory.withUsableFileDescriptor({ directory in
               seenIdentity = Self.identity(of: directory)
+              var scanSupersededDigest: String?
               try Self.scanDisplacedEvidence(
                 inDirectory: directory, publicName: url.lastPathComponent,
                 undecodable: { self.unreadableDisplacedEvidenceNames.append($0) },
+                usedSupersededDigest: &scanSupersededDigest,
                 body: { displaced in
                   displacedDigests.append(displaced.digest)
                   guard !displaced.superseded else { return }
@@ -717,6 +737,12 @@ public final class FileJournalStore: JournalStore {
                   displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
                 }
               )
+              // The predecessor xattr still says what the scan acted on: the
+              // public file is one version through scan and read. A change is
+              // not a journal this load may adopt — the superseded judgments
+              // would belong to another version's bytes.
+              guard Self.xattrString(named: url.lastPathComponent, attribute: AtomicFile.predecessorXattrName, inDirectory: directory) == scanSupersededDigest
+              else { throw JournalError.changedWhileMeasuring }
               do {
                 return try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
               } catch let error as POSIXError where error.code == .EFBIG {
@@ -769,9 +795,11 @@ public final class FileJournalStore: JournalStore {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
           }
           defer { close(directory) }
+          var scanSupersededDigest: String?
           try Self.scanDisplacedEvidence(
             inDirectory: directory, publicName: url.lastPathComponent,
             undecodable: { self.unreadableDisplacedEvidenceNames.append($0) },
+            usedSupersededDigest: &scanSupersededDigest,
             body: { displaced in
               displacedDigests.append(displaced.digest)
               guard !displaced.superseded else { return }
@@ -783,6 +811,8 @@ public final class FileJournalStore: JournalStore {
               displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
             }
           )
+          guard Self.xattrString(named: url.lastPathComponent, attribute: AtomicFile.predecessorXattrName, inDirectory: directory) == scanSupersededDigest
+          else { throw JournalError.changedWhileMeasuring }
           guard let unpinned = try Self.evidenceDataIfPresent(named: url.lastPathComponent, inDirectory: directory) else {
             return displacedMerged
           }
@@ -824,7 +854,7 @@ public final class FileJournalStore: JournalStore {
       knownPinnedIdentities.insert(lastReadEvidence.identity)
       // Missing bytes are not evidence; exact file bytes are.
       for digest in lastReadEvidence.digests where digest != Self.digest(of: nil) {
-        adoptedEvidenceDigests[lastReadEvidence.identity, default: []].insert(digest)
+        noteDigestAdopted(digest, in: lastReadEvidence.identity)
       }
     }
     lastReadEvidence = nil
@@ -1007,8 +1037,10 @@ public final class FileJournalStore: JournalStore {
           // representation covers evidence merged into this write itself.
           func retireDisplacedEvidence() throws {
             var scannedNames: [String] = []
+            var retirementScanDigest: String?
             try FileJournalStore.scanDisplacedEvidence(
-              inDirectory: directory, publicName: url.lastPathComponent
+              inDirectory: directory, publicName: url.lastPathComponent,
+              usedSupersededDigest: &retirementScanDigest
             ) { scanned in
               scannedNames.append(scanned.name)
             }
