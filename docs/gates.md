@@ -489,3 +489,12 @@ Note for whoever runs the gates after verification experiments: a leftover `mult
 - crash: `kill -9` of the agent at 125%: window back at its exact frame after 143 ms; restore-only ended by itself; **restore-only killed after it put the window back: the keeper started it again, and the displays went with the second try** (new second half)
 - hang: three zoomed apps stopped for 30 seconds, `status` answered in 4.4 s; all three windows back at their exact frames
 - demo: own window zoomed, HUD over the picture, popover and Settings on the real display, quit with Settings open exact
+
+## ca8fbe6 — all six passed (macOS VM, Apple silicon)
+
+- steps: 110% in 1847 ms, 125% in 1055 ms, 150% in 723 ms, 175% in 699 ms; reset exact; no capture pipe left open
+- keys: every key path, no modifier left held
+- bridge: 30 of 30 clicks across 5 crossings; typing arrived; pointer returned
+- crash: `kill -9` of the agent at 125%: window back at its exact frame after 125 ms; restore-only ended by itself; restore-only killed after it put the window back: the keeper started it again, and the displays went with the second try
+- hang: three zoomed apps stopped for 30 seconds, `status` answered in 4.5 s; all three windows back at their exact frames
+- demo: own window zoomed, HUD over the picture, popover and Settings on the real display, quit with Settings open exact
