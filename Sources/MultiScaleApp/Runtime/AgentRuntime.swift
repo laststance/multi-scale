@@ -605,6 +605,13 @@ final class AgentRuntime {
       // Complete means: every window on record is back, and no display of
       // an earlier run still holds one that is on no record.
       var failure = outcome.isComplete ? Self.failure(for: leftover) : MSFailure(.partialRestore, what: Strings.Failures.partialRestore(outcome))
+      // Side evidence that would not decode can be the only record of a
+      // window still away: the same answer the restore without an agent gives.
+      if let unreadable = outcome.unreadableEvidence, !unreadable.isEmpty {
+        failure = MSFailure(
+          .partialRestore, what: Strings.Failures.displacedEvidenceUnreadable(names: unreadable, restored: outcome.restored),
+          leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordUnreadableStatusFix)
+      }
       // "0 of 0" beside a record that cannot be read is not "every window
       // is back": nobody knows which windows the record named. And with
       // every window back, a record that could not be written is still

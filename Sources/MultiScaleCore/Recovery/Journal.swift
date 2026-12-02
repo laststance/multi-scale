@@ -257,6 +257,11 @@ public protocol JournalStore: AnyObject {
   /// - Throws: ``JournalError/unreadable(path:)`` when the file is damaged.
   func load() throws -> Journal
 
+  /// Recovery side files the latest read could not decode. A restore whose
+  /// journal came from this store cannot claim completeness while any are
+  /// named here: what they alone held is not in what was recovered.
+  var unreadableDisplacedEvidenceNames: [String] { get }
+
   /// Marks the last journal this store read as adopted by the caller.
   ///
   /// Reading alone is never adoption: a caller may only compare the file with
@@ -534,6 +539,79 @@ public final class FileJournalStore: JournalStore {
     return String(cString: buffer)
   }
 
+  /// The public journal's predecessor mark and contents read through one open
+  /// descriptor. What the mark excludes is then exactly what these bytes
+  /// supersede — never the mark of one file with the bytes of another that
+  /// took its name meanwhile. A replacement of the entry during the read
+  /// restarts it; a file in flux through every try is a changed measurement.
+  ///
+  /// - Returns: The mark and the bytes, or `nil` when no file is there.
+  /// - Throws: `JournalError.changedWhileMeasuring` when the entry never settles.
+  private static func publicJournalSnapshot(
+    named name: String, inDirectory directory: Int32
+  ) throws -> (predecessor: String?, data: Data)? {
+    for _ in 0..<4 {
+      let descriptor = openat(directory, name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
+      guard descriptor >= 0 else {
+        if errno == ENOENT { return nil }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      }
+      var information = stat()
+      guard fstat(descriptor, &information) == 0 else {
+        close(descriptor)
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      }
+      guard information.st_mode & S_IFMT == S_IFREG else {
+        close(descriptor)
+        throw POSIXError(.EINVAL)
+      }
+      guard information.st_uid == getuid(), (information.st_mode & 0o022) == 0,
+        !accessListMayLetOthersWrite(descriptor: descriptor)
+      else {
+        close(descriptor)
+        throw POSIXError(.EPERM)
+      }
+      var xattrBuffer = [CChar](repeating: 0, count: 4096)
+      let xattrCount = AtomicFile.predecessorXattrName.withCString { fgetxattr(descriptor, $0, &xattrBuffer, xattrBuffer.count, 0, 0) }
+      let predecessor: String?
+      if xattrCount > 0, xattrCount < xattrBuffer.count {
+        xattrBuffer[xattrCount] = 0
+        predecessor = String(cString: xattrBuffer)
+      } else {
+        predecessor = nil
+      }
+      var data = Data()
+      var buffer = [UInt8](repeating: 0, count: 16_384)
+      var readError: POSIXError?
+      // A disconnected volume can make FileHandle raise an Objective-C exception that Swift cannot catch.
+      reading: while true {
+        let count = Darwin.read(descriptor, &buffer, buffer.count)
+        if count > 0 {
+          data.append(contentsOf: buffer.prefix(count))
+          if data.count > AtomicFile.maximumRecoverableStateFileBytes {
+            readError = POSIXError(.EFBIG)
+            break reading
+          }
+        } else if count == 0 {
+          break reading
+        } else if errno != EINTR {
+          readError = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+          break reading
+        }
+      }
+      let inodeAtOpen = information.st_ino
+      close(descriptor)
+      if let readError { throw readError }
+      // The descriptor answers for one inode whatever the name did meanwhile —
+      // but a scan that ran before this open judged another version. Only a
+      // name still answering for the same inode means scan and read saw one file.
+      var after = stat()
+      guard fstatat(directory, name, &after, 0) == 0, after.st_ino == inodeAtOpen else { continue }
+      return (predecessor, data)
+    }
+    throw JournalError.changedWhileMeasuring
+  }
+
   /// Streams visible journals displaced by an interrupted write, one at a time.
   ///
   /// The scan never leaves the pinned directory: `.` is opened through that
@@ -752,14 +830,14 @@ public final class FileJournalStore: JournalStore {
                   displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
                 }
               )
-              // The predecessor xattr still says what the scan acted on: the
-              // public file is one version through scan and read. A change is
-              // not a journal this load may adopt — the superseded judgments
-              // would belong to another version's bytes.
-              guard Self.xattrString(named: url.lastPathComponent, attribute: AtomicFile.predecessorXattrName, inDirectory: directory) == scanSupersededDigest
-              else { throw JournalError.changedWhileMeasuring }
+              // Mark and contents come through one descriptor, so the scan's
+              // superseded judgments answer for the very bytes this load adopts.
               do {
-                return try AtomicFile.dataIfPresent(named: url.lastPathComponent, inDirectory: directory)
+                guard let snapshot = try Self.publicJournalSnapshot(named: url.lastPathComponent, inDirectory: directory)
+                else { return Data?.none }
+                guard snapshot.predecessor == scanSupersededDigest
+                else { throw JournalError.changedWhileMeasuring }
+                return Data?.some(snapshot.data)
               } catch let error as POSIXError where error.code == .EFBIG {
                 // Versions before the writer ceiling could leave a valid journal
                 // just beyond the normal input ceiling. Recovery reads it with a
@@ -826,12 +904,12 @@ public final class FileJournalStore: JournalStore {
               displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
             }
           )
-          guard Self.xattrString(named: url.lastPathComponent, attribute: AtomicFile.predecessorXattrName, inDirectory: directory) == scanSupersededDigest
-          else { throw JournalError.changedWhileMeasuring }
-          guard let unpinned = try Self.evidenceDataIfPresent(named: url.lastPathComponent, inDirectory: directory) else {
+          guard let snapshot = try Self.publicJournalSnapshot(named: url.lastPathComponent, inDirectory: directory) else {
             return displacedMerged
           }
-          data = unpinned
+          guard snapshot.predecessor == scanSupersededDigest
+          else { throw JournalError.changedWhileMeasuring }
+          data = snapshot.data
         }
       } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
         // No file: nothing was ever moved. Only this is "nothing is away".
@@ -1061,6 +1139,10 @@ public final class FileJournalStore: JournalStore {
             }
             beforeRetiringDisplacedEvidence?()
             for scannedName in scannedNames {
+              // A copy whose frame disagreed with another copy's is the only
+              // witness of the losing version. It stays visible until the
+              // conflict it is named in has been answered, never retired.
+              if conflictedDisplacedEvidenceNames.contains(scannedName) { continue }
               // Capture by rename before judging: the bytes read after this move are
               // exactly the bytes a successful unlink removes. A replacement that
               // arrives meanwhile is merely captured and left visible if it is new.
@@ -1106,8 +1188,18 @@ public final class FileJournalStore: JournalStore {
                 && statAfter.st_mtimespec.tv_nsec == statBefore.st_mtimespec.tv_nsec
                 && statAfter.st_ino == statBefore.st_ino
               if capturedAgain == capturedDigest, statHeld {
-                if unlinkat(directory, captureName, 0) != 0, errno != ENOENT {
-                  throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                // Even here the copy is never unlinked: a writer holding the
+                // inode open cannot be excluded in the last instant, and POSIX
+                // offers no unlink-by-descriptor. The bytes move to the retired
+                // namespace instead — out of the evidence scan's names, on disk
+                // for as long as the folder lives. Doubt never destroys.
+                let retiredName = "journal.retired-\(capturedDigest).json"
+                if renameatx_np(directory, captureName, directory, retiredName, UInt32(RENAME_EXCL)) != 0 {
+                  // The digest's copy is already retired — or the name is otherwise
+                  // taken: either way these exact bytes are preserved, so this
+                  // capture joins them under a name no scan reads.
+                  let spareName = "journal.retired-\(capturedDigest)-\(UUID().uuidString).json"
+                  _ = renameat(directory, captureName, directory, spareName)
                 }
               } else {
                 _ = renameatx_np(directory, captureName, directory, capturedName, UInt32(RENAME_EXCL))

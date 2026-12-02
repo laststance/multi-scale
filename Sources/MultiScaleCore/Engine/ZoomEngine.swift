@@ -2116,6 +2116,8 @@ public final class ZoomEngine {
       unresolved.append(entry)
     }
     report.missing = unresolved.map { RestoreReport.Missing(appName: $0.appName, bundleID: $0.bundleID, title: $0.title) }
+    let evidenceUnreadable = ports.journal.unreadableDisplacedEvidenceNames
+    report.unreadableEvidence = evidenceUnreadable.isEmpty ? nil : evidenceUnreadable
     return report
   }
 

@@ -252,14 +252,20 @@ public struct RestoreReport: Equatable, Codable, Sendable {
 
   public var restored: Int
   public var missing: [Missing]
+  /// Recovery evidence that would not decode, named as the store names it.
+  /// While any exists, no count of restored windows can prove completeness:
+  /// the only record of a window still away may be one of these files.
+  /// Optional so a report from a build before this field still decodes.
+  public var unreadableEvidence: [String]?
 
-  public init(restored: Int = 0, missing: [Missing] = []) {
+  public init(restored: Int = 0, missing: [Missing] = [], unreadableEvidence: [String]? = nil) {
     self.restored = restored
     self.missing = missing
+    self.unreadableEvidence = unreadableEvidence
   }
 
-  /// Whether every window is back.
-  public var isComplete: Bool { missing.isEmpty }
+  /// Whether every window is back — unknown while evidence is unreadable.
+  public var isComplete: Bool { missing.isEmpty && (unreadableEvidence ?? []).isEmpty }
 
   /// The total number of windows the restore dealt with.
   public var total: Int { restored + missing.count }

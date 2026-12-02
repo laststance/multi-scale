@@ -262,6 +262,8 @@ final class MemoryJournal: JournalStore {
   /// The next save goes through and is told as failed, once. For a disk that took the file and did not confirm it.
   var tellsTheNextSaveAsFailed = false
   var loadError: Error?
+  /// Recovery side files a test makes undecodable, surfaced as the pinned store surfaces them.
+  var unreadableDisplacedEvidenceNames: [String] = []
   /// Where a damaged journal was moved to, and how often that was asked for.
   var quarantinedTo: String?
   var quarantines = 0

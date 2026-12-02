@@ -175,6 +175,24 @@ struct EngineReconcileTests {
     #expect(engine.snapshot.apps.first?.appliedPercent == 125)
   }
 
+  @Test("A restore cannot report completeness while recovery evidence is unreadable")
+  func aRestoreCannotReportCompletenessWhileRecoveryEvidenceIsUnreadable() {
+    // Arrange: a zoomed window is away, and the side evidence that alone names
+    // it cannot be decoded.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.journal.unreadableDisplacedEvidenceNames = ["journal.displaced-damaged.json"]
+
+    // Act
+    let report = engine.restoreAll(reason: .userRequest)
+
+    // Assert: whatever the count of restored windows, the report is not complete.
+    #expect(report.unreadableEvidence == ["journal.displaced-damaged.json"])
+    #expect(!report.isComplete)
+  }
+
   @Test("A level whose display removal is refused stays on record, and a later pass removes it once removal answers")
   func aLevelWhoseDisplayRemovalIsRefusedStaysOnRecord() {
     // Arrange: a zoomed window closes and outlives its three seconds of grace.

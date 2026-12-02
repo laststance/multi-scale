@@ -123,7 +123,7 @@ public enum Strings {
     public static let keysNotFollowed = "macOS isn't passing keys and clicks to multi-scale. Zoom is paused."
     public static let restart = "Restart"
     public static let restartLabel = "Restart multi-scale"
-    public static let pausedUntilRestart = "Restart multi-scale to zoom again."
+    public static let pausedUntilRestart = "Restart multi-scale to zoom again. If a restart does not bring it back, `multi-scale doctor` says why."
     public static let fix = "Fix…"
     public static func largestTooltip(_ app: String) -> String { HUD.atLargest(app) }
     public static let noFrontmostApp = "No app is in front"

@@ -33,7 +33,7 @@ private func aclQualifierIsOwner(_ entry: acl_entry_t, owner: uid_t) -> Bool {
 /// owner-only rule must not make a private restored folder impossible to use.
 /// A list, entry, or principal that cannot be read is treated as unsafe because
 /// recovery files are written with the agent's Accessibility power.
-private func accessListMayLetOthersWrite(descriptor: Int32) -> Bool {
+func accessListMayLetOthersWrite(descriptor: Int32) -> Bool {
   guard let list = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) else { return errno != ENOENT }
   defer { acl_free(UnsafeMutableRawPointer(list)) }
   let mutatingRights = UInt64(
