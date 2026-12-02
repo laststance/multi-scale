@@ -3258,27 +3258,6 @@ struct EngineSystemEventsTests {
     #expect(engine.snapshot.apps.isEmpty)
   }
 
-  @Test("A remembered zoom refused at the tool's start because the app does not answer is not tried again while the app owes its windows' real sizes")
-  func aSilentAppWithRecordsIsNotTriedAgain() {
-    // Arrange: Homebrew quit at 125% with the shrunken size it saved, and runs again when the tool starts again. It does
-    // not answer at that moment.
-    let world = worldAfterAQuitAt125(remembering: 125)
-    world.windows.silentPIDs = [101]
-    let engine = world.makeEngine()
-    _ = engine.reapplyRemembered()
-    let checkedAfterTheStart = engine.snapshot.needsPeriodicCheck
-
-    // Act: it answers, and the next check comes.
-    world.windows.silentPIDs = []
-    world.clock.advance(2)
-    _ = engine.handle(.tick)
-
-    // Assert: as before, nothing is tried for it, and its next zoom gives the window its real size first.
-    #expect(checkedAfterTheStart == false)
-    #expect(engine.snapshot.apps.isEmpty)
-    #expect(world.windows.frame(of: 41)?.size == CGSize(width: 720, height: 505))
-  }
-
   @Test("A remembered zoom that is owed is not tried again once a failed try left a window that owes the frame a restore could not give back")
   func anOwedZoomStopsWhenATryLeavesAWindowOwed() {
     // Arrange: 125% is remembered for Homebrew. The tool starts while the event tap is off. With the tap on, at the first
@@ -5536,8 +5515,8 @@ struct EngineSystemEventsTests {
   @Test("A remembered zoom that a launch's wait applies after a refusal is not applied once more when its picture fails a moment later")
   func aZoomByALaunchsWaitIsNotAppliedAgainWhenItsPictureFails() {
     // Arrange: Homebrew quit at 125%. The tool starts again while Homebrew runs without a window, and waits for it. Half a
-    // minute later the Mac wakes while the event tap is off, which refuses the zoom; Homebrew still owes the size on record,
-    // so that refusal is not tried again (issue #43). The tap is on again, and the window comes back.
+    // minute later the Mac wakes while the event tap is off, which refuses the zoom while Homebrew still owes the size on
+    // record. The tap is on again, and the window comes back.
     let world = World()
     world.launch(homebrew, window: 11, frame: fixtureFrame)
     let first = world.makeEngine()
@@ -5593,10 +5572,10 @@ struct EngineSystemEventsTests {
     #expect(engine.snapshot.needsPeriodicCheck == false)
   }
 
-  @Test("A remembered zoom that is refused when the tool starts is not tried again for an app whose windows still owe their real sizes")
-  func aRefusalOfAnAppWithRecordsIsNotTriedAgain() {
+  @Test("A remembered zoom that is refused when the tool starts waits while its window owes its real size, then applies after the size comes back")
+  func aRefusalOfAnAppWithRecordsIsRetriedAfterTheRealSizeComesBack() {
     // Arrange: Homebrew quit at 125% with the shrunken size it saved, and runs again when the tool starts again. Its
-    // window cannot be resized at that moment, which refuses the zoom.
+    // window cannot be resized at that moment, which refuses the correction before the zoom.
     let world = worldAfterAQuitAt125(remembering: 125)
     world.windows.stuckWindows = [41]
     let engine = world.makeEngine()
@@ -5608,11 +5587,53 @@ struct EngineSystemEventsTests {
     world.clock.advance(2)
     _ = engine.handle(.tick)
 
-    // Assert: as before, its next zoom gives the window its real size first. Nothing is tried for it meanwhile.
-    #expect(checkedAfterTheStart == false)
-    #expect(engine.snapshot.apps.isEmpty)
-    #expect(world.windows.frame(of: 41)?.size == CGSize(width: 720, height: 505))
+    // Assert: the zoom itself is never tried from the shrunken size; the correction is retried first.
+    #expect(checkedAfterTheStart == true)
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [125])
     #expect(engine.currentJournal.entries.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+  }
+
+  @Test("A size correction found inside the zoom is retried before the zoom instead of ending the launch's wait")
+  func aSizeStillOwedInsideTheZoomDoesNotEndTheLaunchWait() {
+    // Arrange: the app is silent when the tool starts, so its correction and zoom wait for a check.
+    let world = worldAfterAQuitAt125(remembering: 125)
+    world.windows.silentPIDs = [101]
+    let engine = world.makeEngine()
+    _ = engine.reapplyRemembered()
+
+    // Act: at the first check the correction's listing fails once, but the zoom's own listing succeeds. Its window is
+    // stuck, so the zoom itself is the first place that can know the real size is still owed.
+    world.windows.silentPIDs = []
+    world.windows.stuckWindows = [41]
+    world.windows.failNextListings = 1
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+    // The window moves again, and the next check can correct it before the zoom.
+    world.windows.stuckWindows = []
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert: the early sizeStillOwed answer did not mark the launch as served; the remembered zoom still applies.
+    #expect(engine.snapshot.apps.map(\.appliedPercent) == [125])
+    #expect(engine.currentJournal.entries.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+  }
+
+  @Test("A relaunched window whose correction is refused when the tool starts gets its real size at a later check even without a remembered zoom")
+  func aRefusedCorrectionIsRetriedWithoutARememberedZoom() {
+    // Arrange: no zoom is remembered. Homebrew still owes the real size it had when it quit zoomed.
+    let world = worldAfterAQuitAt125(remembering: 100)
+    world.windows.stuckWindows = [41]
+    let engine = world.makeEngine()
+    _ = engine.reapplyRemembered()
+
+    // Act
+    world.windows.stuckWindows = []
+    world.clock.advance(2)
+    _ = engine.handle(.tick)
+
+    // Assert
+    #expect(world.windows.frame(of: 41)?.size == CGSize(width: 900, height: 632))
+    #expect(engine.snapshot.apps.isEmpty)
   }
 
   @Test("A remembered zoom that is owed ends when the screen is locked, and is tried again when it is unlocked")

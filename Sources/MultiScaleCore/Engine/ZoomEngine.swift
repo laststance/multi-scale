@@ -413,6 +413,13 @@ public final class ZoomEngine {
     case .success(let resolved): app = resolved
     case .failure(let failure): return .failure(failure)
     }
+    // A zoom or reset by hand supersedes the automatic retry of the launch's
+    // remembered zoom. The launch stays on record as served only for that
+    // zoom: its windows' real sizes are still given back.
+    if pendingRezoom[app.pid]?.served == false {
+      pendingRezoom[app.pid]?.served = true
+      publish()
+    }
     let previous = apps[app.pid]?.appliedPercent ?? ZoomSteps.base
 
     let requested: Int
@@ -570,7 +577,17 @@ public final class ZoomEngine {
         publish()
         continue
       }
-      _ = correctAfterRelaunch(app)
+      let correction = correctAfterRelaunch(app)
+      // The app was already running when the tool started, so no launch event
+      // will ever make its correction retried. Give it the same bounded watch
+      // a launch gets: the zoom stays held while a size is owed, but the size
+      // itself is not abandoned after one refusal.
+      if case .done = correction {
+        // Nothing is owed.
+      } else if pendingRezoom[app.pid] == nil {
+        pendingRezoom[app.pid] = Relaunch(app: app, since: ports.clock.now, zoomsWhenTheWaitEnds: true)
+        publish()
+      }
       guard step > ZoomSteps.base else { continue }
       switch zoom(app, to: step) {
       case .success(let outcome):
@@ -2869,6 +2886,13 @@ public final class ZoomEngine {
           // What the app was owed is over (see below).
           owedRezooms[pid] = nil
         case .failure(let failure):
+          // The zoom looked before the correction above could, and found a
+          // window still at its saved size. That is the wait's own work, not
+          // a refusal of the zoom: correct it at the next check, then try again.
+          if failure.code == .sizeStillOwed {
+            pendingRezoom[pid]?.sizeOwed = true
+            continue
+          }
           // A try that left a window away ends the wait, as a retry that left
           // one away ends what is owed: the window comes first, not the zoom.
           if let report = failure.restore, !report.isComplete {

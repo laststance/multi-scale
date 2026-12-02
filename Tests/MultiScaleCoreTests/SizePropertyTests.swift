@@ -136,25 +136,20 @@ struct SizeProperties {
 
   @Test("A relaunched window has its real size within the half minute even when its app does not answer at the tool's start")
   func sizesComeBackWithinTheHalfMinute() {
-    withKnownIssue(
-      "The case of apps with sizes on record whose remembered zoom is refused at the tool's start (the app does not answer, or its window does not take the size): it is left as on main, and tracked in issue #43.",
-      isIntermittent: true
-    ) {
-      // Arrange: the same sequences, with the app silent, stuck or failing to answer at the tool's start as well
-      var found = PropertyViolations()
-      for seed in PropertyKnobs.seeds {
-        // Act: the tool starts, obstacles come and go, then they end and two checks pass
-        let broken = playASizesSequence(seed: seed, appAnswersAtTheStart: false)
+    // Arrange: the same sequences, with the app silent, stuck or failing to answer at the tool's start as well
+    var found = PropertyViolations()
+    for seed in PropertyKnobs.seeds {
+      // Act: the tool starts, obstacles come and go, then they end and two checks pass
+      let broken = playASizesSequence(seed: seed, appAnswersAtTheStart: false)
 
-        // Assert: the window has its real size, or its app is zoomed from it, and nothing is owed
-        found.played()
-        if let broken { found.add(seed: seed, what: broken.what, events: broken.events) }
-        if found.isFull { break }
-      }
-      found.expectNone(
-        invariant: "A window's real size is never lost: a relaunched window has it within the half minute, or its app is zoomed from it, and nothing is owed.",
-        filter: "SizeProperties/sizesComeBackWithinTheHalfMinute")
+      // Assert: the window has its real size, or its app is zoomed from it, and nothing is owed
+      found.played()
+      if let broken { found.add(seed: seed, what: broken.what, events: broken.events) }
+      if found.isFull { break }
     }
+    found.expectNone(
+      invariant: "A window's real size is never lost: a relaunched window has it within the half minute, or its app is zoomed from it, and nothing is owed.",
+      filter: "SizeProperties/sizesComeBackWithinTheHalfMinute")
   }
 
   @Test("The real size of a relaunched window is never lost: a zoom and a reset give it back whatever the tool and the app went through")
