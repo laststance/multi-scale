@@ -73,9 +73,12 @@ final class DrawnCursor {
   /// stock black and white, whatever the user sees (issue #10).
   private static func pointerColors() -> (fill: NSColor, outline: NSColor)? {
     func color(_ key: String) -> NSColor? {
-      guard let dict = CFPreferencesCopyAppValue(key as CFString, "com.apple.universalaccess" as CFString) as? [String: Double],
-        let red = dict["red"], let green = dict["green"], let blue = dict["blue"]
+      guard
+        let dict = CFPreferencesCopyAppValue(key as CFString, "com.apple.universalaccess" as CFString) as? [String: Double]
       else { return nil }
+      guard let red = dict["red"] else { return nil }
+      guard let green = dict["green"] else { return nil }
+      guard let blue = dict["blue"] else { return nil }
       return NSColor(srgbRed: red, green: green, blue: blue, alpha: dict["alpha"] ?? 1)
     }
     guard let fill = color("cursorFill"), let outline = color("cursorOutline") else { return nil }
@@ -87,22 +90,26 @@ final class DrawnCursor {
   /// pixel's lightness says how much of it is outline — the same blend the
   /// system itself composes. Uncoloured pixels keep their alpha.
   private static func recolor(_ image: NSImage, fill: NSColor, outline: NSColor) -> NSImage? {
-    guard let rep = NSBitmapImageRep(
-      bitmapDataPlanes: nil, pixelsWide: Int(image.size.width), pixelsHigh: Int(image.size.height),
-      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+    guard
+      let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: Int(image.size.width), pixelsHigh: Int(image.size.height),
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
     else { return nil }
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     image.draw(at: .zero, from: NSRect(origin: .zero, size: image.size), operation: .sourceOver, fraction: 1)
     NSGraphicsContext.restoreGraphicsState()
-    guard let f = fill.usingColorSpace(.deviceRGB), let o = outline.usingColorSpace(.deviceRGB), let pixels = rep.bitmapData
-    else { return nil }
+    guard let f = fill.usingColorSpace(.deviceRGB) else { return nil }
+    guard let o = outline.usingColorSpace(.deviceRGB) else { return nil }
+    guard let pixels = rep.bitmapData else { return nil }
     for index in stride(from: 0, to: rep.bytesPerRow * rep.pixelsHigh, by: 4) {
       // Rows may carry padding: skip what is outside the image's width.
       let column = (index % rep.bytesPerRow) / 4
       guard column < rep.pixelsWide else { continue }
-      let red = pixels[index], green = pixels[index + 1], blue = pixels[index + 2]
+      let red = pixels[index]
+      let green = pixels[index + 1]
+      let blue = pixels[index + 2]
       let light = (0.299 * Double(red) + 0.587 * Double(green) + 0.114 * Double(blue)) / 255
       pixels[index] = UInt8((f.redComponent * (1 - light) + o.redComponent * light) * 255)
       pixels[index + 1] = UInt8((f.greenComponent * (1 - light) + o.greenComponent * light) * 255)
