@@ -53,6 +53,13 @@ public struct UsageError: Error, Equatable, Sendable {
   }
 
   public static let exitCode: Int32 = MSCode.usage.exitCode
+
+  /// The error as a failure of the usual shape, so that `--json` answers can
+  /// carry it: a command line that could not be understood is a failure of the
+  /// usage code, and nothing was started, so nothing is left changed.
+  public var failure: MSFailure {
+    MSFailure(.usage, what: message, fix: fix)
+  }
 }
 
 /// The command line: one table of commands, from which the parser, the help

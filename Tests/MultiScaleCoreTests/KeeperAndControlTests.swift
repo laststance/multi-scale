@@ -1199,6 +1199,27 @@ struct CommandLineTests {
     #expect(files.count == 2)
     #expect(understood == askers)
   }
+  @Test("A command line that cannot be understood still answers as JSON when it asked for JSON")
+  func aUsageErrorCarriesAJSONShape() {
+    // Arrange: the mistake the issue names — `zoom` without its action,
+    // with `--json` on the line.
+    let parsed = CLI.parse(["zoom", "frontmost", "--json"])
+
+    // Act
+    guard case .failure(let usage) = parsed else {
+      Issue.record("the command line was understood although it should not be")
+      return
+    }
+    let json = CLIRenderer.json(.failed(usage.failure), home: "/Users/tester")
+
+    // Assert: the answer is the failure shape every other JSON answer has —
+    // the usage code, what was wrong and the fix — not terminal text.
+    #expect(json.contains("\"code\" : \"MS2000\""))
+    #expect(json.contains("\"what\""))
+    #expect(json.contains("\"fix\""))
+    #expect(!json.contains("multi-scale: "))
+  }
+
 }
 
 @Suite("Error contract")

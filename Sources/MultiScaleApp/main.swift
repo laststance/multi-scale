@@ -13,9 +13,16 @@ import MultiScaleCore
 signal(SIGPIPE, SIG_IGN)
 setlinebuf(stdout)
 
-switch CLI.parse(Array(CommandLine.arguments.dropFirst())) {
+let arguments = Array(CommandLine.arguments.dropFirst())
+switch CLI.parse(arguments) {
 case .failure(let usage):
-  FileHandle.standardError.write(Data((usage.terminalLines().joined(separator: "\n") + "\n").utf8))
+  // A usage error is answered like every other failure: as JSON when the
+  // command line asked for it, wherever in it `--json` stood.
+  if arguments.contains("--json") {
+    print(CLIRenderer.json(.failed(usage.failure)))
+  } else {
+    FileHandle.standardError.write(Data((usage.terminalLines().joined(separator: "\n") + "\n").utf8))
+  }
   exit(UsageError.exitCode)
 
 case .success(let command):
