@@ -238,19 +238,6 @@ enum PermissionState: Equatable {
   }
 }
 
-/// The three moments of the demo.
-enum DemoState: Equatable {
-  /// "Press ⌘ +" with the body text.
-  case before
-  /// After the first zoom: "That's it." with the two rule lines and "Done".
-  case after
-  /// The zoom failed here: the error line with its code and the doctor hint.
-  case failed(code: String)
-  /// The zoom worked, but "Done" could not put the window back. The window
-  /// stays open and says so; "Done" tries again.
-  case notPutBack
-}
-
 /// Everything the setup window shows.
 ///
 /// Built by the runtime while the window is open, once a second while it

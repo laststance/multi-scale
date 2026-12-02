@@ -199,7 +199,7 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
       // The outcome a permission loss interrupted is still the demo's:
       // a failure's explanation is not lost with the rows, and neither is the end.
       if model.phase == .permissions || model.phase == .tapOff {
-        model.phase = restoreOwed ? .demo(.notPutBack) : .demo(lastDemoOutcome ?? .before)
+        model.phase = .demo(DemoOutcome.atReturn(restoreOwed: restoreOwed, interrupted: lastDemoOutcome))
       }
       demoWasShown = true
     case .permissions:
