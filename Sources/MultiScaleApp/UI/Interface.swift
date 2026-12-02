@@ -44,6 +44,9 @@ final class Interface {
   private var cursorScheduled = false
   /// Apps whose front window was in native full screen when last looked at.
   private var fullScreenApps: Set<Int32> = []
+  /// One generation counter per full-screen question: an answer that comes
+  /// back late may never overwrite the answer of a newer ask.
+  private var fullScreenGenerations = Generations<Int32>()
 
   /// `MULTI_SCALE_ONLY=<bundle id>` leaves the keys of every other app alone. For live tests.
   private let onlyApp = ProcessInfo.processInfo.environment["MULTI_SCALE_ONLY"]
@@ -536,6 +539,11 @@ final class Interface {
   /// full screen, where zoom is not available, and refreshes an open popover
   /// when the answer changed.
   private func checkFullScreen(of pid: Int32) {
+    // The generation is taken before the ask leaves: an older ask that comes
+    // back after a newer one finds its token stale and writes nothing.
+    lock.lock()
+    let generation = fullScreenGenerations.start(pid)
+    lock.unlock()
     // Not on the world queue: an app that does not answer takes a second per
     // request, and the pointer bridge's list of windows must not wait for it.
     DispatchQueue.global(qos: .userInitiated).async { [self] in
@@ -551,6 +559,12 @@ final class Interface {
         isFullScreen = value as? Bool ?? false
       }
       lock.lock()
+      // A stale answer writes nothing: a newer ask has answered since, or
+      // will, and its answer is the truth.
+      guard fullScreenGenerations.isCurrent(pid, token: generation) else {
+        lock.unlock()
+        return
+      }
       let changed = fullScreenApps.contains(pid) != isFullScreen
       if isFullScreen { fullScreenApps.insert(pid) } else { fullScreenApps.remove(pid) }
       lock.unlock()
