@@ -349,6 +349,8 @@ public final class FileJournalStore: JournalStore {
   private let beforePinnedConflictResolution: (() -> Void)?
   /// Test seam: evidence can be replaced exactly after retirement scans it.
   private let beforeRetiringDisplacedEvidence: (() -> Void)?
+  /// Test seam: a replacement can arrive exactly before quarantine renames the public journal.
+  private let beforePinnedQuarantineRename: (() -> Void)?
   /// State directories whose journals this store has written or whose records
   /// the engine has adopted. A return to one of them is not a restored backup.
   private var knownPinnedIdentities: Set<DirectoryIdentity> = []
@@ -514,7 +516,13 @@ public final class FileJournalStore: JournalStore {
     defer { closedir(stream) }
     var evidence: [DisplacedEvidence] = []
     let supersededDigest = xattrString(named: publicName, attribute: AtomicFile.predecessorXattrName, inDirectory: directory)
-    while let entry = readdir(stream) {
+    while true {
+      // `readdir` uses the same nil answer for the end and for an error.
+      errno = 0
+      guard let entry = readdir(stream) else {
+        if errno != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        break
+      }
       var bytes = entry.pointee.d_name
       let name = withUnsafeBytes(of: &bytes) { raw -> String in
         String(cString: raw.baseAddress!.assumingMemoryBound(to: CChar.self))
@@ -581,6 +589,7 @@ public final class FileJournalStore: JournalStore {
     beforePinnedExclusiveCreate = nil
     beforePinnedConflictResolution = nil
     beforeRetiringDisplacedEvidence = nil
+    beforePinnedQuarantineRename = nil
   }
 
   /// A store whose pinned writes use test-defined ownership and race checks.
@@ -588,7 +597,8 @@ public final class FileJournalStore: JournalStore {
     url: URL, pinnedDirectory: PinnedStateDirectory, ownershipValidation: @escaping (Int32) -> Bool,
     beforePinnedExclusiveCreate: (() -> Void)? = nil,
     beforePinnedConflictResolution: (() -> Void)? = nil,
-    beforeRetiringDisplacedEvidence: (() -> Void)? = nil
+    beforeRetiringDisplacedEvidence: (() -> Void)? = nil,
+    beforePinnedQuarantineRename: (() -> Void)? = nil
   ) {
     self.url = url
     self.pinnedDirectory = pinnedDirectory
@@ -597,6 +607,7 @@ public final class FileJournalStore: JournalStore {
     self.beforePinnedExclusiveCreate = beforePinnedExclusiveCreate
     self.beforePinnedConflictResolution = beforePinnedConflictResolution
     self.beforeRetiringDisplacedEvidence = beforeRetiringDisplacedEvidence
+    self.beforePinnedQuarantineRename = beforePinnedQuarantineRename
   }
 
   /// A store whose writes go through `write`, for a test of a disk that is full.
@@ -608,6 +619,7 @@ public final class FileJournalStore: JournalStore {
     beforePinnedExclusiveCreate = nil
     beforePinnedConflictResolution = nil
     beforeRetiringDisplacedEvidence = nil
+    beforePinnedQuarantineRename = nil
   }
 
   public func load() throws -> Journal {
@@ -657,7 +669,25 @@ public final class FileJournalStore: JournalStore {
           data = pinned
           readIdentity = seenIdentity
         } else {
-          data = try Data(contentsOf: url)
+          // Offline status and restore have no locked directory, but they still
+          // must not mistake an interrupted swap for an empty journal. Scan and
+          // read relative to one directory instance with the same bounded,
+          // nonblocking regular-file checks as pinned recovery.
+          let directory = open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+          guard directory >= 0 else {
+            if errno == ENOENT { return Journal() }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+          }
+          defer { close(directory) }
+          displacedEvidence = try Self.displacedEvidence(inDirectory: directory, publicName: url.lastPathComponent)
+          guard let unpinned = try Self.evidenceDataIfPresent(named: url.lastPathComponent, inDirectory: directory) else {
+            var missing = Journal()
+            for displaced in displacedEvidence where !displaced.superseded {
+              missing = Self.reconciling(current: missing, replacement: displaced.journal)
+            }
+            return missing
+          }
+          data = unpinned
         }
       } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
         // No file: nothing was ever moved. Only this is "nothing is away".
@@ -704,6 +734,7 @@ public final class FileJournalStore: JournalStore {
       let moved =
         (try? pinnedDirectory.withUsableFileDescriptor { directory in
           guard let identity = Self.identity(of: directory) else { return false }
+          let capturedContent: UnreadableEvidence.Content
           if let evidence = unreadableEvidence {
             // Only the exact file that failed decoding may be moved aside.
             guard evidence.identity == identity else { return false }
@@ -717,13 +748,40 @@ public final class FileJournalStore: JournalStore {
                 file == currentFile
               else { return false }
             }
+            capturedContent = evidence.content
           } else {
             // A direct quarantine still protects evidence: never move a readable journal.
             guard let currentData = try AtomicFile.recoveryDataIfPresent(named: url.lastPathComponent, inDirectory: directory),
               (try? Self.decode(currentData, path: url.path)) == nil
             else { return false }
+            capturedContent = .bytes(currentData)
           }
+          beforePinnedQuarantineRename?()
           guard renameat(directory, url.lastPathComponent, directory, name) == 0 else { return false }
+
+          // The path race cannot be closed by validation alone: a replacement can
+          // win after validation and before the rename. Judge the exact occupant
+          // that was captured at the quarantine name before calling it damage.
+          let capturedIsTheUnreadableFile: Bool
+          switch capturedContent {
+          case .bytes(let data):
+            capturedIsTheUnreadableFile =
+              (try? AtomicFile.recoveryDataIfPresent(named: name, inDirectory: directory)) == data
+          case .oversizedFile(let file):
+            capturedIsTheUnreadableFile =
+              (try? AtomicFile.regularFileIdentityIfPresent(named: name, inDirectory: directory)) == file
+          }
+          guard capturedIsTheUnreadableFile else {
+            // A valid replacement captured by the rename is recovery evidence,
+            // never unreadable damage. Keep it where startup recovery can find it.
+            if let replacementData = try? Self.evidenceDataIfPresent(named: name, inDirectory: directory),
+              let replacement = try? Self.decode(replacementData, path: name), replacement.schema <= Journal.currentSchema
+            {
+              let evidenceName = "journal.displaced-\(UUID().uuidString).json"
+              if renameat(directory, name, directory, evidenceName) == 0 { fsync(directory) }
+            }
+            return false
+          }
           guard pinnedDirectory.namesPublicDirectory(directory) else {
             // A replacement owns the public path now; put the evidence back rather
             // than claim a quarantine path nobody can reach.

@@ -177,6 +177,19 @@ enum CommandLineClient {
     return ControlReply(exitCode: report.isHealthy ? 0 : MSCode.accessibilityNotGranted.exitCode, doctor: report)
   }
 
+  /// Removes one result file without ever descending into a directory.
+  ///
+  /// `unlinkat` without `AT_REMOVEDIR` unlinks a regular file or a symbolic
+  /// link itself and refuses a directory. The parent is opened first so the
+  /// operation names one entry inside the intended directory rather than
+  /// recursively deleting whatever a replacement path now holds.
+  static func removeFileIfPresent(at url: URL) {
+    let directory = open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard directory >= 0 else { return }
+    defer { close(directory) }
+    unlinkat(directory, url.lastPathComponent, 0)
+  }
+
   /// A bounded read of a regular file, never following a link at its name.
   ///
   /// The restore result is small state, and reading it must not turn a link or
@@ -236,7 +249,7 @@ enum CommandLineClient {
     // this run's unique name there proves nothing about the restore.
     let trustedAnswer = layout.restoreResultFallbackURL(askedBy: asker)
     let cleanup = [layout.restoreResultURL(askedBy: asker), trustedAnswer].compactMap { $0 }
-    defer { for file in cleanup { try? FileManager.default.removeItem(at: file) } }
+    defer { for file in cleanup { removeFileIfPresent(at: file) } }
     let process = Process()
     if let bundlePath = AppLocation.bundlePath {
       // Through Launch Services, so that the app's own grant applies, also

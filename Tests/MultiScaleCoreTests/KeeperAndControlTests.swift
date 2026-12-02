@@ -1586,6 +1586,39 @@ struct FilesAndSocketsTests {
     #expect(!returned)
   }
 
+  @Test("An unpinned journal that is a pipe does not hang a read")
+  func anUnpinnedJournalThatIsAPipeDoesNotHangARead() throws {
+    // Arrange: no agent owns the state folder, and a pipe with no writer stands where the journal should be.
+    let state = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let journalPath = state.appendingPathComponent("journal.json").path
+    #expect(mkfifo(journalPath, 0o600) == 0)
+    let heldOpen = open(journalPath, O_RDWR | O_CLOEXEC)
+    try #require(heldOpen >= 0)
+    let store = FileJournalStore(url: state.appendingPathComponent("journal.json"))
+
+    // Act: the read runs in the background because a reader with a writer present never reaches EOF.
+    let answered = DispatchSemaphore(value: 0)
+    var threw = false
+    var returned = false
+    DispatchQueue.global().async {
+      do {
+        _ = try store.load()
+        returned = true
+      } catch {
+        threw = true
+      }
+      answered.signal()
+    }
+
+    // Assert: a special file is refused at once, not read as the journal.
+    let early = answered.wait(timeout: .now() + 2)
+    if early == .timedOut { close(heldOpen) }
+    #expect(early == .success)
+    #expect(threw)
+    #expect(!returned)
+  }
+
   @Test("A state file beyond the size ceiling is not read without end")
   func aStateFileBeyondTheSizeCeilingIsNotReadWithoutEnd() throws {
     // Arrange: a regular file where the journal should be is larger than any state file can legitimately be.
@@ -1923,6 +1956,26 @@ struct FilesAndSocketsTests {
     let loaded = try recovered.load()
 
     // Assert: the visible displaced evidence is not stranded beside the stale public journal.
+    #expect(loaded.entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("An unpinned journal read finds visible displaced evidence")
+  func anUnpinnedJournalReadFindsVisibleDisplacedEvidence() throws {
+    // Arrange: offline status and restore use an unpinned store beside a crash-interrupted journal swap.
+    let state = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let journalURL = state.appendingPathComponent("journal.json")
+    let entry = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    try FileJournalStore(url: journalURL).save(Journal())
+    try FileJournalStore(url: state.appendingPathComponent("journal.displaced-crash.json")).save(Journal(entries: [entry]))
+
+    // Act
+    let loaded = try FileJournalStore(url: journalURL).load()
+
+    // Assert: an empty public journal does not erase the only remaining window record.
     #expect(loaded.entries.map(\.windowNumber) == [11])
   }
 
@@ -2536,6 +2589,43 @@ struct FilesAndSocketsTests {
     // Assert: the healthy replacement is recovery evidence, not the damaged file that was read elsewhere.
     #expect(keptAt == nil)
     #expect(try FileJournalStore(url: journalURL).load().entries.map(\.windowNumber) == [11])
+  }
+
+  @Test("A replacement that wins the quarantine race is preserved as recovery evidence")
+  func aReplacementThatWinsTheQuarantineRaceIsPreservedAsRecoveryEvidence() throws {
+    // Arrange: a damaged journal is read, then a valid backup replaces it exactly before quarantine renames the path.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let journalURL = state.appendingPathComponent("journal.json")
+    try Data("not a journal".utf8).write(to: journalURL)
+    let backup = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let backupJournal = Journal(entries: [backup])
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
+    let backupData = try encoder.encode(backupJournal)
+    var store: FileJournalStore!
+    store = FileJournalStore(
+      url: journalURL, pinnedDirectory: pinned, ownershipValidation: { _ in true },
+      beforePinnedQuarantineRename: {
+        try? backupData.write(to: journalURL)
+      })
+    #expect(throws: (any Error).self) { try store.load() }
+
+    // Act
+    let keptAt = store.quarantine()
+
+    // Assert: the replacement is not hidden as unreadable damage; recovery can still adopt it.
+    #expect(keptAt == nil)
+    #expect(try store.load().entries.map(\.windowNumber) == [11])
+    let names = try FileManager.default.contentsOfDirectory(atPath: state.path)
+    #expect(names.contains { $0.hasPrefix("journal.displaced-") && $0.hasSuffix(".json") })
   }
 
   @Test("An oversized unreadable journal is moved aside without being read into memory")
@@ -3868,6 +3958,25 @@ struct FilesAndSocketsTests {
     #expect(connection != nil)
     if let unowned { close(unowned) }
     if let connection { close(connection) }
+  }
+
+  @Test("Restore result cleanup refuses a directory replacement")
+  func restoreResultCleanupRefusesADirectoryReplacement() throws {
+    // Arrange: the result path is occupied by a directory with content the command never made.
+    let root = temporaryFolder()
+    let result = root.appendingPathComponent("restore-result-test.json")
+    try FileManager.default.createDirectory(at: result, withIntermediateDirectories: true)
+    let sentinel = result.appendingPathComponent("sentinel")
+    try Data("keep".utf8).write(to: sentinel)
+
+    // Act
+    CommandLineClient.removeFileIfPresent(at: result)
+
+    // Assert: cleanup is file-only; a directory replacement is never recursively deleted.
+    #expect(FileManager.default.fileExists(atPath: sentinel.path))
+    var isDirectory = ObjCBool(false)
+    #expect(FileManager.default.fileExists(atPath: result.path, isDirectory: &isDirectory))
+    #expect(isDirectory.boolValue)
   }
 
   @Test("The keeper accepts only a hello for its own state folder")
