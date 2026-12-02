@@ -612,6 +612,13 @@ final class AgentRuntime {
           .partialRestore, what: Strings.Failures.displacedEvidenceUnreadable(names: unreadable, restored: outcome.restored),
           leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordUnreadableStatusFix)
       }
+      // A contested frame is not proven right by moving every window: the same
+      // answer the restore without an agent gives.
+      if let conflicted = outcome.conflictedEvidence, !conflicted.isEmpty {
+        failure = MSFailure(
+          .partialRestore, what: Strings.Failures.displacedEvidenceConflicting(names: conflicted, restored: outcome.restored),
+          leftChanged: Strings.Failures.recordUnreadableLeft, fix: Strings.Failures.recordUnreadableStatusFix)
+      }
       // "0 of 0" beside a record that cannot be read is not "every window
       // is back": nobody knows which windows the record named. And with
       // every window back, a record that could not be written is still

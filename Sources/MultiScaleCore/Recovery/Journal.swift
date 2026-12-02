@@ -262,6 +262,11 @@ public protocol JournalStore: AnyObject {
   /// named here: what they alone held is not in what was recovered.
   var unreadableDisplacedEvidenceNames: [String] { get }
 
+  /// Recovery side files whose records conflicted with another copy's in the
+  /// latest read. The frame a restore put back was contested while any are
+  /// named here, and a successful move is not proof the right frame won.
+  var conflictedDisplacedEvidenceNames: [String] { get }
+
   /// Marks the last journal this store read as adopted by the caller.
   ///
   /// Reading alone is never adoption: a caller may only compare the file with
@@ -725,6 +730,16 @@ public final class FileJournalStore: JournalStore {
     }
   }
 
+  /// Whether every window a captured copy names is already on record with the
+  /// same original frame. An identity match without that agreement is not
+  /// coverage: the copy can be the only witness of a different frame, and
+  /// deleting it loses exactly what recovery exists for.
+  private static func recoveryDataCovered(_ captured: Journal, by settled: Journal) -> Bool {
+    captured.entries.allSatisfy { entry in
+      settled.entries.contains { held in sameWindow(held, entry) && held.realFrame == entry.realFrame }
+    }
+  }
+
   private static func reconciling(current: Journal, replacement: Journal) -> Journal {
     var merged = current
     for entry in replacement.entries {
@@ -822,6 +837,16 @@ public final class FileJournalStore: JournalStore {
                 body: { displaced in
                   displacedDigests.append(displaced.digest)
                   guard !displaced.superseded else { return }
+                  // A copy in the conflicted namespace already lost a dispute in
+                  // an earlier launch. It is never merged again — its name is the
+                  // conflict made durable — but it is still reported, because what
+                  // it holds is not where any window was put back.
+                  if displaced.name.hasPrefix("journal.displaced-conflicted-") {
+                    if !self.conflictedDisplacedEvidenceNames.contains(displaced.name) {
+                      self.conflictedDisplacedEvidenceNames.append(displaced.name)
+                    }
+                    return
+                  }
                   if Self.conflictsOverFrames(current: displacedMerged, replacement: displaced.journal),
                     !self.conflictedDisplacedEvidenceNames.contains(displaced.name)
                   {
@@ -830,8 +855,17 @@ public final class FileJournalStore: JournalStore {
                   displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
                 }
               )
-              // Mark and contents come through one descriptor, so the scan's
-              // superseded judgments answer for the very bytes this load adopts.
+              // The conflict outlives this launch only when the losing copy does:
+              // moved into the conflicted namespace, it is out of automatic replay
+              // while its witness stays on disk for as long as the folder lives.
+              for index in self.conflictedDisplacedEvidenceNames.indices {
+                let name = self.conflictedDisplacedEvidenceNames[index]
+                guard name.hasPrefix("journal.displaced-"), !name.hasPrefix("journal.displaced-conflicted-") else { continue }
+                let quarantined = "journal.displaced-conflicted-" + name.dropFirst("journal.displaced-".count)
+                if renameat(directory, name, directory, quarantined) == 0 {
+                  self.conflictedDisplacedEvidenceNames[index] = quarantined
+                }
+              }
               do {
                 guard let snapshot = try Self.publicJournalSnapshot(named: url.lastPathComponent, inDirectory: directory)
                 else { return Data?.none }
@@ -896,6 +930,12 @@ public final class FileJournalStore: JournalStore {
             body: { displaced in
               displacedDigests.append(displaced.digest)
               guard !displaced.superseded else { return }
+              if displaced.name.hasPrefix("journal.displaced-conflicted-") {
+                if !self.conflictedDisplacedEvidenceNames.contains(displaced.name) {
+                  self.conflictedDisplacedEvidenceNames.append(displaced.name)
+                }
+                return
+              }
               if Self.conflictsOverFrames(current: displacedMerged, replacement: displaced.journal),
                 !self.conflictedDisplacedEvidenceNames.contains(displaced.name)
               {
@@ -904,6 +944,14 @@ public final class FileJournalStore: JournalStore {
               displacedMerged = Self.reconciling(current: displacedMerged, replacement: displaced.journal)
             }
           )
+          for index in self.conflictedDisplacedEvidenceNames.indices {
+            let name = self.conflictedDisplacedEvidenceNames[index]
+            guard name.hasPrefix("journal.displaced-"), !name.hasPrefix("journal.displaced-conflicted-") else { continue }
+            let quarantined = "journal.displaced-conflicted-" + name.dropFirst("journal.displaced-".count)
+            if renameat(directory, name, directory, quarantined) == 0 {
+              self.conflictedDisplacedEvidenceNames[index] = quarantined
+            }
+          }
           guard let snapshot = try Self.publicJournalSnapshot(named: url.lastPathComponent, inDirectory: directory) else {
             return displacedMerged
           }
@@ -1143,6 +1191,7 @@ public final class FileJournalStore: JournalStore {
               // witness of the losing version. It stays visible until the
               // conflict it is named in has been answered, never retired.
               if conflictedDisplacedEvidenceNames.contains(scannedName) { continue }
+              if scannedName.hasPrefix("journal.displaced-conflicted-") { continue }
               // Capture by rename before judging: the bytes read after this move are
               // exactly the bytes a successful unlink removes. A replacement that
               // arrives meanwhile is merely captured and left visible if it is new.
@@ -1158,7 +1207,9 @@ public final class FileJournalStore: JournalStore {
               // cannot see. It is never redundant evidence here, so never deleted.
               guard capturedJournal.schema <= Journal.currentSchema else { continue }
               let capturedDigest = Self.digest(of: capturedData)
-              let represented = Self.reconciling(current: journalToWrite, replacement: capturedJournal) == journalToWrite
+              let represented =
+                Self.reconciling(current: journalToWrite, replacement: capturedJournal) == journalToWrite
+                && Self.recoveryDataCovered(capturedJournal, by: journalToWrite)
               let adopted = adoptedEvidenceDigests[identity]?.contains(capturedDigest) == true
               let superseded =
                 Self.xattrString(

@@ -257,11 +257,16 @@ public struct RestoreReport: Equatable, Codable, Sendable {
   /// the only record of a window still away may be one of these files.
   /// Optional so a report from a build before this field still decodes.
   public var unreadableEvidence: [String]?
+  /// Recovery evidence whose records disagreed about a window's original
+  /// frame. The restore may have moved everything and still be wrong: the
+  /// frame it chose was contested, and the losing witness is named here.
+  public var conflictedEvidence: [String]?
 
-  public init(restored: Int = 0, missing: [Missing] = [], unreadableEvidence: [String]? = nil) {
+  public init(restored: Int = 0, missing: [Missing] = [], unreadableEvidence: [String]? = nil, conflictedEvidence: [String]? = nil) {
     self.restored = restored
     self.missing = missing
     self.unreadableEvidence = unreadableEvidence
+    self.conflictedEvidence = conflictedEvidence
   }
 
   /// Whether every window is back — unknown while evidence is unreadable.

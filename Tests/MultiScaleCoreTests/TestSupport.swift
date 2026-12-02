@@ -264,6 +264,8 @@ final class MemoryJournal: JournalStore {
   var loadError: Error?
   /// Recovery side files a test makes undecodable, surfaced as the pinned store surfaces them.
   var unreadableDisplacedEvidenceNames: [String] = []
+  /// Recovery side files a test makes conflicted, surfaced as the pinned store surfaces them.
+  var conflictedDisplacedEvidenceNames: [String] = []
   /// Where a damaged journal was moved to, and how often that was asked for.
   var quarantinedTo: String?
   var quarantines = 0

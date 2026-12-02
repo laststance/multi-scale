@@ -2029,6 +2029,44 @@ struct FilesAndSocketsTests {
     #expect(loaded.entries.map(\.windowNumber) == [11])
   }
 
+  @Test("A frame that lost a conflict never replays, and the conflict survives the launch that settled it")
+  func aFrameThatLostAConflictNeverReplaysAndTheConflictSurvives() throws {
+    // Arrange: two displaced copies of one window disagree about its original frame.
+    let state = temporaryFolder().appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let journalURL = state.appendingPathComponent("journal.json")
+    let older = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 220, y: 225, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 220, y: 192, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_000))
+    let newer = JournalEntry(
+      pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "", realFrame: CGRect(x: 40, y: 50, width: 900, height: 632),
+      realDisplayID: 1, realDisplayUUID: "DISPLAY-1", relativeFrame: CGRect(x: 40, y: 17, width: 900, height: 632),
+      stateSince: Date(timeIntervalSince1970: 1_800_000_100))
+    try FileJournalStore(url: journalURL).save(Journal())
+    try FileJournalStore(url: state.appendingPathComponent("journal.displaced-older.json")).save(Journal(entries: [older]))
+    try FileJournalStore(url: state.appendingPathComponent("journal.displaced-newer.json")).save(Journal(entries: [newer]))
+
+    // Act: the first load sees the dispute.
+    let first = FileJournalStore(url: journalURL)
+    _ = try first.load()
+
+    // Assert: the loser is named, and its file is moved out of automatic replay.
+    #expect(first.conflictedDisplacedEvidenceNames.count == 1)
+    #expect(first.conflictedDisplacedEvidenceNames.first?.hasPrefix("journal.displaced-conflicted-") == true)
+    let names = try FileManager.default.contentsOfDirectory(atPath: state.path)
+    #expect(names.contains { $0.hasPrefix("journal.displaced-conflicted-") })
+
+    // Act: a later launch reads the folder the first one left behind.
+    let second = FileJournalStore(url: journalURL)
+    let reloaded = try second.load()
+
+    // Assert: the losing frame never enters the merge again, and the dispute is still reported.
+    #expect(reloaded.entries.count == 1)
+    #expect(second.conflictedDisplacedEvidenceNames.count == 1)
+    #expect(second.conflictedDisplacedEvidenceNames.first?.hasPrefix("journal.displaced-conflicted-") == true)
+  }
+
   @Test("A conflict exposes displaced evidence before resolving it")
   func aConflictExposesDisplacedEvidenceBeforeResolvingIt() throws {
     // Arrange: a backup arrives after measurement and is captured by the first swap.
@@ -2359,10 +2397,12 @@ struct FilesAndSocketsTests {
     let journal = try store.load()
 
     // Assert: one frame is recovered, and neither copy passes silently — the
-    // contested copy is named for the partial-restore report.
+    // contested copy is named for the partial-restore report, moved out of
+    // automatic replay under the conflicted namespace it keeps across launches.
     #expect(journal.entries.count == 1)
     #expect(
-      store.conflictedDisplacedEvidenceNames == ["journal.displaced-newer.json"] || store.conflictedDisplacedEvidenceNames == ["journal.displaced-older.json"])
+      store.conflictedDisplacedEvidenceNames == ["journal.displaced-conflicted-newer.json"]
+        || store.conflictedDisplacedEvidenceNames == ["journal.displaced-conflicted-older.json"])
   }
 
   @Test("Two displaced journals agreeing on a window frame surface no conflict")
