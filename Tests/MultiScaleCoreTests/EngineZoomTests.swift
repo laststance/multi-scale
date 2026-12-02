@@ -3400,6 +3400,27 @@ struct EngineRestoreTests {
     #expect(World.outcome(reply)?.isFittedMaximum == true)
   }
 
+  @Test("A window whose smallest size is a quarter of a point below what it once refused is zoomed to the step that was asked for")
+  func aSmallestSizeBarelyBelowTheRefusedOneDoesNotCapAZoom() {
+    // Arrange: a window of 1200 by 800 that would not be shorter than 723.7 points, which fit the display
+    // up to 149%: the hint for 150% is 149%. Then it was reset. Since the reset the window can be a quarter
+    // of a point shorter, 723.45 points, and 723.45 points of height fit the 723.5 that 150% offers.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: CGRect(x: 100, y: 100, width: 1200, height: 800))
+    world.windows.minimumSizes[11] = CGSize(width: 400, height: 723.7)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(150))
+    _ = engine.apply(.frontmost, .reset)
+    world.windows.minimumSizes[11] = CGSize(width: 400, height: 723.45)
+
+    // Act
+    let reply = engine.apply(.frontmost, .percent(150))
+
+    // Assert: 150%, not the 149% that the size a quarter of a point taller allowed.
+    #expect(World.outcome(reply)?.appliedPercent == 150)
+    #expect(world.journal.journal.entries.map(\.percent) == [150])
+  }
+
   // Value: protects=a zoom from an out-of-date size hint whose window will not go back fails honestly, with the window on record as away;
   // fails_when=the count of windows that did not go back is ignored after a hint that no longer held;
   // why_new=the hint tests above cover a window that goes back; seam=none;

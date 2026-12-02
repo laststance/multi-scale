@@ -277,21 +277,25 @@ public final class ZoomEngine {
     /// The windows whose remembered sizes set that percentage, each with
     /// the size it refused on the axes that count (zero on the other).
     let limits: [WindowID: CGSize]
+    /// What the level that was asked for offers each of those windows on
+    /// the axes that count (zero on the other).
+    let offers: [WindowID: CGSize]
 
-    /// Whether the windows said again what the memory said: each window
-    /// that set the percentage was asked for less than its remembered size,
-    /// and stopped at that size.
+    /// Whether the windows still refuse the level that was asked for: each
+    /// window that set the percentage was asked for less than its remembered
+    /// size, and what it took is judged by the fit rule of that level — a
+    /// window that fits it can do more than the hint knew, however close to
+    /// its remembered size it stopped.
     ///
-    /// A window that went below it can do more than the hint knew, and one
-    /// that closed during the step limits nothing any more: in both cases
-    /// the percentage that was asked for has to be tried itself.
+    /// A window that closed during the step limits nothing any more: then,
+    /// too, the percentage that was asked for has to be tried itself.
     ///
     /// - Parameter probed: What each window took when it was asked for less.
     func holds(in probed: [WindowID: CGRect]) -> Bool {
       limits.allSatisfy { window, limit in
-        guard let frame = probed[window] else { return false }
-        let wide = limit.width == 0 || frame.width >= limit.width - FitPlanner.slack
-        let tall = limit.height == 0 || frame.height >= limit.height - FitPlanner.slack
+        guard let frame = probed[window], let offer = offers[window] else { return false }
+        let wide = limit.width == 0 || frame.width > offer.width + FitPlanner.slack
+        let tall = limit.height == 0 || frame.height > offer.height + FitPlanner.slack
         return wide && tall
       }
     }
@@ -3325,6 +3329,8 @@ public final class ZoomEngine {
       let isWidth: Bool
       let percent: Int
       let refused: CGFloat
+      /// What the level that was asked for offers on this axis.
+      let offer: CGFloat
     }
     var found: [Limit] = []
     for member in members {
@@ -3333,20 +3339,27 @@ public final class ZoomEngine {
       let virtual = LevelGeometry.virtualUsableSize(forRealUsable: usable, percent: percent)
       if hint.width > virtual.width {
         let allowed = FitPlanner.largestPercent(minimumSize: hint, bindsWidth: true, bindsHeight: false, realUsable: usable, atMost: percent)
-        found.append(Limit(window: member.info.id, isWidth: true, percent: allowed, refused: hint.width))
+        found.append(Limit(window: member.info.id, isWidth: true, percent: allowed, refused: hint.width, offer: virtual.width))
       }
       if hint.height > virtual.height {
         let allowed = FitPlanner.largestPercent(minimumSize: hint, bindsWidth: false, bindsHeight: true, realUsable: usable, atMost: percent)
-        found.append(Limit(window: member.info.id, isWidth: false, percent: allowed, refused: hint.height))
+        found.append(Limit(window: member.info.id, isWidth: false, percent: allowed, refused: hint.height, offer: virtual.height))
       }
     }
     guard let fitted = found.map(\.percent).min(), fitted < percent, fitted > previous, fitted >= ZoomSteps.all[1] else { return nil }
     var limits: [WindowID: CGSize] = [:]
+    var offers: [WindowID: CGSize] = [:]
     // Only the sizes that set the percentage: a window with room to spare there says nothing about it.
     for limit in found where limit.percent == fitted {
-      if limit.isWidth { limits[limit.window, default: .zero].width = limit.refused } else { limits[limit.window, default: .zero].height = limit.refused }
+      if limit.isWidth {
+        limits[limit.window, default: .zero].width = limit.refused
+        offers[limit.window, default: .zero].width = limit.offer
+      } else {
+        limits[limit.window, default: .zero].height = limit.refused
+        offers[limit.window, default: .zero].height = limit.offer
+      }
     }
-    return HintedFit(percent: fitted, limits: limits)
+    return HintedFit(percent: fitted, limits: limits, offers: offers)
   }
 
   /// Where a window is on screen, on which real display, and its placement.
