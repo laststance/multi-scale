@@ -32,12 +32,12 @@ final class SystemObserver {
   /// When an app's windows may be asked for an observer again, after the
   /// app did not answer.
   private var observeAgainAfter: [Int32: Date] = [:]
-  /// The window notifications an app's observer is still without, by process:
-  /// the ones the app did not answer when they were registered. A registration
-  /// that failed for a momentary reason is asked again at the next state the
-  /// engine reports, never sooner than ``observeRetryPause`` after the last try —
-  /// an answer that never comes (the app will never send it) is not asked again.
-  private var unansweredNotifications: [Int32: Set<String>] = [:]
+  /// The window notifications an app's observer is still without, by process,
+  /// as the pure decision of ``RegistrationPlan``: what the app did not answer
+  /// is asked again at the states the engine reports, never sooner than the
+  /// pause after the last try — an answer that never comes (the app will
+  /// never send it) is not asked again.
+  private var registrationPlans: [Int32: RegistrationPlan] = [:]
   /// Moves and resizes of zoomed apps' windows that are on their way to the
   /// engine, by process: which look is waiting or running, and the timer of
   /// one that waits. Main thread only.
@@ -333,25 +333,26 @@ final class SystemObserver {
   /// will never send, leaves the list; only the rest is tried again after
   /// ``observeRetryPause``.
   private func reregisterUnanswered(of pid: Int32) {
-    guard let missing = unansweredNotifications[pid], !missing.isEmpty else { return }
-    if let after = observeAgainAfter[pid], Date() < after { return }
-    observeAgainAfter[pid] = nil
+    let now = Date().timeIntervalSince1970
+    guard var plan = registrationPlans[pid], plan.mayRetry(at: now) else { return }
     guard let observer = windowObservers[pid] else {
-      unansweredNotifications[pid] = nil
+      registrationPlans[pid] = nil
       return
     }
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, accessibilityTimeLimit)
     let context = Unmanaged.passUnretained(self).toOpaque()
-    var still: Set<String> = []
-    for name in missing {
+    for name in plan.missing {
       switch AXObserverAddNotification(observer, app, name as CFString, context) {
-      case .success, .notificationAlreadyRegistered, .notificationUnsupported: break
-      default: still.insert(name)
+      case .success, .notificationAlreadyRegistered:
+        plan.record(name, outcome: .taken, at: now)
+      case .notificationUnsupported:
+        plan.record(name, outcome: .unsupported, at: now)
+      default:
+        plan.record(name, outcome: .unanswered, at: now)
       }
     }
-    unansweredNotifications[pid] = still.isEmpty ? nil : still
-    if !still.isEmpty { observeAgainAfter[pid] = Date().addingTimeInterval(Self.observeRetryPause) }
+    registrationPlans[pid] = plan.missing.isEmpty ? nil : plan
   }
 
   /// Creates the observer of one app's windows and adds it to the main run loop.
@@ -382,23 +383,27 @@ final class SystemObserver {
       kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXWindowMovedNotification,
       kAXWindowResizedNotification,
     ]
-    var missing: Set<String> = []
+    var plan = RegistrationPlan(pause: Self.observeRetryPause)
+    let now = Date().timeIntervalSince1970
     for notification in notifications {
       switch AXObserverAddNotification(observer, app, notification as CFString, context) {
-      case .success, .notificationAlreadyRegistered: taken += 1
+      case .success, .notificationAlreadyRegistered:
+        taken += 1
+        plan.record(notification as String, outcome: .taken, at: now)
       // The app will never send it: asking again changes nothing.
-      case .notificationUnsupported: break
+      case .notificationUnsupported:
+        plan.record(notification as String, outcome: .unsupported, at: now)
       default:
         unanswered += 1
-        missing.insert(notification as String)
+        plan.record(notification as String, outcome: .unanswered, at: now)
       }
     }
-    unansweredNotifications[pid] = missing
+    registrationPlans[pid] = plan.missing.isEmpty ? nil : plan
     // The app did not answer and nothing was taken: an observer that hears
     // nothing must not count as one. Nothing is kept, and the next change of
     // the state after a pause asks again.
     guard taken > 0 || unanswered == 0 else {
-      unansweredNotifications[pid] = nil
+      registrationPlans[pid] = nil
       return nil
     }
     CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
@@ -450,7 +455,7 @@ final class SystemObserver {
       self?.frameLooks.forget(pid)
     }
     observeAgainAfter[pid] = nil
-    unansweredNotifications[pid] = nil
+    registrationPlans[pid] = nil
     guard let observer = windowObservers.removeValue(forKey: pid) else { return }
     CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
   }
