@@ -132,6 +132,9 @@ public final class FileSettingsStore: SettingsStore {
   private let writeUnreadablePreservation: ((Data, String, Int32) throws -> Void)?
   /// Test seam: runs inside the locked save immediately before the write.
   private let beforePinnedSaveWrite: (() -> Void)?
+  /// Test seam: runs inside the locked save immediately before the merge write
+  /// a foreign edit makes necessary.
+  private let beforeMergeWrite: (() -> Void)?
 
   /// - Parameters:
   ///   - url: The settings file, normally ``PathLayout/settingsURL``.
@@ -142,18 +145,21 @@ public final class FileSettingsStore: SettingsStore {
     afterPinnedInspection = nil
     writeUnreadablePreservation = nil
     beforePinnedSaveWrite = nil
+    beforeMergeWrite = nil
   }
 
   init(
     url: URL, pinnedDirectory: PinnedStateDirectory, afterPinnedInspection: (() -> Void)? = nil,
     writeUnreadablePreservation: ((Data, String, Int32) throws -> Void)? = nil,
-    beforePinnedSaveWrite: (() -> Void)? = nil
+    beforePinnedSaveWrite: (() -> Void)? = nil,
+    beforeMergeWrite: (() -> Void)? = nil
   ) {
     self.url = url
     self.pinnedDirectory = pinnedDirectory
     self.afterPinnedInspection = afterPinnedInspection
     self.writeUnreadablePreservation = writeUnreadablePreservation
     self.beforePinnedSaveWrite = beforePinnedSaveWrite
+    self.beforeMergeWrite = beforeMergeWrite
   }
 
   /// Whether ``load()`` answered with the defaults although a file is there,
@@ -375,6 +381,7 @@ public final class FileSettingsStore: SettingsStore {
       var understood = false
       var sourceExists = true
       var onDiskSettings: Settings?
+      var foreignEditCapturedInPreservation: Settings?
       if readable {
         if let onDiskBytes {
           onDiskSettings = try? JSONDecoder().decode(Settings.self, from: onDiskBytes)
@@ -416,15 +423,29 @@ public final class FileSettingsStore: SettingsStore {
           // The preserved copy of an earlier failure is evidence too: the
           // preferred name is taken only exclusively, never by replacement.
           var preserved = false
+          var capturedName: String?
           let unique = "\(unreadableURL.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).json"
           for backupName in [unreadableURL.lastPathComponent, unique] {
             if renameatx_np(directory, url.lastPathComponent, directory, backupName, UInt32(RENAME_EXCL)) == 0 {
               preserved = true
+              capturedName = backupName
               break
             }
             if errno != EEXIST { break }
           }
           if !preserved { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+          // Whatever the rename captured is read back from its new name — a
+          // race-free read, because the name is exclusively this write's now.
+          // A backup tool that restored valid settings between the failed read
+          // and the rename did not write unreadable debris: those preferences
+          // are disk truth and join the write like any foreign edit.
+          if let capturedName,
+            let capturedBytes = try? AtomicFile.recoveryDataIfPresent(named: capturedName, inDirectory: directory),
+            let restored = try? JSONDecoder().decode(Settings.self, from: capturedBytes),
+            restored.schema <= Settings.currentSchema, restored != Settings()
+          {
+            foreignEditCapturedInPreservation = restored
+          }
         }
       }
 
@@ -505,6 +526,7 @@ public final class FileSettingsStore: SettingsStore {
           settingsToWrite = merged
         }
       }
+      if foreignEdit == nil { foreignEdit = foreignEditCapturedInPreservation }
       // An edit that arrived during the write is merged over what was just
       // committed and written once more: what the caller intended still wins
       // where both changed a field, and the foreign change is never dropped.
@@ -514,9 +536,12 @@ public final class FileSettingsStore: SettingsStore {
           let mergedBytes = try encoder.encode(merged)
           guard mergedBytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
           var foreignEscapedMerge = false
+          var mergeTargetDisappeared = false
+          beforeMergeWrite?()
           try AtomicFile.writeCapturingDisplaced(
             mergedBytes, named: url.lastPathComponent, inDirectory: directory,
-            ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory
+            ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory,
+            onExclusiveCreate: { mergeTargetDisappeared = true }
           ) { displacedAgain in
             let displacedBytes = try? AtomicFile.recoveryDataIfPresent(named: displacedAgain, inDirectory: directory)
             // What this write displaces should be exactly the first write —
@@ -543,7 +568,41 @@ public final class FileSettingsStore: SettingsStore {
           // preserved beside the record, but nothing merged it — the save
           // cannot answer success over preferences it left behind.
           if foreignEscapedMerge { throw POSIXError(.EBUSY) }
-          settingsToWrite = merged
+          if mergeTargetDisappeared {
+            // The file deleted inside this merge is an intervening reset. What
+            // was just written still holds preferences the reset erased, so it
+            // is written once more — the edit onto defaults, nothing else.
+            let ontoDefaults = Self.merging(base: onDiskSettings ?? Settings(), edit: settingsToWrite, disk: Settings())
+            let resetBytes = try encoder.encode(ontoDefaults)
+            guard resetBytes.count <= AtomicFile.maximumStateFileBytes else { throw POSIXError(.EFBIG) }
+            var escapedAgain = false
+            try AtomicFile.writeCapturingDisplaced(
+              resetBytes, named: url.lastPathComponent, inDirectory: directory,
+              ownershipIsCurrent: pinnedDirectory.namesSafePublicDirectory
+            ) { displacedOnceMore in
+              let displacedBytes = try? AtomicFile.recoveryDataIfPresent(named: displacedOnceMore, inDirectory: directory)
+              if let displacedBytes, displacedBytes == mergedBytes { return false }
+              if let displacedBytes,
+                let foreign = try? JSONDecoder().decode(Settings.self, from: displacedBytes),
+                foreign.schema <= Settings.currentSchema
+              {
+                escapedAgain = true
+              }
+              let unique = "\(unreadableURL.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).json"
+              for backupName in [unreadableURL.lastPathComponent, unique] {
+                if renameatx_np(directory, displacedOnceMore, directory, backupName, UInt32(RENAME_EXCL)) == 0 {
+                  fsync(directory)
+                  return true
+                }
+                if errno != EEXIST { break }
+              }
+              return true
+            }
+            if escapedAgain { throw POSIXError(.EBUSY) }
+            settingsToWrite = ontoDefaults
+          } else {
+            settingsToWrite = merged
+          }
         }
       }
       writtenSettings = settingsToWrite

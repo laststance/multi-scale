@@ -2171,7 +2171,10 @@ public final class ZoomEngine {
       }
       ports.pointer.leave(level: key)
       ports.presentation.dismiss(level: key)
-      ports.displays.removeLevel(record)
+      // A removal the display layer could not finish is not a removal: the
+      // record stays, and a later pass asks again — the display out there is
+      // the only way back to whatever it still shows.
+      guard ports.displays.removeLevel(record) else { continue }
       levels[key] = nil
       allocatedLevels.remove(key)
       journal.levels.removeAll { $0.key == key }

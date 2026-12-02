@@ -89,7 +89,11 @@ public protocol DisplayPort: AnyObject {
   /// A journal record can outlive the display it names, and macOS can reuse
   /// its number. Implementations have to prove that the number is still this
   /// level's current keeper allocation before freeing or moving anything on it.
-  func removeLevel(_ level: LevelRecord)
+  ///
+  /// - Returns: Whether the display is gone or the answer is somebody else's
+  ///   problem — the engine forgets the record only then. `false` keeps the
+  ///   record, so a later pass tries the removal again.
+  func removeLevel(_ level: LevelRecord) -> Bool
 
   /// How many virtual displays a real display can carry at once: one per
   /// corner that is free and has no hot-corner action. One of them is always

@@ -193,9 +193,13 @@ final class FakeDisplays: DisplayPort {
     return (nextID, geometry)
   }
 
-  func removeLevel(_ level: LevelRecord) {
-    guard owned[level.virtualDisplayID] == level.key else { return }
+  /// Displays whose removal is refused, as a keeper that cannot be reached refuses it.
+  var removalRefused: Set<UInt32> = []
+  func removeLevel(_ level: LevelRecord) -> Bool {
+    guard owned[level.virtualDisplayID] == level.key else { return true }
+    if removalRefused.contains(level.virtualDisplayID) { return false }
     removed.append(level.virtualDisplayID)
+    return true
   }
   func levelCapacity(on display: RealDisplay) -> Int { capacity }
   func evacuateForeignWindows(from level: LevelRecord) -> (moved: Int, left: Int)? {

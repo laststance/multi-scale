@@ -175,6 +175,34 @@ struct EngineReconcileTests {
     #expect(engine.snapshot.apps.first?.appliedPercent == 125)
   }
 
+  @Test("A level whose display removal is refused stays on record, and a later pass removes it once removal answers")
+  func aLevelWhoseDisplayRemovalIsRefusedStaysOnRecord() {
+    // Arrange: a zoomed window closes and outlives its three seconds of grace.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    _ = engine.handle(.tick)
+    world.clock.advance(4)
+    world.displays.removalRefused.insert(1001)
+
+    // Act: the pass that would remove the level finds the removal refused.
+    _ = engine.handle(.tick)
+
+    // Assert: nothing is forgotten — the record and the journal keep the level.
+    #expect(world.displays.removed.isEmpty)
+    #expect(world.journal.journal.levels.contains { $0.key.percent == 125 })
+
+    // Act: the keeper answers again, and a later pass asks once more.
+    world.displays.removalRefused.removeAll()
+    _ = engine.handle(.tick)
+
+    // Assert
+    #expect(world.displays.removed == [1001])
+    #expect(world.journal.journal.levels.isEmpty)
+  }
+
   @Test("An app that quits while zoomed gets its window's real size and place back when it is launched again")
   func aRelaunchedAppIsCorrectedBeforeItIsZoomedAgain() {
     // Arrange: Homebrew is zoomed to 125% and quits; its window closes first.

@@ -3342,11 +3342,13 @@ struct FilesAndSocketsTests {
     let older = #"{"schema":1,"showHUD":true}"#
     let newer = #"{"schema":2,"showHUD":false,"somethingNew":"kept"}"#
     try Data(older.utf8).write(to: settingsURL)
-    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned) {
-      try? FileManager.default.moveItem(at: state, to: aside)
-      try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-      try? Data(newer.utf8).write(to: settingsURL)
-    }
+    let store = FileSettingsStore(
+      url: settingsURL, pinnedDirectory: pinned,
+      beforePinnedSaveWrite: {
+        try? FileManager.default.moveItem(at: state, to: aside)
+        try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try? Data(newer.utf8).write(to: settingsURL)
+      })
 
     // Act: the write starts with the stale inspection answer.
     let first = Result { try store.save(Settings()) }
@@ -3373,9 +3375,11 @@ struct FilesAndSocketsTests {
     let older = #"{"schema":1,"showHUD":true}"#
     let newer = #"{"schema":2,"showHUD":false,"somethingNew":"kept"}"#
     try Data(older.utf8).write(to: settingsURL)
-    let store = FileSettingsStore(url: settingsURL, pinnedDirectory: pinned) {
-      try? Data(newer.utf8).write(to: settingsURL)
-    }
+    let store = FileSettingsStore(
+      url: settingsURL, pinnedDirectory: pinned,
+      beforePinnedSaveWrite: {
+        try? Data(newer.utf8).write(to: settingsURL)
+      })
 
     // Act
     try store.save(Settings())
@@ -3468,6 +3472,70 @@ struct FilesAndSocketsTests {
     #expect(loaded.showHUD == false)
     #expect(loaded.apps.isEmpty)
     #expect(loaded.setupCompleted == false)
+  }
+
+  @Test("Valid settings restored over an unreadable file during a save are merged, not filed away as debris")
+  func validSettingsRestoredOverAnUnreadableFileDuringASaveAreMerged() throws {
+    // Arrange: the file is unreadable when the save inspects it; a backup
+    // restores valid settings before the preservation rename captures the path.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    try Data("{ not settings".utf8).write(to: settingsURL)
+    var restored = Settings()
+    restored.apps["sh.brew.app"] = AppSettings(name: "Homebrew", step: 150)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let restoredBytes = try encoder.encode(restored)
+    let store = FileSettingsStore(
+      url: settingsURL, pinnedDirectory: pinned,
+      afterPinnedInspection: { try? restoredBytes.write(to: settingsURL) })
+    var edit = Settings()
+    edit.showHUD = false
+
+    // Act
+    try store.save(edit)
+    let loaded = store.load()
+
+    // Assert: the restored shortcut is merged into what is written — the save
+    // does not answer over preferences it filed away.
+    #expect(loaded.apps["sh.brew.app"]?.step == 150)
+    #expect(loaded.showHUD == false)
+  }
+
+  @Test("A settings file deleted during the foreign-merge write is answered with the edit onto defaults")
+  func aSettingsFileDeletedDuringTheForeignMergeWriteIsAnsweredWithTheEditOntoDefaults() throws {
+    // Arrange: a foreign edit arrives inside the save; before the merge write
+    // that settles it, the file is deleted — an intervening reset.
+    let root = temporaryFolder()
+    let state = root.appendingPathComponent("state")
+    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+    let lock = try #require(try FileLock.take(url: state.appendingPathComponent("agent.lock")))
+    let pinned = try #require(PinnedStateDirectory(lock: lock, url: state))
+    let settingsURL = state.appendingPathComponent("settings.json")
+    var foreign = Settings()
+    foreign.apps["sh.brew.app"] = AppSettings(name: "Homebrew", step: 150)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let foreignBytes = try encoder.encode(foreign)
+    let store = FileSettingsStore(
+      url: settingsURL, pinnedDirectory: pinned,
+      beforePinnedSaveWrite: { try? foreignBytes.write(to: settingsURL) },
+      beforeMergeWrite: { try? FileManager.default.removeItem(at: settingsURL) })
+    var edit = Settings()
+    edit.showHUD = false
+
+    // Act
+    try store.save(edit)
+    let loaded = store.load()
+
+    // Assert: the reset stands where the edit never spoke — the foreign
+    // shortcut is not resurrected — while the caller's choice survives.
+    #expect(loaded.showHUD == false)
+    #expect(loaded.apps["sh.brew.app"] == nil)
   }
 
   @Test("A settings retry keeps the backup whose preservation already finished")

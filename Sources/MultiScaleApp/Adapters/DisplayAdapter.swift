@@ -225,7 +225,7 @@ final class DisplayAdapter: DisplayPort {
     return (slot.id, geometry)
   }
 
-  func removeLevel(_ level: LevelRecord) {
+  func removeLevel(_ level: LevelRecord) -> Bool {
     lock.lock()
     defer { lock.unlock() }
     let id = level.virtualDisplayID
@@ -233,21 +233,33 @@ final class DisplayAdapter: DisplayPort {
       // A virtual-display number can be reused. Only the level that currently
       // owns the slot may free it; a stale record for another percentage is
       // geometry for restore, not ownership of this display.
-      guard slots[index].levelKey == level.key else { return }
+      guard slots[index].levelKey == level.key else { return true }
       // The display itself stays. Only when every slot is idle for a while do
-      // all of them go, together.
+      // all of them go, together. The slot this process still holds is memory
+      // enough — the record may go.
       slots[index].levelSize = nil
       slots[index].acceptedOrigin = nil
       slots[index].levelKey = nil
       Log.info("freed the \(slots[index].corner.rawValue) slot (virtual display \(id))")
       removeSlotsLaterIfIdle()
-      return
+      return true
     }
     // Not a slot of this process: a display left by an earlier run. The
     // keeper that answers now, the online list, and the recorded size all have
     // to agree before the number may be removed. Unknown is not agreement.
-    guard ownsHistoricalLevel(level) == .own else { return }
-    _ = try? keeper.request(.removeDisplay(id: id))
+    switch ownsHistoricalLevel(level) {
+    case .foreign:
+      // Demonstrably not this installation's display: nothing is owed here.
+      return true
+    case .unknown:
+      // Nothing was proven either way — the record stays so a later pass asks again.
+      return false
+    case .own:
+      // Only the keeper's answer separates a removed display from a leaked
+      // one. A request that never landed removes nothing, whatever the error.
+      guard let reply = try? keeper.request(.removeDisplay(id: id)), case .ok = reply else { return false }
+      return true
+    }
   }
 
   /// Whether the keeper that answers now still holds the display a journal
