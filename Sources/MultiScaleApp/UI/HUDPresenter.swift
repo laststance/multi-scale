@@ -7,6 +7,25 @@ import SwiftUI
 /// The HUD confirms the app and its scale after a key press, and says in one
 /// line why a zoom was refused. It never takes focus and ignores the pointer,
 /// except while it offers "Give it back". Main thread only.
+/// The HUD's hosting view while it offers "Give it back": only the button
+/// takes clicks. Anywhere else the hit test answers nobody, and the click
+/// falls through to the app below — the HUD reads as information everywhere
+/// except on its one control (issue #15).
+final class HUDHostingView<Content: View>: NSHostingView<Content> {
+  /// Where the button is, in the view's own coordinates. Written by the view.
+  var buttonFrame = HUDButtonFrame()
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    guard hit != nil else { return nil }
+    // A little slack around the small link-styled button, not more: every
+    // point of slack is a point the app below does not get.
+    let local = convert(point, from: nil)
+    guard buttonFrame.rect.insetBy(dx: -4, dy: -4).contains(local) else { return nil }
+    return hit
+  }
+}
+
 final class HUDPresenter {
   private var panel: NSPanel?
   private var dismissal: DispatchWorkItem?
@@ -25,12 +44,16 @@ final class HUDPresenter {
       giveBack?()
       self?.hide()
     })
-    let hosting = NSHostingView(rootView: HUDView(model: model, actions: actions))
+    let hosting = HUDHostingView(rootView: HUDView(model: model, actions: actions))
     let size = hosting.fittingSize
 
     let panel = self.panel ?? Self.makePanel()
     self.panel = panel
+    hosting.rootView.buttonFrame = hosting.buttonFrame
     panel.contentView = hosting
+    // Without an action the panel is never in the way of a click. With one,
+    // the hit test decides point by point: the button is clickable, and a
+    // click anywhere else in the HUD goes to the app below it (issue #15).
     panel.ignoresMouseEvents = !offersAction
     panel.setFrame(WindowServer.appKit(Self.place(size, over: frame)), display: true)
     if !panel.isVisible {

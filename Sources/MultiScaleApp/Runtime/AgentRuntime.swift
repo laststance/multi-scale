@@ -44,6 +44,8 @@ final class AgentRuntime {
   private var server: ControlServer?
   private let stateLock = NSLock()
   private var merger = IntentMerger()
+  /// Whether each running chain of presses is a plain zoom-in throughout. Guarded by `stateLock`.
+  private var plainChains = PlainKeyChain()
   /// Apps whose zoom step is running or queued. Guarded by `stateLock`.
   private var inFlight: Set<Int32> = []
   /// Who waits for the result of a press that was folded into the step that
@@ -341,11 +343,13 @@ final class AgentRuntime {
       if inFlight.contains(pid) {
         // A step for this app is running: fold this press into what follows it.
         merger.push(action, for: pid)
+        plainChains.fold(for: pid, plainKey: plainKey, action: action)
         if let completion { folded[pid, default: []].append(completion) }
         stateLock.unlock()
         return
       }
       inFlight.insert(pid)
+      plainChains.begin(for: pid, plainKey: plainKey, action: action)
       stateLock.unlock()
     }
 
@@ -371,6 +375,8 @@ final class AgentRuntime {
       let fixed = pid.map(AppTarget.pid) ?? target
       var result = engine.apply(fixed, action)
       var lastAction = action
+      // No folding at all: the press itself is the whole chain.
+      var wasPlainZoomIn = pid == nil ? false : plainKey && action == .zoomIn
       var waiting: [(Result<ZoomOutcome, MSFailure>) -> Void] = []
       // Fold the presses that arrived meanwhile into one more step, and repeat.
       while let pid {
@@ -382,6 +388,9 @@ final class AgentRuntime {
           // The presses that were folded into this step end with it. Taken
           // under the same lock: a press that comes later belongs to the next step.
           waiting = folded.removeValue(forKey: pid) ?? []
+          // The chain's plainness travels with the step itself: a burst that
+          // folds into a percentage still says it began as a plain Command-plus.
+          wasPlainZoomIn = plainChains.end(for: pid)
         }
         stateLock.unlock()
         guard let next else { break }
@@ -399,7 +408,7 @@ final class AgentRuntime {
       // command by name or bundle id is not about the app in front: without
       // this a failure would be told over that one, under its name.
       let about = pid ?? (try? engine.resolve(target).get())?.pid
-      DispatchQueue.main.async { self.onReply?(result, lastAction, about, plainKey) }
+      DispatchQueue.main.async { self.onReply?(result, lastAction, about, wasPlainZoomIn) }
     }
   }
 
@@ -413,6 +422,10 @@ final class AgentRuntime {
   ///     with the event. Not called for a periodic check that was left out
   ///     because one is waiting already.
   func send(_ event: SystemEvent, quiet: Bool = false, completion: (() -> Void)? = nil) {
+    // When the event happened, not when the engine gets to it: a busy queue
+    // handles a launch and an end back to back, and only this moment keeps
+    // a long-running copy from passing for a fresh successor (issue #34).
+    let happened = Date()
     if event == .tick {
       // The periodic check is worth nothing twice in a row. While the engine
       // is still busy with the last one (an app that does not answer costs a
@@ -432,7 +445,7 @@ final class AgentRuntime {
       }
       // The periodic check would flood the log; everything else is worth a line.
       if event != .tick, !quiet { Log.info("event: \(Self.name(of: event))") }
-      report(engine.handle(event))
+      report(engine.handle(event, at: happened))
       completion?()
     }
   }

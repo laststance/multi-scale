@@ -832,7 +832,9 @@ struct EngineRestoreTests {
     #expect(World.outcome(reply)?.appliedPercent == 100)
     #expect(world.windows.frame(of: 11) == fixtureFrame)
     #expect(world.displays.removed == [1001])
-    #expect(world.pointer.left == [LevelKey(realDisplayID: 1, percent: 125)])
+    // The session ends twice: once before any frame is read or moved (#28),
+    // and once more when the level itself goes away, where it is a no-op.
+    #expect(world.pointer.left == [LevelKey(realDisplayID: 1, percent: 125), LevelKey(realDisplayID: 1, percent: 125)])
     #expect(world.journal.journal.entries.isEmpty)
     #expect(world.settings.settings.apps["sh.brew.app"] == nil)
     #expect(engine.snapshot.apps.isEmpty)
@@ -898,6 +900,81 @@ struct EngineRestoreTests {
     #expect(World.outcome(reply)?.appliedPercent == 100)
     #expect(world.windows.frame(of: 11) == CGRect(x: 180, y: 213, width: 960, height: 720))
     #expect(world.journal.journal.entries.contains { $0.pid == 100 } == false)
+  }
+
+  @Test("A read that succeeds only because the folder came back in the middle of it adopts nothing")
+  func aReadThatSucceedsOnlyBecauseTheFolderCameBackInTheMiddleOfItAdoptsNothing() {
+    // Arrange: the volume is away when the read begins and returns during it —
+    // the empty answer belongs to the volume's absence, not to the file.
+    let world = World()
+    world.journal.folderGone = true
+    world.journal.beforeLoad = { world.journal.folderGone = false }
+
+    // Act
+    let engine = world.makeEngine()
+
+    // Assert: the read is not trusted — the record is out of reach, not empty.
+    #expect(engine.startupFailure?.code == .partialRestore)
+    #expect(engine.startupFailure?.what == Strings.Failures.recordOutOfReach)
+  }
+
+  @Test("A damaged record whose folder went away during its read is not moved aside")
+  func aDamagedRecordWhoseFolderWentAwayDuringItsReadIsNotMovedAside() {
+    // Arrange: the journal is damaged, but the volume leaves during the read —
+    // a failure then says nothing about the file on the volume.
+    let world = World()
+    world.journal.loadError = JournalError.unreadable(path: "journal.json")
+    world.journal.beforeLoad = { world.journal.folderGone = true }
+
+    // Act
+    let engine = world.makeEngine()
+
+    // Assert: the folder is out of reach — the damaged-file path is not taken.
+    #expect(world.journal.quarantines == 0)
+    #expect(engine.startupFailure?.what == Strings.Failures.recordOutOfReach)
+  }
+
+  @Test("A damaged record read while the folder held throughout is moved aside")
+  func aDamagedRecordReadWhileTheFolderHeldThroughoutIsMovedAside() {
+    // Arrange: the journal is damaged and the folder answers before and after.
+    let world = World()
+    world.journal.loadError = JournalError.unreadable(path: "journal.json")
+    world.journal.quarantinedTo = "journal.damaged.json"
+
+    // Act
+    let engine = world.makeEngine()
+
+    // Assert: the read is trusted — the damaged file is quarantined and named.
+    #expect(engine.startupFailure?.code == .partialRestore)
+    #expect(world.journal.quarantines == 1)
+  }
+
+  @Test("A record read while the folder held throughout is adopted")
+  func aRecordReadWhileTheFolderHeldThroughoutIsAdopted() {
+    // Arrange: a window is on record and nothing blinks.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    world.journal.folderGone = false
+
+    // Act
+    let engine = world.makeEngine()
+
+    // Assert
+    #expect(engine.startupFailure == nil)
+  }
+
+  @Test("A successful read that ends as the folder goes away adopts nothing of it")
+  func aSuccessfulReadThatEndsAsTheFolderGoesAwayAdoptsNothing() {
+    // Arrange: the volume answers at the start and leaves before the answer
+    // is in — an empty read then can be the volume's absence.
+    let world = World()
+    world.journal.afterLoad = { world.journal.folderGone = true }
+
+    // Act
+    let engine = world.makeEngine()
+
+    // Assert: the read established nothing — the record is out of reach.
+    #expect(engine.startupFailure?.what == Strings.Failures.recordOutOfReach)
   }
 
   @Test("After a crash, a new instance restores every window from the journal and removes the displays")

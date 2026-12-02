@@ -22,6 +22,9 @@ struct SetupView: View {
       case .demo(let state):
         DemoContent(state: state, actions: actions, options: options)
           .transition(.opacity)
+      case .tapOff:
+        TapOffContent(actions: actions)
+          .transition(.opacity)
       }
     }
     // A crossfade moves nothing, so it also runs with Reduce Motion. The view
@@ -202,6 +205,32 @@ struct PermissionRow: View {
         .controlSize(.small)
         .accessibilityLabel(Strings.Setup.copyLabel(permission.name))
     }
+  }
+}
+
+/// The tap-off line: both permissions are granted, yet keys and clicks do
+/// not reach the tool (MS1003). "Press ⌘ +" must never say otherwise, so the
+/// demo waits for the tap; this offers the restart the popover offers.
+///
+/// Only ``SetupView`` uses it.
+struct TapOffContent: View {
+  let actions: SetupActions
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Tokens.Space.s) {
+      Text(Strings.Setup.tapOffHeading)
+        .font(.headline)
+      Text(Strings.HUD.keysNotFollowed)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+      HStack {
+        Spacer()
+        Button(Strings.Setup.restart, action: actions.restart)
+          .keyboardShortcut(.defaultAction)
+      }
+    }
+    .padding(.horizontal, Tokens.Space.xl)
+    .padding(.vertical, Tokens.Space.l)
   }
 }
 

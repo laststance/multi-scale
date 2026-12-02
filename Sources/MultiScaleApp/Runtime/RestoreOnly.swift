@@ -57,6 +57,10 @@ enum RestoreOnly {
   ///   - askedBy: The `multi-scale restore` that started this run, when one
   ///     did: the result is left for that caller.
   static func run(afterCrash: Bool, afterQuit: Bool = false, askedBy: RestoreAsker? = nil) -> Never {
+    // The notice's buttons are the only way to close it here: the agent is
+    // not running, the popover does not exist. They must be reachable from
+    // the keyboard (issue #29).
+    NoticePresenter.shared.acceptsKeyboardFocus = true
     // Either way the keeper started this run, and nobody reads its output.
     let byKeeper = afterCrash || afterQuit
     resultURL = PathLayout.current.restoreResultURL(askedBy: askedBy)

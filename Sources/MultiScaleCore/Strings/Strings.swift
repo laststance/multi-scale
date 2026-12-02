@@ -161,6 +161,9 @@ public enum Strings {
     public static let granted = "Granted"
     public static let notGranted = "Not granted"
     public static let restart = "Restart multi-scale"
+    /// The heading while keys cannot reach the tool although both permissions
+    /// are granted (MS1003): the demo waits for the event tap (issue #33).
+    public static let tapOffHeading = "Zoom is not listening yet"
     public static let alreadyEnabled = "Already enabled in System Settings? Reset it for this build:"
     public static func resetCommand(service: String) -> String {
       "tccutil reset \(service) \(MultiScaleVersion.bundleIdentifier)"

@@ -181,11 +181,15 @@ final class Presenter: PresentationPort {
           if WindowServer.isGone(window) { gone += 1 }
           continue
         }
+        // The centre alone would fail a window whose centre is transparent:
+        // probe towards the corners and the title bar too — any one point
+        // showing content is the window revealed (issue #18).
         let center = CGPoint(x: frame.midX, y: frame.midY)
-        let probe = CGPoint(
-          x: min(max(center.x, level.geometry.virtualUsable.minX + 2), level.geometry.virtualUsable.maxX - 2),
-          y: min(max(center.y, level.geometry.virtualUsable.minY + 2), level.geometry.virtualUsable.maxY - 2))
-        if level.geometry.virtualBounds.contains(center), picture.showsContent(at: probe) { frames[window] = frame }
+        if level.geometry.virtualBounds.contains(center),
+          RevealProbe.points(for: frame, usable: level.geometry.virtualUsable).contains(where: { picture.showsContent(at: $0) })
+        {
+          frames[window] = frame
+        }
       }
       if frames.count == revealing.count - gone { break }
       guard Date() < deadline else {

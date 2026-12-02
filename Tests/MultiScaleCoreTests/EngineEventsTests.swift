@@ -624,6 +624,60 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber) == [11])
   }
 
+  @Test("A copy whose launch and the other's end are handled back to back is still told by when they happened")
+  func aCopyIsToldByWhenEventsHappenedNotWhenTheyAreHandled() {
+    // Arrange: Homebrew is zoomed to 125%. A second copy of it is opened, and twenty seconds later the first
+    // one quits — but the engine's queue was busy, and both events are handled only now, back to back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(125))
+    let copy = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 21, title: "Other", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    _ = engine.apply(.pid(150), .percent(125))
+    let launchedAt = world.clock.now
+    world.clock.advance(20)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [copy]
+    world.apps.front = copy
+    _ = engine.handle(.appLaunched(copy), at: launchedAt)
+    _ = engine.handle(.appTerminated(pid: 100), at: world.clock.now)
+
+    // Act: the copy opens a window that happens to have the size the other one's window was left with.
+    world.launch(copy, window: 22, title: "Main", frame: CGRect(x: 400, y: 300, width: 720, height: 505))
+    _ = engine.handle(.tick)
+
+    // Assert: the copy ran for twenty seconds at the end — it is no successor even handled late. Its window
+    // is not given the saved size on loan: its entry keeps the frame it really has, and the record waits on.
+    #expect(world.journal.journal.entries.first { $0.windowNumber == 22 }?.realFrame == CGRect(x: 400, y: 300, width: 720, height: 505))
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber) == [11])
+  }
+
+  @Test("A copy whose launch the engine never heard of is taken for one that was there at the end")
+  func aCopyWhoseLaunchWasNeverSeenCountsAsHavingBeenThere() {
+    // Arrange: Homebrew is zoomed to 125%. A second copy of it is opened, but its launch event never reaches
+    // the engine — the observer was restarted, or the event was dropped. Then the first one quits: its window
+    // was 720 by 505 on its level.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(125))
+    let copy = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 21, title: "Other", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    world.clock.advance(4)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [copy]
+    world.apps.front = copy
+    _ = engine.handle(.appTerminated(pid: 100))
+
+    // Act: the user zooms the copy — the windows it has are looked at, and none claims the other's record.
+    _ = engine.apply(.pid(150), .percent(125))
+
+    // Assert: the copy never heard of still ran beside the end — it may not spend the records: the record
+    // of the window that quit is still there for the app that comes back.
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber) == [11])
+  }
+
   @Test("The copies of an app are told from the app that quit, not from an old record that carries its process number")
   func theAppThatEndedIsNotReadFromAnOldRecord() {
     // Arrange: Notes ran as process 100, quit while it was zoomed, and left a record. Later Homebrew gets that
@@ -7194,6 +7248,51 @@ struct EngineHeldRevealTests {
 
     // Assert: nobody saw the minimized window claim the record, so the copy cannot spend it.
     #expect(engine.currentJournal.entries.filter { $0.state == .record }.map(\.realFrame.size) == [CGSize(width: 900, height: 632)])
+  }
+
+  @Test("A foreign window that cannot leave is tried again at every periodic check")
+  func aForeignWindowThatCannotLeaveIsRetriedAtEveryCheck() {
+    // Arrange: a zoomed app's window closes, and a foreign window on the level's
+    // display does not answer — the level can neither lose the window nor go away.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    let key = LevelKey(realDisplayID: 1, percent: 125)
+    world.displays.evacuationLeft[key] = 1
+    _ = engine.handle(.appTerminated(pid: 100))
+    #expect(engine.currentJournal.levels.map(\.key) == [key], "the stuck window keeps its level")
+    world.displays.evacuated = []
+
+    // Act: two periodic checks pass; the window answers at the second one.
+    _ = engine.handle(.tick)
+    world.displays.evacuationLeft[key] = 0
+    _ = engine.handle(.tick)
+
+    // Assert: both checks asked again, and once the window could leave, the level went away.
+    #expect(world.displays.evacuated == [key, key], "every periodic check retries the evacuation")
+    #expect(engine.currentJournal.levels.isEmpty)
+    #expect(world.displays.removed.count == 1)
+  }
+
+  @Test("A reset ends the level's pointer session before any window is moved")
+  func aResetLeavesTheLevelBeforeMovingWindows() {
+    // Arrange: an app zoomed to 125%, as when a reset arrives in the middle of a drag.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.frontmost, .percent(125))
+    world.order.events = []
+
+    // Act: every window is asked back.
+    _ = engine.restoreAll(reason: .userRequest)
+
+    // Assert: the level's pointer session ended before the first move, so a
+    // drag in progress is let go of before its window is read and moved (#28).
+    #expect(world.order.events.first == "leave")
+    #expect(world.order.events.contains("move"))
   }
 
 }

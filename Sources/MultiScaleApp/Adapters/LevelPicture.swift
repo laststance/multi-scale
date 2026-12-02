@@ -42,6 +42,15 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   /// meanwhile changes nothing that is seen, so it must not change where a
   /// click goes either; it is taken over when the picture moves again.
   private var shownLeftOut: Set<CGWindowID> = []
+  /// The list the capture has taken but the picture does not show yet: the
+  /// first frame drawn with it is a frame or two behind the answer, and a
+  /// click in between must still go by the list on screen (issue #35). Taken
+  /// over when the first frame after the answer is shown, or a tenth of a
+  /// second later at the latest — an idle frame after the answer already
+  /// means the picture is the new list's.
+  private var pendingAdoption: Set<CGWindowID>?
+  /// The fallback that takes a pending list over when no frame comes.
+  private var adoptionWork: DispatchWorkItem?
   /// Called, on a thread of the capture's or on the main thread, when the
   /// picture on screen leaves out other windows than before: the pointer
   /// bridge has to hear of it (``windowsLeftOut``).
@@ -261,12 +270,17 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
       // the old list is still in force, and the next round tries again.
       // A picture that stands still shows the list it stood still with:
       // the bridge is told when it moves again (``unfreeze()``).
-      var shownChanged = false
       if error == nil {
         leftOut = excluded
-        if freezes == 0 {
-          shownLeftOut = excluded
-          shownChanged = true
+        if freezes == 0, shownLeftOut != excluded {
+          // Not yet: the picture still shows the old list for a frame or two.
+          // The bridge follows when the first frame after this answer is on
+          // the layer, and after a tenth of a second in any case (issue #35).
+          pendingAdoption = excluded
+          adoptionWork?.cancel()
+          let work = DispatchWorkItem { [weak self] in self?.adoptPendingList() }
+          adoptionWork = work
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
         }
       } else if updatesSent == mine {
         // The newest request was refused: nothing is under way any more.
@@ -279,9 +293,6 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
       lock.unlock()
       if let error {
         Log.error("the capture of the \(key.percent)% level did not take its new list of windows: \(error.localizedDescription)")
-      } else if shownChanged {
-        // The picture shows other windows from here on: the bridge follows.
-        onListTaken?()
       }
       owed?.stopCapture { _ in }
     }
@@ -361,6 +372,9 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     // with it: no new surface is held and the layer is left alone.
     if let dirty = attachments.first?[.dirtyRects] as? [Any], dirty.isEmpty {
       if traceFrames { countFrame(withPicture: false) }
+      // A frame after the capture's answer, however idle, was drawn with the
+      // new list: the picture on screen is the new list's already (issue #35).
+      adoptPendingList()
       return
     }
     if traceFrames {
@@ -398,6 +412,30 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     CATransaction.commit()
     // The frame on screen stays out of the pool until the next one replaces it.
     shown = held
+    // Drawn with the list the capture took last: the bridge may follow it now.
+    adoptPendingList()
+  }
+
+  /// Takes the list the capture answered for over into what the picture on
+  /// screen leaves out, and tells the pointer bridge. While the picture is
+  /// frozen nothing is taken over: the still on screen decides where a click
+  /// goes, and ``unfreeze()`` takes the list over when the picture moves again.
+  private func adoptPendingList() {
+    lock.lock()
+    guard let pending = pendingAdoption, freezes == 0 else {
+      lock.unlock()
+      return
+    }
+    pendingAdoption = nil
+    adoptionWork?.cancel()
+    adoptionWork = nil
+    let changed = shownLeftOut != pending
+    shownLeftOut = pending
+    lock.unlock()
+    if changed {
+      // The picture shows other windows from here on: the bridge follows.
+      onListTaken?()
+    }
   }
 
   /// Counts a frame for `MULTI_SCALE_TRACE_FRAMES` and logs the count every
@@ -518,7 +556,12 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     let thawed = freezes == 0
     // The picture moves again, with whatever list the capture took meanwhile.
     let listChanged = thawed && shownLeftOut != leftOut
-    if thawed { shownLeftOut = leftOut }
+    if thawed {
+      shownLeftOut = leftOut
+      pendingAdoption = nil
+      adoptionWork?.cancel()
+      adoptionWork = nil
+    }
     lock.unlock()
     if thawed { showLatest() }
     if listChanged { onListTaken?() }

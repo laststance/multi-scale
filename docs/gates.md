@@ -6,6 +6,18 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 "not run yet" means no result has been recorded. "OPEN" means the gate cannot be closed without the owner.
 
+## 2026-12-02 — validation on `de71921` (PR #48, issue eradication)
+
+Run in the lume VM `multi-scale-qa` (macOS 26.5.2, Swift 6.3.3), on the exact
+HEAD of the issue-eradication branch. **All 6 gates passed**: first zoom 2.1 s
+then 0.7–1.0 s a step, five quick presses to 175%, 30 of 30 clicks through the
+bridge across 5 crossings, the window back at its exact frame 125 ms after
+`kill -9`, `status` answering in 4.4 s while three zoomed apps were stopped for
+30 seconds, and the first-run demo with the HUD over the picture on the real
+display. This run covers the branch's bridge change (#35: the list is adopted
+with the picture frame) and the reset ordering change (#28) — the exact frames
+came back in every gate that measures them.
+
 ## 2026-12-02 — final validation on `880c3f1` (merge candidate, PR #45)
 
 Run in the lume VM `multi-scale-qa` (macOS 26.5.2, Swift 6.3.3), on the exact

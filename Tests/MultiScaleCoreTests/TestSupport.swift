@@ -36,6 +36,8 @@ final class FakeWindows: WindowPort {
   var stuckWindows: Set<WindowID> = []
   /// Windows that take their next move and then stop answering, once: the
   /// move happened, but the caller gets "no answer".
+  /// Shared with the pointer fake, to prove what happened first.
+  var order: OrderLog?
   var movesThenFails: Set<WindowID> = []
   /// Windows the window server still has although Accessibility does not list them.
   var elsewhere: Set<WindowID> = []
@@ -95,6 +97,7 @@ final class FakeWindows: WindowPort {
     guard let index = windowsByPID[pid]?.firstIndex(where: { $0.id == window }) else { throw WindowPortError.windowGone }
     let old = windowsByPID[pid]![index]
     moves.append((window, frame))
+    order?.events.append("move")
     if answersNonsense.contains(window) { return CGRect(x: CGFloat.nan, y: old.frame.minY, width: old.frame.width, height: old.frame.height) }
     if stuckWindows.contains(window) {
       afterRefusedMove?()
@@ -239,7 +242,17 @@ final class FakePointer: PointerPort {
   var running = true
   var isRunning: Bool { running }
   var left: [LevelKey] = []
-  func leave(level: LevelKey) { left.append(level) }
+  /// Shared with the window fake, to prove what happened first.
+  var order: OrderLog?
+  func leave(level: LevelKey) {
+    left.append(level)
+    order?.events.append("leave")
+  }
+}
+
+/// A shared sequence of things fakes did, for tests that care what happened first.
+final class OrderLog {
+  var events: [String] = []
 }
 
 final class FakePermissions: PermissionPort {
@@ -425,10 +438,14 @@ final class World {
   let journal = MemoryJournal()
   let settings = MemorySettings()
   let clock = FakeClock()
+  /// What the pointer and window fakes did, in order.
+  let order = OrderLog()
 
   /// A new engine over this world, as after a launch of the tool.
   func makeEngine() -> ZoomEngine {
-    ZoomEngine(
+    pointer.order = order
+    windows.order = order
+    return ZoomEngine(
       ports: EnginePorts(
         apps: apps, windows: windows, displays: displays, presentation: presentation, pointer: pointer,
         permissions: permissions, journal: journal, settings: settings, clock: clock))

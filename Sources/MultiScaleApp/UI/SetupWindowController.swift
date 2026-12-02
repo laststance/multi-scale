@@ -20,6 +20,9 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
   var onRestart: () -> Void = {}
   /// Called when a permission was granted while the window was open.
   var onGranted: () -> Void = {}
+  /// Whether the event tap is running. Wired by the interface, which owns the
+  /// tap; the window itself cannot see it (issue #33).
+  var tapIsRunning: () -> Bool = { true }
 
   /// After this long without a grant the row shows how to reset the grant (MS1003).
   private static let stillWaitingAfter: TimeInterval = 20
@@ -176,14 +179,22 @@ final class SetupWindowController: NSObject, NSWindowDelegate {
     // The phase follows the permissions in both directions: a grant that is
     // withdrawn while the demo shows brings the rows back, because "Press
     // ⌘ +" must never be on screen while it cannot work.
-    if accessibility, screenRecording {
+    switch SetupPhaseDecision.make(accessibilityGranted: accessibility, screenRecordingGranted: screenRecording, tapRunning: tapIsRunning()) {
+    case .demo:
       // A window that could not be put back keeps its way back when a
       // permission went away and came again in between: "Press ⌘ +" in its
       // place would leave the window where it is, with no button to try again.
-      if model.phase == .permissions { model.phase = restoreOwed ? .demo(.notPutBack) : .demo(.before) }
+      // The same holds for a demo state already chosen: only the rows or the
+      // tap-off line replace it, never a second beginning.
+      if model.phase == .permissions || model.phase == .tapOff { model.phase = restoreOwed ? .demo(.notPutBack) : .demo(.before) }
       demoWasShown = true
-    } else {
+    case .permissions:
       model.phase = .permissions
+    case .tapOff:
+      // A demo that was under way stays what it is: its window may be zoomed,
+      // and only its own end puts it back. The tap-off line is for the window
+      // that has not begun.
+      if !demoWasShown { model.phase = .tapOff }
     }
     // Only a permission that was not there before: one that was taken away
     // changes the pair too, and is no grant.

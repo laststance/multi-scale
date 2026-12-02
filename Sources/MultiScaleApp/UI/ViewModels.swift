@@ -260,6 +260,9 @@ struct SetupModel: Equatable {
   enum Phase: Equatable {
     case permissions
     case demo(DemoState)
+    /// Both permissions granted, but the event tap is off: the key cannot
+    /// reach the tool, so the demo must not ask for it (issue #33).
+    case tapOff
   }
 
   var accessibility: PermissionState
