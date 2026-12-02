@@ -3848,6 +3848,29 @@ struct EngineRestoreTests {
     #expect(corrections.map(\.size) == [CGSize(width: 900, height: 632), CGSize(width: 1080, height: 757)])
   }
 
+  @Test("A start whose folder went away and came back during an empty read does not treat the record as empty")
+  func anEmptyReadDuringAFolderBlinkIsNoRead() {
+    // Arrange: Homebrew is zoomed to 125%, and its tool ends without a word. At the next start the folder
+    // goes away before the read and comes back before the second reachability check, so the read finds no file.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = world.makeEngine().apply(.frontmost, .percent(125))
+    world.journal.beforeLoad = { world.journal.folderGone = true }
+    world.journal.afterLoad = { world.journal.folderGone = false }
+
+    // Act
+    let engine = world.makeEngine()
+    world.journal.beforeLoad = nil
+    world.journal.afterLoad = nil
+
+    // Assert: the empty answer is not a record. Nothing is quarantined or written over it, and the next start reads it.
+    #expect(engine.startupFailure?.what == "the record of moved windows could not be read when multi-scale started: its folder was not there")
+    #expect(engine.currentJournal.entries.isEmpty)
+    let next = world.makeEngine()
+    #expect(next.startupFailure == nil)
+    #expect(next.currentJournal.entries.map(\.windowNumber) == [11])
+  }
+
   @Test("A write-ahead record that reached the disk but was told as failed stays owed while the folder is gone")
   func anAmbiguousWriteAheadFailureStaysOwedWhileItsFolderIsGone() {
     // Arrange: the first write of a zoom reaches the disk and is reported as failed. The engine undoes its

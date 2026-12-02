@@ -372,9 +372,10 @@ public final class ZoomEngine {
       startupFailure = MSFailure(
         .partialRestore, what: Strings.Failures.journalUnreadable(kept), leftChanged: Strings.Failures.journalUnreadableLeft,
         fix: Strings.Failures.journalUnreadableFix)
-    case .failure(let error) where held:
-      startupFailure = MSFailure(.unexpected, what: Strings.Failures.unexpected("\(error)"))
     case .success, .failure:
+      // A read that threw established nothing — also when the reachability
+      // answers bracketing it both passed: the folder can blink inside one
+      // read, and the pinned store reports exactly that as an error.
       journalUnread = true
       startupFailure = Self.recordOutOfReach
     }

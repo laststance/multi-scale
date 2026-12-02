@@ -287,8 +287,9 @@ final class MemoryJournal: JournalStore {
   func load() throws -> Journal {
     beforeLoad?()
     defer { afterLoad?() }
-    // Before the damaged file: in a folder that is gone nobody can reach it.
-    if folderGone { return Journal() }
+    // As the pinned file store does: a folder that cannot be reached is an
+    // unread record — an error — never an authoritative empty one.
+    if folderGone { throw CocoaError(.fileNoSuchFile) }
     if let loadError { throw loadError }
     // As the file does: a title is kept in memory only, so a journal that is
     // read again has none; and a moment is kept to the second, so it reads

@@ -575,9 +575,19 @@ extension AtomicFile {
           : ".reclaim-\(UUID().uuidString).tmp"
         if renameat(directory, temporary, directory, capture) == 0 {
           var captured = stat()
+          // Device and inode alone cannot exclude a writer that had the file
+          // open all along and writes in place: the inode is the same, but its
+          // content is not what the callback judged. Size and the change times
+          // move with every such write, so their match is what proves the
+          // bytes deleted are the bytes read.
           let same =
             displacedKnown && fstatat(directory, capture, &captured, 0) == 0
             && captured.st_dev == displacedStat.st_dev && captured.st_ino == displacedStat.st_ino
+            && captured.st_size == displacedStat.st_size
+            && captured.st_mtimespec.tv_sec == displacedStat.st_mtimespec.tv_sec
+            && captured.st_mtimespec.tv_nsec == displacedStat.st_mtimespec.tv_nsec
+            && captured.st_ctimespec.tv_sec == displacedStat.st_ctimespec.tv_sec
+            && captured.st_ctimespec.tv_nsec == displacedStat.st_ctimespec.tv_nsec
           if same {
             unlinkat(directory, capture, 0)
           } else {
@@ -653,10 +663,24 @@ extension AtomicFile {
       // never carries it.
       let descriptor = openat(directory, name, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
       guard descriptor >= 0 else { continue }
+      // The enumeration read its inode and closed it, so the name can hold a
+      // replacement — a committed journal — by now. Only this descriptor's own
+      // inode can be stamped, and only when the proof is read back from this
+      // very descriptor: a birth mark naming this interruption, or the stamp
+      // of a sweep that verified it before. Anything else is left unmarked,
+      // so an innocent file can never carry the signature into a later sweep.
+      var proof = [CChar](repeating: 0, count: 4096)
+      let proofCount = Self.inflightXattrName.withCString { fgetxattr(descriptor, $0, &proof, proof.count, 0, 0) }
+      let birthMark = proofCount > 0 ? String(cString: proof.prefix(proofCount) + [0]) : ""
+      let birthProven = birthMark == name || (name.hasPrefix(".") && name == "." + birthMark + ".staged")
+      let alreadyStamped = Self.reclaimXattrName.withCString { fgetxattr(descriptor, $0, nil, 0, 0, 0) } > 0
+      guard birthProven || alreadyStamped else {
+        close(descriptor)
+        continue
+      }
       // The stamp rides on a second attribute so the inode's own birth mark —
       // the proof this is the interrupted write the check read — survives for
       // the verification after the capture.
-      let alreadyStamped = Self.reclaimXattrName.withCString { fgetxattr(descriptor, $0, nil, 0, 0, 0) } > 0
       let stamped =
         alreadyStamped
         || quarantine.withCString { fsetxattr(descriptor, Self.reclaimXattrName, $0, strlen($0), 0, 0) } == 0
