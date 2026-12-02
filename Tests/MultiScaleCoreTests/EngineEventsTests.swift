@@ -624,6 +624,35 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber) == [11])
   }
 
+  @Test("A copy whose launch and the other's end are handled back to back is still told by when they happened")
+  func aCopyIsToldByWhenEventsHappenedNotWhenTheyAreHandled() {
+    // Arrange: Homebrew is zoomed to 125%. A second copy of it is opened, and twenty seconds later the first
+    // one quits — but the engine's queue was busy, and both events are handled only now, back to back.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(125))
+    let copy = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 21, title: "Other", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    _ = engine.apply(.pid(150), .percent(125))
+    let launchedAt = world.clock.now
+    world.clock.advance(20)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [copy]
+    world.apps.front = copy
+    _ = engine.handle(.appLaunched(copy), at: launchedAt)
+    _ = engine.handle(.appTerminated(pid: 100), at: world.clock.now)
+
+    // Act: the copy opens a window that happens to have the size the other one's window was left with.
+    world.launch(copy, window: 22, title: "Main", frame: CGRect(x: 400, y: 300, width: 720, height: 505))
+    _ = engine.handle(.tick)
+
+    // Assert: the copy ran for twenty seconds at the end — it is no successor even handled late. Its window
+    // is not given the saved size on loan: its entry keeps the frame it really has, and the record waits on.
+    #expect(world.journal.journal.entries.first { $0.windowNumber == 22 }?.realFrame == CGRect(x: 400, y: 300, width: 720, height: 505))
+    #expect(world.journal.journal.entries.filter { $0.state == .record }.map(\.windowNumber) == [11])
+  }
+
   @Test("The copies of an app are told from the app that quit, not from an old record that carries its process number")
   func theAppThatEndedIsNotReadFromAnOldRecord() {
     // Arrange: Notes ran as process 100, quit while it was zoomed, and left a record. Later Homebrew gets that

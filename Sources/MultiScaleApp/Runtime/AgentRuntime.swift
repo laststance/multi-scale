@@ -422,6 +422,10 @@ final class AgentRuntime {
   ///     with the event. Not called for a periodic check that was left out
   ///     because one is waiting already.
   func send(_ event: SystemEvent, quiet: Bool = false, completion: (() -> Void)? = nil) {
+    // When the event happened, not when the engine gets to it: a busy queue
+    // handles a launch and an end back to back, and only this moment keeps
+    // a long-running copy from passing for a fresh successor (issue #34).
+    let happened = Date()
     if event == .tick {
       // The periodic check is worth nothing twice in a row. While the engine
       // is still busy with the last one (an app that does not answer costs a
@@ -441,7 +445,7 @@ final class AgentRuntime {
       }
       // The periodic check would flood the log; everything else is worth a line.
       if event != .tick, !quiet { Log.info("event: \(Self.name(of: event))") }
-      report(engine.handle(event))
+      report(engine.handle(event, at: happened))
       completion?()
     }
   }
