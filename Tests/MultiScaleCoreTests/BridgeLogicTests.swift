@@ -621,11 +621,12 @@ struct BridgeLogicTests {
     // Act
     let forced = bridge.forceLeave(key125, world: world)
 
-    // Assert
+    // Assert: the tap is told to release the button, but the user may still hold it —
+    // physically it counts as held, and swallowed, until a real release comes.
     #expect(forced?.release == [0])
     #expect(close(forced?.at, CGPoint(x: 2263.845, y: 1553.306)))
     #expect(bridge.state == .outside)
-    #expect(bridge.buttonsDown.isEmpty)
+    #expect(bridge.buttonsDown == [0])
   }
 
   @Test("A forced leave that comes after the level was left releases nothing: a button pressed elsewhere since is not the level's")
@@ -686,5 +687,99 @@ struct BridgeLogicTests {
     // Assert: what is seen is what a click can land on.
     #expect(made.level.contentFrames == [overlay, fixture])
     #expect(made.hidden == [])
+  }
+
+  @Test("A button still held after a forced release cannot drag into another level")
+  func aHeldButtonAfterAForcedReleaseCannotEnterAnotherLevel() {
+    // Arrange: a drag on the 125% level is force-released at the deadline. The user still
+    // holds the button: no release event has come. The 150% level waits across the screen.
+    var bridge = BridgeLogic()
+    let world125 = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.down(button: 0, location: overPicture, time: 1), world: world125, facts: facts)
+    _ = bridge.leave(key125, world: world125)
+    let forced = bridge.forceLeave(key125, world: world125)
+    #expect(forced?.release == [0])
+    let level150 = BridgeLevel(
+      key: key150, geometry: geometry150, contentFrames: [CGRect(x: 3110, y: 2044, width: 1152, height: 723)])
+    let world150 = BridgeWorld(levels: [level150])
+
+    // Act: still holding, the user drags across the 150% picture.
+    let output = bridge.handle(.moved(location: overPicture, delta: .zero, time: 2), world: world150, facts: facts)
+
+    // Assert: no entry — a drag is never split between two displays.
+    #expect(output.warp == nil)
+    #expect(bridge.state == .outside)
+
+    // Act: the real release comes; it is swallowed, since its press belonged to the dead level.
+    let release = bridge.handle(.up(button: 0, location: overPicture, time: 3), world: world150, facts: facts)
+
+    // Assert
+    #expect(release.swallow == true)
+
+    // Act: with every button up the same movement enters normally.
+    let after = bridge.handle(.moved(location: overPicture, delta: .zero, time: 4), world: world150, facts: facts)
+
+    // Assert
+    #expect(bridge.state == .inside(key150))
+    #expect(after.warp != nil)
+  }
+
+  @Test("A first click on an idle display slot is swallowed and the pointer is sent back")
+  func aClickOnAnIdleSlotIsSwallowed() {
+    // Arrange: no level anywhere, but the slot of a level gone two minutes ago still hangs
+    // off the real display. Another program has warped the pointer onto it, so no move
+    // event ever came. The last real place is known from earlier movement.
+    var bridge = BridgeLogic()
+    let slot = CGRect(x: 1728, y: 1117, width: 1382, height: 897)
+    let world = BridgeWorld(levels: [], fences: [slot], home: CGPoint(x: 864, y: 558))
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: CGPoint(x: 400, y: 300), delta: .zero, time: 1), world: world, facts: facts)
+
+    // Act: a press lands on the idle slot with no movement before it.
+    let output = bridge.handle(.down(button: 0, location: CGPoint(x: 2000, y: 1400), time: 2), world: world, facts: facts)
+
+    // Assert: the press never reaches a window nobody can see, and the pointer goes back.
+    #expect(output.swallow == true)
+    #expect(close(output.warp, CGPoint(x: 400, y: 300)))
+  }
+
+  @Test("A second press over a window the picture leaves out is swallowed although the first button is held")
+  func aSecondPressOverAHiddenWindowIsJudged() {
+    // Arrange: the picture shows the zoomed window's content, but the press is aimed at a
+    // place the capture leaves out — a window of the zoomed app the picture does not carry.
+    // The first press is swallowed and its button stays held.
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    facts.recipientValue = .hidden
+    let first = bridge.handle(.down(button: 0, location: overPicture, time: 1), world: world, facts: facts)
+    #expect(first.swallow == true)
+
+    // Act: a second press at the same place, while the first button is held.
+    let second = bridge.handle(.down(button: 1, location: overPicture, time: 2), world: world, facts: facts)
+
+    // Assert: it is judged again — it must not reach the window nobody can see.
+    #expect(second.swallow == true)
+  }
+
+  @Test("A press on a second real display during a session is judged there, not on the level")
+  func aPressOnAnotherRealDisplayEndsTheSession() {
+    // Arrange: a session is open on the 125% level. The second real display is far to the
+    // right, past every display of the tool's own.
+    var bridge = BridgeLogic()
+    let world = BridgeWorld(levels: [fixtureOnLevel])
+    let facts = FakeFacts()
+    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
+    #expect(bridge.state == .inside(key125))
+
+    // Act: a press arrives from the second display, with no movement before it.
+    let output = bridge.handle(.down(button: 0, location: CGPoint(x: 5000, y: 400), time: 2), world: world, facts: facts)
+
+    // Assert: the session is over and the click belongs to the real display it was made on —
+    // it is not forwarded into the zoomed window at the pointer's old place.
+    #expect(bridge.state == .outside)
+    #expect(output.cursor == .hidden)
+    #expect(output.warp == nil)
   }
 }

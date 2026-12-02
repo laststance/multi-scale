@@ -259,8 +259,12 @@ public struct BridgeLogic {
     guard state == .inside(key) else { return nil }
     let held = buttonsDown.subtracting(swallowedButtons).sorted()
     let point = ideal
-    buttonsDown = []
-    swallowedButtons = []
+    // The tap posts the releases, but the user may still hold the buttons:
+    // physically they are down until a real release comes. Keeping them held
+    // here is what stops the drag from entering another level, and marking
+    // them swallowed keeps the real release, when it comes, off whatever the
+    // pointer is over then.
+    swallowedButtons.formUnion(buttonsDown)
     pendingLeave = nil
     return (held, point, exit(from: key, world: world))
   }
@@ -390,6 +394,21 @@ public struct BridgeLogic {
     var onScreen = location
     var unreachable = false
 
+    // A press on one of the tool's displays while no session is open: the
+    // pointer was put there without a move event (another program can warp
+    // it). The press must never reach a window nobody can see — a window can
+    // be stuck on an idle slot — and the pointer goes back to the real display.
+    if buttonsDown.isEmpty, state == .outside, isOnToolDisplay(location, world: world) {
+      buttonsDown.insert(button)
+      swallowedButtons.insert(button)
+      output.swallow = true
+      if let back = wayBack(from: location, world: world) {
+        output.warp = back
+        output.location = back
+      }
+      return output
+    }
+
     if buttonsDown.isEmpty {
       // The owner of the point is worked out again on every mouse-down, across all levels.
       lastQuestionTime = time
@@ -405,9 +424,11 @@ public struct BridgeLogic {
           lost = true
         }
       }
-      if let level = current, level.geometry.realBounds.contains(location) {
-        // Another program moved the pointer to the real display and clicks
-        // there: the session is over, and the click is judged like any other.
+      if current != nil, !isOnToolDisplay(location, world: world) {
+        // The press is on a real display — this level's own or another one.
+        // Inside a session every honest press arrives on the level's display,
+        // so a real one means the pointer is there: the session is over, and
+        // the click is judged where it was made, like any other.
         state = .outside
         current = nil
         output.cursor = .hidden
@@ -435,6 +456,13 @@ public struct BridgeLogic {
       // A second button while one is held: no transition, only the position.
       onScreen = level.geometry.toReal(ideal)
       if world.speedCompensation { output.location = ideal }
+    } else {
+      // Outside any session, a press while another button is held: nothing is
+      // entered or left in the middle of a drag, but the press is still
+      // judged — a click aimed at what it cannot reach is swallowed, held
+      // button or not.
+      onScreen = location
+      unreachable = judgeClick(at: location, inside: nil, world: world, facts: facts, transitions: false).unreachable
     }
     buttonsDown.insert(button)
 
@@ -454,12 +482,15 @@ public struct BridgeLogic {
   ///   - current: The level the pointer is on, if a session is open.
   /// - Returns: What to do, or `nil` to leave everything as it is; and
   ///   whether the click is aimed at a zoomed window it cannot reach.
+  /// - Parameter transitions: With `false` the click is only measured: no level
+  ///   is entered or left. A press in the middle of a drag is judged this way.
   private mutating func judgeClick(
-    at onScreen: CGPoint, inside current: BridgeLevel?, world: BridgeWorld, facts: BridgeFacts
+    at onScreen: CGPoint, inside current: BridgeLevel?, world: BridgeWorld, facts: BridgeFacts, transitions: Bool = true
   ) -> (output: BridgeOutput?, unreachable: Bool) {
     let candidates = levels(showingContentAt: onScreen, in: world)
     let verdict = owner(of: onScreen, among: candidates, current: current?.key, facts: facts)
     if let owner = verdict.level {
+      guard transitions else { return (nil, false) }
       if owner.key == current?.key { return (world.speedCompensation ? BridgeOutput(location: ideal) : nil, false) }
       return (enter(owner, at: onScreen), false)
     }
@@ -467,7 +498,8 @@ public struct BridgeLogic {
     // the click to something the picture does not show: nothing else may get it.
     if verdict.blocked { return (nil, true) }
     // No picture owns the point: the click belongs to the real display.
-    return (current == nil ? nil : exit(to: onScreen), false)
+    if current == nil || !transitions { return (nil, false) }
+    return (exit(to: onScreen), false)
   }
 
   /// Finds the level whose picture owns an on-screen point, asking the window server.
