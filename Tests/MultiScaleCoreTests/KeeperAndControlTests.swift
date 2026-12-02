@@ -1413,6 +1413,23 @@ struct FilesAndSocketsTests {
     #expect(journal.entries[0].percent == 100)
   }
 
+  @Test("A damaged journal set aside by an earlier start is named in the evidence the next start reads")
+  func aJournalSetAsideIsNamedInTheEvidence() throws {
+    // Arrange: a start moved a damaged journal aside and then failed before it could say so.
+    // What is left is the quarantined file beside a journal that knows nothing of it.
+    let folder = temporaryFolder()
+    let url = folder.appendingPathComponent("journal.json")
+    let damaged = folder.appendingPathComponent("journal.unreadable-1700000000-deadbeef.json")
+    try Data("not a journal".utf8).write(to: damaged)
+    let store = FileJournalStore(url: url)
+
+    // Act: the next start reads the journal.
+    _ = try store.load()
+
+    // Assert: the damage that was set aside is named, so the user can be told of it.
+    #expect(store.unreadableDisplacedEvidenceNames == ["journal.unreadable-1700000000-deadbeef.json"])
+  }
+
   @Test("The journal file can only be read by its owner, holds no window title, and survives a save and a load")
   func theJournalFileIsPrivateAndHoldsNoTitle() throws {
     // Arrange: a window whose title says something about its owner.

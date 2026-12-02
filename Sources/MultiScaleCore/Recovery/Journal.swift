@@ -656,7 +656,14 @@ public final class FileJournalStore: JournalStore {
       let name = withUnsafeBytes(of: &bytes) { raw -> String in
         String(cString: raw.baseAddress!.assumingMemoryBound(to: CChar.self))
       }
-      guard name.hasPrefix("journal.displaced-"), name.hasSuffix(".json") else { continue }
+      // Damage a start set aside answers the scan as well: a start that moved a
+      // damaged journal aside and then failed before it could say so would
+      // otherwise never be told of again — the journal that follows the move is
+      // clean, and the file is not evidence of a replacement but of what was
+      // lost. It cannot be decoded, so it joins the names the user is told
+      // rather than the merge; if a newer build can read it after all, what it
+      // holds is recovery evidence like any other copy's.
+      guard name.hasPrefix("journal.displaced-") || name.hasPrefix("journal.unreadable-"), name.hasSuffix(".json") else { continue }
       var attributes = stat()
       let modified = fstatat(directory, name, &attributes, 0) == 0 ? attributes.st_mtimespec : timespec(tv_sec: 0, tv_nsec: 0)
       candidates.append((name, modified))
