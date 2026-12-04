@@ -18,6 +18,8 @@ struct EngineZoomTests {
 
     // Act
     let reply = engine.apply(.frontmost, .zoomIn)
+    // The runtime scans and removes vacated levels after the reply.
+    engine.removeVacatedLevels()
 
     // Assert
     let outcome = World.outcome(reply)
@@ -84,6 +86,8 @@ struct EngineZoomTests {
 
     // Act
     let reply = engine.apply(.frontmost, .zoomIn)
+    // The runtime scans and removes vacated levels after the reply.
+    engine.removeVacatedLevels()
 
     // Assert
     let outcome = World.outcome(reply)
@@ -330,6 +334,8 @@ struct EngineZoomTests {
 
     // Act
     let reply = engine.apply(.pid(200), .percent(150))
+    // The runtime scans and removes vacated levels after the reply.
+    engine.removeVacatedLevels()
 
     // Assert
     #expect(World.outcome(reply)?.appliedPercent == 150)
