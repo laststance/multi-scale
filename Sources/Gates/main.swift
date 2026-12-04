@@ -771,6 +771,8 @@ func gateSteps(_ harness: Harness) throws -> [String] {
   // Slot creation is deliberately paid while the agent starts. The measured
   // first zoom is the one after that preparation, not a key raced against it.
   try expect(wait(upTo: 5, until: { toolDisplays()?.isEmpty == false }), "the display slots were not prepared")
+  // The displays appear before their final modes settle.
+  Thread.sleep(forTimeInterval: 1)
   var evidence: [String] = []
   // The lower half of the fixture is plain red; this point stays inside it at every step.
   let probe = CGPoint(x: home.midX, y: home.maxY - 80)
