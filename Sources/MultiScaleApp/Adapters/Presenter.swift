@@ -161,7 +161,9 @@ final class Presenter: PresentationPort {
   func prepare(level: LevelSnapshot) {
     background.async { [weak self] in
       guard let self else { return }
-      _ = try? picture(for: level, until: Date().addingTimeInterval(Self.liveFrameLimit))
+      guard let picture = try? picture(for: level, until: Date().addingTimeInterval(Self.liveFrameLimit)) else { return }
+      picture.update(level)
+      refreshFiltersSoon(force: true)
     }
   }
 
@@ -462,14 +464,14 @@ final class Presenter: PresentationPort {
   }
 
   /// A level's apps changed: the list is replaced without waiting for the timer.
-  private func refreshFiltersSoon() {
-    background.async { [weak self] in self?.refreshFilters() }
+  private func refreshFiltersSoon(force: Bool = false) {
+    background.async { [weak self] in self?.refreshFilters(force: force) }
   }
 
-  private func refreshFilters() {
+  private func refreshFilters(force: Bool = false) {
     let all = allPictures()
     guard !all.isEmpty, let content = try? shareableContent(until: Date().addingTimeInterval(1)) else { return }
-    for picture in all { picture.refreshFilter(content: content) }
+    for picture in all { picture.refreshFilter(content: content, force: force) }
   }
 
   // MARK: ScreenCaptureKit
