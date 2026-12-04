@@ -403,6 +403,13 @@ Recorded again after the code review changed how a picture keeps its frames (the
 
 The recording found three defects, all fixed before the result above: on the way back the live picture showed the window larger than its still for one frame; the still's stand-in shadow showed as a dark area while the still shrank; and the still flew toward a place the window list still reported from the window's way back. The design asks for a recording at 120 frames a second next to a still window of another app; this one is 60 frames a second with no other window, so that acceptance stays open.
 
+2026-12-04, physical host Mac, macOS 27.1, built-in 120 Hz display, development build of `22cad43`: the 60 fps limitation was retired with a ScreenCaptureKit/AVAssetWriter probe. Two controlled fixture windows were used, a target and a still window of another fixture process. The target went 100% to 125% and then reset to 100% during one 5.0 s recording. The container's nominal rate was 120 frames a second. During the changing part of the zoom-in the probe wrote 106 frames over 1.029 s; its common sample interval was 8.333/8.334 ms. The frames were looked at one by one around both steps.
+
+- **Zoom in:** the window's still stayed in place while the HUD appeared, the content scaled inside the same window rectangle, and the live picture replaced it without a blank frame. No frame showed the window somewhere else. The other fixture's window did not change.
+- **Reset:** the picture settled back onto the real window without a blank frame or a frame with the window somewhere else. The other fixture's window did not change.
+
+The recording and representative frames are attached to issue #17. This satisfies the zoom-transition part of the 120 fps acceptance for zoom in and reset; it did not include a refusal or five rapid presses.
+
 ## G3, first bridge run (lite)
 
 `spikes/g3-bridge.m` with `spikes/fixture.m`, 2026-11-28. This run posted events itself; it did not go through the product's event tap, so it does not close G3.
@@ -431,6 +438,17 @@ Three things limit what this result says:
 - The test machine was in use by other automation during the runs. Click-through windows of other tools were above the pictures the whole time, which the entry test has to see through, and it did. But another program also moved the pointer and clicked, and a window of another app was at times in front of the fixtures. The gate failed several times for those reasons before the runs recorded here.
 - A posted click does not always bring an app forward as a real click does. The gate therefore brings the fixture forward itself before it types. Whether a real click on a picture brings the app forward is part of G4.
 - The script is shorter than the one the pass condition names.
+
+## Pointer handoff on a 120 fps recording
+
+2026-12-04, same physical machine, build and fixture arrangement as above: the target fixture was zoomed to 125%, and the pointer was moved slowly across its left and right edges while the same ScreenCaptureKit probe recorded. The probe wrote 463 frames over 4.608 s; 410 of 462 frame intervals were 8.333/8.334 ms, 33 were one-frame misses at 16.666/16.667 ms, and one longer outlier remained. The bridge trace agreed with the visual edge: the first entry was at real-display x=140 and warped to virtual `(1840,-493)`.
+
+The frames around the crossing were looked at one by one. They did not pass the cursor rule:
+
+- entering the picture, a frame near 0.508 s showed no visible cursor, and frames near 0.525 s showed two cursors;
+- leaving the picture, frames near 2.08-2.10 s showed two cursors.
+
+The recording, magnified frame crops, reproduction notes and the synthetic-input limitation are filed as issue #67. The handoff verification itself is complete; the cursor defect remains open there.
 
 ## Display loss probe
 
@@ -525,7 +543,7 @@ Note for whoever runs the gates after verification experiments: a leftover `mult
 | `make test` with the Command Line Tools only | `make test` in the virtual machine | 143 tests pass in 15 s with the build; a bare `swift test` ends in "no such module 'Testing'" there | 2026-11-29 |
 | Pointer warp per event at 120 Hz | not decided | not run yet | not run yet |
 | CPU and frames while a zoomed window is still (under 2% of one core over 10 s; no complete frame in 5 s) | the agent's log with `MULTI_SCALE_TRACE_FRAMES=1`, and the agent's CPU time over 10 s, in the virtual machine | With a window in which nothing moves (Calculator): 1.2% and 1.8% of one core in two runs; 0 to 2 frames with a new picture in 5 s. With a blinking insertion point: 60 frames a second and 2.9%. See "A still window". Not measured on the first machine. | 2026-11-29 (virtual machine) |
-| The zoom transition, recorded at 120 fps | a screen recording next to a still window | Recorded at 60 frames a second in the virtual machine; see "The zoom transition on a recording". At 120 frames a second, next to another app's window: not run yet. | 2026-11-29 (60 fps) |
+| The zoom transition, recorded at 120 fps | a screen recording next to a still window | Ran on the physical 120 Hz host for zoom in and reset; see "The zoom transition on a recording". Refusal and rapid presses remain unrecorded. | 2026-12-04 |
 
 ## c646aad — all six passed (macOS VM, Apple silicon)
 
