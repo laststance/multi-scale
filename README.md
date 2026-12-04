@@ -153,7 +153,6 @@ The Shortcuts app exposes the same actions as **Set App Zoom**, **Zoom App In**,
 - A zoomed window cannot be dragged to another display. Reset it, move it, and zoom again.
 - The menu bar stays at 1x, and so do the menus that open from it. While a zoomed app is in front, the menu bar looks dimmed, as it does on a display that is not the active one; it works as usual with one click ([issue #14](https://github.com/laststance/multi-scale/issues/14)).
 - Verified with a second display and with "Displays have separate Spaces" off: a window zooms on the display it is on, and an unplugged display resets every level and zooms the windows again where they land. The second display of the verification is virtual at the hardware layer (see docs/gates.md).
-- VoiceOver's focus ring inside a zoomed window is not verified ([issue #8](https://github.com/laststance/multi-scale/issues/8)).
 - The drawn cursor is not verified against the system's pointer size and colour settings ([issue #10](https://github.com/laststance/multi-scale/issues/10)).
 - Zoomed text is slightly soft, like the display's own "Larger Text" modes.
 - English and Japanese. The interface follows the macOS preferred language.

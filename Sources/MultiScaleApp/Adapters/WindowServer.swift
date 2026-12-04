@@ -137,6 +137,7 @@ enum PictureRule {
     [
       "com.apple.VoiceOver",
       "com.apple.AccessibilityVisualsAgent",
+      "com.apple.accessibility.AXVisualSupportAgent",
       "com.apple.KeyboardAccessAgent",
     ].contains(bundleID)
   }
