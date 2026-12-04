@@ -191,6 +191,10 @@ tccutil reset ScreenCapture io.laststance.multi-scale
 - It uses Apple private API (`CGVirtualDisplay`) for the invisible displays. A macOS update can break it. When that happens, `multi-scale doctor` and the first zoom report [MS3001](docs/errors.md#ms3001), and no window is moved.
 - Measured results of each gate are in [docs/gates.md](docs/gates.md).
 
+## Community
+
+Questions and ideas go to [GitHub Discussions](https://github.com/laststance/multi-scale/discussions), with Q&A and Show and tell sections. Bugs and concrete work stay in Issues. The documentation stays as searchable Markdown in `docs/`; a separate documentation site is not planned until a user asks for search that GitHub's repository search cannot answer or the structure outgrows the README and `docs/` index.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). `make` lists the targets. The interface's design tokens are in [DESIGN.md](DESIGN.md). Report a security problem privately, as [SECURITY.md](SECURITY.md) says.
