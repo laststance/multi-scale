@@ -290,7 +290,7 @@ final class DisplayAdapter: DisplayPort {
     let before = lastPercentByDisplay[display.id]
     lastPercentByDisplay[display.id] = percent
     let ahead = before.map { percent < $0 ? ZoomSteps.previous(below: percent) : ZoomSteps.next(above: percent) } ?? ZoomSteps.next(above: percent)
-    if let ahead { prepareLevelLater(on: display, percent: ahead, from: percent) }
+    if let ahead, ahead > ZoomSteps.base { prepareLevelLater(on: display, percent: ahead, from: percent) }
     return (slot.id, geometry)
   }
 

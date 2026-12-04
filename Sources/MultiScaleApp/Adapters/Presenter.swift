@@ -52,8 +52,12 @@ final class Presenter: PresentationPort {
   private let lock = NSLock()
   /// Serializes capture creation, so a prepare and a present cannot start two captures of one level.
   private let pictureCreationLock = NSLock()
-  /// The live pictures. Guarded by `lock`.
+  /// The live pictures of levels in use. Guarded by `lock`.
   private var pictures: [LevelKey: LevelPicture] = [:]
+  /// Running captures of levels that are empty for the moment. They are kept
+  /// while anything is zoomed so a step back does not pay ScreenCaptureKit's
+  /// startup again; `sync([])` ends them when the zoom session is over.
+  private var dormantPictures: [LevelKey: LevelPicture] = [:]
   /// Main thread only.
   private var stills: [WindowID: Still] = [:]
   /// One click-through window per real display that carries the stills. Main thread only.
@@ -236,6 +240,7 @@ final class Presenter: PresentationPort {
   /// left is activated, and would lend its content to a still of a window
   /// that is no longer on it. Called on the engine's queue with every new state.
   func sync(_ levels: [LevelSnapshot]) {
+    if levels.isEmpty { retireDormantPictures() }
     var changed = false
     for picture in allPictures() {
       guard let level = levels.first(where: { $0.key == picture.key }), level != picture.level else { continue }
@@ -249,13 +254,25 @@ final class Presenter: PresentationPort {
   func dismiss(level key: LevelKey) {
     lock.lock()
     let picture = pictures.removeValue(forKey: key)
+    if let picture { dormantPictures[key] = picture }
     let none = pictures.isEmpty
     lock.unlock()
     guard let picture else { return }
-    picture.stop()
-    retire(picture)
+    onMain { picture.window.orderOut(nil) }
     if none { stopFilterTimer() }
     onChange?()
+  }
+
+  /// Stops and removes every dormant capture.
+  private func retireDormantPictures() {
+    lock.lock()
+    let dormant = Array(dormantPictures.values)
+    dormantPictures = [:]
+    lock.unlock()
+    for picture in dormant {
+      picture.stop()
+      retire(picture)
+    }
   }
 
   /// Takes a picture's overlay off the screen. The picture itself goes when
@@ -311,8 +328,9 @@ final class Presenter: PresentationPort {
   /// Stops every capture and removes every overlay and still. Called before the agent ends.
   func removeAll() {
     lock.lock()
-    let all = Array(pictures.values)
+    let all = Array(pictures.values) + Array(dormantPictures.values)
     pictures = [:]
+    dormantPictures = [:]
     lock.unlock()
     stopFilterTimer()
     for picture in all { picture.stop() }
@@ -346,6 +364,24 @@ final class Presenter: PresentationPort {
       // capture, as long as that capture still runs.
       if existing.virtualDisplayID == level.virtualDisplayID, existing.geometry == level.geometry, existing.isRunning { return existing }
       dismiss(level: level.key)
+    }
+    lock.lock()
+    let dormant = dormantPictures[level.key]
+    lock.unlock()
+    if let dormant {
+      if dormant.virtualDisplayID == level.virtualDisplayID, dormant.geometry == level.geometry, dormant.isRunning {
+        lock.lock()
+        dormantPictures[level.key] = nil
+        pictures[level.key] = dormant
+        lock.unlock()
+        startFilterTimer()
+        return dormant
+      }
+      lock.lock()
+      dormantPictures[level.key] = nil
+      lock.unlock()
+      dormant.stop()
+      retire(dormant)
     }
 
     let content = try shareableContent(until: deadline)
