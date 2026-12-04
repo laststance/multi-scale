@@ -860,6 +860,37 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.first { $0.windowNumber == 31 }?.realFrame == fixtureFrame)
   }
 
+  @Test("A lent size is tried once more when the borrower window refused only the first time")
+  func aLentSizeIsTriedOnceMoreAfterATransientRefusal() {
+    // Arrange: as in the young-copy loan case, but the copy's window refuses its first correction only.
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(100), .percent(125))
+    let copy = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 21, title: "Other", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    _ = engine.handle(.appLaunched(copy))
+    _ = engine.apply(.pid(150), .percent(125))
+    world.clock.advance(4)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [copy]
+    world.apps.front = copy
+    _ = engine.handle(.appTerminated(pid: 100))
+    world.launch(copy, window: 22, title: "Main", frame: CGRect(x: 400, y: 300, width: 720, height: 505))
+    world.windows.refuseOnce = [CGRect(x: 220, y: 225, width: 900, height: 632)]
+
+    // Act: the first correction is refused, and the next check sees the same borrower window.
+    _ = engine.handle(.tick)
+    #expect(world.windows.frame(of: 22)?.size == CGSize(width: 720, height: 505))
+    _ = engine.handle(.tick)
+
+    // Assert: the same borrower gets one bounded retry and takes its real size. The copy's
+    // app is still zoomed, so the window is then shown shrunken again with that real size on record.
+    #expect(world.journal.journal.entries.first { $0.windowNumber == 22 }?.realFrame.size == CGSize(width: 900, height: 632))
+    #expect(world.windows.frame(of: 22)?.size == CGSize(width: 720, height: 505))
+    #expect(world.journal.journal.entries.contains { $0.state == .record && $0.windowNumber == 11 })
+  }
+
   @Test("A window that took one lent size is not grown again by a look-alike record")
   func aWindowTakesOnlyOneLentSize() {
     // Arrange: an older process leaves a record whose shrunken size is 900 by 632.
