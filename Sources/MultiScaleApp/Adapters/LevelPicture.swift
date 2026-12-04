@@ -12,7 +12,9 @@ import ScreenCaptureKit
 final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   let key: LevelKey
   let virtualDisplayID: UInt32
-  let geometry: LevelGeometry
+  /// The level's geometry as last published. macOS can move the virtual
+  /// display; the picture follows the same update as the pointer bridge.
+  var geometry: LevelGeometry { level.geometry }
   /// The overlay. Main thread only.
   let window: NSWindow
 
@@ -89,7 +91,6 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   init(level: LevelSnapshot) {
     key = level.key
     virtualDisplayID = level.virtualDisplayID
-    geometry = level.geometry
     snapshot = level
 
     let frame = WindowServer.appKit(level.geometry.realUsable)
