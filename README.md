@@ -15,12 +15,21 @@ multi-scale is a menu bar tool for macOS. It gives each native Mac app its own z
 You need Swift 6.0 or later: the Command Line Tools (`xcode-select --install`) are enough, and Xcode 16 or later works as well.
 
 ```
+brew install laststance/tap/multi-scale
+open "$(brew --prefix)/opt/multi-scale/libexec/multi-scale.app"
+```
+
+The formula builds the tagged source release and links the `multi-scale` command. Homebrew 7 trusts the fully qualified formula as part of the install.
+
+To build the repository yourself instead:
+
+```
 git clone https://github.com/laststance/multi-scale && cd multi-scale
 make signing-identity
 make install
 ```
 
-Expected output:
+Expected output of the source install:
 
 ```
 ==> Stable signing identity ready: multi-scale local development
