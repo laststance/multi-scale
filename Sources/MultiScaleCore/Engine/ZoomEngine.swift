@@ -1317,21 +1317,9 @@ public final class ZoomEngine {
         MSFailure(.unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(error)"), leftChanged: Strings.Failures.noWindowMoved))
     }
 
-    // 6. No window moves before its still is on screen.
-    do {
-      try ports.presentation.cover(
-        members.map { member in
-          CoverRequest(window: member.info.id, onScreenFrame: member.onScreen, targetFrame: previewTarget(of: member, percent: requested))
-        })
-    } catch {
-      discardStep(members, created: created)
-      return .failure(
-        MSFailure(.captureFailed, what: Strings.Failures.captureFailed(app, detail: describe(error)), leftChanged: Strings.Failures.noWindowMoved))
-    }
-    covered[app.pid] = members.map(\.onScreen)
-    publish()
-
     // 7 to 9. Place at the requested percentage; once more at the fitted one.
+    // The stills are taken inside the placement, after the level's capture has
+    // started and before any window moves.
     var percent = requested
     var actual: [WindowID: CGRect] = [:]
     var attempt = 0
@@ -1352,7 +1340,7 @@ public final class ZoomEngine {
       // The hint this pass tries, if it is the pass that tries one.
       let tried = hint
       hint = nil
-      switch place(&members, app: app, percent: percent, asking: tried?.limits ?? [:], retrying: retrying) {
+      switch place(&members, app: app, percent: percent, coveringAt: requested, asking: tried?.limits ?? [:], retrying: retrying) {
       case .placed(let frames):
         // A window that set the hint's percentage and closed after its own
         // placement limits nothing any more, whatever it answered before.
@@ -1604,11 +1592,17 @@ public final class ZoomEngine {
   /// Places every member on the level for `percent` and judges the frames
   /// they took. A window that closed in the meantime is dropped from `members`.
   ///
-  /// - Parameter limits: For a pass that tries a hint: the windows whose
-  ///   remembered sizes set its percentage (``HintedFit/limits``). Each is
-  ///   first asked for less than that size, and what it takes is noted in
-  ///   ``probed``; then it gets the size the level asks for.
-  private func place(_ members: inout [Member], app: AppIdentity, percent: Int, asking limits: [WindowID: CGSize] = [:], retrying: Bool = false) -> Placing {
+  /// - Parameters:
+  ///   - coverPercent: The step the still first moves towards. The frame read
+  ///     back from the window decides where the live picture ends it.
+  ///   - limits: For a pass that tries a hint: the windows whose remembered
+  ///     sizes set its percentage (``HintedFit/limits``). Each is first asked
+  ///     for less than that size, and what it takes is noted in ``probed``;
+  ///     then it gets the size the level asks for.
+  private func place(
+    _ members: inout [Member], app: AppIdentity, percent: Int, coveringAt coverPercent: Int,
+    asking limits: [WindowID: CGSize] = [:], retrying: Bool = false
+  ) -> Placing {
     probed = [:]
     // 7. Make sure each display's level exists.
     var records: [UInt32: LevelRecord] = [:]
@@ -1658,9 +1652,9 @@ public final class ZoomEngine {
             .unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(error)"),
             leftChanged: Strings.Failures.noWindowMoved))
       }
-      // Capture startup overlaps the window moves. The write-ahead entries
-      // already name this step's windows, so the filter is the one the
-      // presentation will use.
+      // Capture startup overlaps the stills that follow. The write-ahead
+      // entries already name this step's windows, so the filter is the one
+      // the presentation will use.
       for record in madeLevels {
         let members = journal.entries.filter {
           $0.state != .record && $0.state != .closing && $0.realDisplayID == record.realDisplayID && $0.percent == record.percent
@@ -1671,6 +1665,20 @@ public final class ZoomEngine {
             pids: Set(members.map(\.pid)), windows: members.map(\.windowNumber).sorted()))
       }
     }
+
+    // 6. No window moves before its still is on screen. The capture started
+    // above overlaps the screenshots, instead of starting after them.
+    do {
+      try ports.presentation.cover(
+        members.map { member in
+          CoverRequest(window: member.info.id, onScreenFrame: member.onScreen, targetFrame: previewTarget(of: member, percent: coverPercent))
+        })
+    } catch {
+      return .failed(
+        MSFailure(.captureFailed, what: Strings.Failures.captureFailed(app, detail: describe(error)), leftChanged: Strings.Failures.noWindowMoved))
+    }
+    covered[app.pid] = members.map(\.onScreen)
+    publish()
 
     // 8. Place every window and read it back.
     var actual: [WindowID: CGRect] = [:]
