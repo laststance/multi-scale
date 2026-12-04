@@ -355,7 +355,8 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     let excluded = content.windows.filter { window in
       guard window.frame.intersects(geometry.virtualBounds) else { return false }
       return PictureRule.isLeftOut(
-        layer: window.windowLayer, owner: window.owningApplication?.processID ?? 0, frame: window.frame, level: level)
+        layer: window.windowLayer, owner: window.owningApplication?.processID ?? 0,
+        bundleID: window.owningApplication?.bundleIdentifier, frame: window.frame, level: level)
     }
     return (SCContentFilter(display: display, excludingWindows: excluded), Set(excluded.map(\.windowID)))
   }

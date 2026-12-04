@@ -111,21 +111,33 @@ enum PictureRule {
   /// - Parameters:
   ///   - layer: The window's layer.
   ///   - owner: The process that owns the window.
+  ///   - bundleID: The owning application's bundle identifier, when known.
   ///   - frame: The window's frame in global coordinates.
   ///   - level: The level whose display the window is on.
   /// - Returns: Whether the picture leaves the window out.
-  static func isLeftOut(layer: Int, owner: pid_t, frame: CGRect, level: LevelSnapshot) -> Bool {
+  static func isLeftOut(layer: Int, owner: pid_t, bundleID: String?, frame: CGRect, level: LevelSnapshot) -> Bool {
     // The desktop and the wallpaper sit below layer 0; the system's own
     // marks at a display's corners sit at the cursor's layer.
     if layer < 0 || menuBarLayers.contains(layer) || layer >= Int(CGWindowLevelForKey(.cursorWindow)) { return true }
     // A large window of an app that is not zoomed here is some tool's overlay
     // of the whole display, not content. Half the display is the limit, not
     // all of it, because such overlays lag behind when a display changes size.
-    if !level.pids.contains(owner) {
+    if !level.pids.contains(owner), !isAssistiveVisual(bundleID) {
       let usable = level.geometry.virtualUsable
       let covered = frame.intersection(usable)
       if covered.width >= usable.width / 2, covered.height >= usable.height / 2 { return true }
     }
     return false
+  }
+
+  /// Whether the process draws the system's assistive visuals. Their display-wide
+  /// windows are transparent containers for focus rings, captions and Hover Text,
+  /// not the foreign-tool overlays the large-window rule is meant to hide.
+  private static func isAssistiveVisual(_ bundleID: String?) -> Bool {
+    [
+      "com.apple.VoiceOver",
+      "com.apple.AccessibilityVisualsAgent",
+      "com.apple.KeyboardAccessAgent",
+    ].contains(bundleID)
   }
 }
