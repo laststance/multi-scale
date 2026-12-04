@@ -124,15 +124,20 @@ public final class ZoomEngine {
     let bundleID: String
   }
   private var ranBeside: [EndedProcess: [Int32: Bool]] = [:]
-  /// The records a process that ran when the record's process ended has
-  /// been given its one try with, by the record's own process and window.
-  ///
-  /// To such a process a record is only lent (``isOnlyLent(_:to:)``): its
-  /// window gets the size once, and the record stays as it was, neither
-  /// spent nor bound to that window, for the launch it may still wait for.
-  /// It is not offered to the same process a second time. Kept in memory
-  /// only, like ``ranBeside``.
-  private var lent: [WindowKey: Set<Int32>] = [:]
+  /// A record lent to one window of a process that may be the app's successor.
+  private struct Loan {
+    /// The borrower process and window. One window can hold only one loan,
+    /// so it cannot grow once per look-alike record.
+    var borrower: WindowKey
+  }
+  /// Loans by the record's own process and window. The record itself stays
+  /// unspent for the launch it may be meant for; this memory only keeps the
+  /// loan attached to one borrower window.
+  private var lent: [WindowKey: Loan] = [:]
+  /// The record each window was corrected with in this process's launch.
+  /// Without this memory one window can take a second record whose shrunken
+  /// size is the real size the first correction just gave it.
+  private var correctedInLaunch: [WindowKey: WindowKey] = [:]
   /// Records that are bound to a window of a running process, because that
   /// window did not take its size (see ``correct(_:of:placing:)``): they
   /// are that process's alone.
@@ -219,6 +224,9 @@ public final class ZoomEngine {
     var since: Date
     /// Whether the app's first window was seen and its remembered zoom applied.
     var served = false
+    /// Whether the first answered look already had its one chance to give places back.
+    /// A launch kept unserved by a passing failure must not treat every later look as the first.
+    var placesOffered = false
     /// Whether a window of the app is there and has not taken its real size
     /// yet. The app is not zoomed while that holds.
     var sizeOwed = false
@@ -2378,7 +2386,10 @@ public final class ZoomEngine {
     let untracked = windows.filter { window in
       window.isZoomable && !journal.entries.contains { $0.pid == pid && $0.windowNumber == window.id && $0.state != .record }
     }
-    let awaited = records.isEmpty ? [] : Set(RestorePlanner.relaunchCorrections(records: records, windows: untracked, isBound: isBound).map(\.window.id))
+    let planned = records.isEmpty ? [] : RestorePlanner.relaunchCorrections(records: records, windows: untracked, isBound: isBound).map(\.window.id)
+    // A window already corrected in this launch is not awaited again, also
+    // when its new size itself matches a record it must not take.
+    let awaited = Set(planned.filter { correctedInLaunch[WindowKey(pid: pid, window: $0)] == nil })
     // While the launch is still waited for, the next check gives the sizes
     // back (``correctRelaunchedApps()``). Afterwards nobody else would, so
     // it is done here, and the check after this one takes the windows in.
@@ -2746,13 +2757,8 @@ public final class ZoomEngine {
       // What was lent to this process is over with it, and the records it
       // leaves now start without a loan, whatever an earlier process of the
       // same number left behind.
-      lent = lent.filter { $0.key.pid != pid }
-      // A loan nobody holds any more is no entry at all: an empty set would
-      // be kept until the number is reused or the tool ends (issue #34).
-      for key in lent.keys {
-        lent[key]?.remove(pid)
-        if lent[key]?.isEmpty == true { lent[key] = nil }
-      }
+      lent = lent.filter { $0.key.pid != pid && $0.value.borrower.pid != pid }
+      correctedInLaunch = correctedInLaunch.filter { $0.key.pid != pid }
       // A record that was bound to a window of this process is, from here on,
       // one that the process left behind, like the ones made below.
       bound = bound.filter { $0.pid != pid }
@@ -2842,7 +2848,8 @@ public final class ZoomEngine {
       let displays = ports.displays.realDisplays()
       for correction in corrections {
         guard let index = entryIndex(pid: pid, window: correction.window.id) else { continue }
-        lent[WindowKey(pid: correction.record.pid, window: correction.record.windowNumber), default: []].insert(pid)
+        let recordKey = WindowKey(pid: correction.record.pid, window: correction.record.windowNumber)
+        lent[recordKey] = Loan(borrower: WindowKey(pid: pid, window: correction.window.id))
         let real = CGRect(origin: correction.origin ?? correction.window.frame.origin, size: correction.size)
         journal.entries[index].realFrame = real
         if let display = displays.first(where: { $0.id == journal.entries[index].realDisplayID }) {
@@ -2864,13 +2871,19 @@ public final class ZoomEngine {
   /// Called when the process's end is told, and when a repaired journal is
   /// taken over whose writer ended without a word (``damagedJournalIsAside()``).
   private func makeRecords(ofEndedProcess pid: Int32, bundleID: String?, at now: Date) {
+    var ordinal: Int?
     for index in journal.entries.indices
     where entryBelongsToEndedProcess(journal.entries[index], pid: pid, bundleID: bundleID)
       && journal.entries[index].state != .record
     {
       if journal.entries[index].percent > ZoomSteps.base && journal.entries[index].zoomedFrame != nil {
+        if ordinal == nil {
+          ordinal = journal.nextEndOrdinal
+          journal.nextEndOrdinal += 1
+        }
         journal.entries[index].state = .record
         journal.entries[index].stateSince = now
+        journal.entries[index].endOrdinal = ordinal
         journal.entries[index].preStep = nil
       }
     }
@@ -3049,8 +3062,9 @@ public final class ZoomEngine {
     if entry.pid == app.pid { return true }
     let key = WindowKey(pid: entry.pid, window: entry.windowNumber)
     if bound.contains(key) { return false }
-    // Lent to this process once already.
-    if lent[key]?.contains(app.pid) == true { return false }
+    // Already lent to this process. Another process may still be the launch
+    // the record waits for.
+    if lent[key]?.borrower.pid == app.pid { return false }
     // Not running at that end: launched since. Running then: only one that had just been launched.
     return ranBeside[EndedProcess(pid: entry.pid, bundleID: entry.bundleID)]?[app.pid] ?? true
   }
@@ -3119,10 +3133,11 @@ public final class ZoomEngine {
       // An app that does not answer keeps its records for the next check.
       guard let windows = try? ports.windows.windows(of: pid) else { continue }
       pendingRezoom[pid]?.looked = true
-      // Only the first look gives a place back: later, one window and one
+      // Only the first answered look gives a place back: later, one window and one
       // record can be what is left of a pair of look-alikes, and would only
       // seem to belong together (decision R28).
-      let correction = correct(windows, of: relaunch.app, placing: !relaunch.served)
+      let correction = correct(windows, of: relaunch.app, placing: !relaunch.placesOffered)
+      pendingRezoom[pid]?.placesOffered = true
       // A window that is there and did not take its real size is not zoomed
       // yet: zoomed from its shrunken size, it would keep that size for good.
       // An empty match is not "the size is taken": minimized and otherwise
@@ -3264,9 +3279,20 @@ public final class ZoomEngine {
     for correction in corrections {
       let key = WindowKey(pid: app.pid, window: correction.window.id)
       // A record that is only lent stays as it is, whatever the window does
-      // with the size: this is the one try the process gets with it.
+      // with the size. Its loan belongs to this one borrower window: a second
+      // look-alike record must not grow the same window again.
       let onLoan = isOnlyLent(correction.record, to: app)
-      if onLoan { lent[WindowKey(pid: correction.record.pid, window: correction.record.windowNumber), default: []].insert(app.pid) }
+      let recordKey = WindowKey(pid: correction.record.pid, window: correction.record.windowNumber)
+      // One window is corrected with one record in a launch. A later record
+      // whose shrunken size is the size this correction gives it must not grow it again.
+      if let corrected = correctedInLaunch[key], corrected != recordKey { continue }
+      if onLoan {
+        if let existing = lent[recordKey], existing.borrower != key { continue }
+        if lent[recordKey] == nil {
+          guard !lent.values.contains(where: { $0.borrower == key }) else { continue }
+          lent[recordKey] = Loan(borrower: key)
+        }
+      }
       var place = placing ? correction.origin : nil
       // A record that is bound to its window comes without a place: the
       // planner cannot know whether the first try was allowed one. It was
@@ -3315,7 +3341,9 @@ public final class ZoomEngine {
       }
       placeOwed.remove(key)
       bound.remove(key)
-      // On loan: the record waits on for the launch it may be meant for.
+      correctedInLaunch[key] = recordKey
+      // On loan: the record waits on for the launch it may be meant for. The
+      // borrower keeps only this loan, also now that its size was taken.
       if onLoan { continue }
       if let index = journal.entries.firstIndex(where: { $0.state == .record && $0 == correction.record }) {
         journal.entries.remove(at: index)

@@ -3983,6 +3983,50 @@ struct EngineRestoreTests {
     #expect(corrections.map(\.origin) == [nil])
   }
 
+  @Test("Two ends within one second keep their order after the journal is read again")
+  func endsWithinOneSecondKeepTheirOrder() {
+    // Arrange: the file's second-precision clock cannot tell the ends apart, but their ordinal can.
+    func record(real: CGSize, ordinal: Int) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: "Main",
+        realFrame: CGRect(origin: CGPoint(x: 220, y: 225), size: real), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+        relativeFrame: CGRect(origin: CGPoint(x: 220, y: 225), size: real), percent: 125,
+        zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), state: .record,
+        stateSince: Date(timeIntervalSince1970: 1_000), endOrdinal: ordinal)
+    }
+    let older = record(real: CGSize(width: 900, height: 632), ordinal: 1)
+    let newer = record(real: CGSize(width: 1080, height: 757), ordinal: 2)
+    let back = WindowInfo(id: 41, pid: 102, title: "Main", frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: [older, newer], windows: [back])
+
+    // Assert: the later end wins although both records carry the same whole-second timestamp.
+    #expect(corrections.map(\.size) == [CGSize(width: 1080, height: 757)])
+  }
+
+  @Test("A window under an older record's title still gets the newest end's size")
+  func theNewestEndIsMatchedBeforeAnOlderTitle() {
+    // Arrange: both ends saved a window as 720 by 505. The returning window carries the older run's title,
+    // but the newer end is stronger evidence even when its own title round finds nothing.
+    func record(title: String, real: CGSize, left: TimeInterval) -> JournalEntry {
+      JournalEntry(
+        pid: 100, bundleID: "sh.brew.app", appName: "Homebrew", windowNumber: 11, title: title,
+        realFrame: CGRect(origin: CGPoint(x: 220, y: 225), size: real), realDisplayID: 1, realDisplayUUID: "DISPLAY-1",
+        relativeFrame: CGRect(origin: CGPoint(x: 220, y: 225), size: real), percent: 125,
+        zoomedFrame: CGRect(x: 10176, y: 2184, width: 720, height: 505), state: .record, stateSince: Date(timeIntervalSince1970: left))
+    }
+    let older = record(title: "Older", real: CGSize(width: 900, height: 632), left: 1_000)
+    let newer = record(title: "Newer", real: CGSize(width: 1080, height: 757), left: 1_060)
+    let back = WindowInfo(id: 41, pid: 102, title: "Older", frame: CGRect(x: 220, y: 225, width: 720, height: 505))
+
+    // Act
+    let corrections = RestorePlanner.relaunchCorrections(records: [older, newer], windows: [back])
+
+    // Assert: the newest end's size wins before the older end may use the title.
+    #expect(corrections.map(\.size) == [CGSize(width: 1080, height: 757)])
+  }
+
   @Test("Look-alike windows of one run get their sizes in the order their app was zoomed, whatever came after that run")
   func theRecordsOfOneEndKeepTheirOrder() {
     // Arrange: Homebrew quit with two windows called "Main", both 720 by 505 on their levels: one from 900 by
