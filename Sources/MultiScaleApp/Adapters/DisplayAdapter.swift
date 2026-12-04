@@ -284,6 +284,7 @@ final class DisplayAdapter: DisplayPort {
     Log.info(
       "level \(percent)% on display \(display.id): slot \(slot.corner.rawValue), virtual display \(slot.id) \(Int(measured.bounds.width))x\(Int(measured.bounds.height)) at (\(Int(measured.bounds.minX)),\(Int(measured.bounds.minY))), usable \(Int(measured.usable.width))x\(Int(measured.usable.height))"
     )
+    if let next = ZoomSteps.next(above: percent) { prepareLevelLater(on: display, percent: next) }
     return (slot.id, geometry)
   }
 
@@ -727,6 +728,40 @@ final class DisplayAdapter: DisplayPort {
     for slot in slots { _ = waitForScreen(slot.id) }
     settle()
     Log.info("created \(slots.count) display slots: \(slots.map { $0.corner.rawValue }.joined(separator: ", "))")
+  }
+
+  /// Sizes one idle slot for a level the user is likely to ask for next.
+  ///
+  /// The resize runs away from the engine queue because it can take a moment.
+  /// The slot is marked as in use only while this thread holds the lock, so the
+  /// idle removal cannot take it away halfway. It is idle again before the lock
+  /// is released: the size is a hint, never ownership. No display arrangement is
+  /// accepted here; a slot macOS moved simply fails the exact checks in
+  /// ``createLevel(on:percent:)`` and is resized there as before.
+  private func prepareLevelLater(on display: RealDisplay, percent: Int) {
+    DispatchQueue.global(qos: .utility).async { [self] in
+      lock.lock()
+      defer { lock.unlock() }
+      let reals = realDisplays().map(\.bounds)
+      guard !slots.isEmpty else { return }
+      guard !slots.contains(where: { !$0.inUse && $0.preparedPercent == percent && $0.preparedDisplayID == display.id }) else { return }
+      guard let index = slots.firstIndex(where: { !$0.inUse && serves($0, display, among: reals) }) else { return }
+      let usable = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: percent)
+      let size = CGSize(width: usable.width, height: usable.height + (measuredMenuBarHeight ?? 30))
+      if let current = measureNow(slots[index].id), abs(current.bounds.width - size.width) < 1, abs(current.bounds.height - size.height) < 1 {
+        slots[index].preparedPercent = percent
+        slots[index].preparedDisplayID = display.id
+        return
+      }
+      let refreshRate = display.refreshRate > 0 ? display.refreshRate : 60
+      let measured = resize(index, to: size, refreshRate: refreshRate)
+      slots[index].levelSize = nil
+      slots[index].acceptedOrigin = nil
+      guard measured != nil else { return }
+      slots[index].preparedPercent = percent
+      slots[index].preparedDisplayID = display.id
+      Log.info("prepared the \(slots[index].corner.rawValue) slot for \(percent)%")
+    }
   }
 
   /// Reads a display once, without waiting for a requested size. The caller holds the lock.
