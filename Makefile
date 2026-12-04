@@ -20,7 +20,7 @@ build: ## Release build of every product (swift build -c release)
 # With the Command Line Tools alone, SwiftPM needs to be told where Swift
 # Testing is; scripts/test-flags.sh prints those flags, and nothing with Xcode.
 test: ## Unit tests; need no permissions (swift test)
-	$(SWIFT) test $$(scripts/test-flags.sh)
+	$(SWIFT) test $$(scripts/test-flags.sh) --no-parallel
 
 # A development build is not an app bundle, so it runs under the permission
 # grants of the terminal that starts it, not under grants of its own.

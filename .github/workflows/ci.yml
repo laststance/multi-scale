@@ -52,7 +52,7 @@ jobs:
           # The property tests play fixed seeds (docs/invariants.md). The engine walks tables of apps and windows, and Swift
           # hashes at random in every run; with this set, one seed is one path, and a failure here replays on any Mac.
           SWIFT_DETERMINISTIC_HASHING: "1"
-        run: swift test
+        run: swift test --no-parallel
 
       - name: Lint
         run: swift format lint --strict --recursive Sources Tests Package.swift
