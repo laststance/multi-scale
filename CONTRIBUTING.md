@@ -104,4 +104,4 @@ MULTI_SCALE_HOME=/tmp/ms-dev MULTI_SCALE_NO_WATCHDOG=1 make run
 
 ## License
 
-Not chosen yet, see [issue #6](https://github.com/laststance/multi-scale/issues/6).
+MIT, see [LICENSE](LICENSE).

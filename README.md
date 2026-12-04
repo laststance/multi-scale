@@ -195,4 +195,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). `make` lists the targets. The interface'
 
 ## License
 
-License: not chosen yet, see [issue #6](https://github.com/laststance/multi-scale/issues/6).
+License: [MIT](LICENSE).
