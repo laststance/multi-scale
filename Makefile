@@ -20,7 +20,7 @@ build: ## Release build of every product (swift build -c release)
 # With the Command Line Tools alone, SwiftPM needs to be told where Swift
 # Testing is; scripts/test-flags.sh prints those flags, and nothing with Xcode.
 test: ## Unit tests; need no permissions (swift test)
-	$(SWIFT) test $$(scripts/test-flags.sh) --no-parallel
+	MULTI_SCALE_LANGUAGE=en $(SWIFT) test $$(scripts/test-flags.sh) --no-parallel
 
 # A development build is not an app bundle, so it runs under the permission
 # grants of the terminal that starts it, not under grants of its own.
@@ -50,9 +50,10 @@ gates: ## Debug build, then the live gates (needs both permissions)
 	$(SWIFT) build
 	.build/debug/multi-scale-gates $(GATES)
 
-screenshots: ## Debug build, then draw every surface to docs/screenshots
+screenshots: ## Debug build, then draw every surface in English and Japanese
 	$(SWIFT) build
 	.build/debug/multi-scale gallery docs/screenshots
+	MULTI_SCALE_LANGUAGE=ja .build/debug/multi-scale gallery docs/screenshots-ja
 
 lint: ## Check formatting (swift format lint --strict)
 	$(SWIFT) format lint --strict --recursive $(FORMAT_PATHS)

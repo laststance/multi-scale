@@ -15,6 +15,7 @@
 #   build/multi-scale.app/Contents/Info.plist              from Resources/Info.plist
 #   build/multi-scale.app/Contents/MacOS/multi-scale       the agent and the command line
 #   build/multi-scale.app/Contents/MacOS/multi-scale-keeper  holds the virtual displays
+#   build/multi-scale.app/Contents/Resources/multi-scale_MultiScaleCore.bundle  interface translations
 #
 # Run `swift build -c release` first (`make bundle` does). Every failure prints
 # what failed and the fix on the last line, and exits 1.
@@ -63,10 +64,15 @@ fi
 
 # Start from an empty bundle, so that no file of an older build survives.
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$plist_source" "$app/Contents/Info.plist"
 cp "$release_dir/multi-scale" "$app/Contents/MacOS/multi-scale"
 cp "$release_dir/multi-scale-keeper" "$app/Contents/MacOS/multi-scale-keeper"
+if [[ ! -d "$release_dir/multi-scale_MultiScaleCore.bundle" ]]; then
+  echo "missing $release_dir/multi-scale_MultiScaleCore.bundle; run swift build -c release first" >&2
+  exit 1
+fi
+cp -R "$release_dir/multi-scale_MultiScaleCore.bundle" "$app/Contents/Resources/"
 printf 'APPL????' >"$app/Contents/PkgInfo"
 
 # Nested code is signed before the bundle that contains it: the keeper first,

@@ -8,6 +8,7 @@ import PackageDescription
 // repository.
 let package = Package(
   name: "multi-scale",
+  defaultLocalization: "en",
   platforms: [.macOS(.v14)],
   products: [
     .executable(name: "multi-scale", targets: ["MultiScaleApp"]),
@@ -28,6 +29,7 @@ let package = Package(
     .target(
       name: "MultiScaleCore",
       path: "Sources/MultiScaleCore",
+      resources: [.process("Resources/Localizable.xcstrings")],
       swiftSettings: [.swiftLanguageMode(.v5)]
     ),
     // The menu bar agent, the command-line client and restore-only mode.

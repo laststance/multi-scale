@@ -8,5 +8,6 @@ build/
 
 # The gallery command writes here (make screenshots); the files are generated.
 docs/screenshots/
+docs/screenshots-ja/
 integrations/**/node_modules/
 integrations/**/dist/
