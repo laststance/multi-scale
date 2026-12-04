@@ -12,16 +12,14 @@ multi-scale is a menu bar tool for macOS. It gives each native Mac app its own z
 
 ## Quick start
 
-You need Swift 6.0 or later: the Command Line Tools (`xcode-select --install`) are enough, and Xcode 16 or later works as well.
-
 ```
-brew install laststance/tap/multi-scale
-open "$(brew --prefix)/opt/multi-scale/libexec/multi-scale.app"
+brew install --cask laststance/tap/multi-scale
+open /Applications/multi-scale.app
 ```
 
-The formula builds the tagged source release and links the `multi-scale` command. Homebrew 7 trusts the fully qualified formula as part of the install.
+The cask installs the Developer ID signed, notarized release and links the `multi-scale` command. Grant Accessibility and Screen Recording when the app asks.
 
-To build the repository yourself instead:
+To build the repository yourself instead, you need Swift 6.0 or later: the Command Line Tools (`xcode-select --install`) are enough, and Xcode 16 or later works as well.
 
 ```
 git clone https://github.com/laststance/multi-scale && cd multi-scale
@@ -99,7 +97,7 @@ The app's own executable takes commands, so you can script it. `make install` li
 
 ```
 $ multi-scale --help
-multi-scale 0.1.0: per-app zoom for native Mac apps
+multi-scale 0.2.0: per-app zoom for native Mac apps
 
   multi-scale                               start the menu bar agent (what opening the app does)
   multi-scale status [--json]               is the agent running, permissions, zoomed apps and steps
@@ -159,7 +157,7 @@ The Shortcuts app exposes the same actions as **Set App Zoom**, **Zoom App In**,
 - The drawn cursor is not verified against the system's pointer size and colour settings ([issue #10](https://github.com/laststance/multi-scale/issues/10)).
 - Zoomed text is slightly soft, like the display's own "Larger Text" modes.
 - English only. Japanese is [issue #9](https://github.com/laststance/multi-scale/issues/9).
-- The keeper runs as a child process, not under launchd. Moving it to launchd waits for signed releases ([issue #1](https://github.com/laststance/multi-scale/issues/1)).
+- The keeper runs as a child process, not under launchd. Launchd supervision is a separate architecture decision: restarting the keeper cannot bring back displays that already vanished with it.
 
 ## If a window goes missing
 
@@ -208,7 +206,7 @@ tccutil reset ScreenCapture io.laststance.multi-scale
 
 ## Status of the project
 
-- Version 0.1.0, built from source only. Signed releases and a Homebrew cask are [issue #1](https://github.com/laststance/multi-scale/issues/1); a Homebrew formula is [issue #2](https://github.com/laststance/multi-scale/issues/2); local builds can keep a stable signing identity through `make signing-identity`, so grants survive rebuilds.
+- Version 0.2.0, distributed as a Developer ID signed, notarized Homebrew cask. A source-build formula remains available as `brew install --formula laststance/tap/multi-scale`; local builds can keep a stable signing identity through `make signing-identity`, so grants survive rebuilds.
 - Tested on macOS 27 on Apple silicon with one display, and on macOS 26.5 in a virtual machine, where the live gates pass as well. The build accepts macOS 14 and later; other versions are untested.
 - It uses Apple private API (`CGVirtualDisplay`) for the invisible displays. A macOS update can break it. When that happens, `multi-scale doctor` and the first zoom report [MS3001](docs/errors.md#ms3001), and no window is moved.
 - Measured results of each gate are in [docs/gates.md](docs/gates.md).
