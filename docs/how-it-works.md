@@ -209,14 +209,14 @@ The first build created one display per level when the level was needed and remo
 
 So the displays are kept as **slots**:
 
-- At the first zoom, one slot is created per free corner of the screen, all together.
-- A level takes an idle slot and resizes it to the size it needs. Resizing a slot does not change the set of displays.
+- When the agent starts, one slot is created per free corner of the screen, all together. Each slot is speculatively sized for one zoom step.
+- A level takes the idle slot that already has its size when one is there, and resizes another idle slot otherwise. Resizing a slot does not change the set of displays. While a step finishes, an idle slot is resized for the next step when no slot already has that size.
 - When a level empties, its slot becomes idle. About two minutes (120 s) after the last level went away, all slots are removed together.
 - A slot keeps its corner and takes the size of its level. With several real displays, a level of a larger display can be too large for a corner that was free for the display zoomed first: it would reach over another real display, and macOS would rearrange the displays. So a level takes only a slot at a corner where its display's largest level has room. When no slot has room, or the slots are too small for a display that came later, a new set is made, once no slot is in use and nothing sits on the old ones.
 - No new set is made beside displays the keeper still holds from an earlier run, or from a request whose answer came too late: they are let go first, and while a window sits on one of them, nothing is zoomed.
 - One slot stays spare, because moving an app from one percentage to another needs both levels for a moment. So a screen carries one fewer different percentage at once than it has free corners: two on a Mac with one hot corner. A further percentage is refused with MS2006.
 
-The cost is a slower first zoom: about 3 seconds, because the slots are created then. Later steps take well under a second.
+The first zoom of a session can still wait for the slots when it comes before their creation finished. Later steps are much faster because most level displays already have the size they need.
 
 ## The tool's own windows
 

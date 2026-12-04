@@ -726,8 +726,8 @@ func toolDisplayCount() -> Int? {
 /// the main display: one of the tool's own, and as wide as that level.
 ///
 /// A level's display is as wide as the main display's usable area divided
-/// by the zoom, in whole points. A slot without a level has the size of the
-/// smallest level, and a level of another step has another width.
+/// by the zoom, in whole points. An idle slot is already sized for the step
+/// it speculatively carries, and a level of another step has another width.
 func isOnLevel(_ frame: CGRect, percent: Int) -> Bool {
   guard let displays = toolDisplays() else { return false }
   let usable = NSScreen.screens.first?.visibleFrame.width ?? mainBounds.width

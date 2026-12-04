@@ -12,9 +12,10 @@ import MultiScaleCore
 /// because its menu bar height is only known once it exists.
 ///
 /// The displays are kept as **slots**: one per free corner of the real
-/// displays, all created at the first zoom and all removed together once
-/// nothing has been zoomed for a while. A level takes an idle slot and gives
-/// it the size it needs. This keeps the *set* of displays unchanged for as
+/// displays, created when the agent starts and all removed together once
+/// nothing has been zoomed for a while. Each slot is speculatively sized for
+/// a zoom step; a level takes the matching idle slot or resizes another one.
+/// This keeps the *set* of displays unchanged for as
 /// long as anything is zoomed, which was learned the hard way: macOS reacts
 /// to a change of the set by moving displays and windows back to places it
 /// remembers, also windows that sit on a different virtual display.
@@ -53,6 +54,8 @@ final class DisplayAdapter: DisplayPort {
   /// The menu bar height of the tool's virtual displays, once measured.
   private var measuredMenuBarHeight: CGFloat?
   private var slots: [Slot] = []
+  /// The last percentage each real display asked for, for the direction of travel.
+  private var lastPercentByDisplay: [UInt32: Int] = [:]
   /// Guards `slots`: the engine queue uses them, and so does the timer that
   /// removes idle slots.
   private let lock = NSLock()
@@ -284,7 +287,10 @@ final class DisplayAdapter: DisplayPort {
     Log.info(
       "level \(percent)% on display \(display.id): slot \(slot.corner.rawValue), virtual display \(slot.id) \(Int(measured.bounds.width))x\(Int(measured.bounds.height)) at (\(Int(measured.bounds.minX)),\(Int(measured.bounds.minY))), usable \(Int(measured.usable.width))x\(Int(measured.usable.height))"
     )
-    if let next = ZoomSteps.next(above: percent) { prepareLevelLater(on: display, percent: next) }
+    let before = lastPercentByDisplay[display.id]
+    lastPercentByDisplay[display.id] = percent
+    let ahead = before.map { percent < $0 ? ZoomSteps.previous(below: percent) : ZoomSteps.next(above: percent) } ?? ZoomSteps.next(above: percent)
+    if let ahead { prepareLevelLater(on: display, percent: ahead, from: percent) }
     return (slot.id, geometry)
   }
 
@@ -738,7 +744,7 @@ final class DisplayAdapter: DisplayPort {
   /// is released: the size is a hint, never ownership. No display arrangement is
   /// accepted here; a slot macOS moved simply fails the exact checks in
   /// ``createLevel(on:percent:)`` and is resized there as before.
-  private func prepareLevelLater(on display: RealDisplay, percent: Int) {
+  private func prepareLevelLater(on display: RealDisplay, percent: Int, from currentPercent: Int) {
     DispatchQueue.global(qos: .utility).async { [self] in
       lock.lock()
       defer { lock.unlock() }
@@ -748,12 +754,15 @@ final class DisplayAdapter: DisplayPort {
       // level this zoom is leaving, it becomes idle with the right size.
       guard !slots.contains(where: { $0.preparedPercent == percent && $0.preparedDisplayID == display.id }) else { return }
       let candidates = slots.indices.filter { !slots[$0].inUse && serves(slots[$0], display, among: reals) }
-      let current = ZoomSteps.previous(below: percent)
-      let immediateBack = current.flatMap { ZoomSteps.previous(below: $0) }
+      // The slot whose memory is farthest from the level in use is the safest
+      // one to spend: the way back stays sized for as long as possible.
       guard
         let index = candidates.first(where: { slots[$0].preparedPercent == nil })
-          ?? candidates.first(where: { slots[$0].preparedPercent != immediateBack })
-          ?? candidates.first
+          ?? candidates.max(by: {
+            let left = slots[$0].preparedPercent.map { abs($0 - currentPercent) } ?? 0
+            let right = slots[$1].preparedPercent.map { abs($0 - currentPercent) } ?? 0
+            return left < right
+          })
       else { return }
       let usable = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: percent)
       let size = CGSize(width: usable.width, height: usable.height + (measuredMenuBarHeight ?? 30))
