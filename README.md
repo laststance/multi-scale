@@ -156,7 +156,7 @@ The Shortcuts app exposes the same actions as **Set App Zoom**, **Zoom App In**,
 - VoiceOver's focus ring inside a zoomed window is not verified ([issue #8](https://github.com/laststance/multi-scale/issues/8)).
 - The drawn cursor is not verified against the system's pointer size and colour settings ([issue #10](https://github.com/laststance/multi-scale/issues/10)).
 - Zoomed text is slightly soft, like the display's own "Larger Text" modes.
-- English only. Japanese is [issue #9](https://github.com/laststance/multi-scale/issues/9).
+- English and Japanese. The interface follows the macOS preferred language.
 - The keeper runs as a child process, not under launchd. Launchd supervision is a separate architecture decision: restarting the keeper cannot bring back displays that already vanished with it.
 
 ## If a window goes missing

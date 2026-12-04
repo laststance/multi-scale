@@ -59,7 +59,7 @@ Live tests and gates run against a real window server with real permissions. Two
 | `make build` | release build of every product | no |
 | `make run` | debug build, then the agent in your terminal with its log on stderr | yes, your terminal's |
 | `make gates` | debug build, then the live gates against the fixture app; `GATES="..."` passes arguments through | yes, your terminal's |
-| `make screenshots` | debug build, then every surface drawn to `docs/screenshots` in each appearance | no |
+| `make screenshots` | debug build, then every surface drawn in English to `docs/screenshots` and in Japanese to `docs/screenshots-ja`, in each appearance | no |
 | `make signing-identity` | create the stable local signing identity once | no |
 | `make bundle` | release build, then `build/multi-scale.app`, signed with the stable identity when present and ad hoc otherwise | no |
 | `make install` | the full install from the README's quick start | grants for the new build |
@@ -100,7 +100,7 @@ MULTI_SCALE_HOME=/tmp/ms-dev MULTI_SCALE_NO_WATCHDOG=1 make run
 - `make test` and `make lint` pass. CI runs `swift build`, `swift test` and the lint on every pull request; it runs no live gate.
 - A change of behaviour that a user can see gets a line in [CHANGELOG.md](CHANGELOG.md) under `[Unreleased]`.
 - A new error code gets an entry in [docs/errors.md](docs/errors.md); the test fails without one.
-- A change to a surface gets fresh screenshots from `make screenshots` in the pull request.
+- A change to a surface gets fresh screenshots from `make screenshots` in the pull request. Check both the English and Japanese galleries for overflow or wrapping.
 - Follow-up work goes to a GitHub issue, not to a comment in the code.
 
 ## License

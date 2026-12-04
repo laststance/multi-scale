@@ -38,25 +38,25 @@ public enum MSCode: String, CaseIterable, Codable, Sendable {
   /// The failure in a few words. The heading of its entry in `docs/errors.md`.
   public var title: String {
     switch self {
-    case .buildToolTooOld: return "Build tool missing or too old"
-    case .accessibilityNotGranted: return "Accessibility not granted"
-    case .screenRecordingNotGranted: return "Screen Recording not granted"
-    case .grantRefusedForThisBuild: return "Enabled in System Settings but still refused"
-    case .usage: return "Not a command line multi-scale understands"
-    case .appWillNotShrink: return "The app will not shrink enough for this step"
-    case .windowInFullScreen: return "The window is in native full screen"
-    case .noSuchApp: return "No running app matches the name"
-    case .notAZoomStep: return "Not a zoom step"
-    case .appDidNotAnswer: return "The app did not answer within the time limit"
-    case .tooManyLevels: return "Too many different zoom percentages at once"
-    case .sizeStillOwed: return "A window did not take its real size back"
-    case .virtualDisplayUnavailable: return "A virtual display could not be created on this macOS"
-    case .captureFailed: return "The capture stream failed"
-    case .displaysChanging: return "The displays or the session are changing"
-    case .agentNotRunning: return "The agent is not running"
-    case .agentUnreachableAfterUpgrade: return "A previous-version agent cannot be reached"
-    case .partialRestore: return "Restore finished for some windows only"
-    case .unexpected: return "Unexpected failure"
+    case .buildToolTooOld: return L10n.text("Build tool missing or too old")
+    case .accessibilityNotGranted: return L10n.text("Accessibility not granted")
+    case .screenRecordingNotGranted: return L10n.text("Screen Recording not granted")
+    case .grantRefusedForThisBuild: return L10n.text("Enabled in System Settings but still refused")
+    case .usage: return L10n.text("Not a command line multi-scale understands")
+    case .appWillNotShrink: return L10n.text("The app will not shrink enough for this step")
+    case .windowInFullScreen: return L10n.text("The window is in native full screen")
+    case .noSuchApp: return L10n.text("No running app matches the name")
+    case .notAZoomStep: return L10n.text("Not a zoom step")
+    case .appDidNotAnswer: return L10n.text("The app did not answer within the time limit")
+    case .tooManyLevels: return L10n.text("Too many different zoom percentages at once")
+    case .sizeStillOwed: return L10n.text("A window did not take its real size back")
+    case .virtualDisplayUnavailable: return L10n.text("A virtual display could not be created on this macOS")
+    case .captureFailed: return L10n.text("The capture stream failed")
+    case .displaysChanging: return L10n.text("The displays or the session are changing")
+    case .agentNotRunning: return L10n.text("The agent is not running")
+    case .agentUnreachableAfterUpgrade: return L10n.text("A previous-version agent cannot be reached")
+    case .partialRestore: return L10n.text("Restore finished for some windows only")
+    case .unexpected: return L10n.text("Unexpected failure")
     }
   }
 

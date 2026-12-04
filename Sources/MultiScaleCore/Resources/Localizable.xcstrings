@@ -1,0 +1,4694 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "2 of 2 granted. Restart to finish.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2 of 2 granted. Restart to finish."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2つ中2個を許可済み。完了するには再起動してください。"
+          }
+        }
+      }
+    },
+    "A previous-version agent cannot be reached": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A previous-version agent cannot be reached"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧バージョンの agent に接続できません"
+          }
+        }
+      }
+    },
+    "A virtual display could not be created on this macOS": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A virtual display could not be created on this macOS"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この macOS では仮想ディスプレイを作成できませんでした"
+          }
+        }
+      }
+    },
+    "A window did not take its real size back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A window did not take its real size back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウが元のサイズに戻りませんでした"
+          }
+        }
+      }
+    },
+    "A window is still away from its place.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A window is still away from its place."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ元の位置に戻っていないウインドウがあります。"
+          }
+        }
+      }
+    },
+    "A window that is still missing may be on your first desktop.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A window that is still missing may be on your first desktop."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "見つからないウインドウは、最初のデスクトップにある可能性があります。"
+          }
+        }
+      }
+    },
+    "About": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "情報"
+          }
+        }
+      }
+    },
+    "Accessibility": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accessibility"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクセシビリティ"
+          }
+        }
+      }
+    },
+    "Accessibility is off. Zoom is paused.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accessibility is off. Zoom is paused."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクセシビリティがオフです。ズームは一時停止中です。"
+          }
+        }
+      }
+    },
+    "Accessibility not granted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accessibility not granted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクセシビリティが許可されていません"
+          }
+        }
+      }
+    },
+    "Already enabled in System Settings? Reset it for this build:": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already enabled in System Settings? Reset it for this build:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム設定ですでに有効ですか？このビルド用にリセットしてください:"
+          }
+        }
+      }
+    },
+    "App": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリ"
+          }
+        }
+      }
+    },
+    "Apps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apps"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリ"
+          }
+        }
+      }
+    },
+    "Automatic": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動"
+          }
+        }
+      }
+    },
+    "Available once multi-scale is installed as an app.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available once multi-scale is installed as an app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale をアプリとしてインストールすると使えます。"
+          }
+        }
+      }
+    },
+    "Build tool missing or too old": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build tool missing or too old"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビルドツールが見つからないか古すぎます"
+          }
+        }
+      }
+    },
+    "Click an app and press {key}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click an app and press {key}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリをクリックして {key} を押してください"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー"
+          }
+        }
+      }
+    },
+    "Copy the doctor command": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy the doctor command"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "doctorコマンドをコピー"
+          }
+        }
+      }
+    },
+    "Copy the reset command for {permission}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy the reset command for {permission}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{permission} のリセットコマンドをコピー"
+          }
+        }
+      }
+    },
+    "Dismiss": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閉じる"
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了"
+          }
+        }
+      }
+    },
+    "Enabled in System Settings but still refused": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enabled in System Settings but still refused"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム設定で有効ですが、まだ拒否されています"
+          }
+        }
+      }
+    },
+    "Error {code}. Run `{doctorCommand}` to see why.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error {code}. Run `{doctorCommand}` to see why."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エラー {code}。理由を確認するには `{doctorCommand}` を実行してください。"
+          }
+        }
+      }
+    },
+    "Event tap": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Event tap"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "イベントタップ"
+          }
+        }
+      }
+    },
+    "Fix {permission}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix {permission}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{permission} を修正"
+          }
+        }
+      }
+    },
+    "Fix…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修正…"
+          }
+        }
+      }
+    },
+    "General": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "General"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一般"
+          }
+        }
+      }
+    },
+    "Give it back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Give it back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカットを返す"
+          }
+        }
+      }
+    },
+    "Give {zoomIn} back to {app}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Give {zoomIn} back to {app}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} に {zoomIn} を返す"
+          }
+        }
+      }
+    },
+    "Give ⌘ + back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Give ⌘ + back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ + を返す"
+          }
+        }
+      }
+    },
+    "Granted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Granted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可済み"
+          }
+        }
+      }
+    },
+    "Installed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インストール済み"
+          }
+        }
+      }
+    },
+    "It brought back the windows it found on its displays, and cannot tell whether that is all of them. Resize one that is too small by hand; one that is missing may be on your first desktop.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It brought back the windows it found on its displays, and cannot tell whether that is all of them. Resize one that is too small by hand; one that is missing may be on your first desktop."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale のディスプレイで見つかったウインドウは元に戻しましたが、それがすべてかは分かりません。小さいままのウインドウは手動でサイズを変えてください。見つからないウインドウは最初のデスクトップにある可能性があります。"
+          }
+        }
+      }
+    },
+    "It is still zoomed. Press Done to try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It is still zoomed. Press Done to try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだズームしたままです。「完了」を押してもう一度試してください。"
+          }
+        }
+      }
+    },
+    "Its folder was not there when multi-scale started. Connect the disk that holds it, then quit multi-scale and open it again. Nothing is zoomed until then.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its folder was not there when multi-scale started. Connect the disk that holds it, then quit multi-scale and open it again. Nothing is zoomed until then."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale の起動時にフォルダが見つかりませんでした。そのディスクを接続し、multi-scale を終了してからもう一度開いてください。それまではズームしません。"
+          }
+        }
+      }
+    },
+    "Keep the pointer's speed inside zoomed windows": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the pointer's speed inside zoomed windows"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームしたウインドウ内でポインタの速度を維持"
+          }
+        }
+      }
+    },
+    "Largest for this window": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Largest for this window"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このウインドウではこれが最大です"
+          }
+        }
+      }
+    },
+    "Launch at login": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Launch at login"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ログイン時に起動"
+          }
+        }
+      }
+    },
+    "Leave full screen to zoom {app}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave full screen to zoom {app}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} をズームするにはフルスクリーンを解除してください"
+          }
+        }
+      }
+    },
+    "Moves the window and passes your pointer to it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moves the window and passes your pointer to it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウを移動し、ポインタ操作を渡します。"
+          }
+        }
+      }
+    },
+    "No app is in front": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No app is in front"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前面にアプリがありません"
+          }
+        }
+      }
+    },
+    "No apps yet. Zoom an app and it appears here.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No apps yet. Zoom an app and it appears here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだアプリがありません。アプリをズームするとここに表示されます。"
+          }
+        }
+      }
+    },
+    "No running app matches the name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No running app matches the name"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その名前に一致する起動中のアプリがありません"
+          }
+        }
+      }
+    },
+    "No telemetry": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No telemetry"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テレメトリなし"
+          }
+        }
+      }
+    },
+    "Not a command line multi-scale understands": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not a command line multi-scale understands"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale が理解できないコマンドラインです"
+          }
+        }
+      }
+    },
+    "Not a zoom step": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not a zoom step"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム倍率ではありません"
+          }
+        }
+      }
+    },
+    "Not granted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not granted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未許可"
+          }
+        }
+      }
+    },
+    "Nothing is zoomed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is zoomed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム中のアプリはありません"
+          }
+        }
+      }
+    },
+    "Only one zoom size fits at once here. Reset another app first.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only one zoom size fits at once here. Reset another app first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここでは同時に1つのズーム倍率だけしか使えません。先に別のアプリをリセットしてください。"
+          }
+        }
+      }
+    },
+    "Only {room} different zoom sizes fit at once. Reset another app first.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only {room} different zoom sizes fit at once. Reset another app first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここでは同時に {room} 種類のズーム倍率までしか使えません。先に別のアプリをリセットしてください。"
+          }
+        }
+      }
+    },
+    "Open System Settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open System Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム設定を開く"
+          }
+        }
+      }
+    },
+    "Open System Settings for {permission}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open System Settings for {permission}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{permission} のシステム設定を開く"
+          }
+        }
+      }
+    },
+    "Other zoomed apps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other zoomed apps"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかのズーム中のアプリ"
+          }
+        }
+      }
+    },
+    "Press": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ + を押してください"
+          }
+        }
+      }
+    },
+    "Press ⌘ +": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press ⌘ +"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ + を押してください"
+          }
+        }
+      }
+    },
+    "Quit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終了"
+          }
+        }
+      }
+    },
+    "Reading {app}'s menus. {alwaysZoomIn} zooms it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading {app}'s menus. {alwaysZoomIn} zooms it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} のメニューを確認しています。{alwaysZoomIn} でズームできます。"
+          }
+        }
+      }
+    },
+    "Remove": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除"
+          }
+        }
+      }
+    },
+    "Remove {app}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove {app}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} を削除"
+          }
+        }
+      }
+    },
+    "Report a problem": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Report a problem"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問題を報告"
+          }
+        }
+      }
+    },
+    "Report a problem copies the doctor report for you to paste into the issue. It holds no window title, and nothing is sent for you.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Report a problem copies the doctor report for you to paste into the issue. It holds no window title, and nothing is sent for you."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「問題を報告」は、issue に貼り付けるための doctor レポートをコピーします。ウインドウタイトルは含まれず、自動で送信されるものはありません。"
+          }
+        }
+      }
+    },
+    "Repository": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repository"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リポジトリ"
+          }
+        }
+      }
+    },
+    "Reset": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リセット"
+          }
+        }
+      }
+    },
+    "Reset {app} to 100 percent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset {app} to 100 percent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} を100パーセントにリセット"
+          }
+        }
+      }
+    },
+    "Restart": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再起動"
+          }
+        }
+      }
+    },
+    "Restart multi-scale": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart multi-scale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale を再起動"
+          }
+        }
+      }
+    },
+    "Restart multi-scale to zoom again. If a restart does not bring it back, `multi-scale doctor` says why.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restart multi-scale to zoom again. If a restart does not bring it back, `multi-scale doctor` says why."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームを再開するには multi-scale を再起動してください。再起動しても直らない場合は、`multi-scale doctor` で理由を確認できます。"
+          }
+        }
+      }
+    },
+    "Restore": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元に戻す"
+          }
+        }
+      }
+    },
+    "Restore all windows": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore all windows"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのウインドウを元に戻す"
+          }
+        }
+      }
+    },
+    "Restore finished for some windows only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore finished for some windows only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のウインドウだけ元に戻せました"
+          }
+        }
+      }
+    },
+    "Screen Recording": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen Recording"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面収録"
+          }
+        }
+      }
+    },
+    "Screen Recording is off. Zoom is paused.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen Recording is off. Zoom is paused."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面収録がオフです。ズームは一時停止中です。"
+          }
+        }
+      }
+    },
+    "Screen Recording not granted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen Recording not granted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面収録が許可されていません"
+          }
+        }
+      }
+    },
+    "Services": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Services"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サービス"
+          }
+        }
+      }
+    },
+    "Set up multi-scale": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set up multi-scale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale を設定"
+          }
+        }
+      }
+    },
+    "Settings…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定…"
+          }
+        }
+      }
+    },
+    "Shortcuts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcuts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカット"
+          }
+        }
+      }
+    },
+    "Show a hint in apps that zoom themselves": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show a hint in apps that zoom themselves"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独自にズームできるアプリでヒントを表示"
+          }
+        }
+      }
+    },
+    "Show the demo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the demo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デモを表示"
+          }
+        }
+      }
+    },
+    "Show the zoom HUD": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show the zoom HUD"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム HUD を表示"
+          }
+        }
+      }
+    },
+    "Shows the zoomed window. Frames stay in memory on this Mac and are never saved.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows the zoomed window. Frames stay in memory on this Mac and are never saved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームしたウインドウを表示します。フレームはこの Mac のメモリ内だけで使われ、保存されません。"
+          }
+        }
+      }
+    },
+    "Something went wrong. Your windows are back.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Something went wrong. Your windows are back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "問題が発生しました。ウインドウは元に戻っています。"
+          }
+        }
+      }
+    },
+    "Take {zoomIn} for {app}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take {zoomIn} for {app}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} で {zoomIn} を使う"
+          }
+        }
+      }
+    },
+    "Take ⌘ + here": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take ⌘ + here"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアプリで ⌘ + を使う"
+          }
+        }
+      }
+    },
+    "That's it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That's it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これだけです。"
+          }
+        }
+      }
+    },
+    "The agent is not running": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent is not running"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "agent が実行されていません"
+          }
+        }
+      }
+    },
+    "The app": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリ"
+          }
+        }
+      }
+    },
+    "The app did not answer within the time limit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app did not answer within the time limit"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリが時間内に応答しませんでした"
+          }
+        }
+      }
+    },
+    "The app will not shrink enough for this step": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app will not shrink enough for this step"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この倍率に必要なサイズまでアプリを小さくできません"
+          }
+        }
+      }
+    },
+    "The capture stream failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The capture stream failed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャプチャストリームが失敗しました"
+          }
+        }
+      }
+    },
+    "The displays are changing. Try again in a moment.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The displays are changing. Try again in a moment."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスプレイ構成が変わっています。しばらくしてからもう一度試してください。"
+          }
+        }
+      }
+    },
+    "The displays or the session are changing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The displays or the session are changing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスプレイまたはセッションが変化しています"
+          }
+        }
+      }
+    },
+    "The window is in native full screen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The window is in native full screen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウはフルスクリーンです"
+          }
+        }
+      }
+    },
+    "This window could not be put back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This window could not be put back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このウインドウを元に戻せませんでした"
+          }
+        }
+      }
+    },
+    "This window is an app like any other. Press Command-plus and everything in it gets larger. Command-minus brings it back.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This window is an app like any other. Press Command-plus and everything in it gets larger. Command-minus brings it back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このウインドウも普通のアプリと同じように扱えます。⌘ + を押すと中身が大きくなり、⌘ − で元に戻せます。"
+          }
+        }
+      }
+    },
+    "Too many different zoom percentages at once": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too many different zoom percentages at once"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同時に使えるズーム倍率の種類が多すぎます"
+          }
+        }
+      }
+    },
+    "Try again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度試す"
+          }
+        }
+      }
+    },
+    "Two permissions make it work.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two permissions make it work."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2つの権限が必要です。"
+          }
+        }
+      }
+    },
+    "Unexpected failure": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unexpected failure"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "予期しないエラー"
+          }
+        }
+      }
+    },
+    "Upgrades": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upgrades"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップグレード"
+          }
+        }
+      }
+    },
+    "Version {value}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version {value}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バージョン {value}"
+          }
+        }
+      }
+    },
+    "Waiting for macOS…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for macOS…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS を待っています…"
+          }
+        }
+      }
+    },
+    "Waiting for you to allow it in System Settings, under General, Login Items.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for you to allow it in System Settings, under General, Login Items."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム設定の「一般」>「ログイン項目」で許可されるのを待っています。"
+          }
+        }
+      }
+    },
+    "While a window is zoomed, macOS shows its capture indicator in the menu bar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While a window is zoomed, macOS shows its capture indicator in the menu bar."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウをズームしている間、macOS はメニューバーに収録インジケータを表示します。"
+          }
+        }
+      }
+    },
+    "Works in any app. Apps with their own ⌘ + keep it. Use ⌃ ⌘ + there.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Works in any app. Apps with their own ⌘ + keep it. Use ⌃ ⌘ + there."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どのアプリでも使えます。⌘ + を独自に使うアプリでは、そのまま残ります。そうしたアプリでは ⌃ ⌘ + を使ってください。"
+          }
+        }
+      }
+    },
+    "Your windows are back. The record still lists them as moved, so multi-scale may put them back once more. Make sure the disk has free space, close this notice, then run `multi-scale restore` in a terminal to save the record.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your windows are back. The record still lists them as moved, so multi-scale may put them back once more. Make sure the disk has free space, close this notice, then run `multi-scale restore` in a terminal to save the record."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウは元に戻っていますが、記録には移動済みとして残っています。そのため multi-scale がもう一度元に戻すことがあります。ディスクに空きがあることを確認し、この通知を閉じてから、ターミナルで `multi-scale restore` を実行して記録を保存してください。"
+          }
+        }
+      }
+    },
+    "Zoom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム"
+          }
+        }
+      }
+    },
+    "Zoom can't start right now. Choose Restore all windows in the menu bar, then try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom can't start right now. Choose Restore all windows in the menu bar, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今はズームを開始できません。メニューバーで「すべてのウインドウを元に戻す」を選んでから、もう一度試してください。"
+          }
+        }
+      }
+    },
+    "Zoom can't start right now. Quit multi-scale and open it again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom can't start right now. Quit multi-scale and open it again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今はズームを開始できません。multi-scale を終了して、もう一度開いてください。"
+          }
+        }
+      }
+    },
+    "Zoom can't start right now. Restart multi-scale from the menu bar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom can't start right now. Restart multi-scale from the menu bar."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今はズームを開始できません。メニューバーから multi-scale を再起動してください。"
+          }
+        }
+      }
+    },
+    "Zoom failed here": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom failed here"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここではズームできませんでした"
+          }
+        }
+      }
+    },
+    "Zoom in": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom in"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームイン"
+          }
+        }
+      }
+    },
+    "Zoom in {app}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom in {app}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} をズームイン"
+          }
+        }
+      }
+    },
+    "Zoom is not listening yet": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom is not listening yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームはまだキー入力を受け取っていません"
+          }
+        }
+      }
+    },
+    "Zoom isn't available on this macOS version. Nothing was moved.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom isn't available on this macOS version. Nothing was moved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この macOS バージョンではズームできません。ウインドウは移動されていません。"
+          }
+        }
+      }
+    },
+    "Zoom one app with ⌘ +": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom one app with ⌘ +"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ + でアプリをズーム"
+          }
+        }
+      }
+    },
+    "Zoom out": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom out"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームアウト"
+          }
+        }
+      }
+    },
+    "Zoom out {app}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom out {app}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} をズームアウト"
+          }
+        }
+      }
+    },
+    "Zoom starts again once the permission is on.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom starts again once the permission is on."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "権限をオンにするとズームを再開できます。"
+          }
+        }
+      }
+    },
+    "Zoom stopped: screen capture ended. Your windows are back.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom stopped: screen capture ended. Your windows are back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面収録が終了したため、ズームを停止しました。ウインドウは元に戻っています。"
+          }
+        }
+      }
+    },
+    "Zoomed apps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoomed apps"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム中のアプリ"
+          }
+        }
+      }
+    },
+    "Zoomed text is slightly soft, like the display's Larger Text setting.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoomed text is slightly soft, like the display's Larger Text setting."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームした文字は、ディスプレイの「大きな文字」設定と同じように少し柔らかく見えます。"
+          }
+        }
+      }
+    },
+    "a previous-version multi-scale agent is running, but its control endpoint cannot be verified after the upgrade": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a previous-version multi-scale agent is running, but its control endpoint cannot be verified after the upgrade"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以前のバージョンのmulti-scaleエージェントが実行中ですが、アップグレード後にその制御エンドポイントを確認できません"
+          }
+        }
+      }
+    },
+    "a record that cannot be read is in its place, and is not written over": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a record that cannot be read is in its place, and is not written over"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取れない記録がその場所にあり、上書きされません"
+          }
+        }
+      }
+    },
+    "a window": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a window"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウ"
+          }
+        }
+      }
+    },
+    "a window is still on one of multi-scale's displays, and could not be moved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a window is still on one of multi-scale's displays, and could not be moved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウがまだmulti-scaleのディスプレイの1つにあり、移動できませんでした"
+          }
+        }
+      }
+    },
+    "a window is still on one of the display slots that have to be made again for this display": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a window is still on one of the display slots that have to be made again for this display"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウがこのディスプレイ用に再作成する必要があるスロットのいずれかにまだあります"
+          }
+        }
+      }
+    },
+    "another multi-scale process may be at work: close its notice or wait a moment, then run `multi-scale restore` again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "another multi-scale process may be at work: close its notice or wait a moment, then run `multi-scale restore` again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の multi-scale プロセスが動作中かもしれません：その通知を閉じるか少し待ってから、再度 `multi-scale restore`を実行してください"
+          }
+        }
+      }
+    },
+    "bring the app forward so that its desktop shows, or wait until it answers again, then run `multi-scale restore` once more; resize a window that came back too small by hand": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "bring the app forward so that its desktop shows, or wait until it answers again, then run `multi-scale restore` once more; resize a window that came back too small by hand"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリを前面に出してデスクトップを表示するか、再び応答するまで待ってから、`multi-scale restore`をもう一度実行してください。小さすぎるウインドウは手動でサイズを変更してください"
+          }
+        }
+      }
+    },
+    "check that every window sits where it belongs; the copies are kept beside the record and can be removed then": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "check that every window sits where it belongs; the copies are kept beside the record and can be removed then"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのウインドウが正しい位置にあるか確認してください。コピーは記録の横に保持され、その後削除できます"
+          }
+        }
+      }
+    },
+    "check that {folder} exists, belongs to you and can be written to, and that no other program uses a socket in it, then start multi-scale again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "check that {folder} exists, belongs to you and can be written to, and that no other program uses a socket in it, then start multi-scale again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{folder}が存在し、あなたの所有で書き込み可能で、他のプログラムがその中のソケットを使用していないことを確認し、再度multi-scaleを開始してください"
+          }
+        }
+      }
+    },
+    "check that {folder} exists, belongs to you, can be written to, and is on a filesystem that supports extended attributes, then start multi-scale again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "check that {folder} exists, belongs to you, can be written to, and is on a filesystem that supports extended attributes, then start multi-scale again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{folder}が存在し、あなたのものであり、書き込み可能で、拡張属性をサポートするファイルシステム上にあることを確認してから、再度multi-scaleを開始してください"
+          }
+        }
+      }
+    },
+    "connect the disk that holds the state folder (`multi-scale doctor` shows where the folder is), then quit multi-scale and open it again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "connect the disk that holds the state folder (`multi-scale doctor` shows where the folder is), then quit multi-scale and open it again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状態フォルダを保持するディスクを接続してください（`multi-scale doctor`でフォルダの場所を確認できます）、その後multi-scaleを終了して再度開いてください"
+          }
+        }
+      }
+    },
+    "connect the disk that holds the state folder again (`multi-scale doctor` shows where the folder is), then run `multi-scale restore`": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "connect the disk that holds the state folder again (`multi-scale doctor` shows where the folder is), then run `multi-scale restore`"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状態フォルダを保持するディスクを再接続してください（`multi-scale doctor`でフォルダの場所を確認できます）。その後、`multi-scale restore`を実行してください"
+          }
+        }
+      }
+    },
+    "connect the disk that holds the state folder again (`multi-scale doctor` shows where the folder is); until then, quit multi-scale with its own Quit command": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "connect the disk that holds the state folder again (`multi-scale doctor` shows where the folder is); until then, quit multi-scale with its own Quit command"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状態フォルダを保持するディスクを再接続してください (`multi-scale doctor` がフォルダの場所を示します); それまで、multi-scale を独自の終了コマンドで終了してください"
+          }
+        }
+      }
+    },
+    "displays of an earlier run are still there, with a window on one of them or without an answer about them": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "displays of an earlier run are still there, with a window on one of them or without an answer about them"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以前の実行のディスプレイがまだ残っており、そのうちの1つにウインドウがあるか、それについての回答がありません"
+          }
+        }
+      }
+    },
+    "every window is on the screen; the empty displays may still be there": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "every window is on the screen; the empty displays may still be there"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのウインドウが画面上にあります。空のディスプレイはまだ存在するかもしれません"
+          }
+        }
+      }
+    },
+    "free some disk space, or run `multi-scale doctor` to check the state folder; until then, quit multi-scale with its own Quit command": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "free some disk space, or run `multi-scale doctor` to check the state folder; until then, quit multi-scale with its own Quit command"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスクスペースを空けるか、`multi-scale doctor` を実行して状態フォルダを確認してください; それまで、multi-scale を独自の終了コマンドで終了してください"
+          }
+        }
+      }
+    },
+    "grant Accessibility, then restart multi-scale": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "grant Accessibility, then restart multi-scale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクセシビリティを許可してからmulti-scaleを再起動"
+          }
+        }
+      }
+    },
+    "its folder is not there": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "its folder is not there"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォルダがありません"
+          }
+        }
+      }
+    },
+    "macOS did not list the displays (main {main})": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS did not list the displays (main {main})"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOSはディスプレイを一覧表示しませんでした (メイン {main})"
+          }
+        }
+      }
+    },
+    "macOS isn't passing keys and clicks to multi-scale. Zoom is paused.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS isn't passing keys and clicks to multi-scale. Zoom is paused."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS から multi-scale にキーとクリックが渡っていません。ズームは一時停止中です。"
+          }
+        }
+      }
+    },
+    "macOS refused to create any virtual display": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS refused to create any virtual display"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOSが仮想ディスプレイの作成を拒否しました"
+          }
+        }
+      }
+    },
+    "make sure the disk has free space and the state folder can be written to (`multi-scale doctor` shows where it is), then run `multi-scale restore`": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "make sure the disk has free space and the state folder can be written to (`multi-scale doctor` shows where it is), then run `multi-scale restore`"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスクに空きスペースがあり、状態フォルダに書き込めることを確認してください（`multi-scale doctor` に場所が表示されます）。その後、`multi-scale restore` を実行してください"
+          }
+        }
+      }
+    },
+    "move {path} to another folder (it holds where windows belong that are away), then zoom again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "move {path} to another folder (it holds where windows belong that are away), then zoom again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{path}を別のフォルダに移動してから再度ズーム"
+          }
+        }
+      }
+    },
+    "move {path} to another folder and run `multi-scale restore` again; resize a window that kept its zoomed size by hand": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "move {path} to another folder and run `multi-scale restore` again; resize a window that kept its zoomed size by hand"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{path}を別のフォルダに移動し、`multi-scale restore`を再実行; ズーム後のサイズを保持したウインドウは手動でサイズ変更"
+          }
+        }
+      }
+    },
+    "multi-scale Settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale 設定"
+          }
+        }
+      }
+    },
+    "multi-scale cannot open the socket its command line talks to: {detail}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale cannot open the socket its command line talks to: {detail}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scaleはコマンドラインが使用するソケットを開けません: {detail}"
+          }
+        }
+      }
+    },
+    "multi-scale cannot use its folder: {detail}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale cannot use its folder: {detail}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scaleはフォルダを使用できません: {detail}"
+          }
+        }
+      }
+    },
+    "multi-scale could not put your windows back.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale could not put your windows back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale はウインドウを元に戻せませんでした。"
+          }
+        }
+      }
+    },
+    "multi-scale could not read its record of moved windows.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale could not read its record of moved windows."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale は移動したウインドウの記録を読み取れませんでした。"
+          }
+        }
+      }
+    },
+    "multi-scale could not restart itself. Quit it from its menu bar item and open it again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale could not restart itself. Quit it from its menu bar item and open it again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale は自分を再起動できませんでした。メニューバーから終了して、もう一度開いてください。"
+          }
+        }
+      }
+    },
+    "multi-scale could not save its record of moved windows.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale could not save its record of moved windows."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale は移動したウインドウの記録を保存できませんでした。"
+          }
+        }
+      }
+    },
+    "multi-scale could not start": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale could not start"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scaleを開始できませんでした"
+          }
+        }
+      }
+    },
+    "multi-scale doctor": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale doctor"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale doctor"
+          }
+        }
+      }
+    },
+    "multi-scale ended unexpectedly and could not put your windows back.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale ended unexpectedly and could not put your windows back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale が予期せず終了し、ウインドウを元に戻せませんでした。"
+          }
+        }
+      }
+    },
+    "multi-scale needs two permissions. Open it from the menu bar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale needs two permissions. Open it from the menu bar."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale には2つの権限が必要です。メニューバーから開いてください。"
+          }
+        }
+      }
+    },
+    "multi-scale quit unexpectedly. Your windows are back.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale quit unexpectedly. Your windows are back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale が予期せず終了しました。ウインドウは元に戻っています。"
+          }
+        }
+      }
+    },
+    "multi-scale's displays are empty, and the keeper did not confirm that it removed them": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale's displays are empty, and the keeper did not confirm that it removed them"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scaleのディスプレイは空です。管理者が削除を確認していません"
+          }
+        }
+      }
+    },
+    "no app is in front": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "no app is in front"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前面にアプリがありません"
+          }
+        }
+      }
+    },
+    "no corner of the display is free": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "no corner of the display is free"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスプレイの角がすべて埋まっています"
+          }
+        }
+      }
+    },
+    "no running app matches \"{query}\"": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "no running app matches \"{query}\""
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行中のアプリが\"{query}\"に一致しません"
+          }
+        }
+      }
+    },
+    "nobody could say what is on multi-scale's displays: the keeper or the window server did not answer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nobody could say what is on multi-scale's displays: the keeper or the window server did not answer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scaleのディスプレイに何があるか誰も言えませんでした。管理者またはウインドウサーバーが応答しませんでした"
+          }
+        }
+      }
+    },
+    "nothing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nothing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何もありません"
+          }
+        }
+      }
+    },
+    "nothing to do: {current}% is the largest zoom at which the app's windows fit this display": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nothing to do: {current}% is the largest zoom at which the app's windows fit this display"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何もすることはありません: {current}% がこのディスプレイに収まる最大のズームです"
+          }
+        }
+      }
+    },
+    "nothing; multi-scale did not start": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nothing; multi-scale did not start"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何もありません; multi-scaleは開始されませんでした"
+          }
+        }
+      }
+    },
+    "nothing; no window was moved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nothing; no window was moved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何もありません; ウインドウは移動されませんでした"
+          }
+        }
+      }
+    },
+    "nothing; the first quit goes on": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nothing; the first quit goes on"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何もありません。最初の終了が続行中です"
+          }
+        }
+      }
+    },
+    "nothing; the window is back at {size}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nothing; the window is back at {size}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何もありません; ウインドウは{size}に戻っています"
+          }
+        }
+      }
+    },
+    "off": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフ"
+          }
+        }
+      }
+    },
+    "off, although Accessibility is granted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "off, although Accessibility is granted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフ、ただしアクセシビリティは許可されています"
+          }
+        }
+      }
+    },
+    "on": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "on"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オン"
+          }
+        }
+      }
+    },
+    "recovery copies that disagree on a window's place are preserved as {names}; {restored} windows came back, and at least one contested frame may be wrong": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recovery copies that disagree on a window's place are preserved as {names}; {restored} windows came back, and at least one contested frame may be wrong"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウの位置が一致しない復元コピーは{names}として保存され、{restored}ウインドウが戻りましたが、少なくとも1つのフレームが間違っている可能性があります"
+          }
+        }
+      }
+    },
+    "recovery evidence that could not be read is preserved as {names}; {restored} windows came back, and whether more are still away is unknown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "recovery evidence that could not be read is preserved as {names}; {restored} windows came back, and whether more are still away is unknown"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取れなかった復元証拠は{names}として保存され、{restored}ウインドウが戻りましたが、さらに多くがまだ離れているかは不明です"
+          }
+        }
+      }
+    },
+    "reset another zoomed app": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "reset another zoomed app"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "他のズーム中のアプリをリセット"
+          }
+        }
+      }
+    },
+    "reset another zoomed app, or use a percentage that is already in use: `multi-scale zoom {bundleID} {percent}`": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "reset another zoomed app, or use a percentage that is already in use: `multi-scale zoom {bundleID} {percent}`"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "他のズーム中のアプリをリセットするか、既に使用されているパーセンテージを使用してください: `multi-scale zoom {bundleID} {percent}`"
+          }
+        }
+      }
+    },
+    "reset the zoomed apps once (`multi-scale restore` resets all), then zoom again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "reset the zoomed apps once (`multi-scale restore` resets all), then zoom again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム中のアプリを一度リセットし（`multi-scale restore` はすべてをリセット）、再度ズームしてください"
+          }
+        }
+      }
+    },
+    "resize a window that is too small by hand; if one is missing, look on your first desktop, and attach the kept file to an issue": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "resize a window that is too small by hand; if one is missing, look on your first desktop, and attach the kept file to an issue"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウが小さすぎる場合は手動でサイズを変更してください。見つからない場合は最初のデスクトップを確認し、保持されたファイルをissue に添付してください"
+          }
+        }
+      }
+    },
+    "restore finished for {restored} of {total} windows; not back yet: {apps}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "restore finished for {restored} of {total} windows; not back yet: {apps}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{total}ウインドウのうち{restored}の復元が完了しました; まだ戻っていない: {apps}"
+          }
+        }
+      }
+    },
+    "run `multi-scale --help` to list the commands": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "run `multi-scale --help` to list the commands"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コマンド一覧を表示するには `multi-scale --help` を実行してください"
+          }
+        }
+      }
+    },
+    "run `multi-scale quit`, then `open -a multi-scale`, and zoom again; if `multi-scale doctor` still shows the event tap as off, run `tccutil reset Accessibility io.laststance.multi-scale` and enable multi-scale again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "run `multi-scale quit`, then `open -a multi-scale`, and zoom again; if `multi-scale doctor` still shows the event tap as off, run `tccutil reset Accessibility io.laststance.multi-scale` and enable multi-scale again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`multi-scale quit`を実行し、その後`open -a multi-scale`を実行して再度ズームしてください; `multi-scale doctor`がまだイベントタップをオフと表示する場合は、`tccutil reset Accessibility io.laststance.multi-scale`を実行し、再度multi-scaleを有効にしてください"
+          }
+        }
+      }
+    },
+    "run `multi-scale restore` once more: it removes displays that are still there": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "run `multi-scale restore` once more: it removes displays that are still there"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`multi-scale restore`をもう一度実行してください。まだ存在するディスプレイを削除します"
+          }
+        }
+      }
+    },
+    "run `multi-scale restore`, which brings back every window it finds on the tool's displays": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "run `multi-scale restore`, which brings back every window it finds on the tool's displays"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`multi-scale restore`を実行し、ツールのディスプレイ上に見つかったすべてのウインドウを復元します"
+          }
+        }
+      }
+    },
+    "run `multi-scale restore`, which brings such a window back and says so when it cannot, then zoom again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "run `multi-scale restore`, which brings such a window back and says so when it cannot, then zoom again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`multi-scale restore`を実行し、そのようなウインドウを復元し、できない場合は通知してから再度ズームしてください"
+          }
+        }
+      }
+    },
+    "run `multi-scale status` in a moment; if the agent stays silent, quit it from its menu bar item and run `multi-scale restore`": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "run `multi-scale status` in a moment; if the agent stays silent, quit it from its menu bar item and run `multi-scale restore`"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "少し待ってから`multi-scale status`を実行してください。エージェントが応答しない場合は、メニューバーアイテムから終了し、`multi-scale restore`を実行してください"
+          }
+        }
+      }
+    },
+    "run `multi-scale status` to see where the app is; `multi-scale restore` puts every window back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "run `multi-scale status` to see where the app is; `multi-scale restore` puts every window back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`multi-scale status`を実行してアプリの場所を確認してください。`multi-scale restore`はすべてのウインドウを戻します"
+          }
+        }
+      }
+    },
+    "run `multi-scale status` to see which windows are still away": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "run `multi-scale status` to see which windows are still away"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`multi-scale status`を実行して、まだ離れているウインドウを確認"
+          }
+        }
+      }
+    },
+    "run `multi-scale zoom {bundleID} {step}`, the largest step at which the window fits": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "run `multi-scale zoom {bundleID} {step}`, the largest step at which the window fits"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "`multi-scale zoom {bundleID} {step}` を実行し、ウインドウが収まる最大のステップで"
+          }
+        }
+      }
+    },
+    "the capture ended as it started": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the capture ended as it started"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャプチャは開始時と同様に終了"
+          }
+        }
+      }
+    },
+    "the closest running app is {app}; or use `frontmost`": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the closest running app is {app}; or use `frontmost`"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最も近くで実行中のアプリは {app}; または `frontmost` を使用"
+          }
+        }
+      }
+    },
+    "the damaged copy is kept beside the record; if every window is back, it can be removed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the damaged copy is kept beside the record; if every window is back, it can be removed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "損傷したコピーは記録の横にあります。すべてのウインドウが元に戻ったら削除可能"
+          }
+        }
+      }
+    },
+    "the damaged record of moved windows at {path} could not be moved aside, and nothing is written over it": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the damaged record of moved windows at {path} could not be moved aside, and nothing is written over it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{path} の損傷したウインドウの記録を移動できず、上書きされません"
+          }
+        }
+      }
+    },
+    "the display for {percent}% did not appear within 3 seconds": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the display for {percent}% did not appear within 3 seconds"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{percent}%のディスプレイが3秒以内に表示されず"
+          }
+        }
+      }
+    },
+    "the display slots hang from corners where a level of this display would reach over another display": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the display slots hang from corners where a level of this display would reach over another display"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスプレイスロットは、このディスプレイが他のディスプレイを越える位置にあります"
+          }
+        }
+      }
+    },
+    "the display slots were made before this display was connected and are too small for it": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the display slots were made before this display was connected and are too small for it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスプレイスロットはこのディスプレイが接続される前に作成され、小さすぎます"
+          }
+        }
+      }
+    },
+    "the displays are kept, so the windows stay where a later restore finds them; their record is gone, so they may keep their zoomed size": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the displays are kept, so the windows stay where a later restore finds them; their record is gone, so they may keep their zoomed size"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスプレイは保持されているため、ウインドウは後の復元で見つかる場所に留まります。記録がないため、ズーム後のサイズを保持する可能性があります"
+          }
+        }
+      }
+    },
+    "the displays are kept; a window without a record may still be on one of them": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the displays are kept; a window without a record may still be on one of them"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスプレイは保持されています。記録のないウインドウがまだその1つにある可能性があります"
+          }
+        }
+      }
+    },
+    "the keeper gave no displays": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the keeper gave no displays"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理者がディスプレイを提供しませんでした"
+          }
+        }
+      }
+    },
+    "the multi-scale agent has too many requests waiting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the multi-scale agent has too many requests waiting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scaleエージェントには待機中のリクエストが多すぎます"
+          }
+        }
+      }
+    },
+    "the multi-scale agent is already quitting, and putting its windows back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the multi-scale agent is already quitting, and putting its windows back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scaleエージェントはすでに終了中で、ウインドウを元に戻しています"
+          }
+        }
+      }
+    },
+    "the multi-scale agent is not running": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the multi-scale agent is not running"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scaleエージェントが実行されていません"
+          }
+        }
+      }
+    },
+    "the multi-scale agent is quitting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the multi-scale agent is quitting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scaleエージェントが終了します"
+          }
+        }
+      }
+    },
+    "the multi-scale agent took the request and did not answer within 60 seconds": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the multi-scale agent took the request and did not answer within 60 seconds"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scaleエージェントがリクエストを受け取り、60秒以内に応答しませんでした"
+          }
+        }
+      }
+    },
+    "the record of moved windows ({path}) could not be written after the restore": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the record of moved windows ({path}) could not be written after the restore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復元後、移動したウインドウの記録（{path}）を書き込めませんでした"
+          }
+        }
+      }
+    },
+    "the record of moved windows ({path}) could not be written after the restore: {cause}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the record of moved windows ({path}) could not be written after the restore: {cause}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復元後、移動したウインドウの記録（{path}）を書き込めませんでした: {cause}"
+          }
+        }
+      }
+    },
+    "the record of moved windows ({path}) could not be written before multi-scale quit": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the record of moved windows ({path}) could not be written before multi-scale quit"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動したウインドウの記録 ({path}) をmulti-scale終了前に書き込めませんでした"
+          }
+        }
+      }
+    },
+    "the record of moved windows ({path}) could not be written before multi-scale quit: {cause}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the record of moved windows ({path}) could not be written before multi-scale quit: {cause}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動したウインドウの記録 ({path}) をmulti-scale終了前に書き込めませんでした: {cause}"
+          }
+        }
+      }
+    },
+    "the record of moved windows at {path} could not be read": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the record of moved windows at {path} could not be read"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{path} の移動したウインドウの記録を読み取れませんでした"
+          }
+        }
+      }
+    },
+    "the record of moved windows could not be read and was moved aside; the restore did not say what it brought back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the record of moved windows could not be read and was moved aside; the restore did not say what it brought back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動したウインドウの記録を読み取れず、別の場所に移動されました。復元が何を戻したか不明"
+          }
+        }
+      }
+    },
+    "the record of moved windows could not be read when multi-scale started: its folder was not there": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the record of moved windows could not be read when multi-scale started: its folder was not there"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "multi-scale起動時に移動したウインドウの記録を読み取れませんでした: フォルダがありませんでした"
+          }
+        }
+      }
+    },
+    "the record of moved windows could not be read; it was kept at {path}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the record of moved windows could not be read; it was kept at {path}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動したウインドウの記録を読み取れませんでした。{path}に保存されています"
+          }
+        }
+      }
+    },
+    "the record of moved windows could not be written": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the record of moved windows could not be written"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動したウインドウの記録を書き込めませんでした"
+          }
+        }
+      }
+    },
+    "the record of moved windows could not be written: {cause}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the record of moved windows could not be written: {cause}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動したウインドウの記録を書き込めませんでした: {cause}"
+          }
+        }
+      }
+    },
+    "the restore did not finish within 60 seconds": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the restore did not finish within 60 seconds"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元に戻すのが60秒以内に完了しませんでした"
+          }
+        }
+      }
+    },
+    "the restore ended without saying what it did": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the restore ended without saying what it did"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元に戻すのは何をしたかを言わずに終了しました"
+          }
+        }
+      }
+    },
+    "the stream stopped": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the stream stopped"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ストリームが停止しました"
+          }
+        }
+      }
+    },
+    "the windows on record are back; the record on disk still lists them as moved, so multi-scale puts them back once more when it starts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the windows on record are back; the record on disk still lists them as moved, so multi-scale puts them back once more when it starts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記録上のウインドウは元に戻っていますが、ディスクの記録ではまだ移動中とされています。そのため、multi-scaleが起動時に再度元に戻します"
+          }
+        }
+      }
+    },
+    "the windows on record are back; the record on disk still lists them as moved, so they are put back once more by multi-scale's helper now, or by multi-scale when it starts": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the windows on record are back; the record on disk still lists them as moved, so they are put back once more by multi-scale's helper now, or by multi-scale when it starts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "記録上のウインドウは元に戻っていますが、ディスクの記録ではまだ移動中とされています。そのため、現在はmulti-scaleのヘルパーが、または起動時に multi-scale が再度元に戻します"
+          }
+        }
+      }
+    },
+    "the zoom did not finish within 30 seconds": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "the zoom did not finish within 30 seconds"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームが30秒以内に完了しませんでした"
+          }
+        }
+      }
+    },
+    "unexpected failure: the app could not be started through Launch Services: {detail}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unexpected failure: the app could not be started through Launch Services: {detail}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "予期しないエラー: アプリをLaunch Services経由で起動できませんでした: {detail}"
+          }
+        }
+      }
+    },
+    "unexpected failure: {detail}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unexpected failure: {detail}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "予期しない失敗: {detail}"
+          }
+        }
+      }
+    },
+    "unknown command \"{name}\"": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown command \"{name}\""
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明なコマンド \"{name}\""
+          }
+        }
+      }
+    },
+    "unknown; a window without a record may still be on one of multi-scale's displays": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown; a window without a record may still be on one of multi-scale's displays"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明です。記録のないウインドウがまだmulti-scaleのディスプレイの1つにあるかもしれません"
+          }
+        }
+      }
+    },
+    "unknown; the agent may still be at work": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown; the agent may still be at work"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明です。エージェントがまだ動作中かもしれません"
+          }
+        }
+      }
+    },
+    "unknown; the record cannot be read": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown; the record cannot be read"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明です。記録を読み取れません"
+          }
+        }
+      }
+    },
+    "unknown; the record cannot be read and the restore did not run": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown; the record cannot be read and the restore did not run"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明です。記録を読み取れず、元に戻すが実行されませんでした"
+          }
+        }
+      }
+    },
+    "unknown; the record of moved windows could not be claimed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown; the record of moved windows could not be claimed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明です。移動したウインドウの記録を取得できませんでした"
+          }
+        }
+      }
+    },
+    "unknown; the restore is still running": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown; the restore is still running"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明です。元に戻すはまだ実行中です"
+          }
+        }
+      }
+    },
+    "unknown; the step may still finish": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown; the step may still finish"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明です。ステップはまだ完了するかもしれません"
+          }
+        }
+      }
+    },
+    "unknown; windows on the tool's displays were brought back as far as the restore got": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown; windows on the tool's displays were brought back as far as the restore got"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明です。ツールのディスプレイ上のウインドウは元に戻すが進んだところまで戻されました"
+          }
+        }
+      }
+    },
+    "wait for the first `multi-scale quit` to end; its answer says which windows are back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "wait for the first `multi-scale quit` to end; its answer says which windows are back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最初の`multi-scale quit`が終了するのを待ってください。その応答でどのウインドウが元に戻ったかがわかります"
+          }
+        }
+      }
+    },
+    "windows that were zoomed are brought back onto the screen; one may still have its zoomed size, because the real sizes were in the record": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "windows that were zoomed are brought back onto the screen; one may still have its zoomed size, because the real sizes were in the record"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームしていたウインドウが画面に戻されます。記録に実際のサイズがあったため、ズーム後のサイズのままのものもあります"
+          }
+        }
+      }
+    },
+    "your windows are where they should be; the record on disk is older, and is written again every two seconds": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "your windows are where they should be; the record on disk is older, and is written again every two seconds"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウインドウは正しい位置にあります。ディスク上の記録は古く、2秒ごとに再書き込みされます"
+          }
+        }
+      }
+    },
+    "zoom again in a moment; `multi-scale restore` tries that window once more, and names it when it cannot be moved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom again in a moment; `multi-scale restore` tries that window once more, and names it when it cannot be moved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "少し待ってから再度ズームしてください。`multi-scale restore`でそのウインドウをもう一度試し、移動できない場合は名前を表示します"
+          }
+        }
+      }
+    },
+    "zoom at {percent}% stopped: the capture stream failed ({detail})": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom at {percent}% stopped: the capture stream failed ({detail})"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{percent}%でズーム停止: キャプチャストリームが失敗しました ({detail})"
+          }
+        }
+      }
+    },
+    "zoom needs Accessibility, which is not granted to multi-scale": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom needs Accessibility, which is not granted to multi-scale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームにはアクセシビリティが必要ですが、multi-scaleに許可されていません"
+          }
+        }
+      }
+    },
+    "zoom needs Screen Recording, which is not granted to multi-scale": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom needs Screen Recording, which is not granted to multi-scale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームには画面収録が必要ですが、multi-scaleに許可されていません"
+          }
+        }
+      }
+    },
+    "zoom needs the event tap, which is off although Accessibility is granted: macOS does not hand the zoom keys and the pointer to multi-scale": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom needs the event tap, which is off although Accessibility is granted: macOS does not hand the zoom keys and the pointer to multi-scale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズームにはイベントタップが必要ですが、アクセシビリティが許可されているにもかかわらずオフになっています: macOSはズームキーとポインタをmulti-scaleに渡しません"
+          }
+        }
+      }
+    },
+    "zoom {app} failed and {windows} of its windows could not be put back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} failed and {windows} of its windows could not be put back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム {app} に失敗し、{windows} のウインドウを元に戻せませんでした"
+          }
+        }
+      }
+    },
+    "zoom {app} refused: its window is in native full screen": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} refused: its window is in native full screen"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム {app} 拒否: ウインドウがネイティブフルスクリーンです"
+          }
+        }
+      }
+    },
+    "zoom {app} refused: the displays or the login session are changing right now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} refused: the displays or the login session are changing right now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}のズーム拒否: ディスプレイまたはログインセッションが現在変更中です"
+          }
+        }
+      }
+    },
+    "zoom {app} refused: {maximum}% is the largest step": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} refused: {maximum}% is the largest step"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム {app} 拒否: {maximum}% が最大のステップです"
+          }
+        }
+      }
+    },
+    "zoom {app} stopped: the capture stream failed ({detail})": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} stopped: the capture stream failed ({detail})"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}のズーム停止: キャプチャストリームが失敗しました ({detail})"
+          }
+        }
+      }
+    },
+    "zoom {app} to {percent}% failed: a virtual display could not be created ({detail})": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} to {percent}% failed: a virtual display could not be created ({detail})"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム {app} を {percent}% に失敗: 仮想ディスプレイを作成できませんでした ({detail})"
+          }
+        }
+      }
+    },
+    "zoom {app} to {percent}% refused: the app will not shrink below {minimum}, and {percent}% needs {needed}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} to {percent}% refused: the app will not shrink below {minimum}, and {percent}% needs {needed}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}を{percent}%にズーム拒否: アプリは{minimum}以下に縮小できず、{percent}%には{needed}が必要です"
+          }
+        }
+      }
+    },
+    "zoom {app} to {percent}% refused: this display already carries {count} zoom levels ({used}) and has room for {room}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} to {percent}% refused: this display already carries {count} zoom levels ({used}) and has room for {room}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム {app} を {percent}% に拒否: このディスプレイにはすでに {count} のズームレベルがあり ({used})、{room} の余地があります"
+          }
+        }
+      }
+    },
+    "zoom {app} to {percent}% stopped: a window did not move to where all of it can be shown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} to {percent}% stopped: a window did not move to where all of it can be shown"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}を{percent}%にズーム停止: ウインドウが完全に表示される位置に移動しませんでした"
+          }
+        }
+      }
+    },
+    "zoom {app} to {percent}% stopped: a window still has the smaller size of an earlier zoom, and did not take its real size back": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} to {percent}% stopped: a window still has the smaller size of an earlier zoom, and did not take its real size back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}を{percent}%にズーム停止: ウインドウが以前のズームの小さいサイズのままで、実際のサイズに戻りませんでした"
+          }
+        }
+      }
+    },
+    "zoom {app} to {percent}% stopped: the app did not answer within 1 second": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} to {percent}% stopped: the app did not answer within 1 second"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}を{percent}%にズーム停止: アプリが1秒以内に応答しませんでした"
+          }
+        }
+      }
+    },
+    "zoom {app} to {requested}% refused: {current}% is already the largest zoom its windows allow": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "zoom {app} to {requested}% refused: {current}% is already the largest zoom its windows allow"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ズーム {app} を {requested}% に拒否: {current}% がウインドウが許す最大のズームです"
+          }
+        }
+      }
+    },
+    "{app} is at its largest zoom for this window": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} is at its largest zoom for this window"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} はこのウインドウではこれ以上ズームできません"
+          }
+        }
+      }
+    },
+    "{app} is at the largest zoom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} is at the largest zoom"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} は最大までズームしています"
+          }
+        }
+      }
+    },
+    "{app} is in full screen. Leave full screen to zoom.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} is in full screen. Leave full screen to zoom."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} はフルスクリーンです。ズームするにはフルスクリーンを解除してください。"
+          }
+        }
+      }
+    },
+    "{app} isn't responding. Nothing was moved.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} isn't responding. Nothing was moved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} が応答していません。ウインドウは移動されていません。"
+          }
+        }
+      }
+    },
+    "{app} keeps {zoomIn}. {alwaysZoomIn} zooms it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} keeps {zoomIn}. {alwaysZoomIn} zooms it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} では引き続き {zoomIn} を使います。{alwaysZoomIn} でズームできます。"
+          }
+        }
+      }
+    },
+    "{app} went full screen. Its zoom is off.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} went full screen. Its zoom is off."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} がフルスクリーンになったため、ズームは解除されました。"
+          }
+        }
+      }
+    },
+    "{app} zooms itself. {alwaysZoomIn} zooms the whole app.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} zooms itself. {alwaysZoomIn} zooms the whole app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} は独自にズームできます。{alwaysZoomIn} でアプリ全体をズームできます。"
+          }
+        }
+      }
+    },
+    "{app}'s window can't get small enough to zoom here": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}'s window can't get small enough to zoom here"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} のウインドウは小さくできないため、ここではズームできません"
+          }
+        }
+      }
+    },
+    "{app}'s window is still smaller than it was. Resize it by hand, then zoom.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}'s window is still smaller than it was. Resize it by hand, then zoom."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} のウインドウはまだ元のサイズより小さいままです。手動でサイズを変えてからズームしてください。"
+          }
+        }
+      }
+    },
+    "{app}, {line}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}, {line}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}、{line}"
+          }
+        }
+      }
+    },
+    "{app}, {percent} percent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}, {percent} percent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}、{percent} パーセント"
+          }
+        }
+      }
+    },
+    "{app}, {percent} percent, {line}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}, {percent} percent, {line}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app}、{percent} パーセント、{line}"
+          }
+        }
+      }
+    },
+    "{corner}, although every corner has a hot-corner action": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{corner}, although every corner has a hot-corner action"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{corner}、すべてのコーナーにホットコーナーアクションがありますが"
+          }
+        }
+      }
+    },
+    "{corner}, the first without a hot-corner action": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{corner}, the first without a hot-corner action"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{corner}、ホットコーナーアクションがない最初のコーナー"
+          }
+        }
+      }
+    },
+    "{count} windows are still on multi-scale's displays, and could not be moved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{count} windows are still on multi-scale's displays, and could not be moved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{count}個のウインドウがまだmulti-scaleのディスプレイにあり、移動できませんでした"
+          }
+        }
+      }
+    },
+    "{first} and {second}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{first} and {second}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{first}と{second}"
+          }
+        }
+      }
+    },
+    "{granted} of 2 granted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{granted} of 2 granted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2つ中 {granted} 個を許可済み"
+          }
+        }
+      }
+    },
+    "{productName} needs attention: {reason}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{productName} needs attention: {reason}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{productName} に対応が必要です: {reason}"
+          }
+        }
+      }
+    },
+    "{productName}, 1 app zoomed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{productName}, 1 app zoomed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{productName}、1つのアプリをズーム中です"
+          }
+        }
+      }
+    },
+    "{productName}, no apps zoomed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{productName}, no apps zoomed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{productName}、ズーム中のアプリはありません"
+          }
+        }
+      }
+    },
+    "{productName}, {zoomedApps} apps zoomed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{productName}, {zoomedApps} apps zoomed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{productName}、{zoomedApps} 個のアプリをズーム中です"
+          }
+        }
+      }
+    },
+    "{real} real (main {main}), {virtual} virtual": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{real} real (main {main}), {virtual} virtual"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{real} 実ディスプレイ (メイン {main}), {virtual} 仮想ディスプレイ"
+          }
+        }
+      }
+    },
+    "{restored} of {total} windows restored.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{restored} of {total} windows restored."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{total} 個中 {restored} 個のウインドウを元に戻しました。"
+          }
+        }
+      }
+    },
+    "{restored} of {total} windows restored. {app}: {named} was not found.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{restored} of {total} windows restored. {app}: {named} was not found."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{total} 個中 {restored} 個のウインドウを元に戻しました。{app}: {named} が見つかりませんでした。"
+          }
+        }
+      }
+    },
+    "{takeover}. To give it back, open multi-scale in the menu bar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{takeover}. To give it back, open multi-scale in the menu bar."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{takeover}。ショートカットを返すには、メニューバーで multi-scale を開いてください。"
+          }
+        }
+      }
+    },
+    "{text} is not a zoom step": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{text} is not a zoom step"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{text}はズームステップではありません"
+          }
+        }
+      }
+    },
+    "{title} ({code}). Close this notice, then run `multi-scale restore` in a terminal to see the fix.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{title} ({code}). Close this notice, then run `multi-scale restore` in a terminal to see the fix."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{title}（{code}）。この通知を閉じてから、ターミナルで `multi-scale restore` を実行すると修正方法を確認できます。"
+          }
+        }
+      }
+    },
+    "{value}%": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{value}%"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{value}%"
+          }
+        }
+      }
+    },
+    "{zoomIn} belongs to, for {app}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{zoomIn} belongs to, for {app}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{app} での {zoomIn} の割り当て"
+          }
+        }
+      }
+    },
+    "{zoomIn} now zooms {app}": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{zoomIn} now zooms {app}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{zoomIn} で {app} をズームします"
+          }
+        }
+      }
+    },
+    "{zoomIn} zooms {app}.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{zoomIn} zooms {app}."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{zoomIn} で {app} をズームします。"
+          }
+        }
+      }
+    },
+    "⌃ ⌘ +": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ ⌘ +"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ ⌘ +"
+          }
+        }
+      }
+    },
+    "⌃ ⌘ 0": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ ⌘ 0"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ ⌘ 0"
+          }
+        }
+      }
+    },
+    "⌃ ⌘ −": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ ⌘ −"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ ⌘ −"
+          }
+        }
+      }
+    },
+    "⌃ ⌥ ⌘ 0": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ ⌥ ⌘ 0"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ ⌥ ⌘ 0"
+          }
+        }
+      }
+    },
+    "⌃ ⌥ ⌘ 0 is taken only while something is zoomed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ ⌥ ⌘ 0 is taken only while something is zoomed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ ⌥ ⌘ 0 は、いずれかのアプリをズームしている間だけ multi-scale が使います。"
+          }
+        }
+      }
+    },
+    "⌘ +": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ +"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ +"
+          }
+        }
+      }
+    },
+    "⌘ + and ⌘ − belong to an app when its menus have their own ⌘ + or ⌘ −.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ + and ⌘ − belong to an app when its menus have their own ⌘ + or ⌘ −."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ + と ⌘ − は、アプリのメニューに同じショートカットがある場合、そのアプリが使います。"
+          }
+        }
+      }
+    },
+    "⌘ + belongs to": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ + belongs to"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ + の割り当て"
+          }
+        }
+      }
+    },
+    "⌘ 0": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ 0"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ 0"
+          }
+        }
+      }
+    },
+    "⌘ 0 and ⌃ ⌘ 0 are taken only while the app in front is zoomed, and ⌘ 0 only when the app's menus have no ⌘ 0 of their own.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ 0 and ⌃ ⌘ 0 are taken only while the app in front is zoomed, and ⌘ 0 only when the app's menus have no ⌘ 0 of their own."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ 0 と ⌃ ⌘ 0 は、前面のアプリをズームしている間だけ multi-scale が使います。さらに ⌘ 0 は、アプリのメニューに同じショートカットがない場合だけです。"
+          }
+        }
+      }
+    },
+    "⌘ −": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ −"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ −"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
