@@ -235,8 +235,20 @@ public enum RestorePlanner {
     // matched first: the older record would give the window a size it had
     // one run earlier. The records of one end became records at one moment
     // (``JournalEntry/stateSince``), and keep their order.
+    func sameEnd(_ one: JournalEntry, _ other: JournalEntry) -> Bool {
+      if let first = one.endOrdinal, let second = other.endOrdinal { return first == second }
+      return one.stateSince == other.stateSince
+    }
+    func isNewerEnd(_ one: JournalEntry, than other: JournalEntry) -> Bool {
+      if sameEnd(one, other) { return false }
+      if let first = one.endOrdinal, let second = other.endOrdinal { return first > second }
+      return one.stateSince > other.stateSince
+    }
     let newestEndFirst = unbound.enumerated().sorted { one, other in
-      one.element.stateSince == other.element.stateSince ? one.offset < other.offset : one.element.stateSince > other.element.stateSince
+      if sameEnd(one.element, other.element) { return one.offset < other.offset }
+      if isNewerEnd(one.element, than: other.element) { return true }
+      if isNewerEnd(other.element, than: one.element) { return false }
+      return one.offset < other.offset
     }.map(\.element)
 
     // A record whose forward move was never answered cannot honestly join an
@@ -251,7 +263,7 @@ public enum RestorePlanner {
       func exactRecordCouldClaim(_ index: Int) -> Bool {
         exactEnd.contains { candidate in
           // An exact record left by the same or a newer end of the app is stronger evidence.
-          guard candidate.stateSince >= record.stateSince, let known = candidate.zoomedFrame else { return false }
+          guard sameEnd(candidate, record) || isNewerEnd(candidate, than: record), let known = candidate.zoomedFrame else { return false }
           return sizesMatch(windows[index].frame.size, known.size)
         }
       }
@@ -265,7 +277,7 @@ public enum RestorePlanner {
         // One window in two overlapping ranges does not belong to either record:
         // journal order must not decide which original size it gets back.
         let rivals = uncertainEnd.filter { candidate in
-          guard candidate.stateSince == record.stateSince, let candidateZoomed = candidate.zoomedFrame,
+          guard sameEnd(candidate, record), let candidateZoomed = candidate.zoomedFrame,
             let candidateLimit = candidate.zoomedFrameUncertaintyLimit
           else { return false }
           return isPossibleSize(windows[chosen].frame.size, ofUnansweredMoveTo: candidateZoomed.size, limit: candidateLimit)
@@ -285,70 +297,90 @@ public enum RestorePlanner {
     // A record that was read from the journal file has no title (titles are
     // kept in memory only): such records are told apart by their size alone,
     // and match a window of that size whatever its title.
-    var groups: [[JournalEntry]] = []
-    for record in exactEnd {
-      guard let zoomed = record.zoomedFrame else { continue }
-      if let index = groups.firstIndex(where: {
-        $0[0].title == record.title && sizesMatch($0[0].zoomedFrame!.size, zoomed.size)
-      }) {
-        groups[index].append(record)
-      } else {
-        groups.append([record])
+    func matchExactRecords(of oneEnd: [JournalEntry]) {
+      var groups: [[JournalEntry]] = []
+      for record in oneEnd {
+        guard let zoomed = record.zoomedFrame else { continue }
+        if let index = groups.firstIndex(where: {
+          $0[0].title == record.title && sizesMatch($0[0].zoomedFrame!.size, zoomed.size)
+        }) {
+          groups[index].append(record)
+        } else {
+          groups.append([record])
+        }
+      }
+
+      // Whether a window has a group's shrunken size, within the tolerance.
+      func hasSize(_ index: Int, of group: [JournalEntry]) -> Bool {
+        sizesMatch(windows[index].frame.size, group[0].zoomedFrame!.size)
+      }
+      // Pairs a group's records with windows, in order. With look-alikes only
+      // the size is safe to restore. Records whose sizes differ by less than
+      // the tolerance are look-alikes too, although they are two groups: a
+      // window between them has the size of both. `rivals` are the groups
+      // that could claim the same window in this round.
+      func pair(_ group: [JournalEntry], with candidates: [Int], among rivals: [[JournalEntry]], placing: Bool = true) {
+        // A look-alike left by another end cannot decide the size, but still
+        // makes the place unsafe: nobody knows which run's window this is.
+        let claimedAcrossEnds = candidates.contains { candidate in
+          exactEnd.contains { other in
+            !sameEnd(other, group[0]) && other.zoomedFrame.map { sizesMatch(windows[candidate].frame.size, $0.size) } == true
+          }
+        }
+        let unique = placing && !claimedAcrossEnds && group.count == 1 && candidates.count == 1 && rivals.filter { hasSize(candidates[0], of: $0) }.count == 1
+        for (record, index) in zip(group, candidates) {
+          used.insert(index)
+          corrections.append(
+            Correction(
+              window: windows[index], record: record, size: record.realFrame.size, origin: unique ? record.realFrame.origin : nil))
+        }
+      }
+
+      // First every group with a title takes the windows that carry it. A
+      // record without a title (one that was read from the journal file) waits
+      // for the second round: by its size alone it would take a window whose
+      // title names another record, and both would get the wrong frame.
+      var untitled: [[JournalEntry]] = []
+      // What is left of a group that found windows for some of its records
+      // only. Nobody can say which of the look-alikes these are: they get a
+      // window's size back in the second round, and no place.
+      var leftovers: [[JournalEntry]] = []
+      for group in groups {
+        guard !group[0].title.isEmpty else {
+          untitled.append(group)
+          continue
+        }
+        let candidates = windows.indices.filter { !used.contains($0) && windows[$0].title == group[0].title && hasSize($0, of: group) }
+        if candidates.isEmpty {
+          untitled.append(group)
+        } else {
+          pair(group, with: candidates, among: groups.filter { $0[0].title == group[0].title })
+          // A window of that title is missing: it may be back under another name.
+          if group.count > candidates.count { leftovers.append(Array(group.dropFirst(candidates.count))) }
+        }
+      }
+      // Then a group without a title, or whose title nobody carries, takes the
+      // windows of its size that are left. Its place comes back only when no
+      // other such group has that size: two of them could not be told apart.
+      for group in untitled {
+        let candidates = windows.indices.filter { !used.contains($0) && hasSize($0, of: group) }
+        pair(group, with: candidates, among: untitled + leftovers)
+      }
+      for group in leftovers {
+        let candidates = windows.indices.filter { !used.contains($0) && hasSize($0, of: group) }
+        pair(group, with: candidates, among: untitled + leftovers, placing: false)
       }
     }
 
-    // Whether a window has a group's shrunken size, within the tolerance.
-    func hasSize(_ index: Int, of group: [JournalEntry]) -> Bool {
-      sizesMatch(windows[index].frame.size, group[0].zoomedFrame!.size)
+    // One end's title and size rounds both finish before an older end may
+    // match anything. `exactEnd` is already newest end first, and records of
+    // one end became records at one moment.
+    var ends: [JournalEntry] = []
+    for record in exactEnd where !ends.contains(where: { sameEnd($0, record) }) {
+      ends.append(record)
     }
-    // Pairs a group's records with windows, in order. With look-alikes only
-    // the size is safe to restore. Records whose sizes differ by less than
-    // the tolerance are look-alikes too, although they are two groups: a
-    // window between them has the size of both. `rivals` are the groups
-    // that could claim the same window in this round.
-    func pair(_ group: [JournalEntry], with candidates: [Int], among rivals: [[JournalEntry]], placing: Bool = true) {
-      let unique = placing && group.count == 1 && candidates.count == 1 && rivals.filter { hasSize(candidates[0], of: $0) }.count == 1
-      for (record, index) in zip(group, candidates) {
-        used.insert(index)
-        corrections.append(
-          Correction(
-            window: windows[index], record: record, size: record.realFrame.size, origin: unique ? record.realFrame.origin : nil))
-      }
-    }
-
-    // First every group with a title takes the windows that carry it. A
-    // record without a title (one that was read from the journal file) waits
-    // for the second round: by its size alone it would take a window whose
-    // title names another record, and both would get the wrong frame.
-    var untitled: [[JournalEntry]] = []
-    // What is left of a group that found windows for some of its records
-    // only. Nobody can say which of the look-alikes these are: they get a
-    // window's size back in the second round, and no place.
-    var leftovers: [[JournalEntry]] = []
-    for group in groups {
-      guard !group[0].title.isEmpty else {
-        untitled.append(group)
-        continue
-      }
-      let candidates = windows.indices.filter { !used.contains($0) && windows[$0].title == group[0].title && hasSize($0, of: group) }
-      if candidates.isEmpty {
-        untitled.append(group)
-      } else {
-        pair(group, with: candidates, among: groups.filter { $0[0].title == group[0].title })
-        // A window of that title is missing: it may be back under another name.
-        if group.count > candidates.count { leftovers.append(Array(group.dropFirst(candidates.count))) }
-      }
-    }
-    // Then a group without a title, or whose title nobody carries, takes the
-    // windows of its size that are left. Its place comes back only when no
-    // other such group has that size: two of them could not be told apart.
-    for group in untitled {
-      let candidates = windows.indices.filter { !used.contains($0) && hasSize($0, of: group) }
-      pair(group, with: candidates, among: untitled + leftovers)
-    }
-    for group in leftovers {
-      let candidates = windows.indices.filter { !used.contains($0) && hasSize($0, of: group) }
-      pair(group, with: candidates, among: untitled + leftovers, placing: false)
+    for end in ends {
+      matchExactRecords(of: exactEnd.filter { sameEnd($0, end) })
     }
     return corrections
   }

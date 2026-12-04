@@ -860,6 +860,50 @@ struct EngineReconcileTests {
     #expect(world.journal.journal.entries.first { $0.windowNumber == 31 }?.realFrame == fixtureFrame)
   }
 
+  @Test("A window that took one lent size is not grown again by a look-alike record")
+  func aWindowTakesOnlyOneLentSize() {
+    // Arrange: an older process leaves a record whose shrunken size is 900 by 632.
+    // The next process's real window is 900 by 632, so at 125% it leaves a record
+    // whose shrunken size is 720 by 505. A young copy's 720 by 505 window can take
+    // the newer loan and then look exactly like the older record.
+    let world = World()
+    let older = AppIdentity(pid: 90, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(older, window: 5, title: "Main", frame: CGRect(x: 220, y: 225, width: 1125, height: 790))
+    let engine = world.makeEngine()
+    _ = engine.apply(.pid(90), .percent(125))
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    _ = engine.handle(.appLaunched(homebrew))
+    _ = engine.apply(.pid(100), .percent(125))
+    world.clock.advance(11)
+    world.windows.windowsByPID[90] = []
+    world.apps.running = [homebrew]
+    world.apps.front = homebrew
+    _ = engine.handle(.appTerminated(pid: 90))
+
+    // A second copy runs for only four seconds when the process of window 11 quits.
+    let copy = AppIdentity(pid: 150, bundleID: "sh.brew.app", name: "Homebrew")
+    world.launch(copy, window: 21, title: "Other", frame: CGRect(x: 300, y: 300, width: 800, height: 600))
+    _ = engine.handle(.appLaunched(copy))
+    _ = engine.apply(.pid(150), .percent(125))
+    world.clock.advance(4)
+    world.windows.windowsByPID[100] = []
+    world.apps.running = [copy]
+    world.apps.front = copy
+    _ = engine.handle(.appTerminated(pid: 100))
+    world.launch(copy, window: 22, title: "Main", frame: CGRect(x: 400, y: 300, width: 720, height: 505))
+
+    // Act: the first loan grows the window to 900 by 632, which itself matches the older record.
+    _ = engine.handle(.tick)
+    _ = engine.handle(.tick)
+    _ = engine.handle(.tick)
+
+    // Assert: one window receives one loan, not a second growth to 1125 by 790.
+    #expect(world.journal.journal.entries.first { $0.windowNumber == 22 }?.realFrame.size == CGSize(width: 900, height: 632))
+    #expect(world.windows.frame(of: 22)?.size == CGSize(width: 720, height: 505))
+    #expect(world.journal.journal.entries.contains { $0.state == .record && $0.windowNumber == 5 })
+    #expect(world.journal.journal.entries.contains { $0.state == .record && $0.windowNumber == 11 })
+  }
+
   @Test("A process that gets the number of a copy that has quit is a launch like any other, and gets the size the app saved")
   func aLoanEndsWithTheProcessThatTookIt() {
     // Arrange: Homebrew is zoomed to 125%. A second copy of it is opened and zoomed too, and four seconds later
@@ -1618,6 +1662,41 @@ struct EngineReconcileTests {
     let second = world.journal.journal.entries.first { $0.windowNumber == 35 && $0.state != .record }
     #expect(renamed?.realFrame.size == CGSize(width: 900, height: 632))
     #expect(second?.realFrame.size == CGSize(width: 800, height: 600))
+  }
+
+  @Test("A late look-alike window does not take a place after a passing failure kept its launch unserved")
+  func aLateLookAlikeDoesNotTakeAPlaceWhenTheLaunchIsUnserved() {
+    // Arrange: Homebrew quits with two same-titled windows that have the same shrunken size.
+    let world = World()
+    world.launch(homebrew, window: 11, title: "Main", frame: CGRect(x: 100, y: 100, width: 900, height: 632))
+    world.launch(homebrew, window: 12, title: "Main", frame: CGRect(x: 300, y: 200, width: 900, height: 632))
+    let first = world.makeEngine()
+    _ = first.apply(.frontmost, .percent(125))
+    world.windows.windowsByPID[100] = []
+    world.apps.running = []
+    _ = first.handle(.appTerminated(pid: 100))
+
+    // The app comes back. Its first window is corrected, but the remembered zoom
+    // cannot run while the event tap is off, so the launch stays unserved.
+    let relaunched = AppIdentity(pid: 101, bundleID: "sh.brew.app", name: "Homebrew")
+    world.apps.running = [relaunched]
+    world.apps.front = relaunched
+    let engine = world.makeEngine()
+    _ = engine.reapplyRemembered()
+    world.pointer.running = false
+    world.launch(relaunched, window: 31, title: "Main", frame: CGRect(x: 50, y: 60, width: 720, height: 505))
+    _ = engine.handle(.tick)
+
+    // Act: the second look-alike appears while the launch is still unserved.
+    world.launch(relaunched, window: 32, title: "Main", frame: CGRect(x: 80, y: 90, width: 720, height: 505))
+    let movesBefore = world.windows.moves.count
+    _ = engine.handle(.tick)
+    let lateMoves = world.windows.moves.dropFirst(movesBefore).filter { $0.window == 32 }
+
+    // Assert: its size is corrected, but it keeps the place it opened at: with one
+    // look-alike missing at the first look, nobody knows which record's place is its own.
+    #expect(lateMoves.first?.frame.size == CGSize(width: 900, height: 632))
+    #expect(lateMoves.first?.frame.origin == CGPoint(x: 80, y: 90))
   }
 
   @Test("An app that runs without a window when the tool starts keeps its records until its windows are there")

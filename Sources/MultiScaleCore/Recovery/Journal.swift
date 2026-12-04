@@ -83,6 +83,11 @@ public struct JournalEntry: Equatable, Codable, Sendable {
   public var state: EntryState
   /// When `state` last changed.
   public var stateSince: Date
+  /// Which end of the app made this a record, in the order those ends happened.
+  /// `stateSince` is written only to the second, so two ends inside one second
+  /// need this ordinal after the journal is read again. `nil` in a journal
+  /// written before the field existed.
+  public var endOrdinal: Int?
   /// The bounds of the real display, in global coordinates, when `realFrame`
   /// was recorded. A display keeps its UUID when it is moved in the
   /// arrangement or changes its mode; these bounds tell that it did, and by
@@ -94,7 +99,7 @@ public struct JournalEntry: Equatable, Codable, Sendable {
     pid: Int32, bundleID: String, appName: String, windowNumber: WindowID, title: String, realFrame: CGRect,
     realDisplayID: UInt32, realDisplayUUID: String, relativeFrame: CGRect, percent: Int = ZoomSteps.base,
     zoomedFrame: CGRect? = nil, zoomedFrameUncertaintyLimit: CGSize? = nil, preStep: Placement? = nil,
-    state: EntryState = .active, stateSince: Date, realDisplayBounds: CGRect? = nil
+    state: EntryState = .active, stateSince: Date, realDisplayBounds: CGRect? = nil, endOrdinal: Int? = nil
   ) {
     self.pid = pid
     self.bundleID = bundleID
@@ -112,12 +117,13 @@ public struct JournalEntry: Equatable, Codable, Sendable {
     self.state = state
     self.stateSince = stateSince
     self.realDisplayBounds = realDisplayBounds
+    self.endOrdinal = endOrdinal
   }
 
   // No `title`: what is not a key here is not written (see ``title``).
   private enum CodingKeys: String, CodingKey {
     case pid, bundleID, appName, windowNumber, realFrame, realDisplayID, realDisplayUUID, relativeFrame
-    case percent, zoomedFrame, zoomedFrameUncertaintyLimit, preStep, state, stateSince, realDisplayBounds
+    case percent, zoomedFrame, zoomedFrameUncertaintyLimit, preStep, state, stateSince, realDisplayBounds, endOrdinal
   }
 
   /// A key that builds before the first release wrote. It is read, so that
@@ -148,6 +154,7 @@ public struct JournalEntry: Equatable, Codable, Sendable {
     state = try values.decodeIfPresent(EntryState.self, forKey: .state) ?? .active
     stateSince = try values.decodeIfPresent(Date.self, forKey: .stateSince) ?? Date(timeIntervalSince1970: 0)
     realDisplayBounds = try values.decodeIfPresent(CGRect.self, forKey: .realDisplayBounds)
+    endOrdinal = try values.decodeIfPresent(Int.self, forKey: .endOrdinal)
   }
 }
 
@@ -185,16 +192,20 @@ public struct Journal: Equatable, Codable, Sendable {
   public var writer: String
   public var entries: [JournalEntry]
   public var levels: [LevelRecord]
+  /// The ordinal the next end of an app leaves on its records. Kept apart
+  /// from the entries because spending every record must not make a later end reuse one.
+  public var nextEndOrdinal: Int
 
-  public init(entries: [JournalEntry] = [], levels: [LevelRecord] = []) {
+  public init(entries: [JournalEntry] = [], levels: [LevelRecord] = [], nextEndOrdinal: Int? = nil) {
     self.schema = Self.currentSchema
     self.writer = MultiScaleVersion.current
     self.entries = entries
     self.levels = levels
+    self.nextEndOrdinal = nextEndOrdinal ?? ((entries.compactMap(\.endOrdinal).max() ?? 0) + 1)
   }
 
   private enum CodingKeys: String, CodingKey {
-    case schema, writer, entries, levels
+    case schema, writer, entries, levels, nextEndOrdinal
   }
 
   public init(from decoder: Decoder) throws {
@@ -203,6 +214,7 @@ public struct Journal: Equatable, Codable, Sendable {
     writer = try values.decodeIfPresent(String.self, forKey: .writer) ?? "unknown"
     entries = try values.decode([JournalEntry].self, forKey: .entries)
     levels = try values.decodeIfPresent([LevelRecord].self, forKey: .levels) ?? []
+    nextEndOrdinal = try values.decodeIfPresent(Int.self, forKey: .nextEndOrdinal) ?? ((entries.compactMap(\.endOrdinal).max() ?? 0) + 1)
   }
 
   /// Whether nothing is recorded: no window is away from its real frame.
