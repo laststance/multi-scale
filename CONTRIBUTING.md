@@ -60,7 +60,8 @@ Live tests and gates run against a real window server with real permissions. Two
 | `make run` | debug build, then the agent in your terminal with its log on stderr | yes, your terminal's |
 | `make gates` | debug build, then the live gates against the fixture app; `GATES="..."` passes arguments through | yes, your terminal's |
 | `make screenshots` | debug build, then every surface drawn to `docs/screenshots` in each appearance | no |
-| `make bundle` | release build, then `build/multi-scale.app`, signed ad hoc | no |
+| `make signing-identity` | create the stable local signing identity once | no |
+| `make bundle` | release build, then `build/multi-scale.app`, signed with the stable identity when present and ad hoc otherwise | no |
 | `make install` | the full install from the README's quick start | grants for the new build |
 
 A development build (`make run`, `make gates`) is not an app bundle, so it runs under the permission grants of the terminal that starts it. Grant Accessibility and Screen Recording to your terminal for live work.
