@@ -7,7 +7,7 @@ SWIFT ?= swift
 FORMAT_PATHS := Sources Tests Package.swift
 
 .DEFAULT_GOAL := help
-.PHONY: help build test run bundle install uninstall gates screenshots lint format clean
+.PHONY: help build test run bundle install uninstall gates screenshots lint format clean signing-identity
 
 help: ## List the targets
 	@echo "multi-scale: make <target>"
@@ -29,8 +29,11 @@ run: ## Debug build, then the agent in this terminal with its log on stderr
 	$(SWIFT) build
 	.build/debug/multi-scale agent --foreground --verbose
 
-bundle: build ## Assemble and ad-hoc sign build/multi-scale.app
+bundle: build ## Assemble and sign build/multi-scale.app
 	scripts/bundle.sh
+
+signing-identity: ## Create the stable local signing identity once
+	scripts/signing-identity.sh
 
 install: ## Check tools, restore through an older install, build, install to ~/Applications, open
 	@scripts/install.sh

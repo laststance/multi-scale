@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# bundle.sh: assembles build/multi-scale.app from the release build and signs it ad hoc.
+# bundle.sh: assembles build/multi-scale.app from the release build and signs it.
+#
+# `MULTI_SCALE_SIGNING_IDENTITY` names the signer when set. Otherwise the
+# stable local identity made by `make signing-identity` is used when present,
+# and the bundle falls back to ad-hoc signing.
 #
 # Why: macOS ties a permission grant to an app's identity. An app bundle with
 # the bundle id io.laststance.multi-scale gets its own Accessibility and Screen
@@ -22,6 +26,7 @@ readonly root
 readonly release_dir="$root/.build/release"
 readonly app="$root/build/multi-scale.app"
 readonly plist_source="$root/Resources/Info.plist"
+readonly local_identity="multi-scale local development"
 
 # fail <what> <fix>: the error contract, fix on the last line.
 fail() {
@@ -65,15 +70,27 @@ cp "$release_dir/multi-scale-keeper" "$app/Contents/MacOS/multi-scale-keeper"
 printf 'APPL????' >"$app/Contents/PkgInfo"
 
 # Nested code is signed before the bundle that contains it: the keeper first,
-# then the app, whose signature seals the keeper's.
-if ! codesign --force --sign - --identifier "$bundle_id.keeper" "$app/Contents/MacOS/multi-scale-keeper" 2>/dev/null; then
-  fail "codesign could not sign Contents/MacOS/multi-scale-keeper ad hoc" "run \`codesign --force --sign - build/multi-scale.app/Contents/MacOS/multi-scale-keeper\` to see the reason"
+# then the app, whose signature seals the keeper's. A stable identity keeps the
+# designated requirement stable across rebuilds; ad hoc is the fallback for a
+# machine where `make signing-identity` never ran.
+signer="${MULTI_SCALE_SIGNING_IDENTITY:-}"
+if [[ -z "$signer" ]] && security find-identity -v -p codesigning 2>/dev/null | grep -F "\"$local_identity\"" >/dev/null; then
+  signer="$local_identity"
 fi
-if ! codesign --force --sign - --identifier "$bundle_id" "$app" 2>/dev/null; then
-  fail "codesign could not sign build/multi-scale.app ad hoc" "run \`codesign --force --sign - --identifier $bundle_id build/multi-scale.app\` to see the reason"
+if [[ -n "$signer" ]]; then
+  signing_description="$signer"
+else
+  signer="-"
+  signing_description="ad-hoc"
+fi
+if ! codesign --force --sign "$signer" --identifier "$bundle_id.keeper" "$app/Contents/MacOS/multi-scale-keeper" 2>/dev/null; then
+  fail "codesign could not sign Contents/MacOS/multi-scale-keeper as $signing_description" "run \`codesign --force --sign $signer build/multi-scale.app/Contents/MacOS/multi-scale-keeper\` to see the reason"
+fi
+if ! codesign --force --sign "$signer" --identifier "$bundle_id" "$app" 2>/dev/null; then
+  fail "codesign could not sign build/multi-scale.app as $signing_description" "run \`codesign --force --sign $signer --identifier $bundle_id build/multi-scale.app\` to see the reason"
 fi
 if ! codesign --verify --strict "$app" 2>/dev/null; then
   fail "the signature of build/multi-scale.app does not verify" "run \`codesign --verify --strict --verbose=2 build/multi-scale.app\` to see the reason"
 fi
 
-echo "==> Bundled build/multi-scale.app ($tool_version, ad-hoc signed as $bundle_id)"
+echo "==> Bundled build/multi-scale.app ($tool_version, signed as $bundle_id with $signing_description)"

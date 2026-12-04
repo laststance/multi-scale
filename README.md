@@ -16,12 +16,14 @@ You need Swift 6.0 or later: the Command Line Tools (`xcode-select --install`) a
 
 ```
 git clone https://github.com/laststance/multi-scale && cd multi-scale
+make signing-identity
 make install
 ```
 
 Expected output:
 
 ```
+==> Stable signing identity ready: multi-scale local development
 ==> Checking tools: Command Line Tools, Swift 6.3 ... ok
 ==> Building multi-scale (release) ... done in 43s
 ==> Installed ~/Applications/multi-scale.app
@@ -56,7 +58,7 @@ While a zoomed app is in front, the menu bar of the display you work on is drawn
 - To find a window again after a crash, the journal (`~/Library/Application Support/multi-scale/journal.json`) holds each zoomed window's number and real frame. It holds no window title: titles are kept in memory only. The file has mode 0600 in a folder with mode 0700, and an entry is removed when its window is restored.
 - `multi-scale status`, `multi-scale doctor` and error messages show your home folder as `~`, so their output can be pasted into a public issue.
 
-A source build is signed ad hoc, and macOS ties a grant to that exact build. After an upgrade you grant both permissions again (see [Upgrade](#upgrade)).
+`make signing-identity` creates a self-signed code-signing identity once in your login keychain, and later builds are signed with it. macOS then treats every rebuild as the same app, so the grants survive upgrades. It is a local development identity only: it is not a Developer ID, and it does not make the app pass Gatekeeper on another Mac. Without it a source build is signed ad hoc, and after an upgrade you grant both permissions again.
 
 ## How it works
 
@@ -159,7 +161,7 @@ git pull && make install
 
 `make install` first asks the installed build to put every window back and stop, and checks with `multi-scale status --json` that no window is left away from its real frame. If one is, it stops and tells you what to do, because the installed build is the one that holds a working permission grant.
 
-A source build is signed ad hoc, so after an upgrade macOS treats it as a new app: grant Accessibility and Screen Recording again. If a permission already looks enabled in System Settings but is still refused, reset that one service and enable it again ([MS1003](docs/errors.md#ms1003)):
+When the build is signed with the stable local identity, macOS treats the upgrade as the same app and the grants survive. If you skipped `make signing-identity`, the build is signed ad hoc and macOS treats it as a new app: grant Accessibility and Screen Recording again. If a permission already looks enabled in System Settings but is still refused, reset that one service and enable it again ([MS1003](docs/errors.md#ms1003)):
 
 ```
 tccutil reset Accessibility io.laststance.multi-scale
@@ -184,7 +186,7 @@ tccutil reset ScreenCapture io.laststance.multi-scale
 
 ## Status of the project
 
-- Version 0.1.0, built from source only. Signed releases and a Homebrew cask are [issue #1](https://github.com/laststance/multi-scale/issues/1); a Homebrew formula is [issue #2](https://github.com/laststance/multi-scale/issues/2); a stable signing identity, so that grants survive a rebuild, is [issue #3](https://github.com/laststance/multi-scale/issues/3).
+- Version 0.1.0, built from source only. Signed releases and a Homebrew cask are [issue #1](https://github.com/laststance/multi-scale/issues/1); a Homebrew formula is [issue #2](https://github.com/laststance/multi-scale/issues/2); local builds can keep a stable signing identity through `make signing-identity`, so grants survive rebuilds.
 - Tested on macOS 27 on Apple silicon with one display, and on macOS 26.5 in a virtual machine, where the live gates pass as well. The build accepts macOS 14 and later; other versions are untested.
 - It uses Apple private API (`CGVirtualDisplay`) for the invisible displays. A macOS update can break it. When that happens, `multi-scale doctor` and the first zoom report [MS3001](docs/errors.md#ms3001), and no window is moved.
 - Measured results of each gate are in [docs/gates.md](docs/gates.md).
