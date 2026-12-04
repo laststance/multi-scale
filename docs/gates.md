@@ -441,14 +441,13 @@ Three things limit what this result says:
 
 ## Pointer handoff on a 120 fps recording
 
-2026-12-04, same physical machine, build and fixture arrangement as above: the target fixture was zoomed to 125%, and the pointer was moved slowly across its left and right edges while the same ScreenCaptureKit probe recorded. The probe wrote 463 frames over 4.608 s; 410 of 462 frame intervals were 8.333/8.334 ms, 33 were one-frame misses at 16.666/16.667 ms, and one longer outlier remained. The bridge trace agreed with the visual edge: the first entry was at real-display x=140 and warped to virtual `(1840,-493)`.
+2026-12-04, same physical machine, build and fixture arrangement as above: the target fixture was zoomed to 125%, and the pointer was moved slowly across its left and right edges while the same ScreenCaptureKit probe recorded.
 
-The frames around the crossing were looked at one by one. They did not pass the cursor rule:
+The first run used absolute synthetic `CGEvent`s at y=500. That run was invalid evidence: y=500 is the fixture window's bottom edge, so the operating system's resize cursor was mistaken for pieces of more than one cursor, and absolute events after a warp do not model the relative movement hardware sends. It produced issue #67, which was closed after the control below.
 
-- entering the picture, a frame near 0.508 s showed no visible cursor, and frames near 0.525 s showed two cursors;
-- leaving the picture, frames near 2.08-2.10 s showed two cursors.
+The control used relative movement events with `mouseEventDeltaX` and `mouseEventDeltaY`, as hardware and `multi-scale-gates bridge` send them, at y=350 through the window's interior. The probe wrote 353 frames over 5.1 s; 304 of 352 frame intervals were 8.333/8.334 ms. The bridge trace agreed with the visual edges: entry at real x=142 warped to virtual `(1841,-613)`, and exit warped back to real `(560,350)`. The frames around both crossings were looked at one by one: every inspected frame had exactly one visible cursor. There was no frame with two cursors and no frame with none.
 
-The recording, magnified frame crops, reproduction notes and the synthetic-input limitation are filed as issue #67. The handoff verification itself is complete; the cursor defect remains open there.
+The control recording is attached to issue #17. The transient exit/re-entry visible in the trace at x=560/564 came from movement events already under way at the edge; it did not produce a second cursor.
 
 ## Display loss probe
 
