@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 The first version, 0.1.0, built from source. Tested on macOS 27 on Apple silicon with one display, and on macOS 26.5 in a virtual machine.
 
+### Fixed
+
+- A level whose virtual display macOS moved for another level keeps a true pointer mapping: the display is measured where macOS put it, the level record and zoomed window frames move by the same amount, and the live picture follows the updated geometry instead of restarting every zoom in a loop.
+
 ### Added
 
 - A SwiftPM package with no third-party package: the pure core `MultiScaleCore`, the `multi-scale` executable (menu bar agent, command-line client and restore-only mode), the `multi-scale-keeper` executable, the `multi-scale-fixture` app for live tests, and the `multi-scale-gates` runner.

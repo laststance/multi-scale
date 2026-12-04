@@ -84,6 +84,25 @@ public struct LevelKey: Hashable, Codable, Sendable {
   }
 }
 
+/// A virtual display whose place macOS changed, measured again.
+///
+/// The real side of the level is unchanged: only the virtual display moved in
+/// global display coordinates. The engine owns the decision of how the
+/// measurement changes its records.
+public struct LevelGeometryMeasurement: Equatable, Sendable {
+  public let key: LevelKey
+  public let virtualDisplayID: UInt32
+  public let virtualBounds: CGRect
+  public let virtualUsable: CGRect
+
+  public init(key: LevelKey, virtualDisplayID: UInt32, virtualBounds: CGRect, virtualUsable: CGRect) {
+    self.key = key
+    self.virtualDisplayID = virtualDisplayID
+    self.virtualBounds = virtualBounds
+    self.virtualUsable = virtualUsable
+  }
+}
+
 /// A level as the presenter and the pointer bridge see it.
 public struct LevelSnapshot: Equatable, Sendable {
   public let key: LevelKey

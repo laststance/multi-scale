@@ -938,6 +938,53 @@ public final class ZoomEngine {
     return nil
   }
 
+  /// Takes a virtual display's measured place as the level's truth.
+  ///
+  /// macOS can move a display to a place it remembers. The windows move with
+  /// it, so their recorded frames move by the same amount. Updating the
+  /// geometry keeps the picture, pointer mapping and journal truthful without
+  /// restoring and zooming every window again.
+  public func updateLevelGeometry(_ measurements: [LevelGeometryMeasurement]) {
+    var changed = false
+    for measurement in measurements {
+      guard var record = levels[measurement.key], record.virtualDisplayID == measurement.virtualDisplayID else { continue }
+      let old = record.geometry
+      // Only a move is accepted here. A different size is a display change,
+      // for which the restore-and-reapply path remains the safe answer.
+      guard old.virtualBounds.size == measurement.virtualBounds.size, old.virtualUsable.size == measurement.virtualUsable.size else { continue }
+      let updated = LevelGeometry(
+        percent: old.percent, realBounds: old.realBounds, realUsable: old.realUsable,
+        virtualBounds: measurement.virtualBounds, virtualUsable: measurement.virtualUsable)
+      guard updated != old else { continue }
+      let delta = CGPoint(x: updated.virtualBounds.minX - old.virtualBounds.minX, y: updated.virtualBounds.minY - old.virtualBounds.minY)
+      record.geometry = updated
+      levels[measurement.key] = record
+      if let index = journal.levels.firstIndex(where: { $0.key == measurement.key && $0.virtualDisplayID == measurement.virtualDisplayID }) {
+        journal.levels[index].geometry = updated
+      }
+      for index in journal.entries.indices
+      where journal.entries[index].realDisplayID == measurement.key.realDisplayID && journal.entries[index].percent == measurement.key.percent {
+        guard var frame = journal.entries[index].zoomedFrame else { continue }
+        frame.origin.x += delta.x
+        frame.origin.y += delta.y
+        journal.entries[index].zoomedFrame = frame
+      }
+      // In-flight move answers use the same global virtual coordinates. A
+      // frame whose centre was on the moved display moves with it; frames on
+      // the real display and on every other level stay as they are.
+      for (window, frame) in framesTaken where old.virtualBounds.contains(RestorePlanner.center(of: frame)) {
+        framesTaken[window] = frame.offsetBy(dx: delta.x, dy: delta.y)
+      }
+      for (window, frame) in framesAsked where old.virtualBounds.contains(RestorePlanner.center(of: frame)) {
+        framesAsked[window] = frame.offsetBy(dx: delta.x, dy: delta.y)
+      }
+      changed = true
+    }
+    guard changed else { return }
+    saveJournal()
+    publish()
+  }
+
   /// The journal as it stands, for `status` and for restore-only mode.
   public var currentJournal: Journal { journal }
 

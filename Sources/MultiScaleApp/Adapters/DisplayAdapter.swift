@@ -56,6 +56,9 @@ final class DisplayAdapter: DisplayPort {
   /// before the last cancel may already be waiting for the lock: it finds
   /// its number outdated and does nothing.
   private var removalNumber = 0
+  /// Measured places of levels whose displays macOS moved. Set by the runtime;
+  /// called on the engine queue, where every use of this adapter already runs.
+  var onLevelGeometry: (([LevelGeometryMeasurement]) -> Void)?
 
   /// How long idle slots are kept after the last level went away. Long enough
   /// that zooming again soon does not pay for creating them a second time.
@@ -703,6 +706,35 @@ final class DisplayAdapter: DisplayPort {
     removal = nil
   }
 
+  /// Accepts the places macOS chose and measures every level that moved.
+  ///
+  /// Idle slots need no measurement. A slot in use does: its windows moved
+  /// with its display, so the engine is told the new virtual coordinates and
+  /// shifts its records by the same amount. The slot's accepted place is kept
+  /// only when that measurement reached the engine.
+  ///
+  /// - Returns: The slots in use whose geometry could not be measured.
+  private func acceptPlaces(of indexes: [Int]) -> [Int] {
+    var failed: [Int] = []
+    var measurements: [LevelGeometryMeasurement] = []
+    for index in indexes {
+      let actual = CGDisplayBounds(slots[index].id).origin
+      guard slots[index].inUse, let key = slots[index].levelKey, let size = slots[index].levelSize else {
+        slots[index].acceptedOrigin = actual
+        continue
+      }
+      guard let measured = measure(slots[index].id, expecting: size) else {
+        failed.append(index)
+        continue
+      }
+      slots[index].acceptedOrigin = actual
+      measurements.append(
+        LevelGeometryMeasurement(key: key, virtualDisplayID: slots[index].id, virtualBounds: measured.bounds, virtualUsable: measured.usable))
+    }
+    if !measurements.isEmpty { onLevelGeometry?(measurements) }
+    return failed
+  }
+
   /// Checks that every slot is still where it belongs and puts displaced
   /// ones back. Called on the engine queue after any change of the displays:
   /// macOS may apply an arrangement it remembers some time after a slot was resized.
@@ -729,11 +761,15 @@ final class DisplayAdapter: DisplayPort {
       if moved.isEmpty { return false }
       usleep(30_000)
     }
-    // An idle slot may stay where macOS wants it; a slot in use may not.
-    for index in moved where !slots[index].inUse { slots[index].acceptedOrigin = CGDisplayBounds(slots[index].id).origin }
-    let stuck = moved.filter { slots[$0].inUse }
-    if !stuck.isEmpty { Log.error("\(stuck.count) display slots in use could not be put back") }
-    return !stuck.isEmpty
+    // macOS may insist on its own arrangement. Accepting it is safe only
+    // once every moved level was measured and the engine took that geometry.
+    let failed = acceptPlaces(of: moved)
+    if failed.isEmpty {
+      Log.info("accepted the places macOS chose for \(moved.count) display slots")
+    } else {
+      Log.error("\(failed.count) display slots in use could not be put back or measured")
+    }
+    return !failed.isEmpty
   }
 
   /// Makes sure every slot is where it belongs. The caller holds the lock.
@@ -762,10 +798,15 @@ final class DisplayAdapter: DisplayPort {
         Log.info("putting displaced display slots back: \(detail)")
         _ = try? keeper.request(.placeDisplays(slots.map { DisplayOrigin(id: $0.id, x: Double($0.origin.x), y: Double($0.origin.y)) }))
       } else {
-        // macOS insists on its own place. The geometry is measured anyway, so
-        // the place it chose is taken as the truth instead of fighting it.
-        for index in displaced { slots[index].acceptedOrigin = CGDisplayBounds(slots[index].id).origin }
-        Log.info("accepted the places macOS chose for \(displaced.count) display slots")
+        // macOS insists on its own place. A level that moved is measured now,
+        // and the engine shifts its records by the same amount instead of
+        // restoring and zooming every window again.
+        let failed = acceptPlaces(of: displaced)
+        if failed.isEmpty {
+          Log.info("accepted the places macOS chose for \(displaced.count) display slots")
+        } else {
+          Log.error("\(failed.count) display slots in use could not be measured where macOS put them")
+        }
         return
       }
       usleep(25_000)

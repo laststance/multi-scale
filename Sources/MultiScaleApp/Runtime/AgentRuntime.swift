@@ -105,6 +105,7 @@ final class AgentRuntime {
       settings: FileSettingsStore(url: layout.settingsURL, pinnedDirectory: pinned))
     engineQueue.sync {
       engine = ZoomEngine(ports: ports)
+      displays.onLevelGeometry = { [weak self] measurements in self?.engine.updateLevelGeometry(measurements) }
       engine.onSnapshot = { [weak self] snapshot in self?.onSnapshot?(snapshot) }
       engine.shouldHoldReveal = { [weak self] pid in
         guard let self else { return false }
