@@ -772,10 +772,17 @@ final class DisplayAdapter: DisplayPort {
         return
       }
       let refreshRate = display.refreshRate > 0 ? display.refreshRate : 60
-      let measured = resize(index, to: size, refreshRate: refreshRate)
+      // Reserve the slot, then let the lock go for the slow display change:
+      // an unrelated level must not wait for a resize it did not ask for.
+      slots[index].levelSize = size
+      slots[index].acceptedOrigin = nil
+      let slot = slots[index]
+      lock.unlock()
+      let measured = resizeDisplay(slot, to: size, refreshRate: refreshRate)
+      lock.lock()
       slots[index].levelSize = nil
       slots[index].acceptedOrigin = nil
-      guard measured != nil else { return }
+      guard measured != nil, slots[index].id == slot.id, slots[index].levelKey == nil else { return }
       slots[index].preparedPercent = percent
       slots[index].preparedDisplayID = display.id
       Log.info("prepared the \(slots[index].corner.rawValue) slot for \(percent)%")
@@ -795,7 +802,13 @@ final class DisplayAdapter: DisplayPort {
   private func resize(_ index: Int, to size: CGSize, refreshRate: Double) -> (bounds: CGRect, usable: CGRect)? {
     slots[index].levelSize = size
     slots[index].acceptedOrigin = nil
-    let slot = slots[index]
+    return resizeDisplay(slots[index], to: size, refreshRate: refreshRate)
+  }
+
+  /// Asks the keeper for a new size and waits until macOS shows it. This
+  /// helper touches no slot state, so speculative preparation can use it
+  /// without keeping the adapter locked for the whole display change.
+  private func resizeDisplay(_ slot: Slot, to size: CGSize, refreshRate: Double) -> (bounds: CGRect, usable: CGRect)? {
     let origin = slot.origin
     do {
       try keeper.request(
