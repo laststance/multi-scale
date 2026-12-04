@@ -94,7 +94,6 @@ final class DisplayAdapter: DisplayPort {
         return
       }
       try createSlots(for: display)
-      prepareLevelSizes(for: display)
       removeSlotsLaterIfIdle()
     } catch {
       Log.error("display slots were not prepared: \(error)")
@@ -679,11 +678,13 @@ final class DisplayAdapter: DisplayPort {
   ///
   /// - Throws: ``DisplayPortError`` when no display could be made at all.
   private func createSlots(for display: RealDisplay) throws {
-    // An idle slot gets the size of the smallest level. A much smaller display
-    // is not kept at the size asked for: macOS shows 640x400 as 1280x800, which
-    // then overlaps the real display.
+    // Size each idle slot for one ordinary step. The sizes are speculative:
+    // a level of another percentage or display still resizes the slot it takes.
+    // A much smaller display is not kept at the size asked for: macOS shows
+    // 640x400 as 1280x800, which then overlaps the real display.
+    let percentages = ZoomSteps.all.filter { $0 > ZoomSteps.base }
     let smallest = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: ZoomSteps.maximum)
-    let size = CGSize(width: smallest.width, height: smallest.height + (measuredMenuBarHeight ?? 30))
+    let fallback = CGSize(width: smallest.width, height: smallest.height + (measuredMenuBarHeight ?? 30))
     let found = places(for: display)
     guard !found.isEmpty else { throw DisplayPortError.unavailable(Strings.Failures.noCornerFree) }
     // The slots serve every real display, so their limit is the largest of
@@ -692,7 +693,13 @@ final class DisplayAdapter: DisplayPort {
     let limit = CGSize(
       width: (reals.map(\.width).max() ?? display.bounds.width).rounded(.up),
       height: (reals.map(\.height).max() ?? display.bounds.height).rounded(.up))
-    let specs = found.map { place -> DisplaySpec in
+    let specs = found.enumerated().map { index, place -> DisplaySpec in
+      let percent = index < percentages.count ? percentages[index] : nil
+      let size =
+        percent.map {
+          let usable = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: $0)
+          return CGSize(width: usable.width, height: usable.height + (measuredMenuBarHeight ?? 30))
+        } ?? fallback
       let origin = DisplayPlacement.origin(for: size, at: place.corner, of: place.hostBounds)
       return DisplaySpec(
         width: Int(size.width), height: Int(size.height), refreshRate: display.refreshRate > 0 ? display.refreshRate : 60,
@@ -707,7 +714,11 @@ final class DisplayAdapter: DisplayPort {
     }
     for display in held {
       guard let index = specs.firstIndex(where: { $0.serial == display.serial }) else { continue }
-      slots.append(Slot(id: display.id, corner: found[index].corner, hostBounds: found[index].hostBounds, limit: limit))
+      let percent = index < percentages.count ? percentages[index] : nil
+      slots.append(
+        Slot(
+          id: display.id, corner: found[index].corner, hostBounds: found[index].hostBounds, limit: limit, preparedPercent: percent,
+          preparedDisplayID: percent == nil ? nil : display.id))
     }
     guard !slots.isEmpty else { throw DisplayPortError.unavailable(Strings.Failures.noDisplayCreated) }
     // Wait for every slot to exist as a screen. Its size is not checked:
@@ -716,47 +727,6 @@ final class DisplayAdapter: DisplayPort {
     for slot in slots { _ = waitForScreen(slot.id) }
     settle()
     Log.info("created \(slots.count) display slots: \(slots.map { $0.corner.rawValue }.joined(separator: ", "))")
-  }
-
-  /// Sizes idle slots for the ordinary zoom steps while the agent is idle.
-  ///
-  /// The slots stay idle: these sizes are speculative, so a level of another
-  /// percentage or another real display can still resize them exactly as before.
-  /// The caller holds the lock.
-  private func prepareLevelSizes(for display: RealDisplay) {
-    guard let first = slots.first, let initial = measureNow(first.id) else { return }
-    measuredMenuBarHeight = initial.bounds.height - initial.usable.height
-    let menuBar = measuredMenuBarHeight ?? 30
-    let refreshRate = display.refreshRate > 0 ? display.refreshRate : 60
-    let percentages = ZoomSteps.all.filter { $0 > ZoomSteps.base }
-    var changed = false
-    for (slotIndex, percent) in zip(slots.indices, percentages) {
-      let usable = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: percent)
-      let size = CGSize(width: usable.width, height: usable.height + menuBar)
-      let slot = slots[slotIndex]
-      if let current = measureNow(slot.id), abs(current.bounds.width - size.width) < 1, abs(current.bounds.height - size.height) < 1 {
-        slots[slotIndex].preparedPercent = percent
-        slots[slotIndex].preparedDisplayID = display.id
-        continue
-      }
-      let origin = slot.acceptedOrigin ?? DisplayPlacement.origin(for: size, at: slot.corner, of: slot.hostBounds)
-      do {
-        try keeper.request(
-          .resizeDisplay(
-            id: slot.id, width: Int(size.width), height: Int(size.height), refreshRate: refreshRate, originX: Double(origin.x),
-            originY: Double(origin.y)))
-        guard measure(slot.id, expecting: size) != nil else { continue }
-        slots[slotIndex].preparedPercent = percent
-        slots[slotIndex].preparedDisplayID = display.id
-        changed = true
-      } catch {
-        Log.error("the \(slot.corner.rawValue) slot could not be prepared for \(percent)%: \(error)")
-      }
-    }
-    if changed {
-      settle()
-      Log.info("prepared display slots for zoom levels")
-    }
   }
 
   /// Reads a display once, without waiting for a requested size. The caller holds the lock.
