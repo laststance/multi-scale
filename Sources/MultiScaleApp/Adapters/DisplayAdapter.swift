@@ -744,8 +744,17 @@ final class DisplayAdapter: DisplayPort {
       defer { lock.unlock() }
       let reals = realDisplays().map(\.bounds)
       guard !slots.isEmpty else { return }
-      guard !slots.contains(where: { !$0.inUse && $0.preparedPercent == percent && $0.preparedDisplayID == display.id }) else { return }
-      guard let index = slots.firstIndex(where: { !$0.inUse && serves($0, display, among: reals) }) else { return }
+      // A slot already carrying that percentage counts too: when it is the
+      // level this zoom is leaving, it becomes idle with the right size.
+      guard !slots.contains(where: { $0.preparedPercent == percent && $0.preparedDisplayID == display.id }) else { return }
+      let candidates = slots.indices.filter { !slots[$0].inUse && serves(slots[$0], display, among: reals) }
+      let current = ZoomSteps.previous(below: percent)
+      let immediateBack = current.flatMap { ZoomSteps.previous(below: $0) }
+      guard
+        let index = candidates.first(where: { slots[$0].preparedPercent == nil })
+          ?? candidates.first(where: { slots[$0].preparedPercent != immediateBack })
+          ?? candidates.first
+      else { return }
       let usable = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: percent)
       let size = CGSize(width: usable.width, height: usable.height + (measuredMenuBarHeight ?? 30))
       if let current = measureNow(slots[index].id), abs(current.bounds.width - size.width) < 1, abs(current.bounds.height - size.height) < 1 {
