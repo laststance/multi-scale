@@ -712,12 +712,12 @@ final class DisplayAdapter: DisplayPort {
     guard case .displays(let held) = try keeper.request(.createDisplays(specs)) else {
       throw DisplayPortError.unavailable(Strings.Failures.keeperGaveNoDisplays)
     }
-    for display in held {
-      guard let index = specs.firstIndex(where: { $0.serial == display.serial }) else { continue }
+    for heldDisplay in held {
+      guard let index = specs.firstIndex(where: { $0.serial == heldDisplay.serial }) else { continue }
       let percent = index < percentages.count ? percentages[index] : nil
       slots.append(
         Slot(
-          id: display.id, corner: found[index].corner, hostBounds: found[index].hostBounds, limit: limit, preparedPercent: percent,
+          id: heldDisplay.id, corner: found[index].corner, hostBounds: found[index].hostBounds, limit: limit, preparedPercent: percent,
           preparedDisplayID: percent == nil ? nil : display.id))
     }
     guard !slots.isEmpty else { throw DisplayPortError.unavailable(Strings.Failures.noDisplayCreated) }
