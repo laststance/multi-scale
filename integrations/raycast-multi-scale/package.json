@@ -1,0 +1,92 @@
+{
+  "name": "multi-scale",
+  "title": "Multi-Scale",
+  "description": "Drive multi-scale zoom from Raycast",
+  "icon": "icon.png",
+  "author": "ryotamurakami",
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "set-zoom",
+      "title": "Set App Zoom",
+      "description": "Set one app's multi-scale zoom percentage",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "percent",
+          "placeholder": "Percent",
+          "type": "dropdown",
+          "required": true,
+          "data": [
+            { "title": "100%", "value": "100" },
+            { "title": "110%", "value": "110" },
+            { "title": "125%", "value": "125" },
+            { "title": "150%", "value": "150" },
+            { "title": "175%", "value": "175" }
+          ]
+        },
+        {
+          "name": "app",
+          "placeholder": "App (blank: frontmost)",
+          "type": "text",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "zoom-in",
+      "title": "Zoom App in",
+      "description": "Zoom one app one step in",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "app",
+          "placeholder": "App (blank: frontmost)",
+          "type": "text",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "zoom-out",
+      "title": "Zoom App out",
+      "description": "Zoom one app one step out",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "app",
+          "placeholder": "App (blank: frontmost)",
+          "type": "text",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "reset-zoom",
+      "title": "Reset App Zoom",
+      "description": "Return one app to 100%",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "app",
+          "placeholder": "App (blank: frontmost)",
+          "type": "text",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "2.14.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "build": "ray build -e dist",
+    "dev": "ray develop",
+    "lint": "ray lint",
+    "typecheck": "tsc --noEmit"
+  }
+}

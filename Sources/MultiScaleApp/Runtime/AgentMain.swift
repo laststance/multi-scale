@@ -7,6 +7,7 @@ enum AgentMain {
   nonisolated(unsafe) private static var runtime: AgentRuntime?
   nonisolated(unsafe) private static var signalSources: [DispatchSourceSignal] = []
   nonisolated(unsafe) private static var interface: Interface?
+  nonisolated(unsafe) private static var automationDelegate: AutomationDelegate?
 
   /// Runs the agent until it quits.
   ///
@@ -22,6 +23,9 @@ enum AgentMain {
 
     let runtime = AgentRuntime()
     self.runtime = runtime
+    let automationDelegate = AutomationDelegate(runtime: runtime)
+    self.automationDelegate = automationDelegate
+    application.delegate = automationDelegate
     // The interface owns the presenter and the event tap; the engine gets
     // them through the runtime before it starts.
     let interface = Interface(runtime: runtime)
@@ -80,6 +84,9 @@ enum AgentMain {
     application.run()
     exit(0)
   }
+
+  /// The running agent for Shortcuts actions, which execute inside this process.
+  static var automationRuntime: AgentRuntime? { runtime }
 
   /// An installed app that is started from a terminal is started again
   /// through Launch Services, so that it runs under its own permission
