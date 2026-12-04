@@ -726,8 +726,8 @@ func toolDisplayCount() -> Int? {
 /// the main display: one of the tool's own, and as wide as that level.
 ///
 /// A level's display is as wide as the main display's usable area divided
-/// by the zoom, in whole points. A slot without a level has the size of the
-/// smallest level, and a level of another step has another width.
+/// by the zoom, in whole points. An idle slot is already sized for the step
+/// it speculatively carries, and a level of another step has another width.
 func isOnLevel(_ frame: CGRect, percent: Int) -> Bool {
   guard let displays = toolDisplays() else { return false }
   let usable = NSScreen.screens.first?.visibleFrame.width ?? mainBounds.width
@@ -768,6 +768,11 @@ func gateSteps(_ harness: Harness) throws -> [String] {
   let home = CGRect(x: 220, y: 260, width: 900, height: 600)
   let fixture = try harness.startFixture("A", frame: home)
   try harness.startAgent()
+  // Slot creation is deliberately paid while the agent starts. The measured
+  // first zoom is the one after that preparation, not a key raced against it.
+  try expect(wait(upTo: 5, until: { toolDisplays()?.isEmpty == false }), "the display slots were not prepared")
+  // The displays appear before their final modes settle.
+  Thread.sleep(forTimeInterval: 1)
   var evidence: [String] = []
   // The lower half of the fixture is plain red; this point stays inside it at every step.
   let probe = CGPoint(x: home.midX, y: home.maxY - 80)

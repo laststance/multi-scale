@@ -4,7 +4,7 @@ Press ⌘ + in a native Mac app and everything in its window gets larger and re-
 
 ![TextEdit goes from 100% to 125%, 150% and 175% and back: its window keeps its place, and its text is larger and wraps again at every step](docs/assets/zoom-textedit.gif)
 
-TextEdit above goes from 100% to 125%, 150% and 175% and back. Its window keeps its place on screen; its content is larger and wraps again at every step. The clip was recorded in a macOS 26 virtual machine, after the first zoom of the session, which takes about 3 seconds. The menu bar item shows what ⌘ + does in the app in front, and every zoomed app:
+TextEdit above goes from 100% to 125%, 150% and 175% and back. Its window keeps its place on screen; its content is larger and wraps again at every step. The clip was recorded in a macOS 26 virtual machine, after the agent's startup display preparation. The menu bar item shows what ⌘ + does in the app in front, and every zoomed app:
 
 <img src="docs/assets/popover.png" alt="The menu bar popover: the app in front with a stepper, the zoomed apps, Restore all windows, Settings and Quit" width="368">
 
@@ -143,7 +143,7 @@ The Shortcuts app exposes the same actions as **Set App Zoom**, **Zoom App In**,
 ## Limits of the first version
 
 - **A screen holds a limited number of different zoom percentages at once.** One invisible display is kept at each free corner of the screen (a corner with a hot-corner action is not free), and one corner stays spare for moving an app between percentages. So a screen carries one fewer different percentage than it has free corners: two on a Mac with one hot corner. Any number of apps can share a percentage. A further percentage is refused with [MS2006](docs/errors.md#ms2006).
-- **The first zoom of a session takes about 3 seconds**, because the invisible displays are created then, all together. A step to a percentage that no app is at yet takes about a second, because an invisible display is resized; a reset takes about 0.2 seconds. The displays are removed together about two minutes after the last zoom is reset.
+- **A zoom step usually takes about 0.3 to 0.6 seconds** in the macOS 26 virtual machine once the agent has prepared its invisible displays at startup. A key pressed while that startup preparation is still running can wait for it. A reset takes about 0.2 seconds. The displays are removed together about two minutes after the last zoom is reset.
 - Zoomed windows at one percentage move through the stacking order together, so another window cannot sit between two of them. One overlay per window is [issue #7](https://github.com/laststance/multi-scale/issues/7).
 - A zoomed window shows on every desktop ([issue #7](https://github.com/laststance/multi-scale/issues/7)).
 - Zoomed windows are not listed one by one in Mission Control.

@@ -209,14 +209,14 @@ The first build created one display per level when the level was needed and remo
 
 So the displays are kept as **slots**:
 
-- At the first zoom, one slot is created per free corner of the screen, all together.
-- A level takes an idle slot and resizes it to the size it needs. Resizing a slot does not change the set of displays.
+- When the agent starts, one slot is created per free corner of the screen, all together. Each slot is speculatively sized for one zoom step.
+- A level takes the idle slot that already has its size when one is there, and resizes another idle slot otherwise. Resizing a slot does not change the set of displays. While a step finishes, an idle slot is resized for the next step when no slot already has that size.
 - When a level empties, its slot becomes idle. About two minutes (120 s) after the last level went away, all slots are removed together.
 - A slot keeps its corner and takes the size of its level. With several real displays, a level of a larger display can be too large for a corner that was free for the display zoomed first: it would reach over another real display, and macOS would rearrange the displays. So a level takes only a slot at a corner where its display's largest level has room. When no slot has room, or the slots are too small for a display that came later, a new set is made, once no slot is in use and nothing sits on the old ones.
 - No new set is made beside displays the keeper still holds from an earlier run, or from a request whose answer came too late: they are let go first, and while a window sits on one of them, nothing is zoomed.
 - One slot stays spare, because moving an app from one percentage to another needs both levels for a moment. So a screen carries one fewer different percentage at once than it has free corners: two on a Mac with one hot corner. A further percentage is refused with MS2006.
 
-The cost is a slower first zoom: about 3 seconds, because the slots are created then. Later steps take well under a second.
+The first zoom of a session can still wait for the slots when it comes before their creation finished. Later steps are much faster because most level displays already have the size they need. While anything is zoomed, a capture whose level has just emptied stays running but hidden, so stepping back to that level does not pay ScreenCaptureKit startup again; it is stopped when nothing is zoomed. Once the new live picture is visible, the reply does not wait for the scan that proves an empty display has no foreign windows: overlay and pointer cleanup happen at once, and that scan removes the empty level record immediately after the reply on the engine queue.
 
 ## The tool's own windows
 
@@ -251,7 +251,7 @@ Measured on macOS 27.2.1, Apple silicon, the 16-inch built-in display at "looks 
 - Reading an app's menus takes 75 to 558 ms.
 - A window on a display that vanishes leaves the current desktop and Accessibility's reach.
 - After `kill -9` of the agent, a development build put a zoomed window back in 130 to 230 ms.
-- The first zoom of a session takes about 3 seconds. A step to a percentage that is not in use takes 0.8 to 1.3 seconds, most of it the resize of a display slot. A reset takes about 0.2 seconds.
+- In the macOS 26.5.2 virtual machine, after startup slot preparation, zoom steps to 110%, 125%, 150% and 175% took 291 to 531 ms over three consecutive gate runs; stepping back down took 191 to 474 ms in a follow-up run. A key pressed while startup slot preparation is still running can still wait for it. A reset takes about 0.2 seconds.
 - Through the running tool, with posted input: the zoom keys zoom, fold five quick presses into one step and reset; 30 of 30 clicks on the pictures of two zoomed apps at two levels reached the right window; typed text arrived (gates `keys` and `bridge`).
 - Asking the window server which windows are above the overlay took 24 to 37 ms on the event tap's thread with about 270 windows open; two hit tests answer the same question in under 20 ms.
 - A capture that is stopped behind an unanswered `updateContentFilter` leaves nine pipes open in `replayd`: five of five times with ScreenCaptureKit alone, in the virtual machine. With the build from before the fix, 20 changes of level left 36 pipes open.

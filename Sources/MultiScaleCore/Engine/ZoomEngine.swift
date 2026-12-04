@@ -1537,9 +1537,29 @@ public final class ZoomEngine {
       }
     }
     covered[held.app.pid] = nil
-    removeEmptyLevels()
+    dismissVacatedLevelPictures()
     publish()
     return nil
+  }
+
+  /// Takes the live picture and pointer mapping of a vacated level away.
+  /// Unlike the evacuation scan, both are part of what the user can see or
+  /// touch, so they stay on the step that revealed the next picture.
+  private func dismissVacatedLevelPictures() {
+    for key in levels.keys where !levelIsInUse(key) {
+      ports.pointer.leave(level: key)
+      ports.presentation.dismiss(level: key)
+    }
+  }
+
+  /// Removes the records and display ownership of levels whose last window
+  /// went away. This is deliberately outside a zoom's reply path: the live
+  /// picture is already on screen, while the window-server scan that proves
+  /// an empty display really is empty can take a moment. The runtime calls it
+  /// on the engine queue after that reply.
+  public func removeVacatedLevels() {
+    _ = removeEmptyLevels()
+    publish()
   }
 
   /// Shows the live picture of a step whose reveal was held back because

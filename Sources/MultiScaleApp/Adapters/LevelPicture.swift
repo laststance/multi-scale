@@ -245,7 +245,10 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   /// Replaces the list of windows the running capture leaves out.
-  func refreshFilter(content: SCShareableContent) {
+  ///
+  /// - Parameter force: Sends the list even when it did not change. A filter
+  ///   round trip wakes a capture that is otherwise showing an empty display.
+  func refreshFilter(content: SCShareableContent, force: Bool = false) {
     guard isRunning, let display = content.displays.first(where: { $0.displayID == virtualDisplayID }) else { return }
     let (filter, excluded) = filter(display: display, content: content)
     // Under one lock with ``stop()``: a stop either sees this list as
@@ -254,7 +257,7 @@ final class LevelPicture: NSObject, SCStreamOutput, SCStreamDelegate {
     // The same windows as before: the capture already leaves them out. A new
     // filter costs a round trip to the capture and makes it send a frame,
     // which a still window should not cause.
-    guard let stream, excluded != (askedFor ?? leftOut) else {
+    guard let stream, force || excluded != (askedFor ?? leftOut) else {
       lock.unlock()
       return
     }

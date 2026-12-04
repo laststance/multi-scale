@@ -410,6 +410,9 @@ final class AgentRuntime {
       }
       if case .failure(let failure) = result { Log.info("\(failure.code.rawValue): \(failure.what)") }
       completion?(result)
+      // A vacated level's evacuation scan is not part of the answer: the
+      // picture is already live. It still runs before any command queued later.
+      engineQueue.async { [self] in engine.removeVacatedLevels() }
       for done in waiting { done(result) }
       // The app the command was about, for whoever shows the result. A
       // command by name or bundle id is not about the app in front: without
