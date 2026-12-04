@@ -35,6 +35,11 @@ final class DisplayAdapter: DisplayPort {
     /// The level this process gave the slot. A stale journal key never frees
     /// a slot that now carries another percentage.
     var levelKey: LevelKey?
+    /// The percentage this idle slot was speculatively sized for, if known.
+    /// The slot is still idle: this is a performance hint, not ownership.
+    var preparedPercent: Int?
+    /// The real display whose usable size the speculative size was made for.
+    var preparedDisplayID: UInt32?
 
     var inUse: Bool { levelSize != nil }
 
@@ -89,6 +94,7 @@ final class DisplayAdapter: DisplayPort {
         return
       }
       try createSlots(for: display)
+      prepareLevelSizes(for: display)
       removeSlotsLaterIfIdle()
     } catch {
       Log.error("display slots were not prepared: \(error)")
@@ -201,8 +207,13 @@ final class DisplayAdapter: DisplayPort {
     } catch {
       throw DisplayPortError.unavailable("\(error)")
     }
-    // An idle slot at a corner where this display's levels have room.
-    guard let index = slots.firstIndex(where: { !$0.inUse && serves($0, display, among: reals) }) else { throw DisplayPortError.noFreeCorner }
+    // An idle slot at a corner where this display's levels have room. A slot
+    // already sized for this level comes first; the others are resized as before.
+    guard
+      let index = slots.firstIndex(where: {
+        !$0.inUse && serves($0, display, among: reals) && $0.preparedPercent == percent && $0.preparedDisplayID == display.id
+      }) ?? slots.firstIndex(where: { !$0.inUse && serves($0, display, among: reals) })
+    else { throw DisplayPortError.noFreeCorner }
     let slot = slots[index]
     defer {
       // A level that could not be made leaves the slot idle again. (This runs
@@ -214,9 +225,27 @@ final class DisplayAdapter: DisplayPort {
     let refreshRate = display.refreshRate > 0 ? display.refreshRate : 60
     // The menu bar height is a guess until the first display was measured.
     var size = CGSize(width: usable.width, height: usable.height + (measuredMenuBarHeight ?? 30))
-    guard var measured = resize(index, to: size, refreshRate: refreshRate) else {
-      throw DisplayPortError.unavailable(Strings.Failures.levelDisplayDidNotAppear(percent))
+    var resized = false
+    var measured: (bounds: CGRect, usable: CGRect)?
+    if slot.preparedPercent == percent, slot.preparedDisplayID == display.id, let current = measureNow(slot.id),
+      abs(current.bounds.width - size.width) < 1, abs(current.bounds.height - size.height) < 1,
+      CGDisplayBounds(slot.id).origin == (slot.acceptedOrigin ?? DisplayPlacement.origin(for: size, at: slot.corner, of: slot.hostBounds))
+    {
+      // The speculative resize already paid the display reconfiguration while
+      // the agent was idle. Ownership starts here; the slot itself does not change.
+      measured = current
+      slots[index].levelSize = size
+      slots[index].acceptedOrigin = nil
+    } else {
+      guard let made = resize(index, to: size, refreshRate: refreshRate) else {
+        throw DisplayPortError.unavailable(Strings.Failures.levelDisplayDidNotAppear(percent))
+      }
+      measured = made
+      resized = true
     }
+    guard var measured else { throw DisplayPortError.unavailable(Strings.Failures.levelDisplayDidNotAppear(percent)) }
+    slots[index].preparedPercent = percent
+    slots[index].preparedDisplayID = display.id
 
     // The display has its own menu bar (or none). When the guess was wrong,
     // give the display the height that makes its usable area the wanted one.
@@ -227,22 +256,26 @@ final class DisplayAdapter: DisplayPort {
       if let again = resize(index, to: corrected, refreshRate: refreshRate) {
         measured = again
         size = corrected
+        resized = true
       } else {
         // macOS refused the correction. The display has the size it was
         // measured with, and the slot says so again.
         slots[index].levelSize = size
       }
     }
-    // Any change can make macOS move displays to places it remembers.
-    settle()
+    // Any change can make macOS move displays to places it remembers. A
+    // prepared slot already went through that settle while the agent was idle.
+    if resized { settle() }
     // The level is built on what is measured after that, and on nothing
     // older: a place that was read before the displays settled can be the
     // place of a moment ago, and the picture and the pointer would work
     // with it. A display that cannot be measured now gives no level.
-    guard let settled = measure(slot.id, expecting: size) else {
-      throw DisplayPortError.unavailable(Strings.Failures.levelDisplayDidNotAppear(percent))
+    if resized {
+      guard let settled = measure(slot.id, expecting: size) else {
+        throw DisplayPortError.unavailable(Strings.Failures.levelDisplayDidNotAppear(percent))
+      }
+      measured = settled
     }
-    measured = settled
     levelMade = true
     slots[index].levelKey = LevelKey(realDisplayID: display.id, percent: percent)
 
@@ -683,6 +716,56 @@ final class DisplayAdapter: DisplayPort {
     for slot in slots { _ = waitForScreen(slot.id) }
     settle()
     Log.info("created \(slots.count) display slots: \(slots.map { $0.corner.rawValue }.joined(separator: ", "))")
+  }
+
+  /// Sizes idle slots for the ordinary zoom steps while the agent is idle.
+  ///
+  /// The slots stay idle: these sizes are speculative, so a level of another
+  /// percentage or another real display can still resize them exactly as before.
+  /// The caller holds the lock.
+  private func prepareLevelSizes(for display: RealDisplay) {
+    guard let first = slots.first, let initial = measureNow(first.id) else { return }
+    measuredMenuBarHeight = initial.bounds.height - initial.usable.height
+    let menuBar = measuredMenuBarHeight ?? 30
+    let refreshRate = display.refreshRate > 0 ? display.refreshRate : 60
+    let percentages = ZoomSteps.all.filter { $0 > ZoomSteps.base }
+    var changed = false
+    for (slotIndex, percent) in zip(slots.indices, percentages) {
+      let usable = LevelGeometry.virtualUsableSize(forRealUsable: display.usable.size, percent: percent)
+      let size = CGSize(width: usable.width, height: usable.height + menuBar)
+      let slot = slots[slotIndex]
+      if let current = measureNow(slot.id), abs(current.bounds.width - size.width) < 1, abs(current.bounds.height - size.height) < 1 {
+        slots[slotIndex].preparedPercent = percent
+        slots[slotIndex].preparedDisplayID = display.id
+        continue
+      }
+      let origin = slot.acceptedOrigin ?? DisplayPlacement.origin(for: size, at: slot.corner, of: slot.hostBounds)
+      do {
+        try keeper.request(
+          .resizeDisplay(
+            id: slot.id, width: Int(size.width), height: Int(size.height), refreshRate: refreshRate, originX: Double(origin.x),
+            originY: Double(origin.y)))
+        guard measure(slot.id, expecting: size) != nil else { continue }
+        slots[slotIndex].preparedPercent = percent
+        slots[slotIndex].preparedDisplayID = display.id
+        changed = true
+      } catch {
+        Log.error("the \(slot.corner.rawValue) slot could not be prepared for \(percent)%: \(error)")
+      }
+    }
+    if changed {
+      settle()
+      Log.info("prepared display slots for zoom levels")
+    }
+  }
+
+  /// Reads a display once, without waiting for a requested size. The caller holds the lock.
+  private func measureNow(_ id: UInt32) -> (bounds: CGRect, usable: CGRect)? {
+    onMain {
+      let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+      guard let screen = NSScreen.screens.first(where: { Self.displayID(of: $0) == id }) else { return nil }
+      return (CGDisplayBounds(id), Self.topLeft(screen.visibleFrame, primaryHeight: primaryHeight))
+    }
   }
 
   /// Gives a slot a new size and waits until macOS shows it. The caller holds the lock.
