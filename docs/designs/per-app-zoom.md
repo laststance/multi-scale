@@ -3211,13 +3211,13 @@ Written during the build on 2026-11-29. It says where the build had to depart fr
 
 | What | Budget in the plan | Measured |
 |---|---|---|
-| First zoom of a session | up to 600 ms | 2.9 to 3.5 s: the slots are created then |
-| A step to a percentage not in use | up to 600 ms | 0.8 to 1.3 s: about 0.5 s to resize the slot, 0.2 s to start its capture, 0.03 to 0.17 s for the stills |
+| First zoom of a session | up to 600 ms | 457 to 500 ms in the virtual machine after startup slot preparation; a key that races that preparation can still wait for it |
+| A step to a percentage not in use | up to 600 ms | 291 to 531 ms in three consecutive virtual-machine runs; stepping back down took 191 to 474 ms in a follow-up run |
 | Reset | 250 ms | about 0.2 s |
 | Windows back after `kill -9` of the agent | 2 s | 130 to 230 ms |
 | The notice of restore-only | at once | about 2 s after the windows are back, in a process started by the keeper |
 
-The first two are over budget. They are stated in the README and in `docs/gates.md`. Keeping one capture per slot instead of one per level, and shorter waits in the display adapter, are the known ways to shorten them; neither is done.
+The first two were over budget in the first build: 2.9 to 3.5 s and 0.8 to 1.3 s. The current build creates the slots at agent start with speculative zoom sizes, anticipates the next step in the direction of travel, keeps a just-vacated capture running while the zoom session is alive, starts the still animation immediately, and answers after the live picture is visible rather than after the empty-level scan. The virtual-machine measurements above are recorded in `docs/gates.md`; the first machine still has to repeat them.
 
 ### Not done, and said so
 

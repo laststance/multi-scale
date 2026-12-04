@@ -6,6 +6,10 @@ Two test machines. The first, for every result below unless it says otherwise: m
 
 "not run yet" means no result has been recorded. "OPEN" means the gate cannot be closed without the owner.
 
+## 2026-12-04 — zoom-step performance in the virtual machine
+
+Run in the Cua VM `local:codebook-qa` on `perf/speculative-slots`, after startup slot preparation. `multi-scale-gates steps` passed three times in a row. Step times were 457/385/484/353 ms, 500/365/531/313 ms, and 460/363/473/291 ms for 110/125/150/175%. A follow-up run that also stepped down measured 191 ms to 150%, 474 ms to 125% and 391 ms to 110%. Reset returned `(220,260 900x600)` exactly and no capture-service pipe was left open. The first machine still has to repeat these measurements.
+
 ## 2026-12-02 — arrangements of issue #12 (separate Spaces off, second display)
 
 Run in the lume VM `multi-scale-qa` on `0a4a999`.

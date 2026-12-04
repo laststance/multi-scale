@@ -739,10 +739,10 @@ final class DisplayAdapter: DisplayPort {
   /// Sizes one idle slot for a level the user is likely to ask for next.
   ///
   /// The resize runs away from the engine queue because it can take a moment.
-  /// The slot is marked as in use only while this thread holds the lock, so the
-  /// idle removal cannot take it away halfway. It is idle again before the lock
-  /// is released: the size is a hint, never ownership. No display arrangement is
-  /// accepted here; a slot macOS moved simply fails the exact checks in
+  /// The slot is reserved while the resize is in flight, so the idle removal
+  /// cannot take it away halfway. It becomes idle again afterwards: the size is
+  /// a hint, never ownership. No display arrangement is accepted here; a slot
+  /// macOS moved simply fails the exact checks in
   /// ``createLevel(on:percent:)`` and is resized there as before.
   private func prepareLevelLater(on display: RealDisplay, percent: Int, from currentPercent: Int) {
     DispatchQueue.global(qos: .utility).async { [self] in
@@ -782,7 +782,7 @@ final class DisplayAdapter: DisplayPort {
       lock.lock()
       slots[index].levelSize = nil
       slots[index].acceptedOrigin = nil
-      guard measured != nil, slots[index].id == slot.id, slots[index].levelKey == nil else { return }
+      guard measured != nil, slots.indices.contains(index), slots[index].id == slot.id, slots[index].levelKey == nil else { return }
       slots[index].preparedPercent = percent
       slots[index].preparedDisplayID = display.id
       Log.info("prepared the \(slots[index].corner.rawValue) slot for \(percent)%")
