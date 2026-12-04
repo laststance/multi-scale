@@ -75,6 +75,24 @@ struct EngineZoomTests {
     #expect(world.presentation.prepared.count == 1)
   }
 
+  @Test("A level's capture starts before the stills so its startup overlaps them")
+  func captureStartsBeforeTheStills() {
+    // Arrange
+    let world = World()
+    world.launch(homebrew, window: 11, frame: fixtureFrame)
+    let engine = world.makeEngine()
+    var preparedAtFirstCover = -1
+    world.presentation.beforeCover = {
+      if world.presentation.covers.isEmpty { preparedAtFirstCover = world.presentation.prepared.count }
+    }
+
+    // Act
+    _ = engine.apply(.frontmost, .zoomIn)
+
+    // Assert
+    #expect(preparedAtFirstCover == 1)
+  }
+
   @Test("An app that cannot reach 150% is given the largest zoom that fits, 148%")
   func fittedMaximumIsApplied() {
     // Arrange: a maximized window that refuses to be shorter than 732 points.
