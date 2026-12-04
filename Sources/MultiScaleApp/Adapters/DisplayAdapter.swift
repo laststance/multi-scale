@@ -780,9 +780,10 @@ final class DisplayAdapter: DisplayPort {
       lock.unlock()
       let measured = resizeDisplay(slot, to: size, refreshRate: refreshRate)
       lock.lock()
+      guard slots.indices.contains(index), slots[index].id == slot.id else { return }
       slots[index].levelSize = nil
       slots[index].acceptedOrigin = nil
-      guard measured != nil, slots.indices.contains(index), slots[index].id == slot.id, slots[index].levelKey == nil else { return }
+      guard measured != nil, slots[index].levelKey == nil else { return }
       slots[index].preparedPercent = percent
       slots[index].preparedDisplayID = display.id
       Log.info("prepared the \(slots[index].corner.rawValue) slot for \(percent)%")
