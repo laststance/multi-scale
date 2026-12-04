@@ -1,0 +1,89 @@
+# Release: a version tag builds, signs, notarizes, staples and publishes the zip.
+#
+# Required repository secrets:
+#   DEVELOPER_ID_P12_BASE64  base64 of the Developer ID Application .p12
+#   DEVELOPER_ID_P12_PASSWORD  password of that .p12
+#   KEYCHAIN_PASSWORD  a fresh password for the temporary CI keychain
+#   ASC_KEY_BASE64  base64 of the App Store Connect AuthKey .p8
+#   ASC_KEY_ID  the key id in AuthKey_<id>.p8
+#   ASC_ISSUER_ID  the issuer UUID from App Store Connect
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  notarized-zip:
+    name: Signed, notarized zip
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the newest Xcode on the image
+        run: |
+          newest="$(find /Applications -maxdepth 1 -name 'Xcode_*.app' -type d | grep -Eiv 'beta|_rc' | sort -t_ -k2 -V | tail -n 1)"
+          if [ -z "$newest" ]; then
+            echo "release: no Xcode_*.app found in /Applications on this runner image"
+            exit 1
+          fi
+          sudo xcode-select -s "$newest"
+          xcodebuild -version
+          swift --version
+
+      - name: Import the signing identity
+        env:
+          DEVELOPER_ID_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain="$PWD/signing.keychain-db"
+          printf '%s' "$DEVELOPER_ID_P12_BASE64" | base64 --decode > signing.p12
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security list-keychains -s "$keychain"
+          security default-keychain -s "$keychain"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security import signing.p12 -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain"
+          rm signing.p12
+          security find-identity -v -p codesigning "$keychain"
+
+      - name: Build, sign, notarize and staple
+        env:
+          ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$ASC_KEY_BASE64" | base64 --decode > AuthKey.p8
+          export MULTI_SCALE_NOTARY_KEY="$PWD/AuthKey.p8"
+          export MULTI_SCALE_NOTARY_KEY_ID="$ASC_KEY_ID"
+          export MULTI_SCALE_NOTARY_ISSUER="$ASC_ISSUER_ID"
+          make release
+          rm AuthKey.p8
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          zip="build/multi-scale-$version.zip"
+          test -f "$zip"
+          gh release create "$GITHUB_REF_NAME" "$zip" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+
+      - name: Remove the temporary keychain
+        if: always()
+        run: security delete-keychain "$PWD/signing.keychain-db" 2>/dev/null || true

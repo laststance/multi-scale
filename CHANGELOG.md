@@ -6,11 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-The first version, 0.1.0, built from source. Tested on macOS 27 on Apple silicon with one display, and on macOS 26.5 in a virtual machine.
+## [0.2.0] - 2026-12-05
+
+### Added
+
+- Automation: the `multi-scale:` URL scheme, Shortcuts actions for setting, stepping and resetting zoom, and a Raycast extension in `integrations/raycast-multi-scale`.
+- `make release`, which builds a Developer ID signed, notarized and stapled zip in `build/` when the signing identity and App Store Connect key are present.
 
 ### Fixed
 
 - A level whose virtual display macOS moved for another level keeps a true pointer mapping: the display is measured where macOS put it, the level record and zoomed window frames move by the same amount, and the live picture follows the updated geometry instead of restarting every zoom in a loop.
+- Relaunch correction ownership: a window corrected once in a launch is not corrected again by a look-alike record, places are offered only at the first answered look, title evidence is applied newest end first, and terminations inside one timestamp second keep their order after the journal is read again.
+
+## [0.1.0] - 2026-11-19
+
+The first version, built from source. Tested on macOS 27 on Apple silicon with one display, and on macOS 26.5 in a virtual machine.
 
 ### Added
 
@@ -25,6 +35,5 @@ The first version, 0.1.0, built from source. Tested on macOS 27 on Apple silicon
 - The interface: the HUD, the menu bar item and its popover, the setup window with its demo, Settings, notices, and a gallery command that renders every state of every surface to PNG files. Remove in Settings resets every running copy of the app first, and the app's row stays for another try while one of its windows could not be put back.
 - The live gates `steps`, `keys`, `bridge`, `crash`, `hang` and `demo`, which drive the product with the fixture app; `hang` stops three zoomed apps for half a minute, and `demo` walks through the first-run demo, where the tool zooms a window of its own. `steps` also counts the pipes the capture service holds before and after, and proves at every step that the picture is live: the fixture changes its colour after the step, and the screen has to show it.
 - The command line: `status`, `zoom` (by name, bundle id, `pid:<number>` or `frontmost`), `restore`, `doctor`, `quit`, each with `--json`, stable exit codes, and the error contract with codes MS0001 to MS9001 documented in `docs/errors.md`. MS3002 says what a picture was missing: a frame, the window on its level's display, or the window in the frame. MS2001 tells an app at its largest zoom that nothing needs to be done, and an app that is not zoomed the largest step that fits. `doctor` shows a folder outside the home folder by its last part only. A state folder named by `MULTI_SCALE_HOME` has one name for every process, however it was written (relative, through `..`, through a link). An unexpected failure (MS9001) names the log, which its fix asks the reader to attach. `multi-scale restore` learns what its run did also when the state folder takes no file, and then answers with the file and with what macOS said about the write (the run leaves that answer in the user's own temporary folder, never in one that other users can write to; a folder whose access list holds an entry that allows anything, even for the user, is not used); asked of the running agent, it says so as well when the record could not be written, and not when the file already holds what is known, because a restore that changed nothing has nothing to write. A restore that left a window away names that window first, whatever became of the record.
-- Automation: the `multi-scale:` URL scheme, Shortcuts actions for setting, stepping and resetting zoom, and a Raycast extension in `integrations/raycast-multi-scale`.
 - `make build | test | run | bundle | install | uninstall | gates | screenshots | lint | format | clean | signing-identity`. `make install` checks the tools, lets an older install put its windows back first, builds, bundles, signs with the stable local identity when present and ad hoc otherwise, installs to `~/Applications` and links `~/.local/bin/multi-scale`.
 - The README, `docs/how-it-works.md`, `docs/troubleshooting.md`, `docs/gates.md`, `CONTRIBUTING.md`, `DESIGN.md`, `SECURITY.md`, templates for bug reports and feature requests, and CI that builds, tests and lints every pull request.

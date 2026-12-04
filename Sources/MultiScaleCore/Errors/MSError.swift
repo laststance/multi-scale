@@ -2,7 +2,7 @@ import Foundation
 
 /// The version of the tool, in one place.
 public enum MultiScaleVersion {
-  public static let current = "0.1.0"
+  public static let current = "0.2.0"
   /// The bundle identifier of the app. Used for permission resets and logs.
   public static let bundleIdentifier = "io.laststance.multi-scale"
   /// Where the documents live. Error messages link to anchors below it.
