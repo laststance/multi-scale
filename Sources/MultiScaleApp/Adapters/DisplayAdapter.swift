@@ -68,6 +68,33 @@ final class DisplayAdapter: DisplayPort {
     self.keeper = keeper
   }
 
+  // MARK: Prepared slots
+
+  /// Creates the display slots before the first zoom asks for them.
+  ///
+  /// Slot creation is most of the first zoom's latency. Doing it once after
+  /// the agent has started moves that cost away from the key press; the idle
+  /// removal still applies when nobody zooms. Called on a background queue.
+  func prewarmSlots() {
+    lock.lock()
+    defer { lock.unlock() }
+    guard slots.isEmpty else { return }
+    guard let display = realDisplays().first(where: { $0.isMain }) ?? realDisplays().first else { return }
+    do {
+      try keeper.connect(role: .agent, startIfNeeded: true)
+      // Unknown earlier displays can hang from the same corners. As at the
+      // first zoom, no new set is made until those are let go.
+      guard let earlier = Self.letGoOfDisplays(heldBy: keeper), earlier.removed else {
+        Log.error("display slots were not prepared: displays an earlier run left are still in the way")
+        return
+      }
+      try createSlots(for: display)
+      removeSlotsLaterIfIdle()
+    } catch {
+      Log.error("display slots were not prepared: \(error)")
+    }
+  }
+
   // MARK: Real displays
 
   func realDisplays() -> [RealDisplay] {

@@ -9,6 +9,8 @@ final class NullPresentation: PresentationPort {
   func cover(_ windows: [CoverRequest]) throws {}
   func uncover() {}
   func settle() {}
+
+  func prepare(level _: LevelSnapshot) {}
   func present(level: LevelSnapshot, revealing: [WindowID]) throws {}
   func dismiss(level: LevelKey) {}
 }

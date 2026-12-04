@@ -63,7 +63,14 @@ struct EngineZoomTests {
 
     // Assert
     #expect(coversAtFirstMove == 1)
-    #expect(world.presentation.covers.first == [CoverRequest(window: 11, onScreenFrame: fixtureFrame)])
+    let cover = world.presentation.covers.first?.first
+    #expect(cover?.window == 11)
+    #expect(cover?.onScreenFrame == fixtureFrame)
+    #expect(abs((cover?.targetFrame?.minX ?? 0) - 242) < 0.5)
+    #expect(abs((cover?.targetFrame?.minY ?? 0) - 244.2) < 0.5)
+    #expect(abs((cover?.targetFrame?.width ?? 0) - 990) < 0.5)
+    #expect(abs((cover?.targetFrame?.height ?? 0) - 695.2) < 0.5)
+    #expect(world.presentation.prepared.count == 1)
   }
 
   @Test("An app that cannot reach 150% is given the largest zoom that fits, 148%")
