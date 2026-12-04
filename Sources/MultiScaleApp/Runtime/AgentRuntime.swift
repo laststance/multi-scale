@@ -187,6 +187,12 @@ final class AgentRuntime {
       guard engine.startupFailure == nil, engine.currentJournal.outstanding.isEmpty, !earlierDisplaysInTheWay else { return }
       report(engine.reapplyRemembered())
     }
+    // The first zoom's display creation is paid while the agent is idle, not
+    // after the key press. The engine queue is deliberately not used: a user
+    // can zoom while this is still starting, and commands must not queue behind it.
+    DispatchQueue.global(qos: .utility).async { [displays] in
+      displays.prewarmSlots()
+    }
   }
 
   /// Restores every window and ends the process.

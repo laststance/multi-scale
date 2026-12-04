@@ -115,10 +115,14 @@ public struct CoverRequest: Equatable, Sendable {
   public let window: WindowID
   /// Where the window is on screen now.
   public let onScreenFrame: CGRect
+  /// Where the step means to show it, when a zoom can say so already.
+  /// The still may start moving there before the live picture is ready.
+  public let targetFrame: CGRect?
 
-  public init(window: WindowID, onScreenFrame: CGRect) {
+  public init(window: WindowID, onScreenFrame: CGRect, targetFrame: CGRect? = nil) {
     self.window = window
     self.onScreenFrame = onScreenFrame
+    self.targetFrame = targetFrame
   }
 }
 
@@ -143,6 +147,11 @@ public protocol PresentationPort: AnyObject {
   /// Lets the stills settle onto their windows after a reset: each window is
   /// back at its real frame, at 100%, under its still.
   func settle()
+
+  /// Starts a level's capture ahead of its presentation. The level's windows
+  /// are already known, so the capture's filter can be the one presentation uses.
+  /// Implementations may return at once and finish the start in the background.
+  func prepare(level: LevelSnapshot)
 
   /// Starts or updates the live picture of a level and, once the first live
   /// frame at the new size is on screen, replaces the stills with it.

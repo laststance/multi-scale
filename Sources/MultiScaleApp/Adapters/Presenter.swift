@@ -40,6 +40,8 @@ final class Presenter: PresentationPort {
     /// window on its way out is resized and moved on the level's display
     /// first, and the picture must not show that.
     var frozen: LevelPicture?
+    /// The zoom the still's image is animated to, over the zoom it was taken at.
+    var scale: CGFloat = 1
     /// Counts the steps that used this still. A step that starts while the
     /// one before is still settling keeps the still, and the end of the
     /// older step's animation must not take it away under the newer one:
@@ -48,6 +50,8 @@ final class Presenter: PresentationPort {
   }
 
   private let lock = NSLock()
+  /// Serializes capture creation, so a prepare and a present cannot start two captures of one level.
+  private let pictureCreationLock = NSLock()
   /// The live pictures. Guarded by `lock`.
   private var pictures: [LevelKey: LevelPicture] = [:]
   /// Main thread only.
@@ -100,6 +104,10 @@ final class Presenter: PresentationPort {
       for item in taken { addStill(of: item.request.window, image: item.image, percent: item.percent, frame: item.frame) }
       CATransaction.commit()
       CATransaction.flush()
+      for item in taken {
+        guard let target = item.request.targetFrame else { continue }
+        beginStill(item.request.window, onto: target)
+      }
     }
     // One refresh of the display: the stills are on screen before any window moves.
     usleep(20_000)
@@ -144,6 +152,13 @@ final class Presenter: PresentationPort {
       }
     }
     return "the frames show nothing where a window is"
+  }
+
+  func prepare(level: LevelSnapshot) {
+    background.async { [weak self] in
+      guard let self else { return }
+      _ = try? picture(for: level, until: Date().addingTimeInterval(Self.liveFrameLimit))
+    }
   }
 
   func present(level: LevelSnapshot, revealing: [WindowID]) throws {
@@ -321,6 +336,8 @@ final class Presenter: PresentationPort {
 
   /// The picture of a level, started when it does not run yet.
   private func picture(for level: LevelSnapshot, until deadline: Date) throws -> LevelPicture {
+    pictureCreationLock.lock()
+    defer { pictureCreationLock.unlock() }
     lock.lock()
     let existing = pictures[level.key]
     lock.unlock()
@@ -595,6 +612,25 @@ final class Presenter: PresentationPort {
     }
   }
 
+  /// Starts a still toward the frame the step means to show. The still stays
+  /// on screen at the end: only the live picture may remove it.
+  private func beginStill(_ window: WindowID, onto target: CGRect) {
+    guard var still = stills[window], still.frame.width > 0, !DisplayOptions.current.reduceMotion else { return }
+    let ratio = target.width / still.frame.width
+    guard ratio.isFinite, ratio > 0, abs(ratio - 1) > 0.01 else { return }
+    still.frame = target
+    still.scale = ratio
+    stills[window] = still
+    CATransaction.begin()
+    CATransaction.setAnimationDuration(Tokens.Motion.zoom)
+    CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+    still.container.frame = WindowServer.layerRect(target, in: still.displayBounds)
+    still.container.shadowPath = CGPath(
+      roundedRect: CGRect(origin: .zero, size: target.size), cornerWidth: 10, cornerHeight: 10, transform: nil)
+    still.image.transform = CATransform3DMakeScale(ratio, ratio, 1)
+    CATransaction.commit()
+  }
+
   /// Moves a still onto the frame its window has now, scaling its content, and removes it.
   ///
   /// - Parameters:
@@ -606,10 +642,20 @@ final class Presenter: PresentationPort {
   ///   - picture: The live picture under the still, if any.
   private func settle(_ window: WindowID, onto target: CGRect, ratio: CGFloat, fading: Bool, over picture: LevelPicture?) {
     guard var still = stills[window] else { return }
+    // The still already reached this frame while the capture started: the
+    // live picture underneath can replace it now, without a second animation.
+    if abs(still.frame.minX - target.minX) < 1, abs(still.frame.minY - target.minY) < 1,
+      abs(still.frame.width - target.width) < 1, abs(still.frame.height - target.height) < 1,
+      abs(still.scale - ratio) < 0.02
+    {
+      removeStill(window)
+      return
+    }
     let fades = fading || ratio < 1 || DisplayOptions.current.reduceMotion
     // A growing still hides the new picture under it until it is done, so the two never mix.
     if !fades { picture?.blank(target) }
     still.frame = target
+    still.scale = ratio
     stills[window] = still
     if fades {
       // The stand-in shadow fills the whole frame. Under an image that shrinks

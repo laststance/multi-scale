@@ -1319,7 +1319,10 @@ public final class ZoomEngine {
 
     // 6. No window moves before its still is on screen.
     do {
-      try ports.presentation.cover(members.map { CoverRequest(window: $0.info.id, onScreenFrame: $0.onScreen) })
+      try ports.presentation.cover(
+        members.map { member in
+          CoverRequest(window: member.info.id, onScreenFrame: member.onScreen, targetFrame: previewTarget(of: member, percent: requested))
+        })
     } catch {
       discardStep(members, created: created)
       return .failure(
@@ -1466,6 +1469,19 @@ public final class ZoomEngine {
     return .success(outcome(app, requested: requested, applied: percent, previous: previous))
   }
 
+  /// Where a step means to show a window, as closely as it can be known
+  /// before the level exists. This is only the still's first animation: the
+  /// frame read back from the window decides where the live picture ends it.
+  private func previewTarget(of member: Member, percent: Int) -> CGRect {
+    let ratio = CGFloat(percent) / CGFloat(max(member.pre.percent, ZoomSteps.base))
+    let usable = member.display.usable
+    return CGRect(
+      x: usable.minX + (member.onScreen.minX - usable.minX) * ratio,
+      y: usable.minY + (member.onScreen.minY - usable.minY) * ratio,
+      width: member.onScreen.width * ratio,
+      height: member.onScreen.height * ratio)
+  }
+
   /// Writes into a window's journal entry what a finished step gave it: the
   /// percentage, the frame it took on its level, and its frame on the real
   /// display, which is what it resets to.
@@ -1576,6 +1592,7 @@ public final class ZoomEngine {
     probed = [:]
     // 7. Make sure each display's level exists.
     var records: [UInt32: LevelRecord] = [:]
+    var madeLevels: [LevelRecord] = []
     var madeLevel = false
     for display in members.map(\.display) where records[display.id] == nil {
       let key = LevelKey(realDisplayID: display.id, percent: percent)
@@ -1594,6 +1611,7 @@ public final class ZoomEngine {
         }
         allocatedLevels.insert(key)
         records[display.id] = record
+        madeLevels.append(record)
         madeLevel = true
       } catch DisplayPortError.noFreeCorner {
         return .failed(tooManyLevels(app, percent: percent, display: display))
@@ -1619,6 +1637,18 @@ public final class ZoomEngine {
           MSFailure(
             .unexpected, what: Strings.Failures.unexpected("the journal could not be written: \(error)"),
             leftChanged: Strings.Failures.noWindowMoved))
+      }
+      // Capture startup overlaps the window moves. The write-ahead entries
+      // already name this step's windows, so the filter is the one the
+      // presentation will use.
+      for record in madeLevels {
+        let members = journal.entries.filter {
+          $0.state != .record && $0.state != .closing && $0.realDisplayID == record.realDisplayID && $0.percent == record.percent
+        }
+        ports.presentation.prepare(
+          level: LevelSnapshot(
+            key: record.key, virtualDisplayID: record.virtualDisplayID, geometry: record.geometry,
+            pids: Set(members.map(\.pid)), windows: members.map(\.windowNumber).sorted()))
       }
     }
 
