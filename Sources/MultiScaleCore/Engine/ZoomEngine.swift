@@ -129,6 +129,11 @@ public final class ZoomEngine {
     /// The borrower process and window. One window can hold only one loan,
     /// so it cannot grow once per look-alike record.
     var borrower: WindowKey
+    /// Correction tries made for this borrower. A transient refusal gets one
+    /// retry; a window that still refuses is left alone rather than moved at every check.
+    var attempts = 0
+    /// The first try plus one retry.
+    static let maximumAttempts = 2
   }
   /// Loans by the record's own process and window. The record itself stays
   /// unspent for the launch it may be meant for; this memory only keeps the
@@ -3062,9 +3067,10 @@ public final class ZoomEngine {
     if entry.pid == app.pid { return true }
     let key = WindowKey(pid: entry.pid, window: entry.windowNumber)
     if bound.contains(key) { return false }
-    // Already lent to this process. Another process may still be the launch
-    // the record waits for.
-    if lent[key]?.borrower.pid == app.pid { return false }
+    // Already lent to this process. Only the same process can match it again,
+    // and only while its bounded retry is not spent; another process may still
+    // be the launch the record waits for.
+    if let loan = lent[key], loan.borrower.pid == app.pid { return loan.attempts < Loan.maximumAttempts }
     // Not running at that end: launched since. Running then: only one that had just been launched.
     return ranBeside[EndedProcess(pid: entry.pid, bundleID: entry.bundleID)]?[app.pid] ?? true
   }
@@ -3287,10 +3293,13 @@ public final class ZoomEngine {
       // whose shrunken size is the size this correction gives it must not grow it again.
       if let corrected = correctedInLaunch[key], corrected != recordKey { continue }
       if onLoan {
-        if let existing = lent[recordKey], existing.borrower != key { continue }
-        if lent[recordKey] == nil {
+        if var existing = lent[recordKey] {
+          guard existing.borrower == key, existing.attempts < Loan.maximumAttempts else { continue }
+          existing.attempts += 1
+          lent[recordKey] = existing
+        } else {
           guard !lent.values.contains(where: { $0.borrower == key }) else { continue }
-          lent[recordKey] = Loan(borrower: key)
+          lent[recordKey] = Loan(borrower: key, attempts: 1)
         }
       }
       var place = placing ? correction.origin : nil
