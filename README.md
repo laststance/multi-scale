@@ -129,6 +129,19 @@ multi-scale zoom <app> <in|out|reset|PERCENT> [--json]
 
 Every failure carries what failed with the real values, a stable code, what was left changed, and the fix on the last line. Each code is explained in [docs/errors.md](docs/errors.md).
 
+## Automation
+
+Launchers and automations can use the `multi-scale:` URL scheme. The target is `frontmost` when `app` is absent; otherwise it is an app name, bundle id, or `pid:<number>`.
+
+```
+open 'multi-scale://zoom?app=Notes&percent=150'
+open 'multi-scale://zoom-in?app=frontmost'
+open 'multi-scale://zoom-out?app=com.example.Notes'
+open 'multi-scale://reset?app=pid:123'
+```
+
+The Shortcuts app exposes the same actions as **Set App Zoom**, **Zoom App In**, **Zoom App Out**, and **Reset App Zoom**. A Raycast extension with the same four commands lives in [`integrations/raycast-multi-scale`](integrations/raycast-multi-scale); run `pnpm install && pnpm run dev` there to load it into Raycast.
+
 ## Limits of the first version
 
 - **A screen holds a limited number of different zoom percentages at once.** One invisible display is kept at each free corner of the screen (a corner with a hot-corner action is not free), and one corner stays spare for moving an app between percentages. So a screen carries one fewer different percentage than it has free corners: two on a Mac with one hot corner. Any number of apps can share a percentage. A further percentage is refused with [MS2006](docs/errors.md#ms2006).
