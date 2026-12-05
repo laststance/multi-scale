@@ -1039,7 +1039,10 @@ final class DisplayAdapter: DisplayPort {
   ///
   /// "Did not say" is not "none": whoever is about to let displays go
   /// because nothing is on them must be able to tell the two apart.
-  private static func onlineDisplayIDs() -> [CGDirectDisplayID]? {
+  /// The displays the machine reports as online right now, or nil when the
+  /// list cannot be read. `StatusItemController` identifies the pressed menu
+  /// bar item's display through this when `NSScreen` has no answer.
+  static func onlineDisplayIDs() -> [CGDirectDisplayID]? {
     var count: UInt32 = 0
     guard CGGetOnlineDisplayList(0, nil, &count) == .success else { return nil }
     guard count > 0 else { return [] }
