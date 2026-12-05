@@ -89,11 +89,26 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
   ///
   /// - Returns: `nil` when the pressed item is on a real display.
   private func realDisplayAnchor(for button: NSStatusBarButton) -> NSView? {
-    guard let pressed = button.window, let screen = pressed.screen, let id = DisplayAdapter.displayID(of: screen), DisplayAdapter.isVirtual(id),
-      let real = DisplayAdapter.realScreens.first
-    else { return nil }
+    guard let pressed = button.window else { return nil }
+    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+    // The display the press happened on. `NSScreen` can be missing or stale
+    // for the tool's own displays — the item then reports no screen at all —
+    // so the geometric fallback reads the same answer from the display list.
+    let virtualFrame: CGRect
+    if let screen = pressed.screen, let id = DisplayAdapter.displayID(of: screen) {
+      guard DisplayAdapter.isVirtual(id) else { return nil }
+      virtualFrame = screen.frame
+    } else {
+      let quartz = DisplayAdapter.topLeft(pressed.frame, primaryHeight: primaryHeight)
+      let center = CGPoint(x: quartz.midX, y: quartz.midY)
+      guard let ids = DisplayAdapter.onlineDisplayIDs(), let hit = ids.first(where: { CGDisplayBounds($0).contains(center) }),
+        DisplayAdapter.isVirtual(hit)
+      else { return nil }
+      virtualFrame = DisplayAdapter.topLeft(CGDisplayBounds(hit), primaryHeight: primaryHeight)
+    }
+    guard let real = DisplayAdapter.realScreens.first ?? NSScreen.screens.first else { return nil }
     // An item keeps its distance from the right edge in every menu bar.
-    let fromRight = screen.frame.maxX - pressed.frame.maxX
+    let fromRight = virtualFrame.maxX - pressed.frame.maxX
     let frame = NSRect(
       x: real.frame.maxX - fromRight - pressed.frame.width, y: real.frame.maxY - pressed.frame.height, width: pressed.frame.width,
       height: pressed.frame.height)
