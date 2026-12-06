@@ -6,9 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-06
+
 ### Added
 
+- The app icon, drawn into `build/AppIcon.icns` at every `make bundle` from the 1024 px master in `Resources/AppIcon.png`. The artwork fills its square so that macOS 26 renders it inside the system's own squircle without the gray fallback background a transparent-margin icon gets.
 - Japanese localization for the HUD, menu bar popover, setup window, Settings, notices and VoiceOver text. The interface follows the macOS preferred language, and `make screenshots` renders both English and Japanese galleries so layout regressions can be checked.
+
+### Changed
+
+- A release is cut by hand on the signing machine: `make release` now reads the notarization credentials from a notarytool keychain profile when `MULTI_SCALE_NOTARY_KEYCHAIN_PROFILE` is set, the way `laststance/complete` releases, and the App Store Connect key triple stays for machines where no keychain can hold one. The tag-triggered Release workflow is gone: its repository secrets were never set, so it could only fail.
 
 ## [0.2.0] - 2026-12-05
 

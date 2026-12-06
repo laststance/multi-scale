@@ -1,34 +1,49 @@
 # Releasing multi-scale
 
-A release is a zip of `multi-scale.app`, signed with Developer ID, notarized by Apple and stapled. The workflow `.github/workflows/release.yml` runs the same path on a version tag; `make release` runs it locally.
+A release is a zip of `multi-scale.app`, signed with Developer ID, notarized by Apple and stapled. `make release` builds it on the signing machine. There is no CI release workflow: a release is cut by hand where the certificate and the notarization credentials live, the way `laststance/complete` cuts its releases.
 
 ## One-time credentials
 
-The repository needs these secrets for the workflow:
+The signing machine needs two things:
 
-- `DEVELOPER_ID_P12_BASE64`: `base64 -i developer-id.p12` of the Developer ID Application certificate with its private key.
-- `DEVELOPER_ID_P12_PASSWORD`: the password of that `.p12`.
-- `KEYCHAIN_PASSWORD`: a fresh password for the temporary keychain the workflow creates.
-- `ASC_KEY_BASE64`: `base64 -i AuthKey_<id>.p8` of an App Store Connect API key that can submit notarizations.
-- `ASC_KEY_ID`: the `<id>` in the key's file name.
-- `ASC_ISSUER_ID`: the issuer UUID shown in App Store Connect → Users and Access → Integrations → App Store Connect API.
+- The **Developer ID Application** certificate with its private key in the login keychain. `security find-identity -v -p codesigning` lists it. `make release` picks the first identity whose name starts `Developer ID Application:`, or the one `MULTI_SCALE_SIGNING_IDENTITY` names.
+- A **notarytool keychain profile** holding the notarization credentials. Store it once with an App Store Connect API key:
 
-Never commit the `.p12` or `.p8`. The workflow decodes them into files that exist only for one step.
+  ```
+  xcrun notarytool store-credentials multi-scale-notarization \
+    --key ~/path/to/AuthKey_<id>.p8 \
+    --key-id <id> \
+    --issuer <issuer-uuid>
+  ```
 
-## Local verification
+  The key id is the `<id>` in the key's file name, the issuer UUID is shown in App Store Connect → Users and Access → Integrations → App Store Connect API. `xcrun notarytool history --keychain-profile multi-scale-notarization` answers with the submission history when the profile works.
 
-When the certificate is in the login keychain and the App Store Connect key is on disk:
+  A profile stored for another tool of the same Apple account notarizes multi-scale just as well; the credentials are the account's, not the app's.
 
-Set `MULTI_SCALE_NOTARY_KEY` to the key path, `MULTI_SCALE_NOTARY_KEY_ID` to the key id and `MULTI_SCALE_NOTARY_ISSUER` to the issuer UUID, then run `make release`.
+Never commit the `.p12` or the `.p8`.
 
-The command writes `build/multi-scale-<version>.zip` and prints its SHA-256. It verifies the signature, Apple's acceptance, the stapled ticket and Gatekeeper's assessment before it writes the final zip.
+## Cutting a release
+
+1. Update `MultiScaleVersion.current`, `CFBundleShortVersionString` in `Resources/Info.plist` and `CHANGELOG.md` to the same version, merge that pull request and fast-forward `main`.
+2. Tag the merge commit as `v<version>` and push the tag.
+3. On the signing machine, with `main` checked out at the tag:
+
+   ```
+   MULTI_SCALE_NOTARY_KEYCHAIN_PROFILE=multi-scale-notarization make release
+   ```
+
+   The command writes `build/multi-scale-<version>.zip` and prints its SHA-256. It verifies the signature, Apple's acceptance, the stapled ticket and Gatekeeper's assessment before it writes the final zip.
+
+4. Publish the zip on the GitHub Release:
+
+   ```
+   gh release create v<version> build/multi-scale-<version>.zip --title v<version> --generate-notes --verify-tag
+   ```
+
+5. Update the `multi-scale` cask in `laststance/homebrew-tap` with the version and the SHA-256 the release step printed.
+
+## Automation credentials
+
+Where no keychain can hold a profile, the App Store Connect key triple takes the profile's place: set `MULTI_SCALE_NOTARY_KEY` to the `.p8` path, `MULTI_SCALE_NOTARY_KEY_ID` to the key id and `MULTI_SCALE_NOTARY_ISSUER` to the issuer UUID, then run `make release` the same way.
 
 For a packaging dry run only, `MULTI_SCALE_SKIP_NOTARIZE=1 make release` signs and zips without notarizing. Its output is not a release artifact.
-
-## Tagging a release
-
-1. Update `MultiScaleVersion.current`, `CFBundleShortVersionString` and `CHANGELOG.md` to the same version.
-2. Merge the release pull request and fast-forward `main`.
-3. Tag the merge commit as `v<version>` and push the tag.
-4. The Release workflow publishes `multi-scale-<version>.zip` on that GitHub Release.
-5. Update the `multi-scale` cask in `laststance/homebrew-tap` with the version and SHA-256 printed by the release step.

@@ -4,7 +4,11 @@
 # Why: Gatekeeper trusts a Developer ID signature only when Apple has notarized
 # the exact artifact. The zip made after stapling is the artifact users download.
 #
-# Required environment for notarization:
+# Required environment for notarization, in one of two shapes:
+#   MULTI_SCALE_NOTARY_KEYCHAIN_PROFILE  a notarytool keychain profile stored once
+#     with `xcrun notarytool store-credentials`. This is the path for a release
+#     cut by hand on the signing machine.
+# or the App Store Connect key triple, which suits automation:
 #   MULTI_SCALE_NOTARY_KEY       path to the App Store Connect AuthKey .p8
 #   MULTI_SCALE_NOTARY_KEY_ID    the key id in the file name
 #   MULTI_SCALE_NOTARY_ISSUER    the issuer UUID from App Store Connect
@@ -78,21 +82,29 @@ if [[ "${MULTI_SCALE_SKIP_NOTARIZE:-}" == "1" ]]; then
   exit 0
 fi
 
-key="${MULTI_SCALE_NOTARY_KEY:-}"
-key_id="${MULTI_SCALE_NOTARY_KEY_ID:-}"
-issuer="${MULTI_SCALE_NOTARY_ISSUER:-}"
-[[ -f "$key" ]] || fail "MULTI_SCALE_NOTARY_KEY does not name a readable AuthKey .p8 file" "set MULTI_SCALE_NOTARY_KEY to the private key path, MULTI_SCALE_NOTARY_KEY_ID and MULTI_SCALE_NOTARY_ISSUER, then rerun \`make release\`"
-[[ -n "$key_id" ]] || fail "MULTI_SCALE_NOTARY_KEY_ID is empty" "set it to the id in AuthKey_<id>.p8, then rerun \`make release\`"
-[[ -n "$issuer" ]] || fail "MULTI_SCALE_NOTARY_ISSUER is empty" "set it to the issuer UUID from App Store Connect, then rerun \`make release\`"
+# notarytool takes its credentials as one argument set either way, so the two
+# shapes are resolved once here and every later call shares them.
+profile="${MULTI_SCALE_NOTARY_KEYCHAIN_PROFILE:-}"
+if [[ -n "$profile" ]]; then
+  notary_auth=(--keychain-profile "$profile")
+else
+  key="${MULTI_SCALE_NOTARY_KEY:-}"
+  key_id="${MULTI_SCALE_NOTARY_KEY_ID:-}"
+  issuer="${MULTI_SCALE_NOTARY_ISSUER:-}"
+  [[ -f "$key" ]] || fail "no notarization credentials: MULTI_SCALE_NOTARY_KEYCHAIN_PROFILE is unset and MULTI_SCALE_NOTARY_KEY does not name a readable AuthKey .p8 file" "store a profile with \`xcrun notarytool store-credentials multi-scale-notarization --key <path-to-AuthKey.p8> --key-id <id> --issuer <uuid>\` and set MULTI_SCALE_NOTARY_KEYCHAIN_PROFILE, or set MULTI_SCALE_NOTARY_KEY, MULTI_SCALE_NOTARY_KEY_ID and MULTI_SCALE_NOTARY_ISSUER, then rerun \`make release\`"
+  [[ -n "$key_id" ]] || fail "MULTI_SCALE_NOTARY_KEY_ID is empty" "set it to the id in AuthKey_<id>.p8, then rerun \`make release\`"
+  [[ -n "$issuer" ]] || fail "MULTI_SCALE_NOTARY_ISSUER is empty" "set it to the issuer UUID from App Store Connect, then rerun \`make release\`"
+  notary_auth=(--key "$key" --key-id "$key_id" --issuer "$issuer")
+fi
 
 echo "==> Notarizing $zip"
-submission="$(xcrun notarytool submit "$zip" --key "$key" --key-id "$key_id" --issuer "$issuer" --wait 2>&1)" ||
-  fail "notarytool rejected or could not upload the zip" "run \`xcrun notarytool history --key \"$key\" --key-id \"$key_id\" --issuer \"$issuer\"\` and inspect the newest submission"
+submission="$(xcrun notarytool submit "$zip" "${notary_auth[@]}" --wait 2>&1)" ||
+  fail "notarytool rejected or could not upload the zip" "run \`xcrun notarytool history ${notary_auth[*]}\` and inspect the newest submission"
 printf '%s\n' "$submission" | sed -n '/status:/p' | head -n 1
 if ! printf '%s\n' "$submission" | grep -q 'status: Accepted'; then
   id="$(printf '%s\n' "$submission" | sed -nE 's/^[[:space:]]*id:[[:space:]]*([[:xdigit:]-]+).*/\1/p' | head -n 1)"
   if [[ -n "$id" ]]; then
-    xcrun notarytool log "$id" --key "$key" --key-id "$key_id" --issuer "$issuer" 2>/dev/null | sed -n '1,80p' >&2 || true
+    xcrun notarytool log "$id" "${notary_auth[@]}" 2>/dev/null | sed -n '1,80p' >&2 || true
   fi
   fail "Apple did not accept the zip for notarization" "fix the first issue in the notarization log above, then rerun \`make release\`"
 fi
