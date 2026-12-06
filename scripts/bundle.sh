@@ -15,6 +15,7 @@
 #   build/multi-scale.app/Contents/Info.plist              from Resources/Info.plist
 #   build/multi-scale.app/Contents/MacOS/multi-scale       the agent and the command line
 #   build/multi-scale.app/Contents/MacOS/multi-scale-keeper  holds the virtual displays
+#   build/multi-scale.app/Contents/Resources/AppIcon.icns          the Finder and Dock icon
 #   build/multi-scale.app/Contents/Resources/multi-scale_MultiScaleCore.bundle  interface translations
 #
 # Run `swift build -c release` first (`make bundle` does). Every failure prints
@@ -27,6 +28,7 @@ readonly root
 readonly release_dir="$root/.build/release"
 readonly app="$root/build/multi-scale.app"
 readonly plist_source="$root/Resources/Info.plist"
+readonly icon_source="$root/Resources/AppIcon.png"
 readonly local_identity="multi-scale local development"
 
 # fail <what> <fix>: the error contract, fix on the last line.
@@ -46,6 +48,9 @@ for binary in multi-scale multi-scale-keeper; do
 done
 if [[ ! -f "$plist_source" ]]; then
   fail "Resources/Info.plist is missing" "restore it with \`git checkout -- Resources/Info.plist\`"
+fi
+if [[ ! -f "$icon_source" ]]; then
+  fail "Resources/AppIcon.png is missing" "restore it with \`git checkout -- Resources/AppIcon.png\`"
 fi
 
 # The bundle's version must be the version the tool reports, or `--version`
@@ -74,6 +79,33 @@ if [[ ! -d "$release_dir/multi-scale_MultiScaleCore.bundle" ]]; then
 fi
 cp -R "$release_dir/multi-scale_MultiScaleCore.bundle" "$app/Contents/Resources/"
 printf 'APPL????' >"$app/Contents/PkgInfo"
+
+# The icon source is one 1024 px PNG; the bundle carries the icns that macOS
+# asks for. iconutil accepts only this exact set of file names and sizes.
+readonly iconset="$root/build/AppIcon.iconset"
+readonly icns="$root/build/AppIcon.icns"
+rm -rf "$iconset"
+mkdir -p "$iconset"
+while read -r pixels name; do
+  if ! sips -z "$pixels" "$pixels" "$icon_source" --out "$iconset/$name" >/dev/null 2>&1; then
+    fail "sips could not write $name from Resources/AppIcon.png" "check that Resources/AppIcon.png is a readable PNG, then rerun \`make bundle\`"
+  fi
+done <<'ICON_SIZES'
+16 icon_16x16.png
+32 icon_16x16@2x.png
+32 icon_32x32.png
+64 icon_32x32@2x.png
+128 icon_128x128.png
+256 icon_128x128@2x.png
+256 icon_256x256.png
+512 icon_256x256@2x.png
+512 icon_512x512.png
+1024 icon_512x512@2x.png
+ICON_SIZES
+if ! iconutil -c icns "$iconset" -o "$icns" 2>/dev/null; then
+  fail "iconutil could not make build/AppIcon.icns" "run \`iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns\` to see the reason"
+fi
+cp "$icns" "$app/Contents/Resources/AppIcon.icns"
 
 # Nested code is signed before the bundle that contains it: the keeper first,
 # then the app, whose signature seals the keeper's. A stable identity keeps the
