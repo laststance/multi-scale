@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-07
+
+### Fixed
+
+- A zoomed app's cursor no longer freezes on macOS 27 while pointer speed compensation is on. The bridge used to warp the pointer onto the cursor's place on nearly every mouse event, leaning on a deprecated workaround for the movement macOS holds back after each warp; macOS 27 holds it back regardless, so movement was swallowed as fast as it arrived. Movement is now measured from the deltas the hardware reports, which nothing the bridge does can pollute, and the pointer is warped only when it drifts 64 points from where the user sees the cursor or nears the edge of the virtual display it must not leave. The first movement reported from a warp's landing place is still thrown away, since it can carry the warp's jump. Pressing against an edge to leave a zoomed window is now judged where the user sees the cursor, matching what the drawn cursor led them to expect.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
