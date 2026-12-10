@@ -68,6 +68,8 @@ A development build (`make run`, `make gates`) is not an app bundle, so it runs 
 
 `make gates` is the runner for the gates in [docs/gates.md](docs/gates.md). When you close or rerun a gate, record its result, the command and the date there.
 
+The gates post their events, and posted events are not hardware: after a warp, a real trackpad or mouse holds movement back and reports the warp's jump as movement, and a posted event shows neither. A change to how the pointer bridge measures movement or warps the pointer is therefore not verified by the tests or the gates ([issue #79](https://github.com/laststance/multi-scale/issues/79)). Record what real hardware reports with `open -a multi-scale --env MULTI_SCALE_EXPERIMENTAL_KEEP_POINTER_SPEED=1 --env MULTI_SCALE_TRACE_BRIDGE=2` and read the `bridge: t` lines of `~/Library/Logs/multi-scale/agent.log`.
+
 ## Environment variables
 
 | Variable | Effect |
