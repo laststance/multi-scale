@@ -45,7 +45,14 @@ struct SettingsView: View {
       .disabled(!model.launchAtLoginAvailable)
       Toggle(Strings.SettingsText.showHUD, isOn: binding(model.showHUD, actions.setShowHUD))
       Toggle(Strings.SettingsText.showHint, isOn: binding(model.showHint, actions.setShowHint))
-      Toggle(Strings.SettingsText.keepPointerSpeed, isOn: binding(model.keepPointerSpeed, actions.setKeepPointerSpeed))
+      Toggle(isOn: binding(model.keepPointerSpeed, actions.setKeepPointerSpeed)) {
+        Text(Strings.SettingsText.keepPointerSpeed)
+        // A switch that does nothing in this version says so.
+        if !model.keepPointerSpeedAvailable {
+          Text(Strings.SettingsText.keepPointerSpeedUnavailable)
+        }
+      }
+      .disabled(!model.keepPointerSpeedAvailable)
       HStack {
         Spacer()
         Button(Strings.SettingsText.showDemo, action: actions.showDemo)

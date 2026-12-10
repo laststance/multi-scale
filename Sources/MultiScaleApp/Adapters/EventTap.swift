@@ -186,7 +186,11 @@ final class EventTap: PointerPort {
   /// Guarded by `startLock`.
   private var creation = PauseAfterFailure(5)
   /// `MULTI_SCALE_TRACE_BRIDGE=1` logs the bridge's decisions, for troubleshooting.
-  private let trace = ProcessInfo.processInfo.environment["MULTI_SCALE_TRACE_BRIDGE"] == "1"
+  private let trace = ["1", "2"].contains(ProcessInfo.processInfo.environment["MULTI_SCALE_TRACE_BRIDGE"] ?? "")
+  /// `MULTI_SCALE_TRACE_BRIDGE=2` also logs every movement inside a session:
+  /// where macOS says the pointer is, the movement it reports, and what the
+  /// bridge did. Only real hardware shows what macOS reports after a warp.
+  private let traceMovement = ProcessInfo.processInfo.environment["MULTI_SCALE_TRACE_BRIDGE"] == "2"
 
   init(board: BridgeBoard) {
     self.board = board
@@ -413,6 +417,12 @@ final class EventTap: PointerPort {
       // A decision that took long kept the event, and every event behind it, waiting.
       if took > 0.02 { Log.info("bridge: a decision took \(Int(took * 1000)) ms") }
       traceLine(pointer, before: before, output: output, world: world)
+      if traceMovement, case .moved(let location, let delta, let time) = pointer, before != .outside || logic.state != .outside {
+        let point = { (p: CGPoint?) in p.map { String(format: "(%.1f,%.1f)", $0.x, $0.y) } ?? "no" }
+        Log.info(
+          "bridge: t \(Int(time * 1000)) at \(point(location)) delta \(String(format: "(%.1f,%.1f)", delta.dx, delta.dy)) warp \(point(output.warp)) rewritten \(point(output.location))"
+        )
+      }
     }
     return output.swallow
   }

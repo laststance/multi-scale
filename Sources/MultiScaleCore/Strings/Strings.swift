@@ -220,6 +220,9 @@ public enum Strings {
     public static let showHUD = L10n.text("Show the zoom HUD")
     public static let showHint = L10n.text("Show a hint in apps that zoom themselves")
     public static let keepPointerSpeed = L10n.text("Keep the pointer's speed inside zoomed windows")
+    /// Under the switch while this version does not apply the setting.
+    public static let keepPointerSpeedUnavailable = L10n.text(
+      "Not applied in this version: it froze the pointer on real hardware, and returns once that is repaired.")
     public static let showDemo = L10n.text("Show the demo")
     public static let shortcuts = L10n.text("Shortcuts")
     public static let zoomIn = L10n.text("Zoom in")
