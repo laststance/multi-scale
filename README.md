@@ -147,6 +147,7 @@ The Shortcuts app exposes the same actions as **Set App Zoom**, **Zoom App In**,
 - Zoomed windows at one percentage move through the stacking order together, so another window cannot sit between two of them. One overlay per window is [issue #7](https://github.com/laststance/multi-scale/issues/7).
 - A zoomed window shows on every desktop ([issue #7](https://github.com/laststance/multi-scale/issues/7)).
 - Zoomed windows are not listed one by one in Mission Control.
+- The pointer moves faster inside a zoomed window, by the zoom's factor. Keeping its speed needs the pointer warped while it moves, which froze it on real hardware; the setting is kept but not applied until that is repaired ([issue #79](https://github.com/laststance/multi-scale/issues/79)).
 - Zoom turns off for a window that enters native full screen, and stays off for it until you change its app's zoom again.
 - An app that starts its new process before the old one has ended (a relaunch that overlaps) can come back with its window one zoom step smaller. Reset it and zoom again: it gets its size back then, when the old process ended within ten seconds of the new one's start. After a longer overlap the new process counts as a second copy of the app, and the window keeps the size it came with ([issue #32](https://github.com/laststance/multi-scale/issues/32)).
 - Dragging between a zoomed window and another app's window is not supported.

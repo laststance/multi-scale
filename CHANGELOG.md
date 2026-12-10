@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-11
+
+### Fixed
+
+- The pointer inside a zoomed window works on real hardware again. With "Keep the pointer's speed inside zoomed windows" on, 0.3.1 threw the cursor into a corner of the screen when it entered a zoomed window and snapped it back about every 64 points of travel, so that from about 140% the pointer could hardly be moved ([issue #79](https://github.com/laststance/multi-scale/issues/79)). Keeping the speed needs the pointer warped while it moves, and real hardware reports a warp's jump as movement in a way no posted event shows. The bridge is back on the pointer path of 0.3.0, and the setting is kept but not applied until there is a way that holds on real hardware; its switch in Settings is disabled and says so. Until then the pointer moves faster inside a zoomed window, by the zoom's factor.
+
+### Added
+
+- `MULTI_SCALE_TRACE_BRIDGE=2` logs every movement inside a session: the position and the delta macOS reports, and the warp and rewrite the bridge answers with. `MULTI_SCALE_EXPERIMENTAL_KEEP_POINTER_SPEED=1` applies the speed setting anyway. Together they record on real hardware what the repair needs to know.
+
 ## [0.3.1] - 2026-12-07
 
 ### Fixed

@@ -162,58 +162,19 @@ struct BridgeLogicTests {
     let world = BridgeWorld(levels: [fixtureOnLevel], speedCompensation: true)
     let facts = FakeFacts()
     _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
-    // The echo of the entry warp reports the jump; it moves nothing.
-    _ = bridge.handle(
-      .moved(location: CGPoint(x: 2263.845, y: 1553.306), delta: CGVector(dx: 1593.845, dy: 1012.306), time: 1.01), world: world,
-      facts: facts)
 
     // Act
     let output = bridge.handle(
       .moved(location: CGPoint(x: 2273.845, y: 1553.306), delta: CGVector(dx: 10, dy: 0), time: 2), world: world, facts: facts)
 
-    // Assert: the event is rewritten 8 points on the level (10 points on
-    // screen), and ordinary movement no longer warps the pointer at all.
-    #expect(output.warp == nil)
-    #expect(close(output.location, CGPoint(x: 2271.843, y: 1553.306)))
+    // Assert
+    #expect(close(output.warp, CGPoint(x: 2271.843, y: 1553.306)))
     if case .shown(let level, let at)? = output.cursor {
       #expect(level == key125)
       #expect(close(at, CGPoint(x: 680, y: 541)))
     } else {
       Issue.record("expected the cursor to be drawn")
     }
-  }
-
-  @Test("Moving inside the picture does not warp the pointer until it has drifted far from the cursor")
-  func ordinaryMovementDoesNotWarp() {
-    // Arrange: warping on every movement is what froze the cursor on macOS 27.
-    var bridge = BridgeLogic()
-    let world = BridgeWorld(levels: [fixtureOnLevel], speedCompensation: true)
-    let facts = FakeFacts()
-    _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
-    _ = bridge.handle(
-      .moved(location: CGPoint(x: 2263.845, y: 1553.306), delta: CGVector(dx: 1593.845, dy: 1012.306), time: 1.01), world: world,
-      facts: facts)
-
-    // Act: 10 points left per event. Compensation moves the cursor only 8 of
-    // them, so the pointer drifts 2 points ahead per event; a warp moves it
-    // back onto the cursor, as the system would.
-    var warps = 0
-    var cursorX = 2263.845
-    for step in 1...40 {
-      cursorX -= 10
-      let output = bridge.handle(
-        .moved(location: CGPoint(x: cursorX, y: 1553.306), delta: CGVector(dx: -10, dy: 0), time: 2 + Double(step) * 0.01),
-        world: world, facts: facts)
-      if let warp = output.warp {
-        warps += 1
-        cursorX = warp.x
-      }
-    }
-
-    // Assert: the first events warp nothing; once the drift passes 64 points
-    // the pointer is pulled back, once rather than on every event.
-    #expect(warps == 1)
-    #expect(bridge.state == .inside(key125))
   }
 
   @Test("The jump that macOS reports after the pointer was moved onto a level does not throw the pointer back out")
@@ -231,13 +192,11 @@ struct BridgeLogicTests {
     let next = bridge.handle(
       .moved(location: CGPoint(x: 2273.845, y: 1553.306), delta: CGVector(dx: 10, dy: 0), time: 1.02), world: world, facts: facts)
 
-    // Assert: the report moves nothing, and the 10 points are 8 on the level,
-    // rewritten into the event without any warp.
+    // Assert: the report moves nothing, and the 10 points are 8 on the level.
     #expect(echo.warp == nil)
     #expect(close(echo.location, CGPoint(x: 2263.845, y: 1553.306)))
     #expect(bridge.state == .inside(key125))
-    #expect(next.warp == nil)
-    #expect(close(next.location, CGPoint(x: 2271.843, y: 1553.306)))
+    #expect(close(next.warp, CGPoint(x: 2271.843, y: 1553.306)))
   }
 
   @Test("A pointer that another program moved far away on the real display ends the session without being pulled back")
@@ -380,10 +339,6 @@ struct BridgeLogicTests {
     let world = BridgeWorld(levels: [fixtureOnLevel])
     let facts = FakeFacts()
     _ = bridge.handle(.moved(location: overPicture, delta: .zero, time: 1), world: world, facts: facts)
-    // The echo of the entry warp reports the jump; it moves nothing.
-    _ = bridge.handle(
-      .moved(location: CGPoint(x: 2263.845, y: 1553.306), delta: CGVector(dx: 1593.845, dy: 1012.306), time: 1.01), world: world,
-      facts: facts)
 
     // Act: 500 points to the left ends at x 170, left of the picture's edge at 220.
     // The system reports the pointer on the level's display, where the bridge keeps it.
@@ -403,9 +358,6 @@ struct BridgeLogicTests {
     let world = BridgeWorld(levels: [maximizedOnLevel])
     let facts = FakeFacts()
     _ = bridge.handle(.moved(location: CGPoint(x: 800, y: 1000), delta: .zero, time: 1), world: world, facts: facts)
-    // The echo of the entry warp reports the jump; it moves nothing.
-    _ = bridge.handle(
-      .moved(location: CGPoint(x: 2367.8148148148148, y: 1920.421), delta: CGVector(dx: 0, dy: 600), time: 1.01), world: world, facts: facts)
 
     // Act
     let output = bridge.handle(
@@ -423,10 +375,6 @@ struct BridgeLogicTests {
     let world = BridgeWorld(levels: [maximizedOnLevel])
     let facts = FakeFacts()
     _ = bridge.handle(.moved(location: CGPoint(x: 800, y: 40), delta: .zero, time: 1), world: world, facts: facts)
-    // The echo of the entry warp reports the jump; it moves nothing.
-    _ = bridge.handle(
-      .moved(location: CGPoint(x: 2367.8148148148148, y: 1152.598708487085), delta: CGVector(dx: 0, dy: -200), time: 1.01), world: world,
-      facts: facts)
 
     // Act
     let output = bridge.handle(

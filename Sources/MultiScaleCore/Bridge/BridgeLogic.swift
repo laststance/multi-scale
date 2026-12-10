@@ -176,12 +176,9 @@ public struct BridgeOutput: Equatable, Sendable {
 /// picture shows. The first is checked without asking anyone; the other two
 /// are questions to the window server.
 ///
-/// Inside a level the bridge works from the movement an event reports, not
-/// from where the pointer is: the delta the hardware reports is immune to the
-/// positions the bridge rewrites events to. The system pointer is warped back
-/// onto the level only when it drifts too far from where the user sees the
-/// cursor; warping on every event makes macOS 27 hold movement back until the
-/// cursor freezes.
+/// Inside a level the bridge works from where the pointer is, not from the
+/// movement an event reports: after the bridge has moved the pointer, macOS
+/// adds that jump to the next reported movement.
 ///
 /// The event tap owns one value of this type on its own thread and feeds it
 /// every pointer event. All the rules are here so that unit tests can cover
@@ -207,10 +204,6 @@ public struct BridgeLogic {
   private var ideal: CGPoint = .zero
   /// Where the bridge last left the system's pointer on the level's display.
   private var pointer: CGPoint = .zero
-  /// The place the last warp put the pointer, while its echo is yet to come:
-  /// the first movement reported from there can carry the warp's jump in its
-  /// delta, and is thrown away.
-  private var skipDeltaNear: CGPoint?
   /// The last position on a real display, where the fence sends the pointer back.
   private var lastRealPoint: CGPoint?
   private var lastQuestionTime: TimeInterval = -.infinity
@@ -335,20 +328,10 @@ public struct BridgeLogic {
       return BridgeOutput(cursor: .hidden)
     }
 
-    // How far the mouse moved, as the hardware reported it. The delta is
-    // immune to everything the bridge itself does: the rewritten positions
-    // downstream, and the system integration upstream. Only the first event
-    // after a warp can lie, carrying the warp's jump, so it is thrown away.
-    var movement = delta
-    if let echo = skipDeltaNear, !onRealDisplay,
-      abs(location.x - echo.x) <= 3, abs(location.y - echo.y) <= 3
-    {
-      // The echo lands where the warp put the pointer; a movement that was
-      // under way when the pointer entered is still on the real one, and
-      // anything reported away from the warp's place, is the user's own.
-      skipDeltaNear = nil
-      movement = .zero
-    }
+    // How far the system moved the pointer. Normally that is read from where
+    // the pointer is now. An event still located on the real display was
+    // made before the bridge moved the pointer; its own movement is all it has.
+    let movement = onRealDisplay ? delta : CGVector(dx: location.x - pointer.x, dy: location.y - pointer.y)
     let bounds = level.geometry.virtualBounds
     let keepsSpeed = world.speedCompensation
     if keepsSpeed || onRealDisplay {
@@ -362,10 +345,10 @@ public struct BridgeLogic {
     // it means the user wants to go past it.
     var pressedAnEdge = false
     if !onRealDisplay {
-      if ideal.x <= bounds.minX, movement.dx < 0 { pressedAnEdge = true }
-      if ideal.x >= bounds.maxX - 1, movement.dx > 0 { pressedAnEdge = true }
-      if ideal.y <= bounds.minY, movement.dy < 0 { pressedAnEdge = true }
-      if ideal.y >= bounds.maxY - 1, movement.dy > 0 { pressedAnEdge = true }
+      if location.x <= bounds.minX + 0.5, movement.dx < 0 { (ideal.x, pressedAnEdge) = (bounds.minX, true) }
+      if location.x >= bounds.maxX - 1.5, movement.dx > 0 { (ideal.x, pressedAnEdge) = (bounds.maxX - 1, true) }
+      if location.y <= bounds.minY + 0.5, movement.dy < 0 { (ideal.y, pressedAnEdge) = (bounds.minY, true) }
+      if location.y >= bounds.maxY - 1.5, movement.dy > 0 { (ideal.y, pressedAnEdge) = (bounds.maxY - 1, true) }
     }
     ideal.x = min(max(ideal.x, bounds.minX), bounds.maxX - 1)
     ideal.y = min(max(ideal.y, bounds.minY), bounds.maxY - 1)
@@ -373,25 +356,10 @@ public struct BridgeLogic {
 
     var output = BridgeOutput(cursor: .shown(level: key, at: onScreen))
     if keepsSpeed || onRealDisplay {
+      pointer = ideal
       output.location = ideal
-      // The system pointer only has to stay on the level's display; warping
-      // it onto the cursor's exact place on every event is what made macOS 27
-      // hold movement back until the cursor froze. It is warped when it drifts
-      // too far from where the user sees the cursor, or comes close to the edge
-      // of a display it must not leave. The warp aims a little inside the
-      // edges so that working near one does not retrigger it at once.
-      let target = CGPoint(
-        x: min(max(ideal.x, bounds.minX + 48), bounds.maxX - 49),
-        y: min(max(ideal.y, bounds.minY + 48), bounds.maxY - 49)
-      )
-      let nearEdge =
-        location.x < bounds.minX + 24 || location.x > bounds.maxX - 25
-        || location.y < bounds.minY + 24 || location.y > bounds.maxY - 25
-      if abs(location.x - ideal.x) > 64 || abs(location.y - ideal.y) > 64 || nearEdge {
-        output.warp = target
-        pointer = target
-        skipDeltaNear = target
-      }
+      // A pointer that is already there is not moved again.
+      if abs(location.x - ideal.x) > 0.01 || abs(location.y - ideal.y) > 0.01 { output.warp = ideal }
     } else {
       pointer = location
     }
@@ -604,7 +572,6 @@ public struct BridgeLogic {
     ideal = onVirtual
     pointer = onVirtual
     lastRealPoint = onScreen
-    skipDeltaNear = onVirtual
     return BridgeOutput(warp: onVirtual, location: onVirtual, cursor: .shown(level: level.key, at: onScreen))
   }
 

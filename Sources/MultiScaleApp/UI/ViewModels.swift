@@ -310,6 +310,9 @@ struct SettingsModel: Equatable {
   var showHUD: Bool
   var showHint: Bool
   var keepPointerSpeed: Bool
+  /// `false` while this version does not apply the setting. The switch is
+  /// disabled then, and says why.
+  var keepPointerSpeedAvailable = PointerSpeedCompensation.isAvailable()
   /// Empty shows "No apps yet. Zoom an app and it appears here."
   var apps: [SettingsAppRow]
   /// The version shown under About, for example "0.1.0".

@@ -474,9 +474,11 @@ final class Interface {
     // sent back to the middle of the main display.
     let fences = DisplayAdapter.virtualDisplayBounds()
     let main = CGDisplayBounds(CGMainDisplayID())
+    // The setting is kept, but this version does not apply it: see PointerSpeedCompensation.
+    let keepsSpeed = PointerSpeedCompensation.applied(setting: settings.pointerSpeedCompensation)
     board.update(
       world: BridgeWorld(
-        levels: levels, covered: snapshot.covered, speedCompensation: settings.pointerSpeedCompensation, fences: fences,
+        levels: levels, covered: snapshot.covered, speedCompensation: keepsSpeed, fences: fences,
         home: CGPoint(x: main.midX, y: main.midY)),
       overlays: numbers, leftOut: leftOut)
 

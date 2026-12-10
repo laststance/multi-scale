@@ -593,6 +593,22 @@
         }
       }
     },
+    "Not applied in this version: it froze the pointer on real hardware, and returns once that is repaired.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not applied in this version: it froze the pointer on real hardware, and returns once that is repaired."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このバージョンでは適用されません。実機でポインタが動かなくなる不具合があり、修正後に再び有効になります。"
+          }
+        }
+      }
+    },
     "Largest for this window": {
       "localizations": {
         "en": {
